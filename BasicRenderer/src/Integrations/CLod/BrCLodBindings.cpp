@@ -11,9 +11,9 @@
 #include "Resources/GloballyIndexedResource.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodResourceNames.h"
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
-#include <CLod/Runtime/CLodAnchors.h>
-#include <CLod/Runtime/CLodHost.h>
-#include <CLod/Runtime/CLodShaderInterfaces.h>
+#include <ORGClusterLOD/Runtime/CLodAnchors.h>
+#include <ORGClusterLOD/Runtime/CLodHost.h>
+#include <ORGClusterLOD/Runtime/CLodShaderInterfaces.h>
 
 #include "Integrations/DepthPyramid/BrDepthPyramid.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
@@ -28,65 +28,67 @@ namespace br::render {
 		// its logical name. Two names have no generated Builtin entry and were always literals in the renderer: they are
 		// spelled out here.
 #define BR_CLOD_RESOURCE_NAMES(X) \
-	X(CLod::MeshTemplates, Builtin::PerMeshInstanceBuffer) \
-	X(CLod::Frame, kBrCLodFrameResource) \
-	X(CLod::Groups, Builtin::CLod::Groups) \
-	X(CLod::GroupChunks, Builtin::CLod::GroupChunks) \
-	X(CLod::GroupPageMap, Builtin::CLod::GroupPageMap) \
-	X(CLod::Segments, Builtin::CLod::Segments) \
-	X(CLod::MeshMetadata, Builtin::CLod::MeshMetadata) \
-	X(CLod::Nodes, Builtin::CLod::Nodes) \
-	X(CLod::NodeSkinningInfos, Builtin::CLod::NodeSkinningInfos) \
-	X(CLod::NodeBoneIndices, Builtin::CLod::NodeBoneIndices) \
-	X(CLod::AssemblyTransforms, Builtin::CLod::AssemblyTransforms) \
-	X(CLod::AssemblyInstances, Builtin::CLod::AssemblyInstances) \
-	X(CLod::AssemblyMaterialBases, Builtin::CLod::AssemblyMaterialBases) \
-	X(CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemaps) \
-	X(CLod::AssemblyBoneRemapIndices, Builtin::CLod::AssemblyBoneRemapIndices) \
-	X(CLod::PageTable, Builtin::CLod::PageTable) \
-	X(CLod::LevelInfos, std::string_view{ "Builtin::CLod::LevelInfos" }) \
-	X(CLod::StreamingLoadCounter, Builtin::CLod::StreamingLoadCounter) \
-	X(CLod::StreamingLoadRequestKeys, Builtin::CLod::StreamingLoadRequestKeys) \
-	X(CLod::StreamingLoadRequests, Builtin::CLod::StreamingLoadRequests) \
-	X(CLod::StreamingTouchedGroups, Builtin::CLod::StreamingTouchedGroups) \
-	X(CLod::StreamingTouchedGroupsBits, Builtin::CLod::StreamingTouchedGroupsBits) \
-	X(CLod::StreamingTouchedGroupsCounter, Builtin::CLod::StreamingTouchedGroupsCounter) \
-	X(CLod::StreamingNonResidentBits, Builtin::CLod::StreamingNonResidentBits) \
-	X(CLod::StreamingRuntimeState, Builtin::CLod::StreamingRuntimeState) \
-	X(Vsm::ClipmapInfo, Builtin::Shadows::VsmClipmapInfo) \
-	X(Vsm::PhysicalPages, Builtin::Shadows::VsmPhysicalPages) \
-	X(Vsm::PageTable, Builtin::Shadows::VsmPageTable) \
-	X(Vsm::PhysicalPageInfo, Builtin::Shadows::VsmPhysicalPageInfo) \
-	X(Vsm::Stats, Builtin::Shadows::VsmStats) \
-	X(Vsm::ReceiverHistory, Builtin::Shadows::VsmReceiverHistory) \
-	X(Vsm::Frame, Builtin::Shadows::VsmFrame) \
-	X(Vsm::SliceCameras, Builtin::Shadows::VsmSliceCameras) \
-	X(Vsm::ViewSlices, Builtin::Shadows::VsmViewSlices) \
-	X(CLodRt::BlasCache, Builtin::RayTracing::BlasCache) \
-	X(CLodRt::BlasData, Builtin::RayTracing::BlasData) \
-	X(CLodRt::ClasInfo, Builtin::RayTracing::ClasInfo) \
-	X(CLodRt::ClasPool, Builtin::RayTracing::ClasPool) \
-	X(CLodRt::InstanceRows, Builtin::RayTracing::InstanceRows) \
-	X(CLodRt::MicromapArrays, Builtin::RayTracing::MicromapArrays) \
-	X(CLodRt::Tlas, Builtin::RayTracing::Tlas) \
-	X(CLodIn::View::Cameras, Builtin::CameraBuffer) \
-	X(CLodIn::View::PrimaryVisibility, Builtin::PrimaryCamera::VisibilityTexture) \
-	X(CLodIn::Scene::DrawRecords, Builtin::InstanceDrawRecordBuffer) \
-	X(CLodIn::Scene::InstanceTransforms, Builtin::PerInstanceTransformBuffer) \
-	X(CLodIn::Scene::SkinnedAssemblyPlacements, Builtin::SkinnedAssemblyPlacements) \
-	X(CLodIn::Deformation::SkinningInstances, Builtin::SkeletonResources::SkinningInstanceInfo) \
-	X(CLodIn::Deformation::BoneTransforms, Builtin::SkeletonResources::BoneTransforms) \
-	X(CLodIn::Deformation::InverseSkinMatrices, Builtin::SkeletonResources::InverseSkinMatrices) \
+	X(org::clod::res::MeshTemplates, Builtin::PerMeshInstanceBuffer) \
+	X(org::clod::res::Frame, kBrCLodFrameResource) \
+	X(org::clod::res::Groups, Builtin::CLod::Groups) \
+	X(org::clod::res::GroupChunks, Builtin::CLod::GroupChunks) \
+	X(org::clod::res::GroupPageMap, Builtin::CLod::GroupPageMap) \
+	X(org::clod::res::Segments, Builtin::CLod::Segments) \
+	X(org::clod::res::MeshMetadata, Builtin::CLod::MeshMetadata) \
+	X(org::clod::res::Nodes, Builtin::CLod::Nodes) \
+	X(org::clod::res::NodeSkinningInfos, Builtin::CLod::NodeSkinningInfos) \
+	X(org::clod::res::NodeBoneIndices, Builtin::CLod::NodeBoneIndices) \
+	X(org::clod::res::AssemblyTransforms, Builtin::CLod::AssemblyTransforms) \
+	X(org::clod::res::AssemblyInstances, Builtin::CLod::AssemblyInstances) \
+	X(org::clod::res::AssemblyMaterialBases, Builtin::CLod::AssemblyMaterialBases) \
+	X(org::clod::res::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemaps) \
+	X(org::clod::res::AssemblyBoneRemapIndices, Builtin::CLod::AssemblyBoneRemapIndices) \
+	X(org::clod::res::PageTable, Builtin::CLod::PageTable) \
+	X(org::clod::res::LevelInfos, std::string_view{ "Builtin::CLod::LevelInfos" }) \
+	X(org::clod::res::StreamingLoadCounter, Builtin::CLod::StreamingLoadCounter) \
+	X(org::clod::res::StreamingLoadRequestKeys, Builtin::CLod::StreamingLoadRequestKeys) \
+	X(org::clod::res::StreamingLoadRequests, Builtin::CLod::StreamingLoadRequests) \
+	X(org::clod::res::StreamingTouchedGroups, Builtin::CLod::StreamingTouchedGroups) \
+	X(org::clod::res::StreamingTouchedGroupsBits, Builtin::CLod::StreamingTouchedGroupsBits) \
+	X(org::clod::res::StreamingTouchedGroupsCounter, Builtin::CLod::StreamingTouchedGroupsCounter) \
+	X(org::clod::res::StreamingNonResidentBits, Builtin::CLod::StreamingNonResidentBits) \
+	X(org::clod::res::StreamingRuntimeState, Builtin::CLod::StreamingRuntimeState) \
+	X(org::vsm::res::ClipmapInfo, Builtin::Shadows::VsmClipmapInfo) \
+	X(org::vsm::res::PhysicalPages, Builtin::Shadows::VsmPhysicalPages) \
+	X(org::vsm::res::PageTable, Builtin::Shadows::VsmPageTable) \
+	X(org::vsm::res::PhysicalPageInfo, Builtin::Shadows::VsmPhysicalPageInfo) \
+	X(org::vsm::res::Stats, Builtin::Shadows::VsmStats) \
+	X(org::vsm::res::ReceiverHistory, Builtin::Shadows::VsmReceiverHistory) \
+	X(org::vsm::res::Frame, Builtin::Shadows::VsmFrame) \
+	X(org::vsm::res::SliceCameras, Builtin::Shadows::VsmSliceCameras) \
+	X(org::vsm::res::ViewSlices, Builtin::Shadows::VsmViewSlices) \
+	X(org::clod::rt::BlasCache, Builtin::RayTracing::BlasCache) \
+	X(org::clod::rt::BlasData, Builtin::RayTracing::BlasData) \
+	X(org::clod::rt::ClasInfo, Builtin::RayTracing::ClasInfo) \
+	X(org::clod::rt::ClasPool, Builtin::RayTracing::ClasPool) \
+	X(org::clod::rt::InstanceRows, Builtin::RayTracing::InstanceRows) \
+	X(org::clod::rt::MicromapArrays, Builtin::RayTracing::MicromapArrays) \
+	X(org::clod::rt::Tlas, Builtin::RayTracing::Tlas) \
+	X(org::clod::in::view::Cameras, Builtin::CameraBuffer) \
+	X(org::clod::in::view::PrimaryVisibility, Builtin::PrimaryCamera::VisibilityTexture) \
+	X(org::clod::in::scene::DrawRecords, Builtin::InstanceDrawRecordBuffer) \
+	X(org::clod::in::scene::InstanceTransforms, Builtin::PerInstanceTransformBuffer) \
+	X(org::clod::in::scene::SkinnedAssemblyPlacements, Builtin::SkinnedAssemblyPlacements) \
+	X(org::clod::in::deformation::SkinningInstances, Builtin::SkeletonResources::SkinningInstanceInfo) \
+	X(org::clod::in::deformation::BoneTransforms, Builtin::SkeletonResources::BoneTransforms) \
+	X(org::clod::in::deformation::InverseSkinMatrices, Builtin::SkeletonResources::InverseSkinMatrices) \
 	/* Procedural wind's export: not in the generated Builtin table (ProceduralWind's BrWindBindings.h names it). */ \
-	X(CLodIn::Deformation::WindSkeletonMembership, std::string_view{ "Builtin::DynamicWind::VisibleSkeletonMembership" }) \
+	X(org::clod::in::deformation::WindSkeletonMembership, std::string_view{ "Builtin::DynamicWind::VisibleSkeletonMembership" }) \
 \
-	X(CLodIn::Outputs::HDRColor, Builtin::Color::HDRColorTarget) \
-	X(CLodIn::Outputs::ProjectedDepth, Builtin::PrimaryCamera::ProjectedDepthTexture) \
-	X(CLodIn::Outputs::DeviceDepth, Builtin::Surface::DeviceDepth) \
-	X(CLodIn::Outputs::DebugVisualization, Builtin::DebugVisualization)
+	X(org::clod::in::outputs::HDRColor, Builtin::Color::HDRColorTarget) \
+	X(org::clod::in::outputs::ProjectedDepth, Builtin::PrimaryCamera::ProjectedDepthTexture) \
+	X(org::clod::in::outputs::DeviceDepth, Builtin::Surface::DeviceDepth) \
+	X(org::clod::in::outputs::DebugVisualization, Builtin::DebugVisualization)
 
-		// Every constant holds its logical name, its qualified C++ name.
-#define BR_CLOD_CHECK_HOST_NAME(constant, host) 	static_assert((constant) == std::string_view{ #constant }, #constant " is not its logical name");
+		// Every constant's logical name ends with its C++ name.
+		constexpr std::string_view LastNamePart(std::string_view name) { return name.substr(name.rfind(':') + 1); }
+#define BR_CLOD_CHECK_HOST_NAME(constant, host) \
+	static_assert(LastNamePart(constant) == LastNamePart(#constant), #constant " holds another constant's logical name");
 		BR_CLOD_RESOURCE_NAMES(BR_CLOD_CHECK_HOST_NAME)
 #undef BR_CLOD_CHECK_HOST_NAME
 
@@ -130,7 +132,7 @@ namespace br::render {
 	// Reyes passes without them.
 	void RegisterBrCLodDisplacementInterface(org::modules::IShaderInterfaceService& service)
 	{
-		ShaderInterface displacement = MakeInterface(clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
+		ShaderInterface displacement = MakeInterface(org::clod::kShaderInterfaceMaterialDisplacement, "CLodHost/clod_material_displacement.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -146,7 +148,7 @@ namespace br::render {
 		service.RegisterInterface(std::move(displacement));
 	}
 
-	void RefreshBrCLodDisplacementInterface() { RegisterBrCLodDisplacementInterface(clod::CLodShaderInterfaceService()); }
+	void RefreshBrCLodDisplacementInterface() { RegisterBrCLodDisplacementInterface(org::clod::CLodShaderInterfaceService()); }
 
 	// What a coverage dispatch's raster buckets declare beyond the program host (the hit tests declare the same: BrCLodHost.cpp):
 	// the requested provider resource sets' resources (BrProviderResources.h) while there is a coverage dispatch, else none.
@@ -161,7 +163,7 @@ namespace br::render {
 	// which a coverage test does not report, and the provider resource sets (OP9.2: a coverage reading a record list or a
 	// view reads it in the rasterizers as in the hit tests) while there is a coverage dispatch.
 	void RegisterBrCLodRasterInterface(org::modules::IShaderInterfaceService& service) {
-		ShaderInterface raster = MakeInterface(clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
+		ShaderInterface raster = MakeInterface(org::clod::kShaderInterfaceMaterialRaster, "CLodHost/clod_material_raster.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -179,14 +181,14 @@ namespace br::render {
 		service.RegisterInterface(std::move(raster));
 	}
 
-	void RefreshBrCLodRasterInterface() { RegisterBrCLodRasterInterface(clod::CLodShaderInterfaceService()); }
+	void RefreshBrCLodRasterInterface() { RegisterBrCLodRasterInterface(org::clod::CLodShaderInterfaceService()); }
 
 	void RegisterBrCLodShaderInterfaces(org::modules::IShaderInterfaceService& service)
 	{
 		// The program host (org::materials::kProgramHostInterface), which the material interfaces below list.
 		RegisterBrMaterialsShaderInterfaces(service);
 		// ClodHostRasterBucket's forward bucket remap (stage 6) reads the program table's ForwardBuckets and BucketFlags.
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {
+		service.RegisterInterface(MakeInterface(org::clod::kShaderInterfaceMaterial, "CLodHost/clod_material.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -195,7 +197,7 @@ namespace br::render {
 			Srv(program_res::BucketFlags),
 		}));
 		RegisterBrCLodRasterInterface(service);
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialRay, "CLodHost/clod_material_ray.hlsli", {
+		service.RegisterInterface(MakeInterface(org::clod::kShaderInterfaceMaterialRay, "CLodHost/clod_material_ray.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -205,7 +207,7 @@ namespace br::render {
 		}));
 		RegisterBrCLodDisplacementInterface(service);
 		// The host's resolve reads (clod_material_resolve.hlsli) and utilities.hlsli read these directly.
-		service.RegisterInterface(MakeInterface(clod::kShaderInterfaceMaterialResolve, "CLodHost/clod_material_resolve.hlsli", {
+		service.RegisterInterface(MakeInterface(org::clod::kShaderInterfaceMaterialResolve, "CLodHost/clod_material_resolve.hlsli", {
 			Srv(Builtin::PerMeshBuffer),
 			Cbv(Builtin::PerFrameBuffer),
 			Srv(Builtin::PerMaterialDataBuffer),
@@ -218,7 +220,7 @@ namespace br::render {
 		// energy table, a texture array the lighting samples through a full array view. Not listed, because the passes declare
 		// them under their own contracts: the frame constants and cameras, and the virtual shadow map when shadows are on.
 		{
-			ShaderInterface shade = MakeInterface(clod::kShaderInterfaceMaterialShade, "CLodHost/clod_material_shade.hlsli", {
+			ShaderInterface shade = MakeInterface(org::clod::kShaderInterfaceMaterialShade, "CLodHost/clod_material_shade.hlsli", {
 				Srv(Builtin::Light::BufferGroup),
 				Srv(Builtin::Environment::PrefilteredCubemapsGroup),
 				Srv(Builtin::Environment::InfoBuffer),
@@ -246,16 +248,16 @@ namespace br::render {
 	{
 		org::ModuleBindings bindings;
 		bindings.strict = false;
-#define BR_CLOD_BIND(constant, host) bindings.resources.emplace(std::string(#constant), std::string(host));
+#define BR_CLOD_BIND(constant, host) bindings.resources.emplace(std::string(constant), std::string(host));
 		BR_CLOD_RESOURCE_NAMES(BR_CLOD_BIND)
 #undef BR_CLOD_BIND
 		// The depth pyramid CLod's culling follows: the renderer's (MakeBrDepthPyramidExtension).
-		bindings.anchors.emplace(std::string(clod::kAnchorDepthPyramidPhase1), std::string(kDepthPyramidPhase1PassName));
-		bindings.anchors.emplace(std::string(clod::kAnchorDepthPyramidPhase2), std::string(kDepthPyramidPhase2PassName));
+		bindings.anchors.emplace(std::string(org::clod::kAnchorDepthPyramidPhase1), std::string(kDepthPyramidPhase1PassName));
+		bindings.anchors.emplace(std::string(org::clod::kAnchorDepthPyramidPhase2), std::string(kDepthPyramidPhase2PassName));
 		// The renderer's passes around CLod's visibility raster.
-		bindings.anchors.emplace(std::string(clod::kAnchorVisibilityClear), "ClearVisibilityBufferPass");
-		bindings.anchors.emplace(std::string(clod::kAnchorVisibilityRead), "MaterialHistogramPass");
-		bindings.anchors.emplace(std::string(clod::kAnchorLighting), "DeferredShadingPass");
+		bindings.anchors.emplace(std::string(org::clod::kAnchorVisibilityClear), "ClearVisibilityBufferPass");
+		bindings.anchors.emplace(std::string(org::clod::kAnchorVisibilityRead), "MaterialHistogramPass");
+		bindings.anchors.emplace(std::string(org::clod::kAnchorLighting), "DeferredShadingPass");
 		return bindings;
 	}
 

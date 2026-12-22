@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
-#include <CORTAO/Cortao.h>
+#include <ORGCORTAO/Cortao.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -32,17 +32,17 @@ inline constexpr const char* CortaoBackfaceBoostSettingName = "cortaoBackfaceBoo
 inline constexpr const char* CortaoFilterDepthSensitivitySettingName = "cortaoFilterDepthSensitivity";
 inline constexpr const char* CortaoFilterNormalSensitivitySettingName = "cortaoFilterNormalSensitivity";
 
-inline constexpr const auto& CortaoSampleCounts = cortao::kSampleCounts;
-inline constexpr uint32_t CortaoSampleCountDefault = cortao::kDefaultSampleCount;
-inline constexpr cortao::Parameters CortaoParameterDefaults{};
+inline constexpr const auto& CortaoSampleCounts = org::cortao::kSampleCounts;
+inline constexpr uint32_t CortaoSampleCountDefault = org::cortao::kDefaultSampleCount;
+inline constexpr org::cortao::Parameters CortaoParameterDefaults{};
 
-inline uint32_t ClampCortaoSampleCount(uint32_t requested) { return cortao::ClampSampleCount(requested); }
+inline uint32_t ClampCortaoSampleCount(uint32_t requested) { return org::cortao::ClampSampleCount(requested); }
 
-// CORTAO's tuning as the settings hold it (cortao::Options::parameters).
-inline cortao::Parameters ReadCortaoParameters() {
+// CORTAO's tuning as the settings hold it (org::cortao::Options::parameters).
+inline org::cortao::Parameters ReadCortaoParameters() {
     auto& settings = SettingsManager::GetInstance();
     const auto read = [&](const char* name) { return settings.getSettingGetter<float>(name)(); };
-    cortao::Parameters parameters;
+    org::cortao::Parameters parameters;
     parameters.radius = read(CortaoRadiusSettingName);
     parameters.screenRadiusRatio = read(CortaoScreenRadiusRatioSettingName);
     parameters.mipBias = read(CortaoMipBiasSettingName);

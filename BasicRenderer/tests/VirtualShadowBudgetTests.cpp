@@ -70,14 +70,14 @@ void RunCasterExtensionCases()
     }
 
     // The writer contract under the old names: registration hands over the registry's queue, the anchors resolve.
-    const vsm::Anchors anchors{ .prepare = "Prepare", .rasterBegin = "RasterBegin", .rasterEnd = "RasterEnd", .finalize = "Finalize" };
-    if (anchors.Resolve(vsm::kAnchorPrepare) != "Prepare" || anchors.Resolve(vsm::kAnchorRasterEnd) != "RasterEnd" ||
-        anchors.Resolve(vsm::kAnchorFinalize) != "Finalize" || anchors.Resolve("SomePass") != "SomePass") {
+    const org::vsm::Anchors anchors{ .prepare = "Prepare", .rasterBegin = "RasterBegin", .rasterEnd = "RasterEnd", .finalize = "Finalize" };
+    if (anchors.Resolve(org::vsm::kAnchorPrepare) != "Prepare" || anchors.Resolve(org::vsm::kAnchorRasterEnd) != "RasterEnd" ||
+        anchors.Resolve(org::vsm::kAnchorFinalize) != "Finalize" || anchors.Resolve("SomePass") != "SomePass") {
         throw std::runtime_error("virtual-shadow anchors did not resolve");
     }
     org::ModuleBindings bindings;
     anchors.AddTo(bindings);
-    if (bindings.anchors.at(std::string(vsm::kAnchorRasterBegin)) != "RasterBegin") {
+    if (bindings.anchors.at(std::string(org::vsm::kAnchorRasterBegin)) != "RasterBegin") {
         throw std::runtime_error("virtual-shadow anchors were not bound");
     }
     if (!empty.GetInvalidationQueue() || !empty.GetState() || empty.GetState()->Frame().activeClipmapCount != 0u) {
@@ -132,7 +132,7 @@ void RunBudgetCases()
     };
 
     for (const Case& test : cases) {
-        const auto result = CLodVirtualShadowAdmitPageCounts(
+        const auto result = org::clod::CLodVirtualShadowAdmitPageCounts(
             test.totalBudget,
             test.upgradeBudget,
             test.upgradeEligible,
@@ -236,27 +236,27 @@ void RunTwoLayerLifecycleCases()
     constexpr uint32_t physicalPage = 11u;
     const auto isStaticRasterable = [](uint32_t pageEntry) {
         constexpr uint32_t required =
-            VsmPageAllocatedMask |
-            VsmPageDirtyMask |
-            VsmPageAdmittedThisFrameMask;
+            org::vsm::VsmPageAllocatedMask |
+            org::vsm::VsmPageDirtyMask |
+            org::vsm::VsmPageAdmittedThisFrameMask;
         return (pageEntry & required) == required;
     };
     const auto isDynamicActive = [](uint32_t pageEntry) {
         constexpr uint32_t required =
-            VsmPageAllocatedMask |
-            VsmPageVisitedMask;
+            org::vsm::VsmPageAllocatedMask |
+            org::vsm::VsmPageVisitedMask;
         return (pageEntry & required) == required;
     };
     const auto isCompositeSampleable = [&isDynamicActive](uint32_t pageEntry) {
         return isDynamicActive(pageEntry) &&
-            (pageEntry & VsmPageContentValidMask) != 0u;
+            (pageEntry & org::vsm::VsmPageContentValidMask) != 0u;
     };
 
     uint32_t cleanPageEntry =
         physicalPage |
-        VsmPageAllocatedMask |
-        VsmPageVisitedMask |
-        VsmPageContentValidMask;
+        org::vsm::VsmPageAllocatedMask |
+        org::vsm::VsmPageVisitedMask |
+        org::vsm::VsmPageContentValidMask;
     uint32_t staticDepth = 400u;
     uint32_t dynamicDepth = 123u;
 
@@ -273,7 +273,7 @@ void RunTwoLayerLifecycleCases()
     // persistent static cache before skinned raster.
     if (isDynamicActive(cleanPageEntry)) {
         dynamicDepth =
-            (cleanPageEntry & VsmPageContentValidMask) != 0u
+            (cleanPageEntry & org::vsm::VsmPageContentValidMask) != 0u
                 ? staticDepth
                 : clearDepth;
     }
@@ -301,14 +301,14 @@ void RunTwoLayerLifecycleCases()
     // contents.
     uint32_t dynamicOnlyEntry =
         physicalPage |
-        VsmPageAllocatedMask |
-        VsmPageVisitedMask |
-        VsmPageDirtyMask;
+        org::vsm::VsmPageAllocatedMask |
+        org::vsm::VsmPageVisitedMask |
+        org::vsm::VsmPageDirtyMask;
     const uint32_t staticAdmissionsBefore = 7u;
     dynamicDepth = 300u;
     if (!isDynamicActive(dynamicOnlyEntry) ||
         isStaticRasterable(dynamicOnlyEntry) ||
-        (dynamicOnlyEntry & VsmPageContentValidMask) != 0u ||
+        (dynamicOnlyEntry & org::vsm::VsmPageContentValidMask) != 0u ||
         staticAdmissionsBefore != 7u) {
         throw std::runtime_error(
             "skinned VSM work affected static validity or admission");
@@ -318,7 +318,7 @@ void RunTwoLayerLifecycleCases()
     // and finalization establish valid contents; stale static texels cannot be
     // composed into the current frame.
     staticDepth = 17u;
-    if ((dynamicOnlyEntry & VsmPageContentValidMask) != 0u) {
+    if ((dynamicOnlyEntry & org::vsm::VsmPageContentValidMask) != 0u) {
         dynamicDepth = (std::min)(dynamicDepth, staticDepth);
     }
     if (dynamicDepth != 300u) {
@@ -331,8 +331,8 @@ void RunTwoLayerLifecycleCases()
     // and rastered as part of this frame's dynamic-active set.
     const uint32_t inactiveCachedEntry =
         physicalPage |
-        VsmPageAllocatedMask |
-        VsmPageContentValidMask;
+        org::vsm::VsmPageAllocatedMask |
+        org::vsm::VsmPageContentValidMask;
     if (isCompositeSampleable(inactiveCachedEntry) ||
         !isCompositeSampleable(cleanPageEntry)) {
         throw std::runtime_error(
@@ -375,18 +375,18 @@ void RunFallbackDependencyOverflowLifecycleCase()
 {
     uint32_t pageEntry =
         23u |
-        VsmPageAllocatedMask |
-        VsmPageDirtyMask |
-        VsmPageContentValidMask |
-        VsmPageRerenderedThisFrameMask;
+        org::vsm::VsmPageAllocatedMask |
+        org::vsm::VsmPageDirtyMask |
+        org::vsm::VsmPageContentValidMask |
+        org::vsm::VsmPageRerenderedThisFrameMask;
     bool physicalDirty = true;
 
     // Dependency-output overflow is auxiliary bookkeeping failure. The
     // successfully rendered contents must remain visible while the exact page
     // is queued for another capture attempt.
-    pageEntry &= ~VsmPageRerenderedThisFrameMask;
-    if ((pageEntry & VsmPageContentValidMask) == 0u ||
-        (pageEntry & VsmPageDirtyMask) == 0u ||
+    pageEntry &= ~org::vsm::VsmPageRerenderedThisFrameMask;
+    if ((pageEntry & org::vsm::VsmPageContentValidMask) == 0u ||
+        (pageEntry & org::vsm::VsmPageDirtyMask) == 0u ||
         !physicalDirty) {
         throw std::runtime_error(
             "fallback dependency overflow invalidated rendered shadow contents");
@@ -394,10 +394,10 @@ void RunFallbackDependencyOverflowLifecycleCase()
 
     // Admission of that page on a later frame consumes the retained physical
     // dirty bit and replaces the still-sampleable cached contents.
-    pageEntry &= ~VsmPageContentValidMask;
+    pageEntry &= ~org::vsm::VsmPageContentValidMask;
     physicalDirty = false;
-    if ((pageEntry & VsmPageDirtyMask) == 0u ||
-        (pageEntry & VsmPageContentValidMask) != 0u ||
+    if ((pageEntry & org::vsm::VsmPageDirtyMask) == 0u ||
+        (pageEntry & org::vsm::VsmPageContentValidMask) != 0u ||
         physicalDirty) {
         throw std::runtime_error(
             "fallback dependency retry did not enter the normal clear lifecycle");
@@ -411,30 +411,30 @@ void RunExactPageTokenCases()
     constexpr uint32_t contentGeneration = 1234u;
     constexpr uint32_t clipmap = 3u;
     constexpr uint32_t virtualAddress = 77u;
-    constexpr VsmPageToken token{
+    constexpr org::vsm::VsmPageToken token{
         physicalPage,
         allocationGeneration,
         contentGeneration,
         clipmap,
         virtualAddress
     };
-    constexpr VsmPhysicalPageMeta metadata{
+    constexpr org::vsm::VsmPhysicalPageMeta metadata{
         virtualAddress,
         contentGeneration,
         (allocationGeneration <<
-            VsmPhysicalPageAllocationGenerationShift) |
-            VsmPhysicalPageResidentFlag,
+            org::vsm::VsmPhysicalPageAllocationGenerationShift) |
+            org::vsm::VsmPhysicalPageResidentFlag,
         clipmap
     };
     constexpr uint32_t pageEntry =
         physicalPage |
-        VsmPageAllocatedMask |
-        VsmPageContentValidMask;
+        org::vsm::VsmPageAllocatedMask |
+        org::vsm::VsmPageContentValidMask;
     static_assert(VsmPageTokenMatches(token, metadata, pageEntry));
 
     auto changedAllocation = metadata;
     changedAllocation.flags +=
-        1u << VsmPhysicalPageAllocationGenerationShift;
+        1u << org::vsm::VsmPhysicalPageAllocationGenerationShift;
     if (VsmPageTokenMatches(token, changedAllocation, pageEntry)) {
         throw std::runtime_error("reused physical page accepted stale VSM token");
     }
@@ -451,7 +451,7 @@ void RunExactPageTokenCases()
     if (VsmPageTokenMatches(
             token,
             metadata,
-            pageEntry & ~VsmPageContentValidMask)) {
+            pageEntry & ~org::vsm::VsmPageContentValidMask)) {
         throw std::runtime_error("invalid cached content accepted VSM token");
     }
 }
@@ -536,9 +536,9 @@ void RunDirectionalClipFitCases()
     }
     if (std::abs(
             fractionallyScaled.front().size /
-                static_cast<float>(VsmFixedVirtualPageCountPerAxis) -
+                static_cast<float>(org::vsm::VsmFixedVirtualPageCountPerAxis) -
             fitted.front().size /
-                static_cast<float>(VsmFixedVirtualPageCountPerAxis) *
+                static_cast<float>(org::vsm::VsmFixedVirtualPageCountPerAxis) *
                 fractionalResolutionScale) > 0.0001f) {
         throw std::runtime_error(
             "fractional VSM resolution scale did not produce a fractional page size");
@@ -579,7 +579,7 @@ void RunDirectionalClipFitCases()
     for (const Cascade& clip : largeWorldFitted) {
         const float pageWorldSize =
             clip.size /
-            static_cast<float>(VsmFixedVirtualPageCountPerAxis);
+            static_cast<float>(org::vsm::VsmFixedVirtualPageCountPerAxis);
         const float expectedTranslationX =
             static_cast<float>(clip.pageOffsetX) * pageWorldSize;
         const float expectedTranslationY =
@@ -630,9 +630,9 @@ bool ProjectToFace(const CameraInfo& face, DirectX::XMVECTOR positionWS, DirectX
 void RunLocalShadowCases()
 {
     using namespace br::lighting;
-    static_assert(VsmMaxSliceCount ==
-        VsmFirstLocalSlice + VsmMaxLocalFaceCount * VsmLocalSlicesPerFace);
-    static_assert(VsmMaxPhysicalPageCount <= VsmPhysicalPageIndexMask);
+    static_assert(org::vsm::VsmMaxSliceCount ==
+        org::vsm::VsmFirstLocalSlice + org::vsm::VsmMaxLocalFaceCount * org::vsm::VsmLocalSlicesPerFace);
+    static_assert(org::vsm::VsmMaxPhysicalPageCount <= org::vsm::VsmPhysicalPageIndexMask);
 
     // Face counts: a spot is one face, a point light or a spot wider than 60 degrees a cube.
     const auto spot = MakeLocalLight(Components::LightType::Spot, {0.0f, 5.0f, 0.0f}, 20.0f, 0.5f);
@@ -643,7 +643,7 @@ void RunLocalShadowCases()
     }
 
     // A spot's face sees its whole cone.
-    const auto spotFaces = BuildLocalShadowFaceCameras(spot, VsmFixedVirtualResolution, 2048u);
+    const auto spotFaces = BuildLocalShadowFaceCameras(spot, org::vsm::VsmFixedVirtualResolution, 2048u);
     if (spotFaces.size() != 1u) {
         throw std::runtime_error("a spot light did not get one face");
     }
@@ -660,7 +660,7 @@ void RunLocalShadowCases()
 
     // Each direction falls in the cube face its dominant axis picks (the lookup's choice), at least the guard band
     // from that face's edge, so filter taps never leave the face.
-    const auto cube = BuildLocalShadowFaceCameras(point, VsmFixedVirtualResolution, 2048u);
+    const auto cube = BuildLocalShadowFaceCameras(point, org::vsm::VsmFixedVirtualResolution, 2048u);
     if (cube.size() != 6u) {
         throw std::runtime_error("a point light did not get six faces");
     }

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <VSM/VsmDebugViews.h>
+#include <ORGVirtualShadowMaps/VsmDebugViews.h>
 
 #include "Render/RenderGraph/ModuleBindings.h"
 
@@ -14,16 +14,16 @@ namespace org::modules { class IModuleHost; }
 namespace br::render {
 
 // The bindings the renderer attaches to the VSM extension ("VirtualShadows"): CLod's (the CLod writer passes gathered under it
-// read CLod's view inputs by CLod's logical names), the VSM's own view inputs (VsmIn::View::*), and the VSM's host anchor, vsm.frame-begin, bound to the pass CLod streaming begins its frame with.
+// read CLod's view inputs by CLod's logical names), the VSM's own view inputs (org::vsm::in::view::*), and the VSM's host anchor, vsm.frame-begin, bound to the pass CLod streaming begins its frame with.
 org::ModuleBindings MakeBrVsmBindings();
-// MakeBrVsmBindings, made once: for the renderer's receiver passes (vsm::ReceiverReads::bindings).
+// MakeBrVsmBindings, made once: for the renderer's receiver passes (org::vsm::ReceiverReads::bindings).
 const org::ModuleBindings& BrVsmBindings();
 
-// The renderer's output types that show the VSM's debug views (VSM/VsmDebugViews.h), as lighting.hlsli's BrVsmDebugView maps
+// The renderer's output types that show the VSM's debug views (ORGVirtualShadowMaps/VsmDebugViews.h), as lighting.hlsli's BrVsmDebugView maps
 // them, and their menu labels: OutputTypeNames takes the VSM's names for them.
 struct BrVsmDebugViewOutput {
     uint32_t outputType;
-    vsm::DebugView view;
+    org::vsm::DebugView view;
 };
 std::span<const BrVsmDebugViewOutput> BrVsmDebugViewOutputs();
 void NameBrVsmDebugViewOutputs(std::vector<std::string>& outputTypeNames);

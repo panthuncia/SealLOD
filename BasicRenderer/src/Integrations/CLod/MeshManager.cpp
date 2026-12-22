@@ -2,7 +2,7 @@
 #include "Integrations/CLod/MeshManagerCLodGeometryStorage.h"
 
 #include <BasicRenderer/Streaming/TaskScheduler.h>
-#include <CLod/Runtime/CLodRuntime.h>
+#include <ORGClusterLOD/Runtime/CLodRuntime.h>
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "Resources/ResourceGroup.h"
@@ -64,17 +64,17 @@ MeshManager::MeshManager() {
 	m_clodGeometryStorage = std::make_unique<MeshManagerCLodGeometryStorage>(*this);
 
 	m_perMeshBuffers = org::DynamicBuffer::CreateShared(sizeof(PerMeshCB), 1, "PerMeshBuffers");
-	m_store = std::make_unique<clod::CLodGeometryStore>();
-	m_store->SetDomainEventObserver([this](const clod::CLodStreamingDomainEvent& event) {
+	m_store = std::make_unique<org::clod::CLodGeometryStore>();
+	m_store->SetDomainEventObserver([this](const org::clod::CLodStreamingDomainEvent& event) {
 		PublishGeometryResidencyDelta(event);
 	});
 
 	try {
 		auto& settingsManager = SettingsManager::GetInstance();
 		m_store->SetDirectStorageEnabled(
-			settingsManager.getSettingGetter<bool>(CLodStreamingEnableDirectStorageSettingName)());
+			settingsManager.getSettingGetter<bool>(org::clod::CLodStreamingEnableDirectStorageSettingName)());
 		m_clodStreamingDirectStorageSubscription = settingsManager.addObserver<bool>(
-			CLodStreamingEnableDirectStorageSettingName,
+			org::clod::CLodStreamingEnableDirectStorageSettingName,
 			[this](const bool& enabled) {
 				m_store->SetDirectStorageEnabled(enabled);
 			});
@@ -93,29 +93,29 @@ MeshManager::MeshManager() {
 		m_resources[key] = storeResources.at(key);
 	};
 	m_resources[Builtin::PerMeshBuffer] = m_perMeshBuffers;
-	addStoreResource(CLod::MeshTemplates);
-	addStoreResource(CLod::Frame);
+	addStoreResource(org::clod::res::MeshTemplates);
+	addStoreResource(org::clod::res::Frame);
 
-	addStoreResource(CLod::GroupChunks);
-	addStoreResource(CLod::MeshMetadata);
-	addStoreResource(CLod::LevelInfos);
-	addStoreResource(CLod::Groups);
-	addStoreResource(CLod::Segments);
-	addStoreResource(CLod::Nodes);
-	addStoreResource(CLod::NodeSkinningInfos);
-	addStoreResource(CLod::NodeBoneIndices);
-	addStoreResource(CLod::AssemblyTransforms);
-	addStoreResource(CLod::AssemblyInstances);
-	addStoreResource(CLod::AssemblyBoneRemaps);
-	addStoreResource(CLod::AssemblyBoneRemapIndices);
-	addStoreResource(CLod::GroupPageMap);
-	addStoreResource(CLod::AssemblyMaterialBases);
-	addStoreResource(CLod::PageTable);
+	addStoreResource(org::clod::res::GroupChunks);
+	addStoreResource(org::clod::res::MeshMetadata);
+	addStoreResource(org::clod::res::LevelInfos);
+	addStoreResource(org::clod::res::Groups);
+	addStoreResource(org::clod::res::Segments);
+	addStoreResource(org::clod::res::Nodes);
+	addStoreResource(org::clod::res::NodeSkinningInfos);
+	addStoreResource(org::clod::res::NodeBoneIndices);
+	addStoreResource(org::clod::res::AssemblyTransforms);
+	addStoreResource(org::clod::res::AssemblyInstances);
+	addStoreResource(org::clod::res::AssemblyBoneRemaps);
+	addStoreResource(org::clod::res::AssemblyBoneRemapIndices);
+	addStoreResource(org::clod::res::GroupPageMap);
+	addStoreResource(org::clod::res::AssemblyMaterialBases);
+	addStoreResource(org::clod::res::PageTable);
 	// Slab buffers are registered dynamically as they're allocated.
 	// The PagePoolSlabBase descriptor is resolved per-pass from the first slab.
 }
 
-ICLodGeometryStorage& MeshManager::GetCLodGeometryStorage() noexcept {
+org::clod::ICLodGeometryStorage& MeshManager::GetCLodGeometryStorage() noexcept {
 	return *m_clodGeometryStorage;
 }
 
@@ -146,8 +146,8 @@ void LogCLodSkinRemapTelemetry(const Mesh& mesh) {
 	uint32_t maxRemapCount = 0;
 	uint32_t maxTargetJoint = 0;
 
-	for (const ClusterLODAssemblyBoneRemap& remap : remaps) {
-		if (remap.remapIndexBase == CLOD_ASSEMBLY_BONE_REMAP_SENTINEL || remap.remapIndexCount == 0u) {
+	for (const org::clod::ClusterLODAssemblyBoneRemap& remap : remaps) {
+		if (remap.remapIndexBase == org::clod::CLOD_ASSEMBLY_BONE_REMAP_SENTINEL || remap.remapIndexCount == 0u) {
 			++emptyRemaps;
 			continue;
 		}
@@ -197,7 +197,7 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	if (mesh->GetPerMeshBufferView() != nullptr) {
 		return true;
 	}
-	const std::shared_ptr<clod::CLodMeshAsset>& asset = mesh->GetCLodAsset();
+	const std::shared_ptr<org::clod::CLodMeshAsset>& asset = mesh->GetCLodAsset();
 	// A CLod mesh is uploaded once: the upload releases the CPU hierarchy it is built from, so another would publish its
 	// groups empty, and leak the first's buffer ranges and global indices.
 	if (m_store->IsMeshRegistered(asset.get())) {
@@ -211,9 +211,9 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	const bool skinned = IsSkinned(*mesh);
 	const bool hasClassicGeometry = meshData.vertexByteSize != 0u && meshData.numVertices != 0u;
 	switch (m_store->CheckMesh(*asset, skinned, hasClassicGeometry, mesh->GetGlobalID())) {
-	case clod::CLodMeshCheck::Ok:
+	case org::clod::CLodMeshCheck::Ok:
 		break;
-	case clod::CLodMeshCheck::Empty: {
+	case org::clod::CLodMeshCheck::Empty: {
 		std::string materialName;
 		if (mesh->material) {
 			materialName = mesh->material->ToCacheDescription().name;
@@ -230,8 +230,8 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 			asset->HasDiskStreamingSource() ? 1 : 0);
 		return true; //Empty mesh? Nothing to upload.
 	}
-	case clod::CLodMeshCheck::Invalid:
-	case clod::CLodMeshCheck::AlreadyUploaded:
+	case org::clod::CLodMeshCheck::Invalid:
+	case org::clod::CLodMeshCheck::AlreadyUploaded:
 		return false;
 	}
 
@@ -250,7 +250,7 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		meshletCount += group.meshletCount;
 	}
 
-	clod::CLodMeshRegistration registration;
+	org::clod::CLodMeshRegistration registration;
 	registration.asset = asset;
 	registration.meshIdentity = mesh->GetGlobalID();
 	registration.skinned = skinned;
@@ -293,7 +293,7 @@ void MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes
 	}
 
 	size_t meshRowsToAdd = 0;
-	clod::CLodMeshTableBytes clodBytes;
+	org::clod::CLodMeshTableBytes clodBytes;
 	{
 		ZoneScopedN("MeshManager::AddMeshesBulk::MeasureResources");
 		for (const auto& mesh : meshes) {
@@ -364,10 +364,10 @@ void MeshManager::PrepareStaticMeshTemplateResourcesAsync(const std::vector<br::
 	bool expected = false;
 	if (!m_templatePrepareScheduled.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
 	const bool submitted = m_templatePrepareScope &&
-		clod::CLodTaskRunner().Submit(
-			m_templatePrepareScope, clod::CLodTaskLane::Streaming, clod::CLodTaskKind::GpuBufferBuild,
+		org::clod::CLodTaskRunner().Submit(
+			m_templatePrepareScope, org::clod::CLodTaskLane::Streaming, org::clod::CLodTaskKind::GpuBufferBuild,
 			"MeshManager::PrepareStaticMeshTemplates",
-			[this](const clod::CLodTaskContext& context) {
+			[this](const org::clod::CLodTaskContext& context) {
 				// Cleared before draining: a later post either is drained here or schedules again.
 				m_templatePrepareScheduled.store(false, std::memory_order_release);
 				if (context.StopRequested()) return;
@@ -393,10 +393,10 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 	}
 
 	size_t meshRowsToAdd = 0;
-	clod::CLodMeshTableBytes clodBytes;
+	org::clod::CLodMeshTableBytes clodBytes;
 	size_t templateRowsToAdd = 0;
 	std::unordered_set<Mesh*> uniqueMeshes;
-	std::vector<std::shared_ptr<clod::CLodMeshAsset>> assetsToPrepare;
+	std::vector<std::shared_ptr<org::clod::CLodMeshAsset>> assetsToPrepare;
 	uniqueMeshes.reserve(requests.size());
 	assetsToPrepare.reserve(requests.size());
 
@@ -440,12 +440,12 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 }
 
 // A palette row is a material record: palettes take consecutive rows of the mesh record table.
-static_assert(sizeof(CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
+static_assert(sizeof(org::clod::CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
 
 // Palette rows are immutable and keyed by content, so every root with the same materials shares one range. Like
 // static templates themselves, they live as long as the manager.
-uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<CLodMaterialPaletteEntry>& palette) {
-	std::string key(reinterpret_cast<const char*>(palette.data()), palette.size() * sizeof(CLodMaterialPaletteEntry));
+uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette) {
+	std::string key(reinterpret_cast<const char*>(palette.data()), palette.size() * sizeof(org::clod::CLodMaterialPaletteEntry));
 	std::lock_guard lock(m_materialPaletteMutex);
 	if (const auto it = m_materialPaletteRows.find(key); it != m_materialPaletteRows.end()) return it->second;
 	auto view = m_perMeshBuffers->AddData(palette.data(), palette.size() * sizeof(PerMeshCB), sizeof(PerMeshCB));
@@ -487,7 +487,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 		return registrations;
 	}
 
-	std::vector<clod::CLodStaticTemplateDesc> descs;
+	std::vector<org::clod::CLodStaticTemplateDesc> descs;
 	std::vector<size_t> validRequestIndices;
 	std::vector<uint32_t> voxelRows;
 	descs.reserve(requests.size());
@@ -544,7 +544,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 
 			NoteVoxelMaterialRows(request, voxelRows);
 
-			clod::CLodStaticTemplateDesc desc;
+			org::clod::CLodStaticTemplateDesc desc;
 			desc.asset = request.mesh->GetCLodAsset().get();
 			desc.row = row;
 			desc.portalParts.reserve(request.mesh->GetPortalParts().size());
@@ -562,7 +562,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 		return registrations;
 	}
 
-	const std::vector<clod::CLodTemplateRegistration> created = m_store->CreateStaticTemplates(descs);
+	const std::vector<org::clod::CLodTemplateRegistration> created = m_store->CreateStaticTemplates(descs);
 	for (size_t rowIndex = 0; rowIndex < validRequestIndices.size(); ++rowIndex) {
 		const auto requestIndex = validRequestIndices[rowIndex];
 		auto& registration = registrations[requestIndex];
@@ -608,8 +608,8 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	(void)useMeshletReorderedVertices;
 
 	// The row carries the mesh's CLod metadata row, so the mesh is activated first.
-	const clod::CLodMeshAsset* asset = mesh->GetMesh()->GetCLodAsset().get();
-	const clod::CLodMeshActivation activation = m_store->ActivateMesh(asset);
+	const org::clod::CLodMeshAsset* asset = mesh->GetMesh()->GetCLodAsset().get();
+	const org::clod::CLodMeshActivation activation = m_store->ActivateMesh(asset);
 	mesh->SetClodMeshMetadataIndex(activation.clodMeshMetadataIndex);
 
 	auto perMeshInstanceBufferView = m_store->AddTemplateRow(mesh->GetPerMeshInstanceBufferData());
@@ -660,7 +660,7 @@ namespace br::render {
 		std::mutex mutex;
 		RendererStateRequestService* service = nullptr;
 		std::vector<GeometryResidencyDelta> pending;
-		std::shared_ptr<PagePool> pagePool;
+		std::shared_ptr<org::clod::PagePool> pagePool;
 		std::shared_ptr<org::ResourceGroup> slabResources;
 		std::uint64_t storageGeneration = 0;
 		ArtifactVersionHandle version;
@@ -752,7 +752,7 @@ void MeshManager::SetRendererStateServices(br::render::RendererStateRequestServi
 	std::shared_ptr<org::runtime::IUploadService> uploads, std::uint32_t framesInFlight) {
 	SetRendererStateRequestService(service);
 	if (!m_templatePrepareScope) {
-		m_templatePrepareScope = clod::CLodTaskRunner().CreateScope("MeshManager::TemplatePrepare");
+		m_templatePrepareScope = org::clod::CLodTaskRunner().CreateScope("MeshManager::TemplatePrepare");
 	}
 	m_geometryUploadService = std::move(uploads);
 	m_geometryFramesInFlight = (std::max)(framesInFlight, 1u);
@@ -766,7 +766,7 @@ void MeshManager::SetRendererStateServices(br::render::RendererStateRequestServi
 	};
 	std::vector<Definition> definitions;
 	definitions.push_back({ org::ResourceIdentifier{ Builtin::PerMeshBuffer }, m_perMeshBuffers, 1ull, uint32_t(sizeof(PerMeshCB)) });
-	for (const clod::CLodStoreTable& table : m_store->PublishedTables()) {
+	for (const org::clod::CLodStoreTable& table : m_store->PublishedTables()) {
 		definitions.push_back({ table.identifier, table.buffer, table.catalogVariant, table.elementStride });
 	}
 	const auto source = br::render::PublishedStateSource::ProcessSource();
@@ -863,7 +863,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 		rootInput->buffers.push_back({ binding.key, revision, binding.elementStride, binding.catalogVariant });
 		requirements.push_back(br::render::Exact(binding.submittedVersion,
 			br::render::ArtifactReadiness::GpuReady));
-		if (binding.identifier == org::ResourceIdentifier{ CLod::Groups }) {
+		if (binding.identifier == org::ResourceIdentifier{ org::clod::res::Groups }) {
 			clodGroupCount = static_cast<std::uint32_t>(captures[i].elementCount);
 		}
 	}
@@ -872,7 +872,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 	// a filled storage of sufficient capacity instead of reading past or into an
 	// unfilled bitset. One gate per power-of-two capacity; each is immutable.
 	if (clodGroupCount != 0u && m_clodResidencyStorages && m_clodResidencyStorages->HasProducer()) {
-		const auto capacity = CLodRoundUpCapacity(clodGroupCount);
+		const auto capacity = org::clod::CLodRoundUpCapacity(clodGroupCount);
 		auto& gate = m_clodResidencyGates[capacity];
 		if (!gate) {
 			auto gateInput = std::make_shared<br::render::CLodResidencyCapacityGateInput>();
@@ -934,23 +934,23 @@ std::optional<br::render::ArtifactVersionHandle> MeshManager::GeometryResidencyV
 	return m_geometryResidencyPublication->version;
 }
 
-void MeshManager::PublishGeometryResidencyDelta(const clod::CLodStreamingDomainEvent& event) {
-	if (event.kind == clod::CLodStreamingDomainEventKind::SharedMeshAdded) return;
+void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDomainEvent& event) {
+	if (event.kind == org::clod::CLodStreamingDomainEventKind::SharedMeshAdded) return;
 	std::lock_guard lock(m_geometryResidencyPublicationMutex);
 	if (!m_geometryResidencyPublication) return;
 
 	br::render::GeometryResidencyDelta delta;
 	switch (event.kind) {
-	case clod::CLodStreamingDomainEventKind::ActiveRangeAdded:
+	case org::clod::CLodStreamingDomainEventKind::ActiveRangeAdded:
 		delta.kind = br::render::GeometryResidencyDeltaKind::AddOrReplace;
 		break;
-	case clod::CLodStreamingDomainEventKind::ActiveRangeRemoved:
+	case org::clod::CLodStreamingDomainEventKind::ActiveRangeRemoved:
 		delta.kind = br::render::GeometryResidencyDeltaKind::Remove;
 		break;
-	case clod::CLodStreamingDomainEventKind::FullReset:
+	case org::clod::CLodStreamingDomainEventKind::FullReset:
 		delta.kind = br::render::GeometryResidencyDeltaKind::Reset;
 		break;
-	case clod::CLodStreamingDomainEventKind::SharedMeshAdded:
+	case org::clod::CLodStreamingDomainEventKind::SharedMeshAdded:
 		return;
 	}
 	delta.range.groupsBase = event.groupsBase;

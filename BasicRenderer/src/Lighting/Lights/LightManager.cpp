@@ -54,14 +54,14 @@ LightManager::LightManager() {
 	org::memory::SetResourceUsageHint(*m_directionalViewInfo, "Lighting buffers");
 
 	getNumDirectionalLightCascades = SettingsManager::GetInstance().getSettingGetter<uint8_t>("numDirectionalLightCascades");
-	getLocalShadowMaxFaces = SettingsManager::GetInstance().getSettingGetter<uint32_t>(VsmLocalMaxFacesSettingName);
+	getLocalShadowMaxFaces = SettingsManager::GetInstance().getSettingGetter<uint32_t>(org::vsm::VsmLocalMaxFacesSettingName);
 	getShadowResolution = SettingsManager::GetInstance().getSettingGetter<uint16_t>("shadowResolution");
 	getMaxShadowDistance = SettingsManager::GetInstance().getSettingGetter<float>("maxShadowDistance");
 	getDirectionalShadowSceneExtent = SettingsManager::GetInstance().getSettingGetter<float>("directionalShadowSceneExtent");
 	getDirectionalVirtualShadowSourceAngleDegrees = SettingsManager::GetInstance().getSettingGetter<float>(
-		VsmDirectionalSourceAngleDegreesSettingName);
+		org::vsm::VsmDirectionalSourceAngleDegreesSettingName);
 	getDirectionalVirtualShadowLightStepDegrees = SettingsManager::GetInstance().getSettingGetter<float>(
-		VsmDirectionalLightStepDegreesSettingName);
+		org::vsm::VsmDirectionalLightStepDegreesSettingName);
 
 	m_pLightBufferResourceGroup = std::make_shared<org::ResourceGroup>("LightBufferResourceGroup");
 	m_pLightBufferResourceGroup->AddResource(m_lightBuffer);
@@ -102,8 +102,8 @@ LightManager::~LightManager() {
 namespace {
 void PublishDirectionalShadowDebug(const std::vector<Cascade>& cascades)
 {
-	CLodDirectionalShadowDebugSnapshot snapshot{};
-	snapshot.clipmapCount = static_cast<uint32_t>((std::min)(cascades.size(), static_cast<size_t>(CLodDirectionalShadowDebugMaxClipmaps)));
+	org::clod::CLodDirectionalShadowDebugSnapshot snapshot{};
+	snapshot.clipmapCount = static_cast<uint32_t>((std::min)(cascades.size(), static_cast<size_t>(org::clod::CLodDirectionalShadowDebugMaxClipmaps)));
 	for (uint32_t clipmapIndex = 0; clipmapIndex < snapshot.clipmapCount; ++clipmapIndex) {
 		const Cascade& cascade = cascades[clipmapIndex];
 		auto& entry = snapshot.clipmaps[clipmapIndex];
@@ -121,7 +121,7 @@ void PublishDirectionalShadowDebug(const std::vector<Cascade>& cascades)
 		};
 	}
 
-	PublishCLodDirectionalShadowDebugSnapshot(snapshot);
+	org::clod::PublishCLodDirectionalShadowDebugSnapshot(snapshot);
 }
 }
 
@@ -219,12 +219,12 @@ std::vector<VirtualShadowDebugLight> LightManager::GetVirtualShadowDebugLights()
 			}
 		}
 		const char* kind = assignment.faceCount > 1u ? "Point" : "Spot";
-		const uint32_t firstSlice = VsmFirstLocalSlice + assignment.firstFace * VsmLocalSlicesPerFace;
+		const uint32_t firstSlice = org::vsm::VsmFirstLocalSlice + assignment.firstFace * org::vsm::VsmLocalSlicesPerFace;
 		lights.push_back({lightIndex,
 			std::string(kind) + " light " + std::to_string(lightIndex) + (name.empty() ? "" : " '" + name + "'") + " (" +
 				std::to_string(assignment.faceCount) + (assignment.faceCount == 1u ? " face" : " faces") + ", slices " +
 				std::to_string(firstSlice) + "-" +
-				std::to_string(firstSlice + assignment.faceCount * VsmLocalSlicesPerFace - 1u) + ")"});
+				std::to_string(firstSlice + assignment.faceCount * org::vsm::VsmLocalSlicesPerFace - 1u) + ")"});
 	}
 	return lights;
 }
@@ -238,7 +238,7 @@ DirectX::XMVECTOR LightManager::HoldShadowDirection(uint32_t lightBufferIndex, c
 	DirectX::XMFLOAT3 direction;
 	DirectX::XMStoreFloat3(&direction, light.dirWorldSpace);
 	std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
-	direction = vsm::HoldShadowDirection(m_shadowDirections[lightBufferIndex], direction, getDirectionalVirtualShadowLightStepDegrees());
+	direction = org::vsm::HoldShadowDirection(m_shadowDirections[lightBufferIndex], direction, getDirectionalVirtualShadowLightStepDegrees());
 	return DirectX::XMLoadFloat3(&direction);
 }
 
@@ -307,7 +307,7 @@ LightManager::CreateDirectionalLightViewInfo(const LightInfo& info, uint32_t lig
 		SettingsManager::GetInstance().getSettingGetter<float>("directionalShadowDistanceLowerBound")(),
 		1.0f);
 	const float directionalLodBias =
-		CLodVirtualShadowBuildRuntimeResolutionConfig().directionalLodBias;
+		org::clod::CLodVirtualShadowBuildRuntimeResolutionConfig().directionalLodBias;
 	const float directionalResolutionScale = std::exp2(directionalLodBias);
 	auto cascades = setupDirectionalClipmaps(numCascades, HoldShadowDirection(lightBufferIndex, info),
 		DirectX::XMLoadFloat3(&posFloats), 
@@ -449,7 +449,7 @@ void LightManager::UpdateLightViewInfo(flecs::entity light) {
 			SettingsManager::GetInstance().getSettingGetter<float>("directionalShadowDistanceLowerBound")(),
 			1.0f);
 		const float directionalLodBias =
-			CLodVirtualShadowBuildRuntimeResolutionConfig().directionalLodBias;
+			org::clod::CLodVirtualShadowBuildRuntimeResolutionConfig().directionalLodBias;
 		const float directionalResolutionScale = std::exp2(directionalLodBias);
 		auto cascades = setupDirectionalClipmaps(numCascades, HoldShadowDirection(viewInfo.lightBufferIndex, lightInfo.lightInfo), DirectX::XMLoadFloat3(&posFloats), GetForwardFromMatrix(matrix), GetUpFromMatrix(matrix), camera.zNear, camera.fov, camera.aspect, directionalClipFarPlanes, shadowDistanceLowerBound, std::max(getDirectionalShadowSceneExtent(), 0.0f), directionalResolutionScale);
 		PublishDirectionalShadowDebug(cascades);
@@ -550,7 +550,7 @@ void LightManager::UpdateLightBufferView(org::BufferView* view, const LightInfo&
 	if (stamped.type != static_cast<unsigned int>(Components::LightType::Directional)) {
 		const auto it = m_localShadows.find(lightIndex);
 		stamped.shadowViewInfoIndex = it != m_localShadows.end()
-			? static_cast<int>(VsmFirstLocalSlice + it->second.firstFace * VsmLocalSlicesPerFace)
+			? static_cast<int>(org::vsm::VsmFirstLocalSlice + it->second.firstFace * org::vsm::VsmLocalSlicesPerFace)
 			: -1;
 	}
 	m_lightBuffer->UpdateView(view, &stamped);
@@ -561,7 +561,7 @@ void LightManager::UpdateLightBufferView(org::BufferView* view, const LightInfo&
 }
 
 void LightManager::UpdateLocalShadowFaceViews(const LocalShadowAssignment& assignment, const LightInfo& light) {
-	const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, VsmFixedVirtualResolution, getShadowResolution());
+	const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, org::vsm::VsmFixedVirtualResolution, getShadowResolution());
 	for (size_t face = 0; face < cameras.size() && face < assignment.viewIDs.size(); ++face) {
 		m_shadowViews->UpdateShadowView(assignment.viewIDs[face], cameras[face]);
 	}
@@ -596,7 +596,7 @@ void LightManager::UpdateLocalShadows(bool localShadowMaps) {
 		return;
 	}
 	const auto cameraPosition = GetGlobalPositionFromMatrix(m_currentCamera.get<Components::Matrix>().matrix);
-	const uint32_t faceBudget = localShadowMaps ? (std::min)(getLocalShadowMaxFaces(), VsmMaxLocalFaceCount) : 0u;
+	const uint32_t faceBudget = localShadowMaps ? (std::min)(getLocalShadowMaxFaces(), org::vsm::VsmMaxLocalFaceCount) : 0u;
 
 	struct Light {
 		flecs::entity entity;
@@ -668,10 +668,10 @@ void LightManager::UpdateLocalShadows(bool localShadowMaps) {
 			std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
 			assignment.firstFace = br::lighting::AllocateLocalShadowFaces(m_localFaceUsed, assignment.faceCount);
 		}
-		if (assignment.firstFace >= VsmMaxLocalFaceCount) {
+		if (assignment.firstFace >= org::vsm::VsmMaxLocalFaceCount) {
 			continue; // Fragmented: the faces are free but not in one run. It can have them once others leave.
 		}
-		const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, VsmFixedVirtualResolution, getShadowResolution());
+		const auto cameras = br::lighting::BuildLocalShadowFaceCameras(light, org::vsm::VsmFixedVirtualResolution, getShadowResolution());
 		for (uint32_t face = 0; face < assignment.faceCount; ++face) {
 			ViewCreationParams params{};
 			params.parentEntityID = entity.id();

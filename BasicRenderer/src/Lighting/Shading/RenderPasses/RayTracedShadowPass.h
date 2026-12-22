@@ -13,13 +13,13 @@
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include <CLod/Runtime/CLodRayTracing.h>
-#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/RootConstants/clodRayTracingSetupRootConstants.h>
 
 // Sun shadows by ray, against CLod's ray tracing scene. Trace writes a working texture, filter writes the mask the deferred
 // pass reads (Builtin::RayTracing::SunShadow).
 struct RayTracedShadowFrame {
-	std::shared_ptr<clod::ICLodRayTracingScene> system;
+	std::shared_ptr<org::clod::ICLodRayTracingScene> system;
 	uint32_t width = 0u;
 	uint32_t height = 0u;
 	uint32_t frame = 0u;
@@ -34,7 +34,7 @@ struct RayTracedShadowBindings {
 class RayTracedShadowPass
 	: public org::TypedRenderGraphPass<RayTracedShadowPass, RayTracedShadowFrame, RayTracedShadowBindings> {
 public:
-	RayTracedShadowPass(std::shared_ptr<clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
+	RayTracedShadowPass(std::shared_ptr<org::clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
 		std::shared_ptr<org::PixelBuffer> working, bool filter)
 		: m_system(std::move(system)), m_slabs(std::move(slabs)), m_working(std::move(working)), m_filter(filter) {
 	}
@@ -55,7 +55,7 @@ public:
 		}
 		else {
 			bindings.output = builder.UnorderedAccess(m_working).View();
-			clod::DeclareCLodRayTracing(builder);
+			org::clod::DeclareCLodRayTracing(builder);
 			if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
 			builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 			builder.ShaderResource(Builtin::Surface::NormalRoughness, Builtin::Surface::SlabHeader, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
@@ -93,7 +93,7 @@ public:
 	}
 
 private:
-	std::shared_ptr<clod::ICLodRayTracingScene> m_system;
+	std::shared_ptr<org::clod::ICLodRayTracingScene> m_system;
 	std::shared_ptr<org::ResourceGroup> m_slabs;
 	std::shared_ptr<org::PixelBuffer> m_working;
 	bool m_filter = false;

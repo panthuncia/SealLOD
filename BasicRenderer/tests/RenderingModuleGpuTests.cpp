@@ -16,7 +16,7 @@
 
 #include "SlabGpuHarness.h"
 
-#include <Terrain/TerrainGpuTypes.h>
+#include <ORGTerrainRVT/TerrainGpuTypes.h>
 
 #include "DepthPyramidPlan.h"
 
@@ -146,7 +146,7 @@ void TestDepthPyramid(Gpu& gpu) {
 	for (const PyramidCase& test : cases) {
 		const uint32_t width = std::bit_ceil(test.width), height = std::bit_ceil(test.height);
 		const uint32_t mipLevels = std::bit_width(std::max(width, height));
-		const uint32_t mips = std::min(mipLevels - 1u, depthpyramid::kMaxGeneratedMips);
+		const uint32_t mips = std::min(mipLevels - 1u, org::depthpyramid::kMaxGeneratedMips);
 		const bool array = test.slices > 1u;
 
 		D3D12_HEAP_PROPERTIES defaultHeap{};
@@ -242,7 +242,7 @@ void TestDepthPyramid(Gpu& gpu) {
 			gpu.device->CreateUnorderedAccessView(texture.Get(), nullptr, &view, gpu.Slot(2u + i));
 		}
 
-		const depthpyramid::detail::Plan plan = depthpyramid::detail::PlanReduction(width, height, test.width, test.height, mips);
+		const org::depthpyramid::detail::Plan plan = org::depthpyramid::detail::PlanReduction(width, height, test.width, test.height, mips);
 		const uint32_t dispatches = mips == 0u ? 0u : std::max(width, height) <= 4096u ? 1u : 2u;
 		if (plan.count != dispatches) {
 			++failures;
@@ -287,7 +287,7 @@ void TestDepthPyramid(Gpu& gpu) {
 				constants[3] = dispatch.groupsX * dispatch.groupsY;
 				constants[6] = dispatch.validWidth;
 				constants[7] = dispatch.validHeight;
-				for (uint32_t i = 0; i < depthpyramid::detail::kDispatchMips; ++i) {
+				for (uint32_t i = 0; i < org::depthpyramid::detail::kDispatchMips; ++i) {
 					constants[8u + i] = 2u + dispatch.source + std::min(i, dispatch.mips - 1u);
 				}
 				Gpu::Dispatch(list, pipelines[PipelineIndex(array, step != 0u)].Get(), constants, dispatch.groupsX, dispatch.groupsY, test.slices);
@@ -359,7 +359,7 @@ ComPtr<ID3D12Resource> SharedBuffer(ID3D12Device* device, size_t bytes, uint8_t*
 }
 
 void TestTerrainReset(Gpu& gpu) {
-	using namespace terrain::gpu;
+	using namespace org::terrain::gpu;
 	const auto compile = [&](const wchar_t* entry) {
 		return gpu.Pipeline(slab_gpu_test::CompileComputeShader(TERRAIN_RVT_FRAME_TEST_SHADER, std::vector<std::wstring>{ TERRAIN_HOST_STUB_DIR, GPU_TEST_INCLUDE_DIR, MODULE_ABI_INCLUDE_DIR },
 			{ std::wstring(entry) + L"=CSMain" }, nullptr, L"cs_6_6"));

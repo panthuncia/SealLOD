@@ -23,8 +23,8 @@
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include <CLod/Runtime/CLodDiagnostics.h>
-#include <CLod/Runtime/CLodTelemetry.h>
+#include <ORGClusterLOD/Runtime/CLodDiagnostics.h>
+#include <ORGClusterLOD/Runtime/CLodTelemetry.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/CLodOptions.h"
@@ -100,7 +100,7 @@ struct ReadbackInFlightRelease {
 struct RasterBucketAudit {
     const char* path = "";
     std::uint64_t frame = 0;
-    std::vector<MaterialRasterFlags> flags;
+    std::vector<std::uint32_t> flags; // MaterialRasterFlags
     std::shared_ptr<ReadbackInFlightRelease> inFlight;
     std::mutex mutex;
     std::optional<std::vector<std::byte>> histogram;
@@ -122,21 +122,21 @@ private:
     void TryReport() const {
         if (!histogram || !args) return;
         const auto bucketCount = (std::min)(histogram->size() / sizeof(std::uint32_t),
-            args->size() / sizeof(RasterizeClustersCommand));
+            args->size() / sizeof(org::clod::RasterizeClustersCommand));
         std::uint32_t nonZero = 0;
         std::uint64_t totalClusters = 0, totalGroups = 0;
         std::uint64_t alphaTestClusters = 0, doubleSidedClusters = 0, skinnedClusters = 0;
         for (std::size_t bucket = 0; bucket < bucketCount; ++bucket) {
             std::uint32_t clusters = 0;
             std::memcpy(&clusters, histogram->data() + bucket * sizeof(clusters), sizeof(clusters));
-            RasterizeClustersCommand command{};
+            org::clod::RasterizeClustersCommand command{};
             std::memcpy(&command, args->data() + bucket * sizeof(command), sizeof(command));
             const std::uint64_t groups = static_cast<std::uint64_t>(command.dispatchX) *
                 command.dispatchY * command.dispatchZ;
             if (clusters == 0u && groups == 0u) continue;
 
             const bool flagsKnown = bucket < flags.size();
-            const std::uint32_t bucketFlags = flagsKnown ? static_cast<std::uint32_t>(flags[bucket]) : 0u;
+            const std::uint32_t bucketFlags = flagsKnown ? flags[bucket] : 0u;
             const bool alphaTest = (bucketFlags & MaterialRasterFlagsAlphaTest) != 0u;
             const bool doubleSided = (bucketFlags & MaterialRasterFlagsDoubleSided) != 0u;
             const bool displacement = (bucketFlags & MaterialRasterFlagsGeometricDisplacement) != 0u;
@@ -185,16 +185,16 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
     const std::uint32_t swCount = (std::min)(swReported, recordCapacity - hwCount);
     const std::size_t drawRecordCount = tables.drawRecords.size() / sizeof(InstanceDrawRecordCB);
     const std::size_t meshTemplateCount = tables.meshTemplates.size() / sizeof(PerMeshInstanceCB);
-    const std::size_t metadataCount = tables.meshMetadata.size() / sizeof(CLodMeshMetadata);
-    const std::size_t groupCount = tables.groups.size() / sizeof(ClusterLODGroup);
+    const std::size_t metadataCount = tables.meshMetadata.size() / sizeof(org::clod::CLodMeshMetadata);
+    const std::size_t groupCount = tables.groups.size() / sizeof(org::clod::ClusterLODGroup);
 
     struct MeshRow {
         std::uint32_t metadataIndex = 0;
-        CLodMeshMetadata metadata{};
+        org::clod::CLodMeshMetadata metadata{};
         std::uint32_t sw = 0, hw = 0, instances = 0;
         std::uint64_t depthSum = 0, depthSamples = 0, atDepth0 = 0;
         std::uint32_t depthMin = UINT32_MAX, depthMax = 0;
-        CLodMeshSource source;
+        org::clod::CLodMeshSource source;
         bool hasSource = false;
     };
     std::vector<MeshRow> rows;
@@ -215,10 +215,10 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
         if (inserted) {
             auto& row = rows.emplace_back();
             row.metadataIndex = meshTemplate.clodMeshMetadataIndex;
-            std::memcpy(&row.metadata, tables.meshMetadata.data() + meshTemplate.clodMeshMetadataIndex * sizeof(CLodMeshMetadata), sizeof(CLodMeshMetadata));
+            std::memcpy(&row.metadata, tables.meshMetadata.data() + meshTemplate.clodMeshMetadataIndex * sizeof(org::clod::CLodMeshMetadata), sizeof(org::clod::CLodMeshMetadata));
             const std::uint64_t identity = (static_cast<std::uint64_t>(row.metadata.meshIdentityHi) << 32u) | row.metadata.meshIdentityLo;
-            std::lock_guard lock(g_clodMeshSources.mutex);
-            if (const auto known = g_clodMeshSources.meshes.find(identity); known != g_clodMeshSources.meshes.end()) {
+            std::lock_guard lock(org::clod::g_clodMeshSources.mutex);
+            if (const auto known = org::clod::g_clodMeshSources.meshes.find(identity); known != org::clod::g_clodMeshSources.meshes.end()) {
                 row.source = known->second;
                 row.hasSource = true;
             }
@@ -233,7 +233,7 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
             ++voxelSkipped;
             return;
         }
-        const std::uint32_t drawRecordIndex = words[0] >> PackedVisibleClusterViewBits;
+        const std::uint32_t drawRecordIndex = words[0] >> org::clod::PackedVisibleClusterViewBits;
         if (drawRecordIndex >= drawRecordCount) {
             ++invalidRecords;
             return;
@@ -260,7 +260,7 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
         if (localGroup < row.metadata.groupChunkTableCount && globalGroup < groupCount) {
             std::int32_t storedDepth = 0;
             std::memcpy(&storedDepth,
-                tables.groups.data() + globalGroup * sizeof(ClusterLODGroup) + offsetof(ClusterLODGroup, depth),
+                tables.groups.data() + globalGroup * sizeof(org::clod::ClusterLODGroup) + offsetof(org::clod::ClusterLODGroup, depth),
                 sizeof(storedDepth));
             const auto depth = static_cast<std::uint32_t>((std::max)(storedDepth, 0));
             row.depthSum += depth;
@@ -311,14 +311,14 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 
     if (!IsCLodVisibilityTelemetryDebugEnabled()) {
         if (m_clodVisibilityTelemetryDebugEnabledByRenderer) {
-            clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VisibilityDebug, false);
+            org::clod::SetCLodTelemetryRequested(org::clod::CLodTelemetryRequester::VisibilityDebug, false);
             m_clodVisibilityTelemetryDebugEnabledByRenderer = false;
             m_loggedCLodVisibilityTelemetryEnabled = false;
         }
         return;
     }
 
-    clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VisibilityDebug, true);
+    org::clod::SetCLodTelemetryRequested(org::clod::CLodTelemetryRequester::VisibilityDebug, true);
     m_clodVisibilityTelemetryDebugEnabledByRenderer = true;
 
     if (!m_loggedCLodVisibilityTelemetryEnabled) {
@@ -346,27 +346,27 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         return;
     }
 
-    using clod::CLodDiagnosticBuffer;
-    constexpr auto kVisibility = clod::CLodDiagnosticVariant::VisibilityBuffer;
-    const std::shared_ptr<org::Resource> telemetryResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::WorkGraphTelemetry);
+    using org::clod::CLodDiagnosticBuffer;
+    constexpr auto kVisibility = org::clod::CLodDiagnosticVariant::VisibilityBuffer;
+    const std::shared_ptr<org::Resource> telemetryResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::WorkGraphTelemetry);
     const std::shared_ptr<org::Resource> visibleCounterResource =
-        clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::VisibleClustersCounter);
-    const std::shared_ptr<org::Resource> visibleRecordsResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::VisibleClusters);
+        org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::VisibleClustersCounter);
+    const std::shared_ptr<org::Resource> visibleRecordsResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::VisibleClusters);
     const std::shared_ptr<org::Resource> rasterArgsResource =
-        clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1RasterIndirectArgs);
-    const std::shared_ptr<org::Resource> replayStateResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::OcclusionReplayState);
+        org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1RasterIndirectArgs);
+    const std::shared_ptr<org::Resource> replayStateResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::OcclusionReplayState);
 
     if (!telemetryResource || !rasterArgsResource || !visibleCounterResource ||
         !visibleRecordsResource || !replayStateResource) {
         return;
     }
 
-    const auto hwHistogramResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1RasterHistogram);
-    const auto swHistogramResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwRasterHistogram);
-    const auto swArgsResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwRasterIndirectArgs);
+    const auto hwHistogramResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1RasterHistogram);
+    const auto swHistogramResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwRasterHistogram);
+    const auto swArgsResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwRasterIndirectArgs);
 
-    const auto swVisibleCounterResource = clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwVisibleClustersCounter);
-    const std::uint32_t visibleClusterCapacity = clod::FindCLodVisibleClusterCapacity(kVisibility);
+    const auto swVisibleCounterResource = org::clod::FindCLodDiagnosticBuffer(kVisibility, CLodDiagnosticBuffer::Phase1SwVisibleClustersCounter);
+    const std::uint32_t visibleClusterCapacity = org::clod::FindCLodVisibleClusterCapacity(kVisibility);
 
     const uint64_t requestedFrame = m_totalFramesRendered;
     m_lastCLodVisibilityTelemetryRequestFrame = requestedFrame;
@@ -418,7 +418,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             for (std::uint32_t i = 0; i < used; ++i) {
                 std::uint32_t packedIdentity = 0;
                 std::memcpy(&packedIdentity, indices->data() + i * recordBytes, sizeof(packedIdentity));
-                const auto drawRecordIndex = packedIdentity >> PackedVisibleClusterViewBits;
+                const auto drawRecordIndex = packedIdentity >> org::clod::PackedVisibleClusterViewBits;
                 if (drawRecordIndex >= residentDrawRecordCount) ++outOfRange;
                 if (allowed.contains(drawRecordIndex)) ++matched; else ++unpublished;
             }
@@ -538,7 +538,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         [this, requestedFrame, primaryActiveSetWorkloads, primaryActiveSetMembers](br::ReadbackCaptureResult&& result) {
             m_clodTelemetryReadbackPending = false;
 
-            constexpr size_t telemetryBytes = sizeof(uint32_t) * static_cast<size_t>(CLodWorkGraphCounterCount);
+            constexpr size_t telemetryBytes = sizeof(uint32_t) * static_cast<size_t>(org::clod::CLodWorkGraphCounterCount);
             if (result.data.size() < telemetryBytes) {
                 spdlog::warn(
                     "SARP CLOD visibility telemetry: frame={} work-graph payload too small ({} bytes).",
@@ -547,40 +547,40 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                 return;
             }
 
-            CLodWorkGraphTelemetryCounters decoded{};
+            org::clod::CLodWorkGraphTelemetryCounters decoded{};
             std::memcpy(decoded.counters.data(), result.data.data(), telemetryBytes);
-            auto counter = [&](CLodWorkGraphCounterIndex idx) -> uint32_t {
+            auto counter = [&](org::clod::CLodWorkGraphCounterIndex idx) -> uint32_t {
                 return decoded.counters[static_cast<size_t>(idx)];
             };
             const auto publishCounter = [&](std::string_view name,
-                CLodWorkGraphCounterIndex index) {
+                org::clod::CLodWorkGraphCounterIndex index) {
                 basic_telemetry::SetGauge(name,
                     static_cast<std::int64_t>(counter(index)));
             };
             auto distributionCounter = [&](uint32_t depthBin, uint32_t footprintBin) -> uint32_t {
                 constexpr uint32_t footprintBinCount = 6u;
-                const auto index = static_cast<size_t>(CLodWorkGraphCounterIndex::VoxelRasterDistributionBinBase) +
+                const auto index = static_cast<size_t>(org::clod::CLodWorkGraphCounterIndex::VoxelRasterDistributionBinBase) +
                     depthBin * footprintBinCount + footprintBin;
                 return decoded.counters[index];
             };
 
-            const uint32_t traversalLeaves = counter(CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords);
-            const uint32_t nonresidentLeaves = counter(CLodWorkGraphCounterIndex::SegmentEvaluateNonResidentRefinedChildThreads);
-            PublishCLodTelemetrySnapshot(g_clodPrimaryVisibility, CLodPrimaryVisibilitySnapshot{
+            const uint32_t traversalLeaves = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords);
+            const uint32_t nonresidentLeaves = counter(org::clod::CLodWorkGraphCounterIndex::SegmentEvaluateNonResidentRefinedChildThreads);
+            org::clod::PublishCLodTelemetrySnapshot(org::clod::g_clodPrimaryVisibility, org::clod::CLodPrimaryVisibilitySnapshot{
                 .frame = requestedFrame,
                 .traversalLeaves = traversalLeaves,
-                .errorRejectedLeaves = counter(CLodWorkGraphCounterIndex::TraverseNodesRejectedByErrorRecords),
+                .errorRejectedLeaves = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesRejectedByErrorRecords),
                 .residentLeaves = traversalLeaves > nonresidentLeaves ? traversalLeaves - nonresidentLeaves : 0u,
                 .nonresidentLeaves = nonresidentLeaves,
-                .visibleClusterWrites = counter(CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
-                .bucketRecordsDispatched = counter(CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched),
-                .histogramInputs = counter(CLodWorkGraphCounterIndex::RasterSortHistogramInputs),
-                .histogramTriangleContributors = counter(CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors),
-                .compactionInputs = counter(CLodWorkGraphCounterIndex::RasterSortCompactionInputs),
-                .compactionTriangleEmitted = counter(CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted),
-                .rasterInitializationFailures = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed),
-                .sourceGroupMismatches = counter(CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch),
-                .outputTriangles = counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
+                .visibleClusterWrites = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
+                .bucketRecordsDispatched = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched),
+                .histogramInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramInputs),
+                .histogramTriangleContributors = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors),
+                .compactionInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs),
+                .compactionTriangleEmitted = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted),
+                .rasterInitializationFailures = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed),
+                .sourceGroupMismatches = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch),
+                .outputTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
                 .activeSetWorkloads = primaryActiveSetWorkloads,
                 .activeSetMembers = primaryActiveSetMembers,
                 .depthTileOccupancyAvailable = false,
@@ -594,59 +594,59 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             basic_telemetry::SetGauge("BasicRenderer.CLod.Readback.Frame",
                 static_cast<std::int64_t>(requestedFrame));
             publishCounter("BasicRenderer.CLod.Readback.ObjectCullInRange",
-                CLodWorkGraphCounterIndex::ObjectCullInRangeThreads);
+                org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads);
             publishCounter("BasicRenderer.CLod.Readback.ObjectCullVisible",
-                CLodWorkGraphCounterIndex::ObjectCullVisibleThreads);
+                org::clod::CLodWorkGraphCounterIndex::ObjectCullVisibleThreads);
             publishCounter("BasicRenderer.CLod.Readback.TraversalLeaves",
-                CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords);
+                org::clod::CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords);
             publishCounter("BasicRenderer.CLod.Readback.TraversalEmitted",
-                CLodWorkGraphCounterIndex::TraverseNodesTraverseRecordsEmitted);
+                org::clod::CLodWorkGraphCounterIndex::TraverseNodesTraverseRecordsEmitted);
             publishCounter("BasicRenderer.CLod.Readback.ClusterVisibleWrites",
-                CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
+                org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
             publishCounter("BasicRenderer.CLod.Readback.BucketRecords",
-                CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
+                org::clod::CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
             publishCounter("BasicRenderer.CLod.Readback.HistogramInputs",
-                CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
+                org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
             publishCounter("BasicRenderer.CLod.Readback.CompactionInputs",
-                CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
+                org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
             publishCounter("BasicRenderer.CLod.Readback.CompactionTriangles",
-                CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
+                org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
             publishCounter("BasicRenderer.CLod.Readback.RasterArgsNonZeroBuckets",
-                CLodWorkGraphCounterIndex::RasterArgsNonZeroBuckets);
+                org::clod::CLodWorkGraphCounterIndex::RasterArgsNonZeroBuckets);
             publishCounter("BasicRenderer.CLod.Readback.RasterArgsDispatchGroups",
-                CLodWorkGraphCounterIndex::RasterArgsDispatchGroups);
+                org::clod::CLodWorkGraphCounterIndex::RasterArgsDispatchGroups);
             publishCounter("BasicRenderer.CLod.Readback.RasterGroups",
-                CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
             publishCounter("BasicRenderer.CLod.Readback.RasterInRange",
-                CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
             publishCounter("BasicRenderer.CLod.Readback.RasterInitFailures",
-                CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
             publishCounter("BasicRenderer.CLod.Readback.RasterSourceGroupMismatches",
-                CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch);
             publishCounter("BasicRenderer.CLod.Readback.RasterOutputTriangles",
-                CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
             publishCounter("BasicRenderer.CLod.Readback.PixelInvocations",
-                CLodWorkGraphCounterIndex::RasterPixelShaderInvocations);
+                org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations);
             publishCounter("BasicRenderer.CLod.Readback.PixelVisibilityWrites",
-                CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites);
+                org::clod::CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites);
             publishCounter("BasicRenderer.CLod.Readback.PixelScissorRejected",
-                CLodWorkGraphCounterIndex::RasterPixelScissorRejected);
+                org::clod::CLodWorkGraphCounterIndex::RasterPixelScissorRejected);
             publishCounter("BasicRenderer.CLod.Readback.PixelTargetBoundsRejected",
-                CLodWorkGraphCounterIndex::RasterPixelTargetBoundsRejected);
+                org::clod::CLodWorkGraphCounterIndex::RasterPixelTargetBoundsRejected);
 
             const auto compactedTriangles = counter(
-                CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
+                org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
             const auto argumentDispatchGroups = counter(
-                CLodWorkGraphCounterIndex::RasterArgsDispatchGroups);
+                org::clod::CLodWorkGraphCounterIndex::RasterArgsDispatchGroups);
             const auto rasterGroups = counter(
-                CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
             const auto outputTriangles = counter(
-                CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
+                org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
             const auto pixelInvocations = counter(
-                CLodWorkGraphCounterIndex::RasterPixelShaderInvocations);
+                org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations);
             const auto visibilityWrites = counter(
-                CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites);
-            const bool collapsed = CLodRasterPipelineCollapsed(compactedTriangles,
+                org::clod::CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites);
+            const bool collapsed = org::clod::CLodRasterPipelineCollapsed(compactedTriangles,
                 argumentDispatchGroups, rasterGroups, outputTriangles,
                 pixelInvocations, visibilityWrites);
             basic_telemetry::SetGauge("BasicRenderer.CLod.Readback.RasterPipelineCollapsed",
@@ -659,78 +659,78 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 			spdlog::info(
 				"SARP CLOD visibility telemetry: frame={} object(in_range={} visible={} total={} rejected_stale_generation={} rejected_frustum={} rejected_occlusion={} replay_rejected_occlusion={} invalid_bounds={}) traverse(internal={} leaf={} culled={} rejected_error={} active_children={} emitted={} child_frustum={} child_lod={}) stream(request_attempts={} range_rejects={} resident_hits={} request_appends={}) cluster(in_range={} visible_writes={} total={} rejected_frustum={} rejected_condition2={} rejected_occlusion={} rejected_out_of_range={} zero_survivor_waves={} nonresident_leaf={} emit_bucket={}) voxel_object(candidates={} frustum_reject={} visible={} traverse={} root_internal={} root_leaf={}) voxel(leaves={} rejected_error={} desc_hits={} desc_misses={} raster_work={} raster_dropped={}) voxel_raster(groups={} rigid={} skinned={} cube_candidates={} skin_bone_groups={} invalid_cluster={} desc_miss={} invalid_payload={} bad_width={} proj_reject={} scissor_reject={} depth_reject={} dda_miss={} vis_writes={} vis_wins={} vis_losses={} projected_px={} queued_px={} queue_overflow={} nonpos_depth={}) raster(groups={} in_range={} init_failed={} source_group_mismatch={} zero_tri_outputs={} out_tris={}) sort(compact_inputs={} voxel_skipped={} reyes_skipped={} compact_tris={})",
 				requestedFrame,
-				counter(CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
-				counter(CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
-				counter(CLodWorkGraphCounterIndex::ObjectCullThreads),
-				counter(CLodWorkGraphCounterIndex::ObjectCullRejectedStaleGeneration),
-				counter(CLodWorkGraphCounterIndex::ObjectCullRejectedFrustum),
-				counter(CLodWorkGraphCounterIndex::ObjectCullRejectedOcclusion),
-				counter(CLodWorkGraphCounterIndex::ObjectReplayRejectedOcclusion),
-				counter(CLodWorkGraphCounterIndex::ObjectCullInvalidBounds),
-				counter(CLodWorkGraphCounterIndex::TraverseNodesInternalNodeRecords),
-				counter(CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords),
-				counter(CLodWorkGraphCounterIndex::TraverseNodesCulledNodeRecords),
-				counter(CLodWorkGraphCounterIndex::TraverseNodesRejectedByErrorRecords),
-				counter(CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads),
-				counter(CLodWorkGraphCounterIndex::TraverseNodesTraverseRecordsEmitted),
-				counter(CLodWorkGraphCounterIndex::ChildPrefilterFrustumCulled),
-				counter(CLodWorkGraphCounterIndex::ChildPrefilterLodRejected),
-				counter(CLodWorkGraphCounterIndex::StreamRequestAttempts),
-				counter(CLodWorkGraphCounterIndex::StreamRequestRangeRejects),
-				counter(CLodWorkGraphCounterIndex::StreamResidentHits),
-				counter(CLodWorkGraphCounterIndex::StreamRequestAppends),
-				counter(CLodWorkGraphCounterIndex::ClusterCullInRangeThreads),
-                counter(CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
-                counter(CLodWorkGraphCounterIndex::ClusterCullThreads),
-                counter(CLodWorkGraphCounterIndex::ClusterCullRejectedFrustum),
-                counter(CLodWorkGraphCounterIndex::ClusterCullRejectedCondition2),
-                counter(CLodWorkGraphCounterIndex::ClusterCullRejectedOcclusion),
-                counter(CLodWorkGraphCounterIndex::ClusterCullRejectedOutOfRange),
-                counter(CLodWorkGraphCounterIndex::ClusterCullZeroSurvivorWaves),
-                counter(CLodWorkGraphCounterIndex::SegmentEvaluateNonResidentRefinedChildThreads),
-                counter(CLodWorkGraphCounterIndex::SegmentEvaluateEmitBucketThreads),
-                counter(CLodWorkGraphCounterIndex::VoxelObjectCandidates),
-                counter(CLodWorkGraphCounterIndex::VoxelObjectFrustumRejected),
-                counter(CLodWorkGraphCounterIndex::VoxelObjectVisible),
-                counter(CLodWorkGraphCounterIndex::VoxelObjectTraverseRecords),
-                counter(CLodWorkGraphCounterIndex::VoxelRootInternalRecords),
-                counter(CLodWorkGraphCounterIndex::VoxelRootLeafRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterWorkGroups),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterRigidWorkGroups),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterSkinnedWorkGroups),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterPreparedCubeCandidates),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterSkinBoneGroups),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterInvalidCluster),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterSegmentPageMisses),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterInvalidPackedCluster),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterInvalidVoxelWidth),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterProjectionRejected),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterScissorRejected),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterDepthRejected),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterDdaMisses),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterVisibilityWrites),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterVisibilityWins),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterVisibilityLosses),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterProjectedPixels),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterQueuedPixels),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterQueueOverflow),
-                counter(CLodWorkGraphCounterIndex::VoxelRasterNonPositiveDepth),
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderGroups),
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderInRange),
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed),
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch),
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderZeroTriangleOutputs),
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
-                counter(CLodWorkGraphCounterIndex::RasterSortCompactionInputs),
-                counter(CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped),
-                counter(CLodWorkGraphCounterIndex::RasterSortCompactionReyesSkipped),
-                counter(CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted));
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullThreads),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedStaleGeneration),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedFrustum),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedOcclusion),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectReplayRejectedOcclusion),
+				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInvalidBounds),
+				counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesInternalNodeRecords),
+				counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords),
+				counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCulledNodeRecords),
+				counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesRejectedByErrorRecords),
+				counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads),
+				counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesTraverseRecordsEmitted),
+				counter(org::clod::CLodWorkGraphCounterIndex::ChildPrefilterFrustumCulled),
+				counter(org::clod::CLodWorkGraphCounterIndex::ChildPrefilterLodRejected),
+				counter(org::clod::CLodWorkGraphCounterIndex::StreamRequestAttempts),
+				counter(org::clod::CLodWorkGraphCounterIndex::StreamRequestRangeRejects),
+				counter(org::clod::CLodWorkGraphCounterIndex::StreamResidentHits),
+				counter(org::clod::CLodWorkGraphCounterIndex::StreamRequestAppends),
+				counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullInRangeThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedFrustum),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedCondition2),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedOcclusion),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedOutOfRange),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullZeroSurvivorWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::SegmentEvaluateNonResidentRefinedChildThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::SegmentEvaluateEmitBucketThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelObjectCandidates),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelObjectFrustumRejected),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelObjectVisible),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelObjectTraverseRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRootInternalRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRootLeafRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterWorkGroups),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterRigidWorkGroups),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterSkinnedWorkGroups),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterPreparedCubeCandidates),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterSkinBoneGroups),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterInvalidCluster),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterSegmentPageMisses),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterInvalidPackedCluster),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterInvalidVoxelWidth),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterProjectionRejected),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterScissorRejected),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterDepthRejected),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterDdaMisses),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterVisibilityWrites),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterVisibilityWins),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterVisibilityLosses),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterProjectedPixels),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterQueuedPixels),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterQueueOverflow),
+                counter(org::clod::CLodWorkGraphCounterIndex::VoxelRasterNonPositiveDepth),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInRange),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderZeroTriangleOutputs),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionReyesSkipped),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted));
 
             for (uint32_t depthBin = 0u; depthBin < 8u; ++depthBin) {
                 constexpr std::array<uint32_t, 9> depthEdges = {
@@ -752,104 +752,104 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             spdlog::info(
                 "SARP CLOD assembly traversal telemetry: frame={} instance_roots={} part_instance_roots={} assembly_part(traverse={} voxel_leaves={} voxel_raster={} triangle_buckets={}) assembly_voxel(leaves={} rejected_error={} suppressed_by_child={} nonresident={} raster_work={})",
                 requestedFrame,
-                counter(CLodWorkGraphCounterIndex::AssemblyInstanceRootRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyPartInstanceRootRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyPartTraversalRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyPartVoxelLeafRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyPartVoxelRasterWorkRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyPartTriangleBucketRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyVoxelLeafRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyVoxelRejectedByErrorRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyVoxelSuppressedByChildRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyVoxelNonResidentRecords),
-                counter(CLodWorkGraphCounterIndex::AssemblyVoxelRasterWorkRecords));
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyInstanceRootRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartInstanceRootRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartTraversalRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartVoxelLeafRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartVoxelRasterWorkRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartTriangleBucketRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelLeafRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelRejectedByErrorRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelSuppressedByChildRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelNonResidentRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelRasterWorkRecords));
 			spdlog::info(
 				"SARP CLOD animated node bounds: frame={} explicit_evaluations={} explicit_frustum_rejections={} overflow_fallbacks={} assembly_fallbacks={} invalid_data_fallbacks={}",
 				requestedFrame,
-				counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitFrustumRejected),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsOverflowFallbacks),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsAssemblyFallbacks),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsInvalidFallbacks));
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitFrustumRejected),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsOverflowFallbacks),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsAssemblyFallbacks),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsInvalidFallbacks));
             spdlog::info(
                 "SARP CLOD traversal divergence: frame={} waves={} active_lanes={} avg_active={:.2f} node_type_waves(internal_only={} leaf_only={} mixed={}) skinning(lanes_rigid={} lanes_skinned={} waves_rigid_only={} waves_skinned_only={} waves_mixed={}) child_loops(nodes={} slots={} emitted={} avg_slots={:.2f} survival={:.3f}) explicit_bounds(total_bones={} avg_bones={:.2f} hist_1={} hist_2={} hist_3_4={} hist_5_8={} hist_9_plus={})",
                 requestedFrame,
-                counter(CLodWorkGraphCounterIndex::TraverseWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseActiveLanes),
-                counter(CLodWorkGraphCounterIndex::TraverseWaves) != 0u
-                    ? static_cast<double>(counter(CLodWorkGraphCounterIndex::TraverseActiveLanes)) /
-                        static_cast<double>(counter(CLodWorkGraphCounterIndex::TraverseWaves))
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseActiveLanes),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseWaves) != 0u
+                    ? static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::TraverseActiveLanes)) /
+                        static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::TraverseWaves))
                     : 0.0,
-                counter(CLodWorkGraphCounterIndex::TraverseInternalOnlyWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseLeafOnlyWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseMixedNodeTypeWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseRigidLanes),
-                counter(CLodWorkGraphCounterIndex::TraverseSkinnedLanes),
-                counter(CLodWorkGraphCounterIndex::TraverseRigidOnlyWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseSkinnedOnlyWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseMixedSkinningWaves),
-                counter(CLodWorkGraphCounterIndex::TraverseChildLoopNodes),
-                counter(CLodWorkGraphCounterIndex::TraverseChildLoopSlots),
-                counter(CLodWorkGraphCounterIndex::TraverseChildRecordsEmitted),
-                counter(CLodWorkGraphCounterIndex::TraverseChildLoopNodes) != 0u
-                    ? static_cast<double>(counter(CLodWorkGraphCounterIndex::TraverseChildLoopSlots)) /
-                        static_cast<double>(counter(CLodWorkGraphCounterIndex::TraverseChildLoopNodes))
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseInternalOnlyWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseLeafOnlyWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseMixedNodeTypeWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseRigidLanes),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseSkinnedLanes),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseRigidOnlyWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseSkinnedOnlyWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseMixedSkinningWaves),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopNodes),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopSlots),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildRecordsEmitted),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopNodes) != 0u
+                    ? static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopSlots)) /
+                        static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopNodes))
                     : 0.0,
-                counter(CLodWorkGraphCounterIndex::TraverseChildLoopSlots) != 0u
-                    ? static_cast<double>(counter(CLodWorkGraphCounterIndex::TraverseChildRecordsEmitted)) /
-                        static_cast<double>(counter(CLodWorkGraphCounterIndex::TraverseChildLoopSlots))
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopSlots) != 0u
+                    ? static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildRecordsEmitted)) /
+                        static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::TraverseChildLoopSlots))
                     : 0.0,
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount),
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations) != 0u
-                    ? static_cast<double>(counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount)) /
-                        static_cast<double>(counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations))
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount),
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations) != 0u
+                    ? static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount)) /
+                        static_cast<double>(counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations))
                     : 0.0,
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount1),
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount2),
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount3To4),
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount5To8),
-                counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount9Plus));
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount1),
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount2),
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount3To4),
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount5To8),
+                counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitBoneCount9Plus));
 			spdlog::info(
 				"SARP CLOD animated meshlet bounds: frame={} live_evaluations={} invalid_slot_fallbacks={} no_valid_bone_fallbacks={} fallback_frustum_rejections={}",
 				requestedFrame,
-				counter(CLodWorkGraphCounterIndex::MeshletBoundsSkinnedLiveEvaluations),
-				counter(CLodWorkGraphCounterIndex::MeshletBoundsSkinnedInvalidSlotFallbacks),
-				counter(CLodWorkGraphCounterIndex::MeshletBoundsSkinnedNoValidBoneFallbacks),
-				counter(CLodWorkGraphCounterIndex::MeshletBoundsSkinnedFallbackFrustumRejected));
+				counter(org::clod::CLodWorkGraphCounterIndex::MeshletBoundsSkinnedLiveEvaluations),
+				counter(org::clod::CLodWorkGraphCounterIndex::MeshletBoundsSkinnedInvalidSlotFallbacks),
+				counter(org::clod::CLodWorkGraphCounterIndex::MeshletBoundsSkinnedNoValidBoneFallbacks),
+				counter(org::clod::CLodWorkGraphCounterIndex::MeshletBoundsSkinnedFallbackFrustumRejected));
             spdlog::info(
                 "SARP CLOD HW raster telemetry: frame={} out_tris={} pixel_invocations={} visibility_writes={}",
                 requestedFrame,
-                counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
-                counter(CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
-                counter(CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites));
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
+                counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites));
             spdlog::info(
                 "SARP CLOD SW raster telemetry: frame={} clusters={} input_tris={} backface_culled={} degenerate_or_offscreen={} "
                 "no_sample_covered={} covered_px={} alpha_rejected_px={} vis_writes={}",
                 requestedFrame,
-                counter(CLodWorkGraphCounterIndex::SWRasterClusters),
-                counter(CLodWorkGraphCounterIndex::SWRasterInputTriangles),
-                counter(CLodWorkGraphCounterIndex::SWRasterBackfaceCulled),
-                counter(CLodWorkGraphCounterIndex::SWRasterDegenerateOrOffscreen),
-                counter(CLodWorkGraphCounterIndex::SWRasterNoSampleCovered),
-                counter(CLodWorkGraphCounterIndex::SWRasterCoveredPixels),
-                counter(CLodWorkGraphCounterIndex::SWRasterAlphaRejectedPixels),
-                counter(CLodWorkGraphCounterIndex::SWRasterVisibilityWrites));
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterClusters),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterInputTriangles),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterBackfaceCulled),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterDegenerateOrOffscreen),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterNoSampleCovered),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterCoveredPixels),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterAlphaRejectedPixels),
+                counter(org::clod::CLodWorkGraphCounterIndex::SWRasterVisibilityWrites));
             spdlog::info(
                 "SARP CLOD occlusion replay telemetry: frame={} node_enqueue_attempts={} cluster_enqueue_attempts={} "
                 "phase2_node_launches={} phase2_node_inputs={} phase2_node_emitted={} "
                 "phase2_meshlet_launches={} phase2_meshlet_inputs={} phase2_meshlet_emitted={}",
                 requestedFrame,
-                counter(CLodWorkGraphCounterIndex::Phase1OcclusionNodeReplayEnqueueAttempts),
-                counter(CLodWorkGraphCounterIndex::Phase1OcclusionClusterReplayEnqueueAttempts),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeLaunches),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeRecordsEmitted),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletLaunches),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletBucketRecordsEmitted));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase1OcclusionNodeReplayEnqueueAttempts),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase1OcclusionClusterReplayEnqueueAttempts),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeLaunches),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeRecordsEmitted),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletLaunches),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletBucketRecordsEmitted));
         });
 
-    std::vector<MaterialRasterFlags> rasterBucketFlags;
+    std::vector<std::uint32_t> rasterBucketFlags;
     if (m_frameInputs && m_frameInputs->Render()) {
         rasterBucketFlags = m_frameInputs->Render()->preparedRasterBucketFlags;
     }
@@ -872,8 +872,8 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
     // dropped without a callback, which must not stall the rest of this telemetry.
     static const auto swRasterBucketsInFlight = std::make_shared<std::atomic_bool>(false);
     if (swHistogramResource && swArgsResource &&
-        CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance()
-            .getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)()) &&
+        org::clod::CLodSoftwareRasterUsesCompute(SettingsManager::GetInstance()
+            .getSettingGetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)()) &&
         !swRasterBucketsInFlight->exchange(true, std::memory_order_acq_rel)) {
         auto swRasterBuckets = std::make_shared<RasterBucketAudit>();
         swRasterBuckets->path = "sw";
@@ -903,15 +903,15 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         [this, requestedFrame, hwRasterBuckets](br::ReadbackCaptureResult&& result) {
             m_clodRasterArgsReadbackPending = false;
 
-            const size_t commandCount = result.data.size() / sizeof(RasterizeClustersCommand);
+            const size_t commandCount = result.data.size() / sizeof(org::clod::RasterizeClustersCommand);
             uint64_t dispatchGroups = 0u;
             uint32_t nonZeroCommands = 0u;
-            RasterizeClustersCommand firstNonZero{};
+            org::clod::RasterizeClustersCommand firstNonZero{};
             bool foundFirst = false;
             for (size_t i = 0; i < commandCount; ++i) {
-                RasterizeClustersCommand command{};
+                org::clod::RasterizeClustersCommand command{};
                 std::memcpy(&command,
-                    result.data.data() + i * sizeof(RasterizeClustersCommand),
+                    result.data.data() + i * sizeof(org::clod::RasterizeClustersCommand),
                     sizeof(command));
                 const uint64_t groups = static_cast<uint64_t>(command.dispatchX) *
                     command.dispatchY * command.dispatchZ;
@@ -1026,7 +1026,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         [this, requestedFrame](br::ReadbackCaptureResult&& result) {
             m_clodReplayStateReadbackPending = false;
 
-            if (result.data.size() < sizeof(CLodReplayBufferState)) {
+            if (result.data.size() < sizeof(org::clod::CLodReplayBufferState)) {
                 spdlog::warn(
                     "SARP CLOD replay-state telemetry: frame={} payload too small ({} bytes).",
                     requestedFrame,
@@ -1034,7 +1034,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                 return;
             }
 
-            CLodReplayBufferState state{};
+            org::clod::CLodReplayBufferState state{};
             std::memcpy(&state, result.data.data(), sizeof(state));
             spdlog::info(
                 "SARP CLOD replay-state telemetry: frame={} node_writes={} node_dropped={} "
@@ -1057,7 +1057,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
 {
     if (!currentRenderGraph || !IsCLodVirtualShadowTelemetryDebugEnabled()) {
-        clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VirtualShadowDebug, false);
+        org::clod::SetCLodTelemetryRequested(org::clod::CLodTelemetryRequester::VirtualShadowDebug, false);
         m_loggedCLodVirtualShadowTelemetryEnabled = false;
         return;
     }
@@ -1068,7 +1068,7 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
             CLodVirtualShadowTelemetryDebugSettingName);
         m_loggedCLodVirtualShadowTelemetryEnabled = true;
     }
-    clod::SetCLodTelemetryRequested(clod::CLodTelemetryRequester::VirtualShadowDebug, true);
+    org::clod::SetCLodTelemetryRequested(org::clod::CLodTelemetryRequester::VirtualShadowDebug, true);
 
     constexpr uint64_t kCaptureIntervalFrames = 30u;
     // Startup and resize can replace the aliased shadow resources after the
@@ -1094,12 +1094,12 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
     }
     auto& world = RendererECSManager::GetInstance().GetWorld();
     const std::shared_ptr<org::Resource> statsResource =
-        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::Shadow, clod::CLodDiagnosticBuffer::VirtualShadowStats);
+        org::clod::FindCLodDiagnosticBuffer(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VirtualShadowStats);
     if (!statsResource) {
         return;
     }
     const std::shared_ptr<org::Resource> workTelemetryResource =
-        clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::Shadow, clod::CLodDiagnosticBuffer::WorkGraphTelemetry);
+        org::clod::FindCLodDiagnosticBuffer(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry);
 
     const uint64_t requestedFrame = m_totalFramesRendered;
     m_lastCLodVirtualShadowTelemetryRequestFrame = requestedFrame;
@@ -1110,16 +1110,16 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
         org::RangeSpec{},
         [this, requestedFrame](br::ReadbackCaptureResult&& result) {
             m_clodVirtualShadowTelemetryReadbackPending = false;
-            if (result.data.size() < sizeof(VsmStats)) {
+            if (result.data.size() < sizeof(org::vsm::VsmStats)) {
                 spdlog::error(
                     "CLOD VSM telemetry frame={}: payload too small ({} < {}).",
                     requestedFrame,
                     result.data.size(),
-                    sizeof(VsmStats));
+                    sizeof(org::vsm::VsmStats));
                 return;
             }
 
-            VsmStats stats{};
+            org::vsm::VsmStats stats{};
             std::memcpy(&stats, result.data.data(), sizeof(stats));
             const bool normalBudgetValid =
                 stats.configuredPageRenderBudget == 0u ||
@@ -1203,15 +1203,15 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
                 stats.admittedPageCount,
                 admittedPagesCleared);
             constexpr uint64_t physicalPageTexelCount =
-                static_cast<uint64_t>(VsmPhysicalPageSize) *
-                static_cast<uint64_t>(VsmPhysicalPageSize);
+                static_cast<uint64_t>(org::vsm::VsmPhysicalPageSize) *
+                static_cast<uint64_t>(org::vsm::VsmPhysicalPageSize);
             const uint64_t staticQueuedTexels =
                 static_cast<uint64_t>(stats.physicalPageClearCount) * physicalPageTexelCount;
             const uint64_t dynamicQueuedTexels =
                 static_cast<uint64_t>(stats.dynamicPageClearCount) * physicalPageTexelCount;
-            CLodVirtualShadowPageAttributionSnapshot pageAttribution{
+            org::clod::CLodVirtualShadowPageAttributionSnapshot pageAttribution{
                 .frame = requestedFrame,
-                .pageSize = VsmPhysicalPageSize,
+                .pageSize = org::vsm::VsmPhysicalPageSize,
                 .staticQueuedPages = stats.physicalPageClearCount,
                 .dynamicQueuedPages = stats.dynamicPageClearCount,
                 .composedPages = stats.composedPageCount,
@@ -1221,11 +1221,11 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
             std::copy_n(stats.requestedPages, pageAttribution.requestedPages.size(), pageAttribution.requestedPages.begin());
             std::copy_n(stats.allocatedPageTableEntries, pageAttribution.allocatedPages.size(), pageAttribution.allocatedPages.begin());
             std::copy_n(stats.visitedPageTableEntries, pageAttribution.visitedPages.size(), pageAttribution.visitedPages.begin());
-            PublishCLodTelemetrySnapshot(g_clodVsmPageAttribution, pageAttribution);
+            org::clod::PublishCLodTelemetrySnapshot(org::clod::g_clodVsmPageAttribution, pageAttribution);
             spdlog::info(
                 "CLOD VSM page area frame={}: pageSize={} staticQueued(pages={},texels={}) dynamicQueued(pages={},texels={}) totalQueued(pages={},texels={}) composed(pages={},texels={})",
                 requestedFrame,
-                VsmPhysicalPageSize,
+                org::vsm::VsmPhysicalPageSize,
                 stats.physicalPageClearCount,
                 staticQueuedTexels,
                 stats.dynamicPageClearCount,
@@ -1269,20 +1269,20 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
             org::RangeSpec{},
             [requestedFrame](br::ReadbackCaptureResult&& result) {
                 constexpr size_t telemetryBytes =
-                    sizeof(uint32_t) * static_cast<size_t>(CLodWorkGraphCounterCount);
+                    sizeof(uint32_t) * static_cast<size_t>(org::clod::CLodWorkGraphCounterCount);
                 if (result.data.size() < telemetryBytes) {
                     return;
                 }
-                CLodWorkGraphTelemetryCounters decoded{};
+                org::clod::CLodWorkGraphTelemetryCounters decoded{};
                 std::memcpy(decoded.counters.data(), result.data.data(), telemetryBytes);
-                const auto counter = [&](CLodWorkGraphCounterIndex index) {
+                const auto counter = [&](org::clod::CLodWorkGraphCounterIndex index) {
                     return decoded.counters[static_cast<size_t>(index)];
                 };
-                PublishCLodTelemetrySnapshot(g_clodVsmHardwareAttribution, CLodVirtualShadowHardwareAttributionSnapshot{
+                org::clod::PublishCLodTelemetrySnapshot(org::clod::g_clodVsmHardwareAttribution, org::clod::CLodVirtualShadowHardwareAttributionSnapshot{
                     .frame = requestedFrame,
-                    .invocations = counter(CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
-                    .pageRejected = counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected),
-                    .writes = counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites),
+                    .invocations = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
+                    .pageRejected = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected),
+                    .writes = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites),
                 });
             });
         readbackService->RequestReadbackCapture(
@@ -1296,93 +1296,93 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
                 m_clodVirtualShadowWorkTelemetryReadbackPending = false;
                 constexpr size_t telemetryBytes =
                     sizeof(uint32_t) *
-                    static_cast<size_t>(CLodWorkGraphCounterCount);
+                    static_cast<size_t>(org::clod::CLodWorkGraphCounterCount);
                 if (result.data.size() < telemetryBytes) {
                     spdlog::warn(
                         "CLOD VSM work telemetry frame={}: payload too small.",
                         requestedFrame);
                     return;
                 }
-                CLodWorkGraphTelemetryCounters decoded{};
+                org::clod::CLodWorkGraphTelemetryCounters decoded{};
                 std::memcpy(
                     decoded.counters.data(),
                     result.data.data(),
                     telemetryBytes);
-                PublishCLodTelemetrySnapshot(g_clodVsmWorkAttribution, CLodVirtualShadowWorkAttributionSnapshot{
+                org::clod::PublishCLodTelemetrySnapshot(org::clod::g_clodVsmWorkAttribution, org::clod::CLodVirtualShadowWorkAttributionSnapshot{
                     .frame = requestedFrame,
                     .counters = decoded,
                 });
-                const auto counter = [&](CLodWorkGraphCounterIndex index) {
+                const auto counter = [&](org::clod::CLodWorkGraphCounterIndex index) {
                     return decoded.counters[static_cast<size_t>(index)];
                 };
                 spdlog::info(
                 "CLOD VSM work frame={}: object(total={},inRange={},visible={},staleRejected={},frustumRejected={},occlusionRejected={},emitted={}) traverse(internal={},leaf={},culled={},emitted={}) cluster(visibleWrites={},skinnedBounds={},dirtyQueries={},dirtyHits={},cleanRejected={}) sort(inputs={},emitted={}) raster(groups={},inRange={},zeroTriangleGroups={},triangles={},pixels={},pageRejected={},writes={})",
                     requestedFrame,
-                    counter(CLodWorkGraphCounterIndex::ObjectCullThreads),
-                    counter(CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
-                    counter(CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
-                    counter(CLodWorkGraphCounterIndex::ObjectCullRejectedStaleGeneration),
-                    counter(CLodWorkGraphCounterIndex::ObjectCullRejectedFrustum),
-                    counter(CLodWorkGraphCounterIndex::ObjectCullRejectedOcclusion),
-                    counter(CLodWorkGraphCounterIndex::ObjectCullTraverseRecordsEmitted),
-                    counter(CLodWorkGraphCounterIndex::TraverseNodesInternalNodeRecords),
-                    counter(CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords),
-                    counter(CLodWorkGraphCounterIndex::TraverseNodesCulledNodeRecords),
-                    counter(CLodWorkGraphCounterIndex::TraverseNodesTraverseRecordsEmitted),
-                    counter(CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
-                    counter(CLodWorkGraphCounterIndex::MeshletBoundsSkinnedLiveEvaluations),
-                    counter(CLodWorkGraphCounterIndex::ClusterCullShadowDirtyQueries),
-                    counter(CLodWorkGraphCounterIndex::ClusterCullShadowDirtyRegionHits),
-                    counter(CLodWorkGraphCounterIndex::ClusterCullRejectedCleanPages),
-                    counter(CLodWorkGraphCounterIndex::RasterSortCompactionInputs),
-                    counter(CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted),
-                    counter(CLodWorkGraphCounterIndex::RasterMeshShaderGroups),
-                    counter(CLodWorkGraphCounterIndex::RasterMeshShaderInRange),
-                    counter(CLodWorkGraphCounterIndex::RasterMeshShaderZeroTriangleOutputs),
-                    counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
-                    counter(CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
-                    counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected),
-                    counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites));
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullThreads),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedStaleGeneration),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedFrustum),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedOcclusion),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullTraverseRecordsEmitted),
+                    counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesInternalNodeRecords),
+                    counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords),
+                    counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCulledNodeRecords),
+                    counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesTraverseRecordsEmitted),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
+                    counter(org::clod::CLodWorkGraphCounterIndex::MeshletBoundsSkinnedLiveEvaluations),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowDirtyQueries),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowDirtyRegionHits),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedCleanPages),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInRange),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderZeroTriangleOutputs),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites));
                 spdlog::info(
                     "CLOD VSM routing frame={}: contributing={} hardware={} software={}",
                     requestedFrame,
-                    counter(CLodWorkGraphCounterIndex::ClassifyContributing),
-                    counter(CLodWorkGraphCounterIndex::ClassifyRoutedHW),
-                    counter(CLodWorkGraphCounterIndex::ClassifyRoutedSW));
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClassifyContributing),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClassifyRoutedHW),
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClassifyRoutedSW));
                 // The sw counters are zero unless the software raster PSOs are compiled with
                 // CLOD_SW_RASTER_TELEMETRY=1 (a pso.recompile define override): they cost atomics per pixel.
                 spdlog::info(
                     "CLOD VSM pixel attribution frame={}: hw(invocations={},pageRejected={},writes={}) "
                     "sw(clusters={},tris={},backface={},offscreen={},noSample={},coveredPx={},alphaRejectedPx={},writes={})",
                     requestedFrame,
-                    counter(CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
-                    counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected),
-                    counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites),
-                    counter(CLodWorkGraphCounterIndex::SWRasterClusters),
-                    counter(CLodWorkGraphCounterIndex::SWRasterInputTriangles),
-                    counter(CLodWorkGraphCounterIndex::SWRasterBackfaceCulled),
-                    counter(CLodWorkGraphCounterIndex::SWRasterDegenerateOrOffscreen),
-                    counter(CLodWorkGraphCounterIndex::SWRasterNoSampleCovered),
-                    counter(CLodWorkGraphCounterIndex::SWRasterCoveredPixels),
-                    counter(CLodWorkGraphCounterIndex::SWRasterAlphaRejectedPixels),
-                    counter(CLodWorkGraphCounterIndex::SWRasterVisibilityWrites));
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected),
+                    counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterClusters),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterInputTriangles),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterBackfaceCulled),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterDegenerateOrOffscreen),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterNoSampleCovered),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterCoveredPixels),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterAlphaRejectedPixels),
+                    counter(org::clod::CLodWorkGraphCounterIndex::SWRasterVisibilityWrites));
 				spdlog::info(
 					"CLOD VSM DynamicWind cache frame={}: bounds(hit={},miss={},insert={},race={},probeFail={},ineligible={}) clusters(eligible={},unique={},duplicate={}) vertices(requested={},skinned={},fallback={},cachedRaster={},inlineRaster={})",
 					requestedFrame,
-					counter(CLodWorkGraphCounterIndex::DynamicWindBoundsCacheHits),
-					counter(CLodWorkGraphCounterIndex::DynamicWindBoundsCacheMisses),
-					counter(CLodWorkGraphCounterIndex::DynamicWindBoundsCacheInsertions),
-					counter(CLodWorkGraphCounterIndex::DynamicWindBoundsCacheRaces),
-					counter(CLodWorkGraphCounterIndex::DynamicWindBoundsCacheProbeFailures),
-					counter(CLodWorkGraphCounterIndex::DynamicWindBoundsCacheIneligible),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheEligibleClusters),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheUniqueClusters),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheDuplicateClusters),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheRequestedVertices),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheSkinnedVertices),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheFallbackVertices),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheCachedRasterVertices),
-					counter(CLodWorkGraphCounterIndex::DynamicWindSkinCacheInlineRasterVertices));
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindBoundsCacheHits),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindBoundsCacheMisses),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindBoundsCacheInsertions),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindBoundsCacheRaces),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindBoundsCacheProbeFailures),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindBoundsCacheIneligible),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheEligibleClusters),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheUniqueClusters),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheDuplicateClusters),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheRequestedVertices),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheSkinnedVertices),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheFallbackVertices),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheCachedRasterVertices),
+					counter(org::clod::CLodWorkGraphCounterIndex::DynamicWindSkinCacheInlineRasterVertices));
             });
     }
 
@@ -1489,7 +1489,7 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
     }
     auto statsResource = state->statsResource.lock();
     if (!statsResource) {
-        statsResource = clod::FindCLodDiagnosticBuffer(clod::CLodDiagnosticVariant::Shadow, clod::CLodDiagnosticBuffer::VirtualShadowStats);
+        statsResource = org::clod::FindCLodDiagnosticBuffer(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VirtualShadowStats);
         if (!statsResource) {
             return;
         }
@@ -1518,10 +1518,10 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
         statsResource.get(),
         org::RangeSpec{},
         [state, release, requestedFrame, camera](br::ReadbackCaptureResult&& result) {
-            if (result.data.size() < sizeof(VsmStats)) {
+            if (result.data.size() < sizeof(org::vsm::VsmStats)) {
                 return;
             }
-            VsmStats stats{};
+            org::vsm::VsmStats stats{};
             std::memcpy(&stats, result.data.data(), sizeof(stats));
             const auto sum = [](const auto& counters) {
                 uint64_t total = 0u;
@@ -1558,7 +1558,7 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
               << stats.receiverSoftOnlyFlipPixels << ',' << stats.receiverFlipToLitPixels << ','
               << stats.receiverProbe[0] << ',' << stats.receiverProbe[1] << ','
               << stats.receiverProbe[2] << ',' << stats.receiverProbe[3] << ',';
-            for (uint32_t clip = 0u; clip < VsmMaxSupportedClipmapCount; ++clip) {
+            for (uint32_t clip = 0u; clip < org::vsm::VsmMaxSupportedClipmapCount; ++clip) {
                 o << (clip ? ";" : "") << stats.receiverFlipPageChangedByClip[clip];
             }
             o << '\n';

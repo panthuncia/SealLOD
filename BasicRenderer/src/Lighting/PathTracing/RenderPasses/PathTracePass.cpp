@@ -117,7 +117,7 @@ std::shared_ptr<PathTraceState> MakePathTraceState() {
         state->recipe.flags = static_cast<rhi::RayTracingPipelineFlags>(state->recipe.flags | rhi::RTPipeline_AllowOpacityMicromaps);
     }
     // The pixel watch (pathTracingWatch.hlsli) costs registers even when off, so it is compiled only when asked for.
-    // BR_RT_PIXEL_WATCH=<luminance> (above 0) turns it on (PathTraceWatchRequested; the programs' closest hits get it too).
+    // ORGCLOD_RT_PIXEL_WATCH=<luminance> (above 0) turns it on (PathTraceWatchRequested; the programs' closest hits get it too).
     if (br::render::PathTraceWatchRequested()) {
         state->recipe.defines.emplace_back(L"PATH_TRACE_WATCH", L"1");
     }
@@ -134,7 +134,7 @@ std::shared_ptr<PathTraceState> MakePathTraceState() {
     // (RendererFrameUpdate.cpp).
     state->recipe.defines.emplace_back(br::render::kPathTraceSceneTransmitsDefine, br::render::PathTraceSceneTransmits() ? L"1" : L"0");
     state->recipe.debugName = "PathTrace.PSO";
-    state->arguments = CreateAliasedUnmaterializedRawBuffer(sizeof(rhi::RayTracingDispatchRaysArguments), true, false);
+    state->arguments = org::clod::CreateAliasedUnmaterializedRawBuffer(sizeof(rhi::RayTracingDispatchRaysArguments), true, false);
     state->arguments->SetName("Path trace dispatch arguments");
     return state;
 }
@@ -166,7 +166,7 @@ void PathTraceArgsPass::Record(const PathTraceArgsBindings& bindings, const Path
     recording.Commands().Dispatch(1u, 1u, 1u);
 }
 
-PathTracePass::PathTracePass(std::shared_ptr<PathTraceState> state, std::shared_ptr<clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
+PathTracePass::PathTracePass(std::shared_ptr<PathTraceState> state, std::shared_ptr<org::clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
     bool terrainRvt, bool rayReconstruction, std::shared_ptr<br::lens::LensManager> lens)
     : m_state(std::move(state)), m_system(std::move(system)), m_slabs(std::move(slabs)), m_terrainRvt(terrainRvt), m_rayReconstruction(rayReconstruction),
       m_lens(std::move(lens)) {
@@ -207,7 +207,7 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
     if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
     // Primary hits ask for the mips they see. Nothing past them does: see pathTrace.lib.hlsl.
     builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
-    clod::DeclareCLodRayTracing(builder);
+    org::clod::DeclareCLodRayTracing(builder);
     if (m_system) m_system->DeclarePixelWatch(builder);
     bindings.terrainRvt = m_terrainRvt;
     // What the programs' providers read (BrProviderResources.h): the terrain program's, the terrain module's frame, material
@@ -405,7 +405,7 @@ void PathTracePass::Record(const PathTraceBindings& bindings, const PathTraceFra
     constants[kPathTraceDielectricTableSlot] = recording.Index(bindings.dielectricTable);
     frame.system->RecordPixelWatchBegin(recording, bindings.clearPipeline);
     recording.Retain(frame.table);
-    static constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
+    static constexpr std::string_view kRvtPrefixes[] = { org::terrain::kRvtResourcePrefix };
     org::PassRecordContext::BindOptions options{};
     if (!bindings.terrainRvt) options.absentPrefixes = kRvtPrefixes;
     recording.BindRayTracingPipeline(frame.table->Payload(), options);

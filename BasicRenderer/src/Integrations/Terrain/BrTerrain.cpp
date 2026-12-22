@@ -55,7 +55,7 @@ namespace br::render {
 			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
 			source.distanceFunction = "BrTerrainOverlayDistance";
 			source.surfaceFunction = "BrTerrainOverlaySurface";
-			source.resources = { std::string(terrain::kSamplingResources) };
+			source.resources = { std::string(org::terrain::kSamplingResources) };
 			std::string error;
 			if (!RegisterMaterialOverlaySource(std::move(source), &error)) spdlog::error("Terrain: the terrain overlay source: {}", error);
 		});
@@ -65,11 +65,11 @@ namespace br::render {
 		static std::once_flag once;
 		std::call_once(once, [] {
 			// What the nodes read: the module's sampling resources, the RVT's among them (optional: declared where the graph has it).
-			RegisterBrProviderResourceInterface(std::string(terrain::kSamplingResources), terrain::SamplingInterfaceResources(true));
+			RegisterBrProviderResourceInterface(std::string(org::terrain::kSamplingResources), org::terrain::SamplingInterfaceResources(true));
 			// The record list terrain.layers' exports (BrTerrainLayerList.h), which the library's declaration names.
 			RegisterBrTerrainLayerListResources();
-			const std::filesystem::path library = BrModuleShaderDirectory(terrain::kShaderPrefix) / std::string(terrain::kProviderLibrary);
-			const auto registered = ::org::materials::RegisterProviderLibrary(library, terrain::kHostShaderPrefix);
+			const std::filesystem::path library = BrModuleShaderDirectory(org::terrain::kShaderPrefix) / std::string(org::terrain::kProviderLibrary);
+			const auto registered = ::org::materials::RegisterProviderLibrary(library, org::terrain::kHostShaderPrefix);
 			if (!registered.Ok()) {
 				spdlog::error("Terrain: the provider library {} does not register; terrain renders through the proxy:\n{}", library.string(),
 					org::materials::graph::FormatDiagnostics(registered.diagnostics));
@@ -141,8 +141,8 @@ namespace br::render {
 		return (std::min)(SettingU32(kTerrainReyesNormalMipBiasSettingName, kTerrainReyesNormalMipBiasDefault), kTerrainReyesNormalMipBiasMax);
 	}
 
-	terrain::RvtConfig BrTerrainRvtConfig() {
-		terrain::RvtConfig config;
+	org::terrain::RvtConfig BrTerrainRvtConfig() {
+		org::terrain::RvtConfig config;
 		config.pageSize = SettingU32("terrainRvtPageSize", 128u);
 		config.borderTexels = SettingU32("terrainRvtBorderTexels", 4u);
 		config.atlasPagesWide = SettingU32("terrainRvtPhysicalAtlasPagesWide", 0u);
@@ -161,8 +161,8 @@ namespace br::render {
 		return config.Clamped(CompressionSupported());
 	}
 
-	void EnsureBrTerrainPersistent(terrain::Persistent& persistent, bool rvt) {
-		terrain::EnsurePersistent(persistent, BrTerrainRvtConfig(), rvt);
+	void EnsureBrTerrainPersistent(org::terrain::Persistent& persistent, bool rvt) {
+		org::terrain::EnsurePersistent(persistent, BrTerrainRvtConfig(), rvt);
 	}
 
 	void DeclareBrTerrainTextures(org::PassBuilder& builder) {
@@ -172,9 +172,9 @@ namespace br::render {
 		builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
 	}
 
-	std::shared_ptr<const terrain::Frame> MakeBrTerrainFrame(const UpdateContext& update) {
+	std::shared_ptr<const org::terrain::Frame> MakeBrTerrainFrame(const UpdateContext& update) {
 		static const BrTerrainSettings settings;
-		auto frame = std::make_shared<terrain::Frame>();
+		auto frame = std::make_shared<org::terrain::Frame>();
 		auto& c = frame->constants;
 		const auto& camera = update.primaryCamera.info.positionWorldSpace;
 		c.cameraPositionWS = { camera.x, camera.y, camera.z };
@@ -235,7 +235,7 @@ namespace br::render {
 			sources.mtlxLibraries = ::org::materials::mtlx::Libraries::StagedLibraries(materials);
 			sources.orgmlib = ::org::materials::mtlx::Libraries::StagedOrgmlib(materials);
 #endif
-			sources.terrainShaders = BrModuleShaderDirectory(terrain::kShaderPrefix);
+			sources.terrainShaders = BrModuleShaderDirectory(org::terrain::kShaderPrefix);
 			return sources;
 		}
 
@@ -249,12 +249,12 @@ namespace br::render {
 				LoadedTerrainMaterial made;
 #if BASICRENDERER_HAS_MTLX
 				const BrTerrainMaterialSources sources = TerrainMaterialSources();
-				const std::filesystem::path document = sources.terrainShaders / std::string(terrain::kMaterialDocument);
+				const std::filesystem::path document = sources.terrainShaders / std::string(org::terrain::kMaterialDocument);
 				try {
 					const auto libraries = ::org::materials::mtlx::Libraries::Load(sources.mtlxLibraries, sources.orgmlib, BrTerrainMaterialLibraries());
 					const ::org::materials::mtlx::LoadResult result = ::org::materials::mtlx::LoadFile(*libraries, document);
 					for (const auto form : { TerrainMaterialForm::CustomNode, TerrainMaterialForm::Land }) {
-						const std::string_view name = form == TerrainMaterialForm::Land ? terrain::kLandMaterial : terrain::kCustomNodeMaterial;
+						const std::string_view name = form == TerrainMaterialForm::Land ? org::terrain::kLandMaterial : org::terrain::kCustomNodeMaterial;
 						const ::org::materials::mtlx::LoadedMaterial* material = result.Find(name);
 						if (!material || material->proxy) {
 							std::string why = org::materials::graph::FormatDiagnostics(result.diagnostics);
@@ -271,7 +271,7 @@ namespace br::render {
 				made.error = "this build has no MaterialX (BASICRENDERER_WITH_MATERIALX): the terrain material's document cannot load";
 #endif
 				if (!made.error.empty()) spdlog::error("Terrain: {}", made.error);
-				else spdlog::info("Terrain: material document {} loaded (forms custom and land)", std::string(terrain::kMaterialDocument));
+				else spdlog::info("Terrain: material document {} loaded (forms custom and land)", std::string(org::terrain::kMaterialDocument));
 				return made;
 			}();
 			return loaded;
@@ -290,7 +290,7 @@ namespace br::render {
 
 	std::vector<std::filesystem::path> BrTerrainMaterialLibraries() {
 		const BrTerrainMaterialSources sources = TerrainMaterialSources();
-		return { sources.terrainShaders / std::string(terrain::kProviderLibrary), sources.terrainShaders / std::string(terrain::kLandLibrary) };
+		return { sources.terrainShaders / std::string(org::terrain::kProviderLibrary), sources.terrainShaders / std::string(org::terrain::kLandLibrary) };
 	}
 
 	std::shared_ptr<const org::materials::graph::MaterialGraph> BrTerrainMaterialGraph(TerrainMaterialForm form) {
@@ -300,9 +300,9 @@ namespace br::render {
 		return graph;
 	}
 
-	std::optional<terrain::Options::HostBake> BrTerrainLandRvtBake() {
+	std::optional<org::terrain::Options::HostBake> BrTerrainLandRvtBake() {
 		// Made once: the bake row's program and block do not change within a run.
-		static const std::optional<terrain::Options::HostBake> made = []() -> std::optional<terrain::Options::HostBake> {
+		static const std::optional<org::terrain::Options::HostBake> made = []() -> std::optional<org::terrain::Options::HostBake> {
 			try {
 				br::materials::TerrainGraphArguments row;
 				row.sampleFlags = br::materials::kTerrainSampleGeometricDisplacement;
@@ -314,7 +314,7 @@ namespace br::render {
 					spdlog::error("Terrain: the RVT's bake program does not compile ({}); the RVT bakes the module's evaluation", program.error);
 					return std::nullopt;
 				}
-				terrain::Options::HostBake b;
+				org::terrain::Options::HostBake b;
 				b.enabled = true;
 				b.defines = program.defines;
 				std::wstring block;
@@ -328,8 +328,8 @@ namespace br::render {
 				b.declare = [](org::PassBuilder& builder) {
 					using org::modules::ShaderInterfaceAccess;
 					for (const std::string_view name : { ::org::materials::res::Slab::GgxAlbedo, ::org::materials::res::Slab::FonAlbedo,
-							 ::org::materials::res::Slab::SpecularMoments, ::org::materials::res::Slab::FuzzTable, ::org::materials::res::Slab::DielectricAlbedo, terrain::kLayerListRecordsExport,
-							 terrain::kLayerListStateExport })
+							 ::org::materials::res::Slab::SpecularMoments, ::org::materials::res::Slab::FuzzTable, ::org::materials::res::Slab::DielectricAlbedo, org::terrain::kLayerListRecordsExport,
+							 org::terrain::kLayerListStateExport })
 						org::modules::DeclareShaderInterfaceResource(builder, { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
 				};
 				spdlog::info("Terrain: the RVT bakes the land form's program {:016x} ({} block rows)", program.key, rows);
@@ -342,8 +342,8 @@ namespace br::render {
 		return made;
 	}
 
-	terrain::Options::HostBake BrTerrainRvtBake() {
-		terrain::Options::HostBake bake;
+	org::terrain::Options::HostBake BrTerrainRvtBake() {
+		org::terrain::Options::HostBake bake;
 		if (BrTerrainMaterialFormInUse() != TerrainMaterialForm::Land) return bake;
 		// BR_TERRAIN_HOST_BAKE=0 keeps the module's own bake under the land form (a comparison switch: what the bake changes).
 		static const bool hostBake = [] {
@@ -353,16 +353,16 @@ namespace br::render {
 			return on;
 		}();
 		if (!hostBake) return bake;
-		const std::optional<terrain::Options::HostBake> made = BrTerrainLandRvtBake();
+		const std::optional<org::terrain::Options::HostBake> made = BrTerrainLandRvtBake();
 		return made ? *made : bake;
 	}
 
-	std::unique_ptr<org::IRenderGraphExtension> MakeBrTerrainExtension(std::shared_ptr<const terrain::Persistent> persistent, bool rvt,
+	std::unique_ptr<org::IRenderGraphExtension> MakeBrTerrainExtension(std::shared_ptr<const org::terrain::Persistent> persistent, bool rvt,
 		org::ExternalInsertPoint insertPoint) {
-		terrain::Options options;
+		org::terrain::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
-		options.shaderDirectory = BrModuleShaderDirectory(terrain::kShaderPrefix);
+		options.shaderDirectory = BrModuleShaderDirectory(org::terrain::kShaderPrefix);
 		options.persistent = std::move(persistent);
 		options.rvt = rvt;
 		options.rvtConfig = rvt ? options.persistent->rvtShape : BrTerrainRvtConfig();
@@ -372,7 +372,7 @@ namespace br::render {
 		options.declareTextures = DeclareBrTerrainTextures;
 		// The graph form bakes its own program into the RVT.
 		if (rvt) options.rvtBake = BrTerrainRvtBake();
-		return terrain::MakeExtension(std::move(options));
+		return org::terrain::MakeExtension(std::move(options));
 	}
 
 } // namespace br::render

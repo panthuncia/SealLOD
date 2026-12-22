@@ -1,6 +1,6 @@
 #pragma once
 
-#include <CORTAO/Cortao.h>
+#include <ORGCORTAO/Cortao.h>
 #include <array>
 #include <functional>
 #include <chrono>
@@ -19,7 +19,7 @@
 #include "Integrations/VirtualShadows/BrVsmBindings.h"
 #include "Lighting/Shading/RenderPasses/SlabTileClassificationPasses.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
-#include <VSM/VsmReceiver.h>
+#include <ORGVirtualShadowMaps/VsmReceiver.h>
 #include <ORGMaterials/ClosureLighting.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
 #include <ORGMaterials/Materials.h>
@@ -86,7 +86,7 @@ public:
 		m_rayTracedSunShadow = settingsManager.getSettingGetter<bool>("enableRayTracedShadows")()
 			&& DeviceManager::GetInstance().GetCLodRayTracingSupported() && !stochasticLighting;
 		m_clusteredLightingEnabled = settingsManager.getSettingGetter<bool>("enableClusteredLighting")();
-		// Receiver counters go to Vsm::Stats, and the flicker telemetry to Vsm::ReceiverHistory, which the atlas makes with frame
+		// Receiver counters go to org::vsm::res::Stats, and the flicker telemetry to org::vsm::res::ReceiverHistory, which the atlas makes with frame
 		// telemetry on; both exist only with the virtual shadow map.
 		m_virtualShadowReceiverTelemetry = m_virtualShadowMaps &&
 			!br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty();
@@ -119,7 +119,7 @@ public:
 			if (m_virtualShadowMaps) {
 				// The VSM's receiver reads (vsm.receiver) under the renderer's names; its statistics and receiver history
 				// with the telemetry.
-				vsm::DeclareReceiverReads(builder, { .telemetry = m_virtualShadowReceiverTelemetry, .bindings = &br::render::BrVsmBindings() });
+				org::vsm::DeclareReceiverReads(builder, { .telemetry = m_virtualShadowReceiverTelemetry, .bindings = &br::render::BrVsmBindings() });
 			}
 
 		if (m_clusteredLightingEnabled) {
@@ -135,7 +135,7 @@ public:
 		if (m_screenSpaceAOMode == ScreenSpaceAOMode::XeGTAO) {
 			builder.ShaderResource(Builtin::GTAO::OutputAOTerm);
 		} else if (m_screenSpaceAOMode == ScreenSpaceAOMode::CORTAO) {
-			builder.ShaderResource(cortao::res::OutputAO);
+			builder.ShaderResource(org::cortao::res::OutputAO);
 		}
 
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);

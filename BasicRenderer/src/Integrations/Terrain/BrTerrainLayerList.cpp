@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <ORGMaterials/Graph/MaterialProviders.h>
-#include <Terrain/Terrain.h>
+#include <ORGTerrainRVT/Terrain.h>
 
 #include "Integrations/Materials/Programs/BrProviderResources.h"
 #include "Interfaces/IResourceProvider.h"
@@ -130,7 +130,7 @@ namespace br::render {
 				static const org::ModuleManifest manifest = [] {
 					org::ModuleManifest made;
 					made.module = "TerrainLayers";
-					for (const auto name : { terrain::kLayerListRecordsExport, terrain::kLayerListStateExport })
+					for (const auto name : { org::terrain::kLayerListRecordsExport, org::terrain::kLayerListStateExport })
 						made.exports.push_back({ std::string(name), org::ResourceKind::Buffer, org::ResourceLifetime::Persistent });
 					return made;
 				}();
@@ -144,14 +144,14 @@ namespace br::render {
 
 			std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override {
 				if (!m_exports) return nullptr;
-				if (key == terrain::kLayerListRecordsExport) return m_resources->records;
-				if (key == terrain::kLayerListStateExport) return m_resources->state;
+				if (key == org::terrain::kLayerListRecordsExport) return m_resources->records;
+				if (key == org::terrain::kLayerListStateExport) return m_resources->state;
 				return nullptr;
 			}
 
 			std::vector<org::ResourceIdentifier> GetSupportedKeys() override {
 				if (!m_exports) return {};
-				return { std::string(terrain::kLayerListRecordsExport), std::string(terrain::kLayerListStateExport) };
+				return { std::string(org::terrain::kLayerListRecordsExport), std::string(org::terrain::kLayerListStateExport) };
 			}
 
 		  private:
@@ -162,8 +162,8 @@ namespace br::render {
 
 	} // namespace
 
-	void PublishBrTerrainLayerList(const terrain::gpu::TerrainSetInfo& set, std::span<const terrain::gpu::TerrainRegionInfo> regions,
-		std::span<const terrain::gpu::TerrainLayerRefInfo> layerRefs, std::span<const terrain::gpu::TerrainLayerInfo> layers) {
+	void PublishBrTerrainLayerList(const org::terrain::gpu::TerrainSetInfo& set, std::span<const org::terrain::gpu::TerrainRegionInfo> regions,
+		std::span<const org::terrain::gpu::TerrainLayerRefInfo> layerRefs, std::span<const org::terrain::gpu::TerrainLayerInfo> layers) {
 		const Layout& layout = RecordLayout();
 		const uint32_t cells = set.regionCountX * set.regionCountY;
 		std::vector<uint32_t> state(kStateRows * 4u, 0u);
@@ -183,7 +183,7 @@ namespace br::render {
 				records.assign(size_t(rows) * 4u, 0u);
 				uint32_t k = 0;
 				for (uint32_t c = 0; c < cells; ++c) {
-					const terrain::gpu::TerrainRegionInfo& region = regions[set.regionBase + c];
+					const org::terrain::gpu::TerrainRegionInfo& region = regions[set.regionBase + c];
 					records[c * 4u + 0u] = cells + k * layout.stride;
 					records[c * 4u + 1u] = region.layerRefCount;
 					status.maxRecordsPerCell = (std::max)(status.maxRecordsPerCell, region.layerRefCount);
@@ -230,9 +230,9 @@ namespace br::render {
 
 	void RegisterBrTerrainLayerListResources() {
 		std::vector<org::modules::ShaderInterfaceResource> resources;
-		for (const auto name : { terrain::kLayerListRecordsExport, terrain::kLayerListStateExport })
+		for (const auto name : { org::terrain::kLayerListRecordsExport, org::terrain::kLayerListStateExport })
 			resources.push_back({ .name = std::string(name), .access = org::modules::ShaderInterfaceAccess::ShaderResource, .optional = true });
-		RegisterBrProviderResourceInterface(std::string(terrain::kLayerListResources), std::move(resources));
+		RegisterBrProviderResourceInterface(std::string(org::terrain::kLayerListResources), std::move(resources));
 	}
 
 	std::unique_ptr<org::IRenderGraphExtension> MakeBrTerrainLayerListExtension(bool pass, bool exports, org::ExternalInsertPoint insertPoint) {

@@ -40,9 +40,9 @@ struct ClassifiedDirectStaticPart
 
 struct DirectStaticShaderVariantOptions
 {
-	CLodSoftwareRasterMode softwareRasterMode{ CLodSoftwareRasterMode::Compute };
-	CLodVSMRasterMode vsmRasterMode{ CLodVSMRasterMode::Standard };
-	CLodTransparencyMode transparencyMode{ CLodTransparencyMode::Disabled };
+	org::clod::CLodSoftwareRasterMode softwareRasterMode{ org::clod::CLodSoftwareRasterMode::Compute };
+	org::clod::CLodVSMRasterMode vsmRasterMode{ org::clod::CLodVSMRasterMode::Standard };
+	org::clod::CLodTransparencyMode transparencyMode{ org::clod::CLodTransparencyMode::Disabled };
 	bool reyesEnabled{ true };
 };
 
@@ -80,21 +80,21 @@ inline std::vector<ShaderVariantRequest> CollectDirectStaticShaderVariantRequest
 				.kind = ShaderVariantKind::ClusterLODRaster,
 				.materialRasterFlags = rasterFlags,
 				.singleView = true });
-			if (CLodSoftwareRasterUsesCompute(options.softwareRasterMode)) {
+			if (org::clod::CLodSoftwareRasterUsesCompute(options.softwareRasterMode)) {
 				AddUniqueDirectStaticShaderRequest(requests, {
 					.kind = ShaderVariantKind::ClusterLODSoftwareRaster,
 					.materialRasterFlags = rasterFlags,
-					.rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer });
+					.rasterOutputKind = org::clod::CLodRasterOutputKind::VisibilityBuffer });
 			}
-			if (!CLodVSMRasterModeUsesLegacyRasterOnly(options.vsmRasterMode)) {
+			if (!org::clod::CLodVSMRasterModeUsesLegacyRasterOnly(options.vsmRasterMode)) {
 				AddUniqueDirectStaticShaderRequest(requests, {
 					.kind = ShaderVariantKind::ClusterLODVirtualShadowRaster,
 					.materialRasterFlags = rasterFlags });
-				if (CLodSoftwareRasterUsesCompute(options.softwareRasterMode)) {
+				if (org::clod::CLodSoftwareRasterUsesCompute(options.softwareRasterMode)) {
 					AddUniqueDirectStaticShaderRequest(requests, {
 						.kind = ShaderVariantKind::ClusterLODSoftwareRaster,
 						.materialRasterFlags = rasterFlags,
-						.rasterOutputKind = CLodRasterOutputKind::VirtualShadow });
+						.rasterOutputKind = org::clod::CLodRasterOutputKind::VirtualShadow });
 				}
 			}
 			// No transparent raster variants: a material's own bucket is skipped by AVBOIT and deep visibility (stage 14f); a

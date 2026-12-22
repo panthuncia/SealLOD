@@ -1,7 +1,7 @@
 #pragma once
 
-// BasicRenderer's view of CLod's build types. CLod's own are in CLod/ClusterLODBuildTypes.h (settings, outputs, voxel model)
-// and CLod/CLodMeshIngest.h (the mesh-ingest input). This header adds what BasicRenderer keeps around them: MeshIngestBuilder
+// BasicRenderer's view of CLod's build types. CLod's own are in ORGClusterLOD/ClusterLODBuildTypes.h (settings, outputs, voxel model)
+// and ORGClusterLOD/CLodMeshIngest.h (the mesh-ingest input). This header adds what BasicRenderer keeps around them: MeshIngestBuilder
 // (CLod's ingest, plus the renderer's Mesh and the collision proxy), MeshCpuDataPolicy, ClusterLODAssemblySkeletonData (the
 // importers' skeleton and wind input to the skeleton artifact), and the BasicRenderer headers it has always brought
 // (VertexFlags, MeshData, the skeleton artifact and wind metadata, MeshCollisionProxy). No GPU / RHI dependencies.
@@ -14,8 +14,8 @@
 #include <vector>
 #include <directxmath.h>
 
-#include <CLod/ClusterLODBuildTypes.h>
-#include <CLod/CLodMeshIngest.h>
+#include <ORGClusterLOD/ClusterLODBuildTypes.h>
+#include <ORGClusterLOD/CLodMeshIngest.h>
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include <BasicRenderer/Assets/MeshData.h>
 #include "BasicRenderer/Scene/Animation/DynamicWindMetadata.h"
@@ -63,16 +63,16 @@ struct ClusterLODAssemblySkeletonData
 // MeshIngestBuilder
 
 // CLod's mesh ingest (raw vertex/index data in, ClusterLOD artifacts out, CPU only) that can also make the renderer's Mesh.
-// Build() is implemented in the renderer (Mesh.cpp); the builds are clod::MeshIngest's.
-class MeshIngestBuilder : public clod::MeshIngest {
+// Build() is implemented in the renderer (Mesh.cpp); the builds are org::clod::MeshIngest's.
+class MeshIngestBuilder : public org::clod::MeshIngest {
 public:
-	using clod::MeshIngest::MeshIngest;
+	using org::clod::MeshIngest::MeshIngest;
 
 	// GPU-side: creates a Mesh object with buffer views.
 	// Only implemented in the renderer (Mesh.cpp); not available in headless builds.
 	std::shared_ptr<Mesh> Build(
 		const std::shared_ptr<Material>& material,
-		std::optional<ClusterLODPrebuiltData>&& prebuiltClusterLOD = std::nullopt,
+		std::optional<org::clod::ClusterLODPrebuiltData>&& prebuiltClusterLOD = std::nullopt,
 		MeshCpuDataPolicy cpuDataPolicy = MeshCpuDataPolicy::Retain);
 
 	// Extensions/MeshCollisionProxy.h: the collision proxy an importer made from this builder's source geometry (when a
@@ -91,9 +91,9 @@ private:
 
 namespace br {
 
-// Installs BasicRenderer's services into CLod (CLod/CLodBuildHost.h): a task runner over TaskSchedulerManager, so CLod's
+// Installs BasicRenderer's services into CLod (ORGClusterLOD/CLodBuildHost.h): a task runner over TaskSchedulerManager, so CLod's
 // parallel loops run where TaskSchedulerManager::ParallelFor ran them before CLod had its own runner, and the skeleton
-// artifact check for cached assemblies. Idempotent. Defined in src/Assets/Geometry/MeshIngestBuilder.cpp.
+// artifact check for cached assemblies; also its paths (InstallCLodHostPaths, CachePaths.h). Idempotent. Defined in src/Assets/Geometry/MeshIngestBuilder.cpp.
 bool InstallCLodHostServices() noexcept;
 
 namespace detail {

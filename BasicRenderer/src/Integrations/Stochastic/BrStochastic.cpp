@@ -7,9 +7,9 @@
 #include <mutex>
 #include <utility>
 
-#include <CLod/Runtime/CLodHost.h>
-#include <CLod/Runtime/CLodRayTracing.h>
-#include <StochasticLighting/StochasticLighting.h>
+#include <ORGClusterLOD/Runtime/CLodHost.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
+#include <ORGStochasticDI/StochasticLighting.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
@@ -69,14 +69,14 @@ namespace br::render {
 
 	} // namespace
 
-	std::unique_ptr<org::IRenderGraphExtension> MakeBrStochasticExtension(std::shared_ptr<clod::ICLodRayTracingScene> rayTracing,
+	std::unique_ptr<org::IRenderGraphExtension> MakeBrStochasticExtension(std::shared_ptr<org::clod::ICLodRayTracingScene> rayTracing,
 		std::shared_ptr<org::ResourceGroup> slabs) {
 		auto& settings = SettingsManager::GetInstance();
 
-		stochastic::Options options;
+		org::stochasticdi::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
-		options.shaderDirectory = BrModuleShaderDirectory(stochastic::kShaderPrefix);
+		options.shaderDirectory = BrModuleShaderDirectory(org::stochasticdi::kShaderPrefix);
 		options.renderSize = [] {
 			const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 			return std::array<uint32_t, 2>{ resolution.x, resolution.y };
@@ -103,7 +103,7 @@ namespace br::render {
 		// stochastic.visibility (shaders/host/stochastic/stochastic_visibility.hlsli): CLod's ray tracing scene and what the alpha test of
 		// a ray's candidate hits reads (as the ray traced sun shadow declares).
 		options.declareVisibility = [slabs](org::PassBuilder& builder) {
-			clod::DeclareCLodRayTracing(builder);
+			org::clod::DeclareCLodRayTracing(builder);
 			if (slabs) builder.ShaderResource(ResourceGroupResolver(slabs));
 			builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
@@ -112,11 +112,11 @@ namespace br::render {
 				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
 				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
 		};
-		// The hit test's variant (clod::CLodHostRayHitDefines: the material program table's coverage dispatch, OP6.3c). What it reads
-		// is declared by clod::DeclareCLodRayTracing above.
-		options.visibilityDefines = [] { return clod::CLodHostRayHitDefines(); };
+		// The hit test's variant (org::clod::CLodHostRayHitDefines: the material program table's coverage dispatch, OP6.3c). What it reads
+		// is declared by org::clod::DeclareCLodRayTracing above.
+		options.visibilityDefines = [] { return org::clod::CLodHostRayHitDefines(); };
 		// The ray tracing scene's TLAS, CLAS info and instance rows (STOCHASTIC_HOST_ROOT0..2).
-		options.visibilityRootValues = [rayTracing](std::span<uint32_t, stochastic::kHostRootValues> values) {
+		options.visibilityRootValues = [rayTracing](std::span<uint32_t, org::stochasticdi::kHostRootValues> values) {
 			if (!rayTracing) return;
 			std::scoped_lock lock(rayTracing->FrameOperationMutex());
 			values[0] = rayTracing->GetTlasSrv();
@@ -141,12 +141,12 @@ namespace br::render {
 			}
 			return hash;
 		};
-		return stochastic::MakeExtension(std::move(options));
+		return org::stochasticdi::MakeExtension(std::move(options));
 	}
 
-	std::shared_ptr<const stochastic::Frame> MakeBrStochasticFrame(const UpdateContext& update) {
+	std::shared_ptr<const org::stochasticdi::Frame> MakeBrStochasticFrame(const UpdateContext& update) {
 		static const BrStochasticSettings settings;
-		auto frame = std::make_shared<stochastic::Frame>();
+		auto frame = std::make_shared<org::stochasticdi::Frame>();
 		frame->width = update.renderResolution.x;
 		frame->height = update.renderResolution.y;
 		frame->frameNumber = update.frameNumber;
@@ -166,13 +166,13 @@ namespace br::render {
 		const auto bind = [&](std::string_view logical, std::string_view host) {
 			bindings.resources.emplace(std::string(logical), std::string(host));
 		};
-		bind(stochastic::in::LinearDepth, Builtin::PrimaryCamera::LinearDepthMap);
-		bind(stochastic::in::Motion, Builtin::Surface::Motion);
-		bind(stochastic::in::NormalRoughness, Builtin::Surface::NormalRoughness);
-		bind(stochastic::in::DiffuseAlbedo, Builtin::Surface::BaseColorOpacity);
-		bind(stochastic::in::SpecularAlbedo, Builtin::Surface::SpecularAo);
-		bind(stochastic::in::Diffuse, Builtin::StochasticLighting::Diffuse);
-		bind(stochastic::in::Specular, Builtin::StochasticLighting::Specular);
+		bind(org::stochasticdi::in::LinearDepth, Builtin::PrimaryCamera::LinearDepthMap);
+		bind(org::stochasticdi::in::Motion, Builtin::Surface::Motion);
+		bind(org::stochasticdi::in::NormalRoughness, Builtin::Surface::NormalRoughness);
+		bind(org::stochasticdi::in::DiffuseAlbedo, Builtin::Surface::BaseColorOpacity);
+		bind(org::stochasticdi::in::SpecularAlbedo, Builtin::Surface::SpecularAo);
+		bind(org::stochasticdi::in::Diffuse, Builtin::StochasticLighting::Diffuse);
+		bind(org::stochasticdi::in::Specular, Builtin::StochasticLighting::Specular);
 		return bindings;
 	}
 

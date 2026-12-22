@@ -179,10 +179,10 @@ inline void BuildGTAOPipeline(org::RenderGraph* graph, const Components::Camera*
     TagPassTechnique(graph, "GTAODenoisePass", "Post Process::GTAO");
 }
 
-// CORTAO (Plugins/CORTAO, docs/lighting.md "Ambient occlusion"): its resources and three passes, writing cortao::res::OutputAO.
+// CORTAO (Plugins/CORTAO, docs/lighting.md "Ambient occlusion"): its resources and three passes, writing org::cortao::res::OutputAO.
 inline void BuildCORTAOPipeline(org::RenderGraph* graph) {
-    cortao::AddPasses(*graph, br::render::MakeBrCortaoOptions());
-    for (const std::string_view pass : { cortao::kPrepassName, cortao::kMainPassName, cortao::kFilterPassName }) {
+    org::cortao::AddPasses(*graph, br::render::MakeBrCortaoOptions());
+    for (const std::string_view pass : { org::cortao::kPrepassName, org::cortao::kMainPassName, org::cortao::kFilterPassName }) {
         TagPassTechnique(graph, pass, "Post Process::CORTAO");
     }
 }

@@ -86,7 +86,7 @@ namespace br::materials {
 
 	// The terrain program's graph in a form (default: the run's, BrTerrainMaterialFormInUse): the module's document (BrTerrain.h
 	// BrTerrainMaterialGraph) with the row's instance values set on its constant nodes (terrain_set, sample_flags,
-	// displacement_min, displacement_max; terrain::kMaterialConstants). Throws when the document does not load.
+	// displacement_min, displacement_max; org::terrain::kMaterialConstants). Throws when the document does not load.
 	org::materials::graph::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain);
 	org::materials::graph::MaterialGraph BuildTerrainMaterialGraph(const TerrainGraphArguments& terrain, TerrainMaterialForm form);
 

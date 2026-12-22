@@ -1351,7 +1351,7 @@ public:
     explicit BinaryReader(const fs::path& path)
     {
         BT_ZONE_SCOPE("NifLoader::BinaryReader::OpenMappedFile");
-        if (CachePack::Entry packed{}; CachePack::Find(path, packed) && packed.size <= 512ull * 1024ull * 1024ull) {
+        if (org::clod::CachePack::Entry packed{}; org::clod::CachePack::Find(path, packed) && packed.size <= 512ull * 1024ull * 1024ull) {
             bytes = reinterpret_cast<const std::uint8_t*>(packed.data);
             size = static_cast<std::size_t>(packed.size);
             valid = true;
@@ -2258,7 +2258,7 @@ bool ReadObjectReyesAtlasBakeData(
     return true;
 }
 
-void WritePrebuilt(BinaryWriter& writer, const ClusterLODPrebuiltData& data)
+void WritePrebuilt(BinaryWriter& writer, const org::clod::ClusterLODPrebuiltData& data)
 {
     writer.PodVector(data.groups);
     writer.PodVector(data.segments);
@@ -2333,7 +2333,7 @@ bool ReadObjectReyesAtlasCacheIdentity(
 	return true;
 }
 
-bool ReadPrebuilt(BinaryReader& reader, ClusterLODPrebuiltData& data)
+bool ReadPrebuilt(BinaryReader& reader, org::clod::ClusterLODPrebuiltData& data)
 {
     return reader.PodVector(data.groups) &&
         reader.PodVector(data.segments) &&
@@ -2372,19 +2372,19 @@ bool ReadPrebuilt(BinaryReader& reader, ClusterLODPrebuiltData& data)
 }
 
 bool PrebuiltContainsObjectReyesAtlasUvSet(
-	const ClusterLODPrebuiltData& prebuilt,
+	const org::clod::ClusterLODPrebuiltData& prebuilt,
 	std::uint32_t requiredUvSetIndex)
 {
 	if (prebuilt.trianglePageCount == 0u ||
 		prebuilt.trianglePageCount > prebuilt.pageDiskLocators.size()) {
 		return false;
 	}
-	const std::wstring containerPath = CLodCache::ResolveContainerPath(prebuilt.cacheSource);
+	const std::wstring containerPath = org::clod::CLodCache::ResolveContainerPath(prebuilt.cacheSource);
 	if (containerPath.empty()) {
 		return false;
 	}
-	std::shared_ptr<const CLodCache::MappedContainerLease> container;
-	if (!CLodCache::AcquireMappedContainer(
+	std::shared_ptr<const org::clod::CLodCache::MappedContainerLease> container;
+	if (!org::clod::CLodCache::AcquireMappedContainer(
 		containerPath,
 		static_cast<std::uint32_t>(prebuilt.pageDiskLocators.size()),
 		container)) {
@@ -2393,14 +2393,14 @@ bool PrebuiltContainsObjectReyesAtlasUvSet(
 	for (std::uint32_t pageIndex = 0u; pageIndex < prebuilt.trianglePageCount; ++pageIndex) {
 		const auto& locator = prebuilt.pageDiskLocators[pageIndex];
 		std::span<const std::byte> page;
-		if (locator.blobSizeBytes < sizeof(CLodPageHeader) ||
+		if (locator.blobSizeBytes < sizeof(org::clod::CLodPageHeader) ||
 			!container->GetBlob(locator.blobOffset, locator.blobSizeBytes, page) ||
-			page.size() < sizeof(CLodPageHeader)) {
+			page.size() < sizeof(org::clod::CLodPageHeader)) {
 			return false;
 		}
-		CLodPageHeader header{};
+		org::clod::CLodPageHeader header{};
 		std::memcpy(std::addressof(header), page.data(), sizeof(header));
-		if (header.formatAndKind != CLOD_TRIANGLE_PAGE_MAGIC ||
+		if (header.formatAndKind != org::clod::CLOD_TRIANGLE_PAGE_MAGIC ||
 			requiredUvSetIndex >= header.uvSetCount) {
 			return false;
 		}
@@ -2512,7 +2512,7 @@ bool WritePayloadCache(
         }
         WriteMaterialDescription(writer, mesh->material->ToCacheDescription());
         WriteMaterialSource(writer, *mesh->material);
-        ClusterLODPrebuiltData prebuiltData = mesh->GetClusterLODPrebuiltData();
+        org::clod::ClusterLODPrebuiltData prebuiltData = mesh->GetClusterLODPrebuiltData();
         if (prebuiltData.assemblySkeletonArtifact.Empty() && mesh->HasBaseSkin() &&
             mesh->GetBaseSkin()->HasWindSimulationGroups()) {
             std::string artifactError;
@@ -2597,7 +2597,7 @@ bool WritePayloadCache(
 		fs::remove(temporaryPath, ec);
 		return false;
 	}
-	CachePack::NoteFileChanged(payloadPath);
+	org::clod::CachePack::NoteFileChanged(payloadPath);
 	GetRetainedCacheFiles().Forget(payloadPath);
 	if (!MoveFileExW(
 		temporaryPath.c_str(),
@@ -2664,7 +2664,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
         BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh");
         MaterialDescription desc{};
         std::optional<org::materials::skyrim::ShaderInputs> skyrimShader;
-        ClusterLODPrebuiltData prebuilt{};
+        org::clod::ClusterLODPrebuiltData prebuilt{};
         std::shared_ptr<const Mesh::ObjectReyesAtlasBakeData> atlasBakeData;
         std::uint64_t materialHash = 0;
         {
@@ -2678,7 +2678,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
             }
         }
         const std::uint64_t expectedBuildConfigHash =
-            CLodCache::ComputeBuildConfigHash(prebuilt.cacheSource.sourceIdentifier);
+            org::clod::CLodCache::ComputeBuildConfigHash(prebuilt.cacheSource.sourceIdentifier);
         if (prebuilt.cacheSource.buildConfigHash != expectedBuildConfigHash) {
             spdlog::info(
                 "nif_asset_payload_cache: stale CLod build config for '{}' mesh={} cached=0x{:016X} expected=0x{:016X}",
@@ -2701,7 +2701,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
 			}
 		}
         if (prebuilt.nodeSkinningInfos.size() != prebuilt.nodes.size() ||
-            prebuilt.nodeBoneLimit < 1u || prebuilt.nodeBoneLimit > CLOD_NODE_BONE_LIMIT_HARD_MAX) {
+            prebuilt.nodeBoneLimit < 1u || prebuilt.nodeBoneLimit > org::clod::CLOD_NODE_BONE_LIMIT_HARD_MAX) {
             spdlog::info(
                 "nif_asset_payload_cache: invalid CLod node skinning metadata for '{}' mesh={} nodes={} infos={} limit={}",
                 normalizedCacheKey,
@@ -3059,7 +3059,7 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
         const bool preBakeRequiresRecipePayload =
             objectReyesRequiresRuntimeAtlas &&
             settings.prepareObjectReyesAtlasRecipes;
-        const fs::path finalizedCachePath = CLodCache::GetCacheFilePathForSource(
+        const fs::path finalizedCachePath = org::clod::CLodCache::GetCacheFilePathForSource(
             s2ws(MakeAssetFileName(normalizedCacheKey, pathHash, effectiveContentHash)),
             stableSourceIdentifier);
         const fs::path recipeCachePath = MakeObjectReyesRecipePayloadCachePath(finalizedCachePath);
@@ -3228,7 +3228,7 @@ bool FinalizeObjectReyesPayloadCache(
 	if (stagingContentHash.empty()) {
 		stagingContentHash = contentHash;
 	}
-	const fs::path finalizedCachePath = CLodCache::GetCacheFilePathForSource(
+	const fs::path finalizedCachePath = org::clod::CLodCache::GetCacheFilePathForSource(
 		s2ws(MakeAssetFileName(normalizedCacheKey, pathHash, contentHash)),
 		MakeStableSourceIdentifier(normalizedCacheKey, contentHash));
 	fs::path stagingCachePath = cachePath;
@@ -3256,7 +3256,7 @@ bool FinalizeObjectReyesPayloadCache(
 			}
 			return false;
 		}
-		const ClusterLODPrebuiltData prebuilt = mesh->GetClusterLODPrebuiltData();
+		const org::clod::ClusterLODPrebuiltData prebuilt = mesh->GetClusterLODPrebuiltData();
 		const std::string uvIdentityMarker =
 			"#object_reyes_atlas_uv=" + std::to_string(recipe->atlasUvSetIndex);
 		if (prebuilt.cacheSource.sourceIdentifier.find(uvIdentityMarker) == std::string::npos) {

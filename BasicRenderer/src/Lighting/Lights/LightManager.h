@@ -27,7 +27,7 @@
 #include "BasicRenderer/Scene/RendererComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
-#include <VSM/VsmLightDirection.h>
+#include <ORGVirtualShadowMaps/VsmLightDirection.h>
 
 namespace br::render { class IShadowViewService; }
 namespace org { class RenderGraph; }
@@ -81,7 +81,7 @@ public:
 	void UpdateLightBufferView(org::BufferView* view, const LightInfo& data);
     void UpdateLightViewInfo(flecs::entity light);
 	// The direction a directional light's shadow map is rendered from: held while the light turns less than
-	// VsmDirectionalLightStepDegreesSettingName from it (VSM/VsmLightDirection.h). Shading and rays use the light's own.
+	// VsmDirectionalLightStepDegreesSettingName from it (ORGVirtualShadowMaps/VsmLightDirection.h). Shading and rays use the light's own.
 	DirectX::XMFLOAT3 GetShadowDirection(uint32_t lightBufferIndex, const LightInfo& light);
 	// The attached frame graph's build. A new one has an empty page cache, so held directions start over. Once a frame,
 	// before UpdateLightViewInfo.
@@ -120,7 +120,7 @@ private:
 	std::set<uint32_t> m_activeIndices;
 	std::map<uint32_t, bool> m_directionalLights;
 	// Each directional shadow caster's held shadow direction, by light buffer index. Guarded by m_lightUpdateMutex.
-	std::map<uint32_t, vsm::ShadowDirectionHold> m_shadowDirections;
+	std::map<uint32_t, org::vsm::ShadowDirectionHold> m_shadowDirections;
 	uint64_t m_shadowDirectionGraph = 0;
 
 	// The light grid's counters (LIGHT_CULLING_STATS_*), not aliased so they can be read after the graph.
@@ -147,7 +147,7 @@ private:
 		std::vector<uint64_t> viewIDs;
 	};
 	std::map<uint32_t, LocalShadowAssignment> m_localShadows;
-	std::array<bool, VsmMaxLocalFaceCount> m_localFaceUsed{};
+	std::array<bool, org::vsm::VsmMaxLocalFaceCount> m_localFaceUsed{};
 
 	std::mutex m_lightUpdateMutex;
 	std::atomic_uint64_t m_publicationRevision{1};

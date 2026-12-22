@@ -151,14 +151,14 @@ void ::ResourceManager::UpdatePerFrameBuffer(UINT cameraIndex, UINT numLights, U
 	perFrameCBData.objectParallaxHeightScale =
 		SettingsManager::GetInstance().getSettingGetter<float>("objectParallaxHeightScale")();
 	perFrameCBData.clodNormalSpreadRoughnessScale =
-		SettingsManager::GetInstance().getSettingGetter<float>(CLodNormalSpreadRoughnessScaleSettingName)();
+		SettingsManager::GetInstance().getSettingGetter<float>(org::clod::CLodNormalSpreadRoughnessScaleSettingName)();
 	perFrameCBData.clodNormalSpreadRoughnessCap =
-		SettingsManager::GetInstance().getSettingGetter<float>(CLodNormalSpreadRoughnessCapSettingName)();
+		SettingsManager::GetInstance().getSettingGetter<float>(org::clod::CLodNormalSpreadRoughnessCapSettingName)();
 	const auto debugMaterialPlusOne = [](float value) { return value >= 0.0f ? std::min(value, 1.0f) + 1.0f : 0.0f; };
 	perFrameCBData.clodDebugMaterialRoughnessPlusOne =
-		debugMaterialPlusOne(SettingsManager::GetInstance().getSettingGetter<float>(CLodDebugMaterialRoughnessSettingName)());
+		debugMaterialPlusOne(SettingsManager::GetInstance().getSettingGetter<float>(org::clod::CLodDebugMaterialRoughnessSettingName)());
 	perFrameCBData.clodDebugMaterialMetallicPlusOne =
-		debugMaterialPlusOne(SettingsManager::GetInstance().getSettingGetter<float>(CLodDebugMaterialMetallicSettingName)());
+		debugMaterialPlusOne(SettingsManager::GetInstance().getSettingGetter<float>(org::clod::CLodDebugMaterialMetallicSettingName)());
 	if (TerrainParallaxDiagnosticsEnabled()) {
 		static std::atomic_bool logged{ false };
 		bool expected = false;

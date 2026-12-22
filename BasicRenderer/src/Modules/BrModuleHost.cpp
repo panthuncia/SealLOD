@@ -115,10 +115,10 @@ public:
 		if (*type == typeid(uint8_t)) return [g = settings.getSettingGetter<uint8_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ static_cast<int64_t>(g()) }; };
 		if (*type == typeid(uint64_t)) return [g = settings.getSettingGetter<uint64_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ static_cast<int64_t>(g()) }; };
 		if (*type == typeid(int64_t)) return [g = settings.getSettingGetter<int64_t>(name)]() -> std::optional<modules::SettingValue> { return modules::SettingValue{ g() }; };
-		if (*type == typeid(CLodSoftwareRasterMode)) return EnumReader<CLodSoftwareRasterMode>(name);
-		if (*type == typeid(CLodCullingBackend)) return EnumReader<CLodCullingBackend>(name);
-		if (*type == typeid(CLodVSMRasterMode)) return EnumReader<CLodVSMRasterMode>(name);
-		if (*type == typeid(CLodTransparencyMode)) return EnumReader<CLodTransparencyMode>(name);
+		if (*type == typeid(org::clod::CLodSoftwareRasterMode)) return EnumReader<org::clod::CLodSoftwareRasterMode>(name);
+		if (*type == typeid(org::clod::CLodCullingBackend)) return EnumReader<org::clod::CLodCullingBackend>(name);
+		if (*type == typeid(org::clod::CLodVSMRasterMode)) return EnumReader<org::clod::CLodVSMRasterMode>(name);
+		if (*type == typeid(org::clod::CLodTransparencyMode)) return EnumReader<org::clod::CLodTransparencyMode>(name);
 		return [name] { return ReadRendererSetting(name); };
 	}
 
@@ -154,8 +154,8 @@ private:
 		case modules::SettingType::Float: return type == typeid(float) || type == typeid(double);
 		case modules::SettingType::Int: return IsRendererInteger(type);
 		case modules::SettingType::Enum:
-			return IsRendererInteger(type) || type == typeid(CLodSoftwareRasterMode) || type == typeid(CLodCullingBackend) ||
-				type == typeid(CLodVSMRasterMode) || type == typeid(CLodTransparencyMode) || type == typeid(CLodLodHeightMode);
+			return IsRendererInteger(type) || type == typeid(org::clod::CLodSoftwareRasterMode) || type == typeid(org::clod::CLodCullingBackend) ||
+				type == typeid(org::clod::CLodVSMRasterMode) || type == typeid(org::clod::CLodTransparencyMode) || type == typeid(org::clod::CLodLodHeightMode);
 		case modules::SettingType::String: return type == typeid(std::string);
 		}
 		return false;
@@ -186,10 +186,10 @@ private:
 		if (*type == typeid(uint64_t)) return modules::SettingValue{ static_cast<int64_t>(settings.getSettingGetter<uint64_t>(name)()) };
 		if (*type == typeid(int64_t)) return modules::SettingValue{ settings.getSettingGetter<int64_t>(name)() };
 		// The CLod enums CLod reads during graph builds: through the typed getter too, so a snapshot scope is honoured.
-		if (*type == typeid(CLodSoftwareRasterMode)) return EnumValue(settings.getSettingGetter<CLodSoftwareRasterMode>(name)());
-		if (*type == typeid(CLodCullingBackend)) return EnumValue(settings.getSettingGetter<CLodCullingBackend>(name)());
-		if (*type == typeid(CLodVSMRasterMode)) return EnumValue(settings.getSettingGetter<CLodVSMRasterMode>(name)());
-		if (*type == typeid(CLodTransparencyMode)) return EnumValue(settings.getSettingGetter<CLodTransparencyMode>(name)());
+		if (*type == typeid(org::clod::CLodSoftwareRasterMode)) return EnumValue(settings.getSettingGetter<org::clod::CLodSoftwareRasterMode>(name)());
+		if (*type == typeid(org::clod::CLodCullingBackend)) return EnumValue(settings.getSettingGetter<org::clod::CLodCullingBackend>(name)());
+		if (*type == typeid(org::clod::CLodVSMRasterMode)) return EnumValue(settings.getSettingGetter<org::clod::CLodVSMRasterMode>(name)());
+		if (*type == typeid(org::clod::CLodTransparencyMode)) return EnumValue(settings.getSettingGetter<org::clod::CLodTransparencyMode>(name)());
 		br::extensions::SettingValue value;
 		try {
 			value = br::extensions::ReadSettingValue(name);

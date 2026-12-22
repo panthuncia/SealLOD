@@ -37,7 +37,7 @@ struct StaticMeshTemplateRef {
 	std::shared_ptr<Material> material;
 	std::vector<DrawWorkloadKey> workloadKeys;
 	std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
-	BoundingSphere skinnedAssemblyBounds{};
+	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
 };
 
@@ -53,7 +53,7 @@ struct PreparedStaticMeshTemplateRef {
 	std::vector<DrawWorkloadKey> workloadKeys;
 	std::span<const DrawWorkloadKey> mappedWorkloadKeys;
 	std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
-	BoundingSphere skinnedAssemblyBounds{};
+	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
 	[[nodiscard]] std::span<const DrawWorkloadKey> WorkloadKeys() const {
 		return mappedWorkloadKeys.empty() ? std::span<const DrawWorkloadKey>{ workloadKeys } : mappedWorkloadKeys;
@@ -228,7 +228,7 @@ struct StaticImportPacket {
 		std::uint32_t meshTemplateIndex = 0;
 		std::uint64_t meshIdentity = 0;
 		std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
-		BoundingSphere skinnedAssemblyBounds{};
+		org::clod::BoundingSphere skinnedAssemblyBounds{};
 		float skinnedBoundsScale = 1.0f;
 		std::vector<DrawWorkloadKey> workloadKeys;
 	};

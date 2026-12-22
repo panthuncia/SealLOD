@@ -265,7 +265,7 @@ namespace br::staticimport
 						const auto rasterBucketIndex = materialManager->AcquireRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *request.material));
 						request.mesh->SetRasterBucketIndex(rasterBucketIndex);
 					}
-					std::vector<CLodMaterialPaletteEntry> palette;
+					std::vector<org::clod::CLodMaterialPaletteEntry> palette;
 					const auto& paletteMaterials = request.mesh->GetMaterialPalette();
 					if (paletteMaterials.size() > 1u) {
 						BT_ZONE_SCOPE("SARP::LiveSceneBridge::DrainTemplateRequests::PrepareTemplateRows::Palette");

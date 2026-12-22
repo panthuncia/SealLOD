@@ -9,10 +9,10 @@
 
 class SettingsManager;
 enum class UpscaleQualityMode;
-enum class CLodVSMRasterMode : std::uint8_t;
-enum class CLodSoftwareRasterMode : std::uint8_t;
-enum class CLodCullingBackend : std::uint8_t;
-enum class CLodTransparencyMode : std::uint8_t;
+namespace org::clod { enum class CLodVSMRasterMode : std::uint8_t; }
+namespace org::clod { enum class CLodSoftwareRasterMode : std::uint8_t; }
+namespace org::clod { enum class CLodCullingBackend : std::uint8_t; }
+namespace org::clod { enum class CLodTransparencyMode : std::uint8_t; }
 namespace org { enum class AutoAliasMode : std::uint8_t; }
 
 namespace br::extensions {
@@ -57,10 +57,10 @@ template <> std::function<float()> MakeSettingGetter<float>(const std::string& n
 template <> std::function<std::uint32_t()> MakeSettingGetter<std::uint32_t>(const std::string& name);
 template <> std::function<std::int32_t()> MakeSettingGetter<std::int32_t>(const std::string& name);
 template <> std::function<std::uint8_t()> MakeSettingGetter<std::uint8_t>(const std::string& name);
-template <> std::function<CLodVSMRasterMode()> MakeSettingGetter<CLodVSMRasterMode>(const std::string& name);
-template <> std::function<CLodSoftwareRasterMode()> MakeSettingGetter<CLodSoftwareRasterMode>(const std::string& name);
-template <> std::function<CLodCullingBackend()> MakeSettingGetter<CLodCullingBackend>(const std::string& name);
-template <> std::function<CLodTransparencyMode()> MakeSettingGetter<CLodTransparencyMode>(const std::string& name);
+template <> std::function<org::clod::CLodVSMRasterMode()> MakeSettingGetter<org::clod::CLodVSMRasterMode>(const std::string& name);
+template <> std::function<org::clod::CLodSoftwareRasterMode()> MakeSettingGetter<org::clod::CLodSoftwareRasterMode>(const std::string& name);
+template <> std::function<org::clod::CLodCullingBackend()> MakeSettingGetter<org::clod::CLodCullingBackend>(const std::string& name);
+template <> std::function<org::clod::CLodTransparencyMode()> MakeSettingGetter<org::clod::CLodTransparencyMode>(const std::string& name);
 
 template <> std::function<void(bool)> MakeSettingSetter<bool>(const std::string& name);
 template <> std::function<void(float)> MakeSettingSetter<float>(const std::string& name);
@@ -69,10 +69,10 @@ template <> std::function<void(std::int32_t)> MakeSettingSetter<std::int32_t>(co
 template <> std::function<void(std::uint8_t)> MakeSettingSetter<std::uint8_t>(const std::string& name);
 template <> std::function<void(org::AutoAliasMode)> MakeSettingSetter<org::AutoAliasMode>(const std::string& name);
 template <> std::function<void(UpscaleQualityMode)> MakeSettingSetter<UpscaleQualityMode>(const std::string& name);
-template <> std::function<void(CLodVSMRasterMode)> MakeSettingSetter<CLodVSMRasterMode>(const std::string& name);
-template <> std::function<void(CLodCullingBackend)> MakeSettingSetter<CLodCullingBackend>(const std::string& name);
-template <> std::function<void(CLodSoftwareRasterMode)> MakeSettingSetter<CLodSoftwareRasterMode>(const std::string& name);
-template <> std::function<void(CLodTransparencyMode)> MakeSettingSetter<CLodTransparencyMode>(const std::string& name);
+template <> std::function<void(org::clod::CLodVSMRasterMode)> MakeSettingSetter<org::clod::CLodVSMRasterMode>(const std::string& name);
+template <> std::function<void(org::clod::CLodCullingBackend)> MakeSettingSetter<org::clod::CLodCullingBackend>(const std::string& name);
+template <> std::function<void(org::clod::CLodSoftwareRasterMode)> MakeSettingSetter<org::clod::CLodSoftwareRasterMode>(const std::string& name);
+template <> std::function<void(org::clod::CLodTransparencyMode)> MakeSettingSetter<org::clod::CLodTransparencyMode>(const std::string& name);
 
 
 class SettingSubscription {

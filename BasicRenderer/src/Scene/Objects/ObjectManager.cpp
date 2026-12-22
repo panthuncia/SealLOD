@@ -36,16 +36,16 @@
 
 namespace {
 
-BoundingSphere FitBoundingSpheres(std::span<const BoundingSphere> spheres)
+org::clod::BoundingSphere FitBoundingSpheres(std::span<const org::clod::BoundingSphere> spheres)
 {
-	BoundingSphere result{};
+	org::clod::BoundingSphere result{};
 	if (spheres.empty()) return result;
 	const meshopt_Bounds fitted = meshopt_computeSphereBounds(
 		&spheres.front().sphere.x,
 		spheres.size(),
-		sizeof(BoundingSphere),
+		sizeof(org::clod::BoundingSphere),
 		&spheres.front().sphere.w,
-		sizeof(BoundingSphere));
+		sizeof(org::clod::BoundingSphere));
 	result.sphere = DirectX::XMFLOAT4(
 		fitted.center[0], fitted.center[1], fitted.center[2],
 		fitted.radius * (1.0f + 1.0e-5f));
@@ -1897,7 +1897,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 			auto& drawInfo = drawInfos[pendingDrawRecord.objectIndex];
 			auto& view = drawRecordViews[drawRecordViewIndex];
 			const auto drawRecordIndex = static_cast<unsigned int>(view->GetOffset() / sizeof(InstanceDrawRecordCB));
-			if (drawRecordIndex > PackedVisibleClusterInstanceMask) {
+			if (drawRecordIndex > org::clod::PackedVisibleClusterInstanceMask) {
 				spdlog::warn("ObjectManager::AddObjectsBulk: instance draw record index {} exceeds packed visible-cluster 22-bit capacity", drawRecordIndex);
 			}
 			m_stats.maxDrawRecordIndex = std::max<std::uint64_t>(m_stats.maxDrawRecordIndex, drawRecordIndex);
@@ -2527,8 +2527,8 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 
 		struct TypeBounds {
 			std::uint32_t slot;
-			std::vector<BoundingSphere> components;
-			BoundingSphere bounds;
+			std::vector<org::clod::BoundingSphere> components;
+			org::clod::BoundingSphere bounds;
 			float scale;
 		};
 		std::vector<TypeBounds> skinnedTypes;
@@ -3401,8 +3401,8 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 		for (std::size_t groupIndex = 0; groupIndex < drawInfos.size() && groupIndex < packet.transformRanges.size(); ++groupIndex) {
 			struct TypeBounds {
 				std::uint32_t slot;
-				std::vector<BoundingSphere> components;
-				BoundingSphere bounds;
+				std::vector<org::clod::BoundingSphere> components;
+				org::clod::BoundingSphere bounds;
 				float scale;
 			};
 			std::vector<TypeBounds> types;
@@ -3534,7 +3534,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 					const auto drawRecordOffset =
 						drawRecordRange.offset + drawRecordOrdinal * sizeof(InstanceDrawRecordCB);
 					const auto drawRecordIndex = static_cast<unsigned int>(drawRecordOffset / sizeof(InstanceDrawRecordCB));
-					if (drawRecordIndex > PackedVisibleClusterInstanceMask) {
+					if (drawRecordIndex > org::clod::PackedVisibleClusterInstanceMask) {
 						spdlog::warn("ObjectManager::PublishStaticImportPacket: instance draw record index {} exceeds packed visible-cluster 22-bit capacity", drawRecordIndex);
 					}
 					m_stats.maxDrawRecordIndex = std::max<std::uint64_t>(m_stats.maxDrawRecordIndex, drawRecordIndex);

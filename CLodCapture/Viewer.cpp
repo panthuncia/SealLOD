@@ -274,7 +274,7 @@ namespace clodcapture {
 		m_cutDirty = false;
 		const float effective = EffectiveThreshold();
 		if (effective != m_appliedThreshold) {
-			br::extensions::MakeSettingSetter<float>(CLodLodErrorPixelsSettingName)(effective);
+			br::extensions::MakeSettingSetter<float>(org::clod::CLodLodErrorPixelsSettingName)(effective);
 			m_appliedThreshold = effective;
 			++m_cutGeneration;
 			m_wasStable = false;
@@ -709,7 +709,7 @@ namespace clodcapture {
 		std::string error;
 		std::error_code ignored;
 		std::filesystem::create_directories(path.parent_path(), ignored);
-		if (clodeval::image::WritePng(path, static_cast<uint32_t>(width), static_cast<uint32_t>(height), rgb, error)) {
+		if (org::clod::eval::image::WritePng(path, static_cast<uint32_t>(width), static_cast<uint32_t>(height), rgb, error)) {
 			m_status = std::format("Saved {}", path.string());
 		}
 		else {
@@ -1038,7 +1038,7 @@ namespace clodcapture {
 				for (const GroupInfo& group : mesh.groups) {
 					groups.push_back({ group.depth, group.voxel ? 1 : 0, group.voxelLevel, group.enterError, std::isfinite(group.leaveError) ? group.leaveError : -1.0f, std::isfinite(group.firstVoxelError) ? group.firstVoxelError : -1.0f, group.voxelWidth, group.triangles, group.cells, group.cubes });
 				}
-				const ClusterLODCacheSource& source = mesh.cache->Prebuilt().cacheSource;
+				const org::clod::ClusterLODCacheSource& source = mesh.cache->Prebuilt().cacheSource;
 				meshes.push_back({ { "name", mesh.name }, { "short", mesh.shortName }, { "assembly", mesh.assembly }, { "identifier", source.sourceIdentifier }, { "leaf_triangles", mesh.leafTriangles }, { "groups", std::move(groups) } });
 			}
 			std::ofstream(step["dump_hierarchy"].get<std::string>()) << meshes.dump() << '\n';
@@ -1163,7 +1163,7 @@ namespace clodcapture {
 		nlohmann::json config;
 		input >> config;
 
-		CLodCache::SetCacheOnlyMode(true);
+		org::clod::CLodCache::SetCacheOnlyMode(true);
 		SetDllDirectoryA(".\\D3D\\");
 		// Before any window exists. ImGui turns this on later anyway, and a window from before the change keeps
 		// coordinates in a different scale from the renderer's.
@@ -1235,7 +1235,7 @@ namespace clodcapture {
 			if (g_quit) {
 				break;
 			}
-			if (CLodCache::GetCacheOnlyViolationCount() != 0u) {
+			if (org::clod::CLodCache::GetCacheOnlyViolationCount() != 0u) {
 				throw std::runtime_error("the cache is missing a mesh this scene needs: see the critical message in the log");
 			}
 			scene->Tick(renderer);

@@ -27,8 +27,8 @@ inline br::render::SceneIngestionConfiguration CaptureSceneIngestionConfiguratio
     result.directionalShadowSceneExtent =
         settings.getSettingGetter<float>("directionalShadowSceneExtent")();
     result.primaryCameraUsesOutputHeight =
-        settings.getSettingGetter<CLodLodHeightMode>(CLodLodHeightModeSettingName)() ==
-        CLodLodHeightMode::OutputHeight;
+        settings.getSettingGetter<org::clod::CLodLodHeightMode>(org::clod::CLodLodHeightModeSettingName)() ==
+        org::clod::CLodLodHeightMode::OutputHeight;
     return result;
 }
 

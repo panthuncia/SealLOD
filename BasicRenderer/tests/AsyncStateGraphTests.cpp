@@ -23,7 +23,7 @@
 #include "Resources/Buffers/Buffer.h"
 #include "Utilities/TripleGenerationMailbox.h"
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterRasterizationPass.h"
-#include <CLod/RootConstants/clodRasterizationRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodRasterizationRootConstants.h>
 
 #include <atomic>
 #include <cstring>
@@ -186,17 +186,17 @@ int main() {
         signature.impl = &nativeObject;
         signature.vt = &signatureTable;
 
-        ClusterRasterBindings raster{};
+        org::clod::ClusterRasterBindings raster{};
         raster.commandSignature = br::tests::ModuleSignatureOf(std::make_shared<const rhi::CommandSignaturePtr>(rhi::Device{}, signature, nullptr));
         raster.histogram = {layout, 0, 0};
         raster.visible = {layout, 1, 0};
         raster.transforms = {layout, 2, 0};
         raster.mapping = {layout, 3, 0};
         raster.indirectArgs = layout->uses[4].binding;
-        ClusterRasterFrame frame;
+        org::clod::ClusterRasterFrame frame;
         frame.viewRasterInfoTable = 1234u;
-        frame.steps = {{br::tests::ModulePipelineOf(pipeline(1)), 0}, {br::tests::ModulePipelineOf(pipeline(2)), sizeof(RasterizeClustersCommand)}};
-        ClusterRasterizationPass::Record(raster, frame, recording);
+        frame.steps = {{br::tests::ModulePipelineOf(pipeline(1)), 0}, {br::tests::ModulePipelineOf(pipeline(2)), sizeof(org::clod::RasterizeClustersCommand)}};
+        org::clod::ClusterRasterizationPass::Record(raster, frame, recording);
         Check(state.draws == 2);
     }
     {
@@ -3212,8 +3212,8 @@ int main() {
         // this test can verify lifetime without constructing GPU resources.
         auto storageSentinel = std::make_shared<int>(42);
         std::weak_ptr<int> weakStorage = storageSentinel;
-        std::shared_ptr<PagePool> pagePoolLease(
-            storageSentinel, reinterpret_cast<PagePool*>(storageSentinel.get()));
+        std::shared_ptr<org::clod::PagePool> pagePoolLease(
+            storageSentinel, reinterpret_cast<org::clod::PagePool*>(storageSentinel.get()));
         GeometryResidencyDeltaInput retainedInput{
             { { GeometryResidencyDeltaKind::AddOrReplace, { 50, 1, 4, {} } } } };
         retainedInput.pagePool = pagePoolLease;

@@ -19,7 +19,7 @@ namespace org::materials::graph { class ProviderRegistry; }
 // the sets of the providers it binds (GeneratedProgram::resources), and the program sources' store keeps their union over the
 // programs it holds (ProgramSourceStore::Resources: bound this run, or archived by the preprocess). BasicRenderer maps each set to
 // the resources it stands for (RegisterBrProviderResourceInterface; the terrain module's terrain.sampling is
-// terrain::SamplingInterfaceResources), and the passes that run programs declare the union's resources: material evaluation, hit
+// org::terrain::SamplingInterfaceResources), and the passes that run programs declare the union's resources: material evaluation, hit
 // evaluation, the compose pass (with its overlay sources' sets), the path tracer and CLod's displacing passes (the
 // clod.material.displacement interface). The path tracer's library also names them (a generated slot file,
 // MATERIALS_PROVIDER_RESOURCE_SLOTS), as its programs' closest hits take its slot list.

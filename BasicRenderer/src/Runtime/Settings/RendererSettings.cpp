@@ -31,8 +31,8 @@
 #include "PostProcessing/ToneMapping/TonemapTypes.h"
 #include "Utilities/Utilities.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
-#include <CLod/Runtime/CLodSettings.h>
-#include <VSM/VsmSettings.h>
+#include <ORGClusterLOD/Runtime/CLodSettings.h>
+#include <ORGVirtualShadowMaps/VsmSettings.h>
 #include "Runtime/GraphIntegration/FrameBuild.h"
 #include "PostProcessing/AmbientOcclusion/AmbientOcclusionSettings.h"
 #include "../shaders/PerPassRootConstants/lightCullingRootConstants.h"
@@ -299,7 +299,7 @@ uint32_t PostOverlayEpochs() { return br::render::HostEpochMaskOf({ br::render::
 void Renderer::SetSettings() {
 	auto& settingsManager = SettingsManager::GetInstance();
 
-    uint8_t numDirectionalCascades = static_cast<uint8_t>(VsmDefaultClipmapCount);
+    uint8_t numDirectionalCascades = static_cast<uint8_t>(org::vsm::VsmDefaultClipmapCount);
 	float maxShadowDistance = 100.0f;
     float directionalShadowDistanceLowerBound = maxShadowDistance;
 	settingsManager.registerSetting<uint8_t>("numDirectionalLightCascades", numDirectionalCascades);
@@ -385,13 +385,13 @@ void Renderer::SetSettings() {
         "enableTerrainRvt",
         m_pipelineRecipe.Contains<br::pipeline::TerrainRvtTechnique>());
     settingsManager.registerSetting<bool>("forceDirectTerrainRvtFallback", false);
-    // terrain::RvtConfig::refreshStalePages (BrTerrainRvtConfig): re-render RVT pages once a source texture they were short of improves.
+    // org::terrain::RvtConfig::refreshStalePages (BrTerrainRvtConfig): re-render RVT pages once a source texture they were short of improves.
     // SARP_TERRAIN_RVT_REFRESH=0 starts with it off (the menu switches it at runtime).
     settingsManager.registerSetting<bool>("terrainRvtRefreshStalePages", [] {
         const char* value = std::getenv("SARP_TERRAIN_RVT_REFRESH");
         return !(value && value[0] == '0');
     }());
-    // terrain::RvtConfig::compression (BrTerrainRvtConfig): block-compressed RVT atlases. SARP_TERRAIN_RVT_COMPRESSION=0 starts with it off.
+    // org::terrain::RvtConfig::compression (BrTerrainRvtConfig): block-compressed RVT atlases. SARP_TERRAIN_RVT_COMPRESSION=0 starts with it off.
     settingsManager.registerSetting<bool>("terrainRvtCompression", [] {
         const char* value = std::getenv("SARP_TERRAIN_RVT_COMPRESSION");
         return !(value && value[0] == '0');
@@ -665,19 +665,19 @@ void Renderer::SetSettings() {
 	settingsManager.registerSetting<float>("autoAliasPoolGrowthHeadroom", 1.5f);
     // CLod's settings, as CLod declares them (CLodSettings.h). Here, after path tracing may have replaced the recipe, whose
     // Reyes mode is clodDisableReyesRasterization's default; nothing above reads a CLod setting.
-    clod::CLodSettingHostDefaults clodHostDefaults;
+    org::clod::CLodSettingHostDefaults clodHostDefaults;
     clodHostDefaults.reyesRasterizationDisabled =
         m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
-    const auto clodDeclarations = clod::MakeCLodSettingDeclarations(clodHostDefaults);
-    clod::ForEachCLodSettingDefault(clodDeclarations,
+    const auto clodDeclarations = org::clod::MakeCLodSettingDeclarations(clodHostDefaults);
+    org::clod::ForEachCLodSettingDefault(clodDeclarations,
         [&settingsManager](const std::string& name, const auto& value) {
             settingsManager.registerSetting<std::decay_t<decltype(value)>>(name, value);
         });
-    // The VSM's own settings (VSM/VsmSettings.h) that CLod's table does not hold already, with its types and environment
+    // The VSM's own settings (ORGVirtualShadowMaps/VsmSettings.h) that CLod's table does not hold already, with its types and environment
     // defaults: the VSM's counts are uint32_t here.
     std::unordered_set<std::string> clodSettings;
     for (const auto& decl : clodDeclarations) clodSettings.insert(decl.name);
-    for (const auto& desc : vsm::MakeSettingDescs()) {
+    for (const auto& desc : org::vsm::MakeSettingDescs()) {
         if (clodSettings.contains(desc.id)) continue;
         if (const auto* flag = std::get_if<bool>(&desc.defaultValue)) settingsManager.registerSetting<bool>(desc.id, *flag);
         else if (const auto* real = std::get_if<double>(&desc.defaultValue)) settingsManager.registerSetting<float>(desc.id, static_cast<float>(*real));
@@ -880,53 +880,53 @@ void Renderer::SetSettings() {
 		m_occlusionCulling = newValue;
 		RequestGraphRebuild(std::string("setting ") + "enableOcclusionCulling", VisibilityShadingEpochs());
 		}));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<CLodCullingBackend>(CLodCullingBackendSettingName, [this](const CLodCullingBackend& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName, [this](const org::clod::CLodCullingBackend& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodCullingBackendSettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodCullingBackendSettingName), VisibilityShadingEpochs());
         }));
         m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableSceneRenderOverlap", [this](const bool& newValue) {
                 SetSceneRenderOverlapEnabled(newValue);
                 }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName, [this](const CLodSoftwareRasterMode& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName, [this](const org::clod::CLodSoftwareRasterMode& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodSoftwareRasterModeSettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodSoftwareRasterModeSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<CLodVSMRasterMode>(CLodVSMRasterModeSettingName, [this](const CLodVSMRasterMode& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodVSMRasterMode>(org::clod::CLodVSMRasterModeSettingName, [this](const org::clod::CLodVSMRasterMode& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodVSMRasterModeSettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodVSMRasterModeSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<CLodTransparencyMode>(CLodTransparencyModeSettingName, [this](const CLodTransparencyMode& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodTransparencyMode>(org::clod::CLodTransparencyModeSettingName, [this](const org::clod::CLodTransparencyMode& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodTransparencyModeSettingName), ShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodTransparencyModeSettingName), ShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(CLodDynamicWindBoundsCacheEnabledSettingName, [this](const bool&) {
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodDynamicWindBoundsCacheEnabledSettingName), VisibilityShadingEpochs());
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodDynamicWindBoundsCacheEnabledSettingName, [this](const bool&) {
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodDynamicWindBoundsCacheEnabledSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodDynamicWindBoundsCacheMiBSettingName, [this](const uint32_t&) {
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodDynamicWindBoundsCacheMiBSettingName), VisibilityShadingEpochs());
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::clod::CLodDynamicWindBoundsCacheMiBSettingName, [this](const uint32_t&) {
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodDynamicWindBoundsCacheMiBSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(CLodDynamicWindVertexCacheEnabledSettingName, [this](const bool&) {
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodDynamicWindVertexCacheEnabledSettingName), VisibilityShadingEpochs());
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodDynamicWindVertexCacheEnabledSettingName, [this](const bool&) {
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodDynamicWindVertexCacheEnabledSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodDynamicWindVertexCacheMiBSettingName, [this](const uint32_t&) {
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodDynamicWindVertexCacheMiBSettingName), VisibilityShadingEpochs());
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::clod::CLodDynamicWindVertexCacheMiBSettingName, [this](const uint32_t&) {
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodDynamicWindVertexCacheMiBSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(VsmDirectionalReceiverSubpageModeSettingName, [this](const uint32_t&) {
-        RequestGraphRebuild(std::string("setting ") + std::string(VsmDirectionalReceiverSubpageModeSettingName), VisibilityShadingEpochs());
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::vsm::VsmDirectionalReceiverSubpageModeSettingName, [this](const uint32_t&) {
+        RequestGraphRebuild(std::string("setting ") + std::string(org::vsm::VsmDirectionalReceiverSubpageModeSettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodVisibleClusterCapacitySettingName, [this](const uint32_t& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::clod::CLodVisibleClusterCapacitySettingName, [this](const uint32_t& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodVisibleClusterCapacitySettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodVisibleClusterCapacitySettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(CLodWorkGraphReyesVisibilitySettingName, [this](const bool& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodWorkGraphReyesVisibilitySettingName, [this](const bool& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodWorkGraphReyesVisibilitySettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodWorkGraphReyesVisibilitySettingName), VisibilityShadingEpochs());
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(CLodWorkGraphRigidOnlySettingName, [this](const bool& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodWorkGraphRigidOnlySettingName, [this](const bool& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodWorkGraphRigidOnlySettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodWorkGraphRigidOnlySettingName), VisibilityShadingEpochs());
         }));
-        m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(CLodDisableReyesRasterizationSettingName, [this](const bool& newValue) {
+        m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodDisableReyesRasterizationSettingName, [this](const bool& newValue) {
             if (m_syncingPipelineTopologySettings) {
                 return;
             }
@@ -951,13 +951,13 @@ void Renderer::SetSettings() {
             setReyes(recipe);
             RequestPipelineReplacement(std::move(recipe));
             }));
-        m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName, [this](const uint32_t& newValue) {
+        m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::vsm::VsmDirectionalMaxBackingResolutionSettingName, [this](const uint32_t& newValue) {
             (void)newValue;
-            RequestGraphRebuild(std::string("setting ") + std::string(VsmDirectionalMaxBackingResolutionSettingName), VisibilityShadingEpochs());
+            RequestGraphRebuild(std::string("setting ") + std::string(org::vsm::VsmDirectionalMaxBackingResolutionSettingName), VisibilityShadingEpochs());
             }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(CLodReyesResourceBudgetBytesSettingName, [this](const uint32_t& newValue) {
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::clod::CLodReyesResourceBudgetBytesSettingName, [this](const uint32_t& newValue) {
         (void)newValue;
-        RequestGraphRebuild(std::string("setting ") + std::string(CLodReyesResourceBudgetBytesSettingName), VisibilityShadingEpochs());
+        RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodReyesResourceBudgetBytesSettingName), VisibilityShadingEpochs());
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableBloom", [this](const bool& newValue) {
         m_bloom = newValue;

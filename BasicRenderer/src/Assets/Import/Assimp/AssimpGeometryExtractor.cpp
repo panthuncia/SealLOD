@@ -35,12 +35,12 @@ struct PackedSkinningInfluences
 	DirectX::XMFLOAT4 weights1{ 0, 0, 0, 0 };
 };
 
-CLodCacheLoader::MeshCacheIdentity BuildAssimpCacheIdentity(
+org::clod::CLodCacheLoader::MeshCacheIdentity BuildAssimpCacheIdentity(
 	const std::string& sourceFilePath,
 	const aiMesh* mesh,
 	unsigned int meshIndex)
 {
-	CLodCacheLoader::MeshCacheIdentity identity{};
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	identity.sourceIdentifier = NormalizeCacheSourcePath(sourceFilePath);
 	identity.primPath = "/Assimp/Mesh/" + std::to_string(meshIndex);
 	if (mesh != nullptr && mesh->mName.length > 0) {
@@ -225,11 +225,11 @@ ExtractionResult ExtractAll(const aiScene* pScene, const std::string& sourceFile
 
 		// CLod cache identity + try load
 		auto cacheIdentity = BuildAssimpCacheIdentity(sourceFilePath, aMesh, i);
-		auto prebuiltData = CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
+		auto prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
 
 		// Populate MeshIngestBuilder
 		MeshIngestBuilder ingest(vertexSize, hasBones ? skinningVertexSize : 0, meshFlags,
-			GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier));
+			org::clod::GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier));
         ingest.SetUvSets(std::move(uvSets));
 		ingest.ReserveVertices(numVertices);
 		if (hasBones) {
@@ -249,15 +249,15 @@ ExtractionResult ExtractAll(const aiScene* pScene, const std::string& sourceFile
 
 		// Build CLod cache if needed
 		if (!prebuiltData.has_value()) {
-			ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
-			ClusterLODPrebuiltData savedPrebuiltData;
+			org::clod::ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
+			org::clod::ClusterLODPrebuiltData savedPrebuiltData;
 
-			auto loadedBeforeSave = CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
+			auto loadedBeforeSave = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
 			if (loadedBeforeSave.has_value()) {
 				prebuiltData = std::move(loadedBeforeSave);
 			}
-			else if (CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData)) {
-				auto diskBackedPrebuilt = CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
+			else if (org::clod::CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData)) {
+				auto diskBackedPrebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
 				if (diskBackedPrebuilt.has_value()) {
 					prebuiltData = std::move(diskBackedPrebuilt);
 				}

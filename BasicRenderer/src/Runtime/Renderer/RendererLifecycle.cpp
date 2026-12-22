@@ -54,7 +54,7 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "Terrain/Residency/TerrainManager.h"
-#include <CLod/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include "Runtime/Device/DeletionManager.h"
 #include "Render/Runtime/OpenRenderGraphSettings.h"
 #include "Render/Runtime/UploadPolicyServiceAccess.h"
@@ -148,7 +148,7 @@ void Renderer::Cleanup() {
 	spdlog::info("Stalling pipeline for cleanup");
 	StallPipeline("shutdown");
     // The streaming service outlives the graphs' extension instances; it stops here, before the graphs and their buffers go.
-    if (m_producerPersistentState && m_producerPersistentState->clodStreaming) clod::DetachCLodStreamingGraph(*m_producerPersistentState->clodStreaming);
+    if (m_producerPersistentState && m_producerPersistentState->clodStreaming) org::clod::DetachCLodStreamingGraph(*m_producerPersistentState->clodStreaming);
     // It holds the path tracer's accumulation buffer and dispatch arguments, which must go before the allocator does.
     m_pathTraceState.reset();
     // The cross-epoch objects go with the graphs that use them.
@@ -268,7 +268,7 @@ void Renderer::Cleanup() {
     m_debugSceneSnapshots.reset();
     m_publishedResourceEntities.clear();
     // CLod's diagnostics directory lists this renderer's resources; it empties with the ECS world they were published in before.
-    clod::ResetCLodDiagnostics();
+    org::clod::ResetCLodDiagnostics();
     // Cleanup tears down the device. Preserve the state container so a module
     // owner can replay CPU scene metadata, but discard all device-bound state.
     m_producerPersistentState->terrain.reset();
@@ -950,7 +950,7 @@ void Renderer::Initialize(
     m_frameTransients = std::make_shared<org::services::FrameTransients>();
     if (m_pMaterialManager) m_pMaterialManager->SetMaterialsModule(m_materialsModule);
     m_textureJobs->StartSelfTestIfRequested();
-    m_clodRayTracingSystem = clod::CreateCLodRayTracingSystem();
+    m_clodRayTracingSystem = org::clod::CreateCLodRayTracingSystem();
     m_pEnvironmentManager->SetBc6hCompressor([factory = m_pTextureFactory.get()](std::shared_ptr<TextureSourceData> source,
         std::string name, std::function<void(std::shared_ptr<TextureSourceData>)> done) {
         return factory->SubmitBC6HCompressionJob(std::move(source), std::move(name), std::move(done));

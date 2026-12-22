@@ -36,7 +36,7 @@
 #include "Integrations/CLod/MeshManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
 #include "BasicRenderer/Assets/MaterialTextureStreaming.h"
-#include <CLod/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include "Utilities/Utilities.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
 

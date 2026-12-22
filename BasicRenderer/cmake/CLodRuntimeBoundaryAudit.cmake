@@ -1,6 +1,6 @@
 # Counts how often the CLod runtime includes BasicRenderer. Run as: cmake -DCLOD_BR_ROOT=<BasicRenderer/BasicRenderer> -P <this file>
 #
-# The CLod runtime is every C++ source and header under the ClusterLOD module's src/Runtime/ and include/CLod/Runtime/
+# The CLod runtime is every C++ source and header under the ClusterLOD module's src/Runtime/ and include/ORGClusterLOD/Runtime/
 # (CLOD_MODULE_ROOT, default ../Plugins/ClusterLOD). Each #include line of those files is resolved the way the compiler finds it
 # (beside the including file, then the module's src/Runtime/ and include/, then BasicRenderer's include/, src/, generated/, the root
 # and shaders/). A line counts when it lands in BasicRenderer's tree (but include/ThirdParty/, vendored code). Headers outside it
@@ -27,7 +27,7 @@ set(_ownedPrefixes "include/ThirdParty/")
 set(_searchDirs "${_module}/src/Runtime" "${_module}/include" "${_root}/include" "${_root}/src" "${_root}/generated" "${_root}" "${_root}/shaders")
 
 set(_globs)
-foreach(_dir src/Runtime include/CLod/Runtime)
+foreach(_dir src/Runtime include/ORGClusterLOD/Runtime)
     foreach(_ext h hpp cpp inl)
         list(APPEND _globs "${_module}/${_dir}/*.${_ext}")
     endforeach()

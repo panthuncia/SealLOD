@@ -89,7 +89,7 @@ ExtractionResult ExtractAll(const std::string& filePath, const ExtractOptions& o
 // A primitive's CLod cache identity and the vertex format its mesh is made with, from the document alone: what a
 // cached scene records so its meshes are made exactly as an import of the source makes them.
 struct PrimitiveFormat {
-	CLodCacheLoader::MeshCacheIdentity identity;
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity;
 	unsigned int vertexFlags = 0;
 	unsigned int vertexSize = 0;
 	unsigned int skinningVertexSize = 0;

@@ -34,22 +34,22 @@ namespace br::staticimport
 		bool terrainReyesEnabled = false;
 		float terrainDisplacementScale = 0.0f;
 		float terrainParallaxFadeEndDistance = 0.0f;
-		CLodSoftwareRasterMode softwareRasterMode{};
-		CLodVSMRasterMode vsmRasterMode{};
-		CLodTransparencyMode transparencyMode{};
+		org::clod::CLodSoftwareRasterMode softwareRasterMode{};
+		org::clod::CLodVSMRasterMode vsmRasterMode{};
+		org::clod::CLodTransparencyMode transparencyMode{};
 
 		static StaticSceneRenderSettings Capture()
 		{
 			StaticSceneRenderSettings result;
-			result.reyesEnabled = !br::extensions::MakeSettingGetter<bool>(CLodDisableReyesRasterizationSettingName)();
+			result.reyesEnabled = !br::extensions::MakeSettingGetter<bool>(org::clod::CLodDisableReyesRasterizationSettingName)();
 			result.terrainReyesEnabled = br::extensions::MakeSettingGetter<bool>("enableTerrainReyesDisplacement")();
 			result.terrainDisplacementScale = (std::max)(0.0f,
 				br::extensions::MakeSettingGetter<float>("terrainReyesDisplacementScale")());
 			result.terrainParallaxFadeEndDistance = (std::max)(0.0f,
 				br::extensions::MakeSettingGetter<float>("terrainParallaxFadeEndDistance")());
-			result.softwareRasterMode = br::extensions::MakeSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)();
-			result.vsmRasterMode = br::extensions::MakeSettingGetter<CLodVSMRasterMode>(CLodVSMRasterModeSettingName)();
-			result.transparencyMode = br::extensions::MakeSettingGetter<CLodTransparencyMode>(CLodTransparencyModeSettingName)();
+			result.softwareRasterMode = br::extensions::MakeSettingGetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)();
+			result.vsmRasterMode = br::extensions::MakeSettingGetter<org::clod::CLodVSMRasterMode>(org::clod::CLodVSMRasterModeSettingName)();
+			result.transparencyMode = br::extensions::MakeSettingGetter<org::clod::CLodTransparencyMode>(org::clod::CLodTransparencyModeSettingName)();
 			return result;
 		}
 	};

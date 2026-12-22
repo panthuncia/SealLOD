@@ -13,9 +13,9 @@
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
-#include <CLod/Runtime/CLodTelemetry.h>
+#include <ORGClusterLOD/Runtime/CLodTelemetry.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
-#include <CLod/Runtime/CLodDiagnostics.h>
+#include <ORGClusterLOD/Runtime/CLodDiagnostics.h>
 #include <ORGMaterials/Slab/SlabRecord.h>
 
 namespace br::diagnostics {
@@ -40,16 +40,16 @@ namespace br::diagnostics {
 
 		void FillSource(std::uint64_t identity, std::string& name, std::string& source, std::string& prim, std::string& subset, std::shared_ptr<Mesh>& mesh)
 		{
-			std::scoped_lock lock(g_clodMeshSources.mutex);
-			const auto known = g_clodMeshSources.meshes.find(identity);
-			if (known == g_clodMeshSources.meshes.end()) {
+			std::scoped_lock lock(org::clod::g_clodMeshSources.mutex);
+			const auto known = org::clod::g_clodMeshSources.meshes.find(identity);
+			if (known == org::clod::g_clodMeshSources.meshes.end()) {
 				return;
 			}
 			name = known->second.name;
 			source = known->second.cacheSourceIdentifier;
 			prim = known->second.cachePrimPath;
 			subset = known->second.cacheSubsetName;
-			mesh = known->second.mesh.lock();
+			mesh = std::static_pointer_cast<Mesh>(known->second.mesh.lock());
 		}
 
 		std::span<const std::byte> Bytes(const std::vector<std::byte>& table)
@@ -62,9 +62,9 @@ namespace br::diagnostics {
 			return table ? Bytes(*table) : std::span<const std::byte>{};
 		}
 
-		clod::CLodVisKeyTables CLodTables(const Renderer::CLodInspectionFrame& frame)
+		org::clod::CLodVisKeyTables CLodTables(const Renderer::CLodInspectionFrame& frame)
 		{
-			clod::CLodVisKeyTables tables;
+			org::clod::CLodVisKeyTables tables;
 			tables.visibleClusters = Bytes(frame.visibleClusters);
 			tables.visibleClusterSideBand = Bytes(frame.visibleClusterSideBand);
 			tables.reyesDiceQueue = Bytes(frame.reyesDiceQueue);
@@ -132,10 +132,10 @@ namespace br::diagnostics {
 		}
 
 		// CLod decodes the key, its cluster, the cluster's meshes and the palette; the draw record and its template are ours.
-		const clod::CLodVisKeyTables tables = CLodTables(frame);
-		clod::CLodVisKeyDescription key;
+		const org::clod::CLodVisKeyTables tables = CLodTables(frame);
+		org::clod::CLodVisKeyDescription key;
 		if (frame.visibility.size() >= static_cast<std::size_t>(frame.width) * frame.height) {
-			key = clod::DescribeCLodVisKey(frame.visibility[pixelIndex], tables);
+			key = org::clod::DescribeCLodVisKey(frame.visibility[pixelIndex], tables);
 		}
 		else {
 			// Path traced: the hit the pixel watch recorded there, when the pixel was picked (BR_RT_PIXEL_WATCH_PICK).
@@ -143,7 +143,7 @@ namespace br::diagnostics {
 			if (!frame.pathTraced || hit == frame.pathTracedHits.end()) {
 				pick.hit = pick.hasRecord && pick.recordObjectId != 0u;
 				pick.error = !frame.pathTraced ? "the frame has no visibility keys"
-					: "path traced: no visibility keys, and the pixel watch recorded no hit here (BR_RT_PIXEL_WATCH=1e30 with BR_RT_PIXEL_WATCH_PICK at this pixel)";
+					: "path traced: no visibility keys, and the pixel watch recorded no hit here (ORGCLOD_RT_PIXEL_WATCH=1e30 with BR_RT_PIXEL_WATCH_PICK at this pixel)";
 				return pick;
 			}
 			pick.pathTracedHit = true;
@@ -200,7 +200,7 @@ namespace br::diagnostics {
 			pick.perMeshMaterialDataIndex = perMesh.materialDataIndex;
 		}
 
-		const clod::CLodClusterMeshDescription meshes = clod::DescribeCLodClusterMeshes(draw.meshTemplateIndex, pick.globalGroup, tables);
+		const org::clod::CLodClusterMeshDescription meshes = org::clod::DescribeCLodClusterMeshes(draw.meshTemplateIndex, pick.globalGroup, tables);
 		pick.drawMetadata = meshes.drawMetadata;
 		pick.drawMeshIdentity = meshes.drawMeshIdentity;
 		pick.drawMaterialSlotCount = meshes.drawMaterialSlotCount;
@@ -209,8 +209,8 @@ namespace br::diagnostics {
 		pick.partMaterialSlotCount = meshes.partMaterialSlotCount;
 		pick.partVertexFlags = meshes.partVertexFlags;
 
-		const clod::CLodMaterialResolveDescription resolve =
-			clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, key, tables);
+		const org::clod::CLodMaterialResolveDescription resolve =
+			org::clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, key, tables);
 		pick.paletteIndexUsed = resolve.paletteIndexUsed;
 		// A palette row is a BasicRenderer material record (PerMeshCB): the material table row and the raster bucket.
 		for (const auto& entry : resolve.palette) {

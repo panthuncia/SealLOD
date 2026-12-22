@@ -4,7 +4,7 @@
 #include <memory>
 #include <span>
 
-#include <Terrain/TerrainGpuTypes.h>
+#include <ORGTerrainRVT/TerrainGpuTypes.h>
 
 #include "Render/RenderGraph/RenderGraphExtension.h"
 
@@ -22,8 +22,8 @@ namespace br::render {
 	inline constexpr uint32_t kTerrainLayerListCapacityRows = 1u << 18;
 
 	// Owner thread: the active set's rows (empty spans and a default set: no terrain, the list unavailable).
-	void PublishBrTerrainLayerList(const terrain::gpu::TerrainSetInfo& set, std::span<const terrain::gpu::TerrainRegionInfo> regions,
-		std::span<const terrain::gpu::TerrainLayerRefInfo> layerRefs, std::span<const terrain::gpu::TerrainLayerInfo> layers);
+	void PublishBrTerrainLayerList(const org::terrain::gpu::TerrainSetInfo& set, std::span<const org::terrain::gpu::TerrainRegionInfo> regions,
+		std::span<const org::terrain::gpu::TerrainLayerRefInfo> layerRefs, std::span<const org::terrain::gpu::TerrainLayerInfo> layers);
 
 	// The resource set terrain.layers (the two exports), for the provider registry. Before the provider library registers.
 	void RegisterBrTerrainLayerListResources();

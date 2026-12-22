@@ -162,12 +162,12 @@ namespace
 		std::atomic<size_t> present{ 0 };
 		TaskSchedulerManager::GetInstance().ParallelFor("CLodCacheTool::CheckSceneCache", written.primitives.size(), [&](size_t index) {
 			const auto& primitive = written.primitives[index];
-			CLodCacheLoader::MeshCacheIdentity identity{};
+			org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 			identity.sourceIdentifier = written.sourceIdentifier;
 			identity.primPath = primitive.primPath;
 			identity.doubleSidedVoxelSourceNormals = primitive.doubleSidedVoxelSourceNormals;
 			identity.appearanceHash = primitive.clodAppearanceHash;
-			if (CLodCacheLoader::TryLoadPrebuilt(identity)) present.fetch_add(1, std::memory_order_relaxed);
+			if (org::clod::CLodCacheLoader::TryLoadPrebuilt(identity)) present.fetch_add(1, std::memory_order_relaxed);
 		});
 		if (present.load() == written.primitives.size()) {
 			spdlog::info("  Scene cache complete: all {} primitives have CLod data", written.primitives.size());
@@ -361,8 +361,8 @@ bool BuildGltfScene(const fs::path& scenePath, const GltfSceneBuildOptions& opti
 		manifest.sourceIdentifier = result.sourceIdentifier;
 		manifest.cacheRoot = ".";
 		if (options.profile) manifest.profile = *options.profile;
-		manifest.clodSchemaVersion = CLodCache::kSchemaVersion;
-		manifest.clodBuildConfigHash = CLodCache::ComputeBuildConfigHash(result.sourceIdentifier);
+		manifest.clodSchemaVersion = org::clod::CLodCache::kSchemaVersion;
+		manifest.clodBuildConfigHash = org::clod::CLodCache::ComputeBuildConfigHash(result.sourceIdentifier);
 		manifest.counts = {
 			{ "meshesSelected", selectedMeshes.load() },
 			{ "meshesSkipped", skippedMeshes.load() },

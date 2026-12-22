@@ -1,7 +1,7 @@
 #pragma once
 
-// CLod/CLodCache.h holds CLod's cache format (.clodmeta/.clodbin). This path also brings BasicRenderer's build types
+// ORGClusterLOD/CLodCache.h holds CLod's cache format (.clodmeta/.clodbin). This path also brings BasicRenderer's build types
 // (ClusterLODTypes.h: MeshIngestBuilder, VertexFlags, MeshData, the skeleton and wind types), as it always did.
 
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
-#include <CLod/CLodCache.h>
+#include <ORGClusterLOD/CLodCache.h>

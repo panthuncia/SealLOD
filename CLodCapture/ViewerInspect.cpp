@@ -72,7 +72,7 @@ namespace clodcapture {
 		frame->clusters = std::move(input.visibleClusters);
 
 		const size_t clusterCount = frame->clusters.size() / (sizeof(uint32_t) * 4u);
-		const size_t metadataCount = input.meshMetadata->size() / sizeof(CLodMeshMetadata);
+		const size_t metadataCount = input.meshMetadata->size() / sizeof(org::clod::CLodMeshMetadata);
 
 		// Group indices are global, and a cluster drawn through a portal belongs to the part, not to the draw's mesh. So
 		// the mesh is the registered one whose group range holds the group: ranges sorted by base, each as long as the
@@ -83,13 +83,13 @@ namespace clodcapture {
 		};
 		std::vector<GroupRange> ranges;
 		if (hierarchy.Ready()) {
-			std::scoped_lock lock(g_clodMeshSources.mutex);
+			std::scoped_lock lock(org::clod::g_clodMeshSources.mutex);
 			for (size_t row = 0; row < metadataCount; ++row) {
-				CLodMeshMetadata metadata{};
-				std::memcpy(&metadata, input.meshMetadata->data() + row * sizeof(CLodMeshMetadata), sizeof(metadata));
+				org::clod::CLodMeshMetadata metadata{};
+				std::memcpy(&metadata, input.meshMetadata->data() + row * sizeof(org::clod::CLodMeshMetadata), sizeof(metadata));
 				const uint64_t identity = (static_cast<uint64_t>(metadata.meshIdentityHi) << 32u) | metadata.meshIdentityLo;
-				const auto known = g_clodMeshSources.meshes.find(identity);
-				if (known == g_clodMeshSources.meshes.end()) {
+				const auto known = org::clod::g_clodMeshSources.meshes.find(identity);
+				if (known == org::clod::g_clodMeshSources.meshes.end()) {
 					continue;
 				}
 				const int32_t mesh = hierarchy.Find(known->second.cacheSourceIdentifier, known->second.cachePrimPath, known->second.cacheSubsetName);

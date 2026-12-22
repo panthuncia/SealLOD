@@ -21,7 +21,7 @@
 
 #include <ORGModuleServices/Modules/DebugPanelService.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
-#include <VSM/VsmLightDirection.h>
+#include <ORGVirtualShadowMaps/VsmLightDirection.h>
 
 #include "BasicRenderer/Diagnostics/ReadbackCaptures.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
@@ -51,53 +51,53 @@ void CLodDebugPanel::Initialize() {
     };
     auto& settingsManager = SettingsManager::GetInstance();
 
-    getCLodFrustumCulling = settingsManager.getSettingGetter<bool>(CLodFrustumCullingSettingName);
-    setCLodFrustumCulling = settingsManager.getSettingSetter<bool>(CLodFrustumCullingSettingName);
+    getCLodFrustumCulling = settingsManager.getSettingGetter<bool>(org::clod::CLodFrustumCullingSettingName);
+    setCLodFrustumCulling = settingsManager.getSettingSetter<bool>(org::clod::CLodFrustumCullingSettingName);
     m_clodFrustumCulling = getCLodFrustumCulling();
-    observerSetting(m_clodFrustumCulling, CLodFrustumCullingSettingName);
+    observerSetting(m_clodFrustumCulling, org::clod::CLodFrustumCullingSettingName);
 
-    getCLodCullingBackend = settingsManager.getSettingGetter<CLodCullingBackend>(CLodCullingBackendSettingName);
-    setCLodCullingBackend = settingsManager.getSettingSetter<CLodCullingBackend>(CLodCullingBackendSettingName);
+    getCLodCullingBackend = settingsManager.getSettingGetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName);
+    setCLodCullingBackend = settingsManager.getSettingSetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName);
     m_clodCullingBackend = getCLodCullingBackend();
-    observerSetting(m_clodCullingBackend, CLodCullingBackendSettingName);
+    observerSetting(m_clodCullingBackend, org::clod::CLodCullingBackendSettingName);
 
     getCLodPureComputePhase2ExpansionFactor =
-        settingsManager.getSettingGetter<uint32_t>(CLodPureComputePhase2ExpansionFactorSettingName);
+        settingsManager.getSettingGetter<uint32_t>(org::clod::CLodPureComputePhase2ExpansionFactorSettingName);
     setCLodPureComputePhase2ExpansionFactor =
-        settingsManager.getSettingSetter<uint32_t>(CLodPureComputePhase2ExpansionFactorSettingName);
+        settingsManager.getSettingSetter<uint32_t>(org::clod::CLodPureComputePhase2ExpansionFactorSettingName);
     m_clodPureComputePhase2ExpansionFactor =
-        CLodNormalizePureComputePhase2ExpansionFactor(getCLodPureComputePhase2ExpansionFactor());
-    observerSetting(m_clodPureComputePhase2ExpansionFactor, CLodPureComputePhase2ExpansionFactorSettingName);
+        org::clod::CLodNormalizePureComputePhase2ExpansionFactor(getCLodPureComputePhase2ExpansionFactor());
+    observerSetting(m_clodPureComputePhase2ExpansionFactor, org::clod::CLodPureComputePhase2ExpansionFactorSettingName);
 
-    getCLodSoftwareRasterMode = settingsManager.getSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName);
-    setCLodSoftwareRasterMode = settingsManager.getSettingSetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName);
+    getCLodSoftwareRasterMode = settingsManager.getSettingGetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName);
+    setCLodSoftwareRasterMode = settingsManager.getSettingSetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName);
     m_clodSoftwareRasterMode = getCLodSoftwareRasterMode();
-    observerSetting(m_clodSoftwareRasterMode, CLodSoftwareRasterModeSettingName);
+    observerSetting(m_clodSoftwareRasterMode, org::clod::CLodSoftwareRasterModeSettingName);
 
-    getCLodVSMRasterMode = settingsManager.getSettingGetter<CLodVSMRasterMode>(CLodVSMRasterModeSettingName);
-    setCLodVSMRasterMode = settingsManager.getSettingSetter<CLodVSMRasterMode>(CLodVSMRasterModeSettingName);
+    getCLodVSMRasterMode = settingsManager.getSettingGetter<org::clod::CLodVSMRasterMode>(org::clod::CLodVSMRasterModeSettingName);
+    setCLodVSMRasterMode = settingsManager.getSettingSetter<org::clod::CLodVSMRasterMode>(org::clod::CLodVSMRasterModeSettingName);
     m_clodVSMRasterMode = getCLodVSMRasterMode();
-    observerSetting(m_clodVSMRasterMode, CLodVSMRasterModeSettingName);
+    observerSetting(m_clodVSMRasterMode, org::clod::CLodVSMRasterModeSettingName);
 
-    getCLodTransparencyMode = settingsManager.getSettingGetter<CLodTransparencyMode>(CLodTransparencyModeSettingName);
-    setCLodTransparencyMode = settingsManager.getSettingSetter<CLodTransparencyMode>(CLodTransparencyModeSettingName);
+    getCLodTransparencyMode = settingsManager.getSettingGetter<org::clod::CLodTransparencyMode>(org::clod::CLodTransparencyModeSettingName);
+    setCLodTransparencyMode = settingsManager.getSettingSetter<org::clod::CLodTransparencyMode>(org::clod::CLodTransparencyModeSettingName);
     m_clodTransparencyMode = getCLodTransparencyMode();
-    observerSetting(m_clodTransparencyMode, CLodTransparencyModeSettingName);
+    observerSetting(m_clodTransparencyMode, org::clod::CLodTransparencyModeSettingName);
 
-    getCLodDisableReyesRasterization = settingsManager.getSettingGetter<bool>(CLodDisableReyesRasterizationSettingName);
-    setCLodDisableReyesRasterization = settingsManager.getSettingSetter<bool>(CLodDisableReyesRasterizationSettingName);
+    getCLodDisableReyesRasterization = settingsManager.getSettingGetter<bool>(org::clod::CLodDisableReyesRasterizationSettingName);
+    setCLodDisableReyesRasterization = settingsManager.getSettingSetter<bool>(org::clod::CLodDisableReyesRasterizationSettingName);
     m_clodDisableReyesRasterization = getCLodDisableReyesRasterization();
-    observerSetting(m_clodDisableReyesRasterization, CLodDisableReyesRasterizationSettingName);
+    observerSetting(m_clodDisableReyesRasterization, org::clod::CLodDisableReyesRasterizationSettingName);
 
-    getCLodReyesGeometricNormal = settingsManager.getSettingGetter<bool>(CLodReyesGeometricNormalSettingName);
-    setCLodReyesGeometricNormal = settingsManager.getSettingSetter<bool>(CLodReyesGeometricNormalSettingName);
+    getCLodReyesGeometricNormal = settingsManager.getSettingGetter<bool>(org::clod::CLodReyesGeometricNormalSettingName);
+    setCLodReyesGeometricNormal = settingsManager.getSettingSetter<bool>(org::clod::CLodReyesGeometricNormalSettingName);
     m_clodReyesGeometricNormal = getCLodReyesGeometricNormal();
-    observerSetting(m_clodReyesGeometricNormal, CLodReyesGeometricNormalSettingName);
+    observerSetting(m_clodReyesGeometricNormal, org::clod::CLodReyesGeometricNormalSettingName);
 
-    getCLodReyesObjectNormalMapBlend = settingsManager.getSettingGetter<float>(CLodReyesObjectNormalMapBlendSettingName);
-    setCLodReyesObjectNormalMapBlend = settingsManager.getSettingSetter<float>(CLodReyesObjectNormalMapBlendSettingName);
+    getCLodReyesObjectNormalMapBlend = settingsManager.getSettingGetter<float>(org::clod::CLodReyesObjectNormalMapBlendSettingName);
+    setCLodReyesObjectNormalMapBlend = settingsManager.getSettingSetter<float>(org::clod::CLodReyesObjectNormalMapBlendSettingName);
     m_clodReyesObjectNormalMapBlend = getCLodReyesObjectNormalMapBlend();
-    observerSetting(m_clodReyesObjectNormalMapBlend, CLodReyesObjectNormalMapBlendSettingName);
+    observerSetting(m_clodReyesObjectNormalMapBlend, org::clod::CLodReyesObjectNormalMapBlendSettingName);
 
     getCLodReyesTerrainNormalBlend = settingsManager.getSettingGetter<float>(br::render::kTerrainReyesNormalBlendSettingName);
     setCLodReyesTerrainNormalBlend = settingsManager.getSettingSetter<float>(br::render::kTerrainReyesNormalBlendSettingName);
@@ -113,155 +113,155 @@ void CLodDebugPanel::Initialize() {
             m_clodReyesTerrainNormalMipBias = static_cast<int>(newValue);
         }));
 
-    getCLodReyesDiceRatePixels = settingsManager.getSettingGetter<float>(CLodReyesDiceRatePixelsSettingName);
-    setCLodReyesDiceRatePixels = settingsManager.getSettingSetter<float>(CLodReyesDiceRatePixelsSettingName);
+    getCLodReyesDiceRatePixels = settingsManager.getSettingGetter<float>(org::clod::CLodReyesDiceRatePixelsSettingName);
+    setCLodReyesDiceRatePixels = settingsManager.getSettingSetter<float>(org::clod::CLodReyesDiceRatePixelsSettingName);
     m_clodReyesDiceRatePixels = getCLodReyesDiceRatePixels();
-    observerSetting(m_clodReyesDiceRatePixels, CLodReyesDiceRatePixelsSettingName);
+    observerSetting(m_clodReyesDiceRatePixels, org::clod::CLodReyesDiceRatePixelsSettingName);
 
-    getCLodReyesUseAabbOcclusion = settingsManager.getSettingGetter<bool>(CLodReyesUseAabbOcclusionSettingName);
-    setCLodReyesUseAabbOcclusion = settingsManager.getSettingSetter<bool>(CLodReyesUseAabbOcclusionSettingName);
+    getCLodReyesUseAabbOcclusion = settingsManager.getSettingGetter<bool>(org::clod::CLodReyesUseAabbOcclusionSettingName);
+    setCLodReyesUseAabbOcclusion = settingsManager.getSettingSetter<bool>(org::clod::CLodReyesUseAabbOcclusionSettingName);
     m_clodReyesUseAabbOcclusion = getCLodReyesUseAabbOcclusion();
-    observerSetting(m_clodReyesUseAabbOcclusion, CLodReyesUseAabbOcclusionSettingName);
+    observerSetting(m_clodReyesUseAabbOcclusion, org::clod::CLodReyesUseAabbOcclusionSettingName);
 
-    getCLodDisableVirtualShadowPageCaching = settingsManager.getSettingGetter<bool>(VsmDisableVirtualShadowPageCachingSettingName);
-    setCLodDisableVirtualShadowPageCaching = settingsManager.getSettingSetter<bool>(VsmDisableVirtualShadowPageCachingSettingName);
+    getCLodDisableVirtualShadowPageCaching = settingsManager.getSettingGetter<bool>(org::vsm::VsmDisableVirtualShadowPageCachingSettingName);
+    setCLodDisableVirtualShadowPageCaching = settingsManager.getSettingSetter<bool>(org::vsm::VsmDisableVirtualShadowPageCachingSettingName);
     m_clodDisableVirtualShadowPageCaching = getCLodDisableVirtualShadowPageCaching();
-    observerSetting(m_clodDisableVirtualShadowPageCaching, VsmDisableVirtualShadowPageCachingSettingName);
+    observerSetting(m_clodDisableVirtualShadowPageCaching, org::vsm::VsmDisableVirtualShadowPageCachingSettingName);
 
-    getCLodForceTraversalDepthRoot = settingsManager.getSettingGetter<uint32_t>(CLodForceTraversalDepthRootSettingName);
-    setCLodForceTraversalDepthRoot = settingsManager.getSettingSetter<uint32_t>(CLodForceTraversalDepthRootSettingName);
+    getCLodForceTraversalDepthRoot = settingsManager.getSettingGetter<uint32_t>(org::clod::CLodForceTraversalDepthRootSettingName);
+    setCLodForceTraversalDepthRoot = settingsManager.getSettingSetter<uint32_t>(org::clod::CLodForceTraversalDepthRootSettingName);
     m_clodForceTraversalDepthRoot = getCLodForceTraversalDepthRoot();
-    observerSetting(m_clodForceTraversalDepthRoot, CLodForceTraversalDepthRootSettingName);
+    observerSetting(m_clodForceTraversalDepthRoot, org::clod::CLodForceTraversalDepthRootSettingName);
 
-    getCLodVisibleClusterCapacity = settingsManager.getSettingGetter<uint32_t>(CLodVisibleClusterCapacitySettingName);
-    setCLodVisibleClusterCapacity = settingsManager.getSettingSetter<uint32_t>(CLodVisibleClusterCapacitySettingName);
+    getCLodVisibleClusterCapacity = settingsManager.getSettingGetter<uint32_t>(org::clod::CLodVisibleClusterCapacitySettingName);
+    setCLodVisibleClusterCapacity = settingsManager.getSettingSetter<uint32_t>(org::clod::CLodVisibleClusterCapacitySettingName);
     m_clodVisibleClusterCapacity = getCLodVisibleClusterCapacity();
-    observerSetting(m_clodVisibleClusterCapacity, CLodVisibleClusterCapacitySettingName);
+    observerSetting(m_clodVisibleClusterCapacity, org::clod::CLodVisibleClusterCapacitySettingName);
 
-    getCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName);
-    setCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalMaxBackingResolutionSettingName);
+    getCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingGetter<uint32_t>(org::vsm::VsmDirectionalMaxBackingResolutionSettingName);
+    setCLodDirectionalVirtualShadowMaxBackingResolution = settingsManager.getSettingSetter<uint32_t>(org::vsm::VsmDirectionalMaxBackingResolutionSettingName);
     m_clodDirectionalVirtualShadowMaxBackingResolution = getCLodDirectionalVirtualShadowMaxBackingResolution();
-    observerSetting(m_clodDirectionalVirtualShadowMaxBackingResolution, VsmDirectionalMaxBackingResolutionSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowMaxBackingResolution, org::vsm::VsmDirectionalMaxBackingResolutionSettingName);
 
-    getCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalMaxPhysicalPagesSettingName);
-    setCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalMaxPhysicalPagesSettingName);
+    getCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingGetter<uint32_t>(org::vsm::VsmDirectionalMaxPhysicalPagesSettingName);
+    setCLodDirectionalVirtualShadowMaxPhysicalPages = settingsManager.getSettingSetter<uint32_t>(org::vsm::VsmDirectionalMaxPhysicalPagesSettingName);
     m_clodDirectionalVirtualShadowMaxPhysicalPages = getCLodDirectionalVirtualShadowMaxPhysicalPages();
-    observerSetting(m_clodDirectionalVirtualShadowMaxPhysicalPages, VsmDirectionalMaxPhysicalPagesSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowMaxPhysicalPages, org::vsm::VsmDirectionalMaxPhysicalPagesSettingName);
 
-    getCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(VsmDirectionalLodBiasSettingName);
-    setCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(VsmDirectionalLodBiasSettingName);
+    getCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalLodBiasSettingName);
+    setCLodDirectionalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalLodBiasSettingName);
     m_clodDirectionalVirtualShadowLodBias = getCLodDirectionalVirtualShadowLodBias();
-    observerSetting(m_clodDirectionalVirtualShadowLodBias, VsmDirectionalLodBiasSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowLodBias, org::vsm::VsmDirectionalLodBiasSettingName);
 
-    getCLodLocalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(VsmLocalLodBiasSettingName);
-    setCLodLocalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(VsmLocalLodBiasSettingName);
+    getCLodLocalVirtualShadowLodBias = settingsManager.getSettingGetter<float>(org::vsm::VsmLocalLodBiasSettingName);
+    setCLodLocalVirtualShadowLodBias = settingsManager.getSettingSetter<float>(org::vsm::VsmLocalLodBiasSettingName);
     m_clodLocalVirtualShadowLodBias = getCLodLocalVirtualShadowLodBias();
-    observerSetting(m_clodLocalVirtualShadowLodBias, VsmLocalLodBiasSettingName);
+    observerSetting(m_clodLocalVirtualShadowLodBias, org::vsm::VsmLocalLodBiasSettingName);
 
-    getCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingGetter<float>(VsmLocalMovingLodBiasSettingName);
-    setCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingSetter<float>(VsmLocalMovingLodBiasSettingName);
+    getCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingGetter<float>(org::vsm::VsmLocalMovingLodBiasSettingName);
+    setCLodLocalVirtualShadowMovingLodBias = settingsManager.getSettingSetter<float>(org::vsm::VsmLocalMovingLodBiasSettingName);
     m_clodLocalVirtualShadowMovingLodBias = getCLodLocalVirtualShadowMovingLodBias();
-    observerSetting(m_clodLocalVirtualShadowMovingLodBias, VsmLocalMovingLodBiasSettingName);
+    observerSetting(m_clodLocalVirtualShadowMovingLodBias, org::vsm::VsmLocalMovingLodBiasSettingName);
 
-    getCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingGetter<bool>(VsmDirectionalAutoLodBiasSettingName);
-    setCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingSetter<bool>(VsmDirectionalAutoLodBiasSettingName);
+    getCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingGetter<bool>(org::vsm::VsmDirectionalAutoLodBiasSettingName);
+    setCLodDirectionalVirtualShadowAutoLodBias = settingsManager.getSettingSetter<bool>(org::vsm::VsmDirectionalAutoLodBiasSettingName);
     m_clodDirectionalVirtualShadowAutoLodBias = getCLodDirectionalVirtualShadowAutoLodBias();
-    observerSetting(m_clodDirectionalVirtualShadowAutoLodBias, VsmDirectionalAutoLodBiasSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowAutoLodBias, org::vsm::VsmDirectionalAutoLodBiasSettingName);
 
-    getCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingGetter<float>(VsmDirectionalAutoLodBiasScaleSettingName);
-    setCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingSetter<float>(VsmDirectionalAutoLodBiasScaleSettingName);
+    getCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalAutoLodBiasScaleSettingName);
+    setCLodDirectionalVirtualShadowAutoLodBiasScale = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalAutoLodBiasScaleSettingName);
     m_clodDirectionalVirtualShadowAutoLodBiasScale = getCLodDirectionalVirtualShadowAutoLodBiasScale();
-    observerSetting(m_clodDirectionalVirtualShadowAutoLodBiasScale, VsmDirectionalAutoLodBiasScaleSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowAutoLodBiasScale, org::vsm::VsmDirectionalAutoLodBiasScaleSettingName);
 
-    getCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingGetter<bool>(VsmDirectionalPredictiveLodInvalidationSettingName);
-    setCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingSetter<bool>(VsmDirectionalPredictiveLodInvalidationSettingName);
+    getCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingGetter<bool>(org::vsm::VsmDirectionalPredictiveLodInvalidationSettingName);
+    setCLodDirectionalVirtualShadowPredictiveLodInvalidation = settingsManager.getSettingSetter<bool>(org::vsm::VsmDirectionalPredictiveLodInvalidationSettingName);
     m_clodDirectionalVirtualShadowPredictiveLodInvalidation = getCLodDirectionalVirtualShadowPredictiveLodInvalidation();
-    observerSetting(m_clodDirectionalVirtualShadowPredictiveLodInvalidation, VsmDirectionalPredictiveLodInvalidationSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowPredictiveLodInvalidation, org::vsm::VsmDirectionalPredictiveLodInvalidationSettingName);
 
-    getCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingGetter<float>(VsmDirectionalSourceAngleDegreesSettingName);
-    setCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingSetter<float>(VsmDirectionalSourceAngleDegreesSettingName);
+    getCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalSourceAngleDegreesSettingName);
+    setCLodDirectionalVirtualShadowSourceAngleDegrees = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalSourceAngleDegreesSettingName);
     m_clodDirectionalVirtualShadowSourceAngleDegrees = getCLodDirectionalVirtualShadowSourceAngleDegrees();
-    observerSetting(m_clodDirectionalVirtualShadowSourceAngleDegrees, VsmDirectionalSourceAngleDegreesSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSourceAngleDegrees, org::vsm::VsmDirectionalSourceAngleDegreesSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalSmrtRayCountDirectionalSettingName);
-    setCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalSmrtRayCountDirectionalSettingName);
+    getCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingGetter<uint32_t>(org::vsm::VsmDirectionalSmrtRayCountDirectionalSettingName);
+    setCLodDirectionalVirtualShadowSmrtRayCountDirectional = settingsManager.getSettingSetter<uint32_t>(org::vsm::VsmDirectionalSmrtRayCountDirectionalSettingName);
     m_clodDirectionalVirtualShadowSmrtRayCountDirectional = getCLodDirectionalVirtualShadowSmrtRayCountDirectional();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtRayCountDirectional, VsmDirectionalSmrtRayCountDirectionalSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtRayCountDirectional, org::vsm::VsmDirectionalSmrtRayCountDirectionalSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
-    setCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
+    getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingGetter<uint32_t>(org::vsm::VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
+    setCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = settingsManager.getSettingSetter<uint32_t>(org::vsm::VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
     m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional = getCLodDirectionalVirtualShadowSmrtSamplesPerRayDirectional();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional, VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtSamplesPerRayDirectional, org::vsm::VsmDirectionalSmrtSamplesPerRayDirectionalSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
-    setCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
+    getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
+    setCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
     m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees = getCLodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees, VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxRayAngleFromLightDegrees, org::vsm::VsmDirectionalSmrtMaxRayAngleFromLightDegreesSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
-    setCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
+    getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
+    setCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
     m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional = getCLodDirectionalVirtualShadowSmrtRayLengthScaleDirectional();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional, VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtRayLengthScaleDirectional, org::vsm::VsmDirectionalSmrtRayLengthScaleDirectionalSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
-    setCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
+    getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
+    setCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
     m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld = getCLodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld, VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxTraceDistanceWorld, org::vsm::VsmDirectionalSmrtMaxTraceDistanceWorldSettingName);
 
-    getCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingGetter<float>(VsmDirectionalSmrtMaxLateralTexelsSettingName);
-    setCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingSetter<float>(VsmDirectionalSmrtMaxLateralTexelsSettingName);
+    getCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalSmrtMaxLateralTexelsSettingName);
+    setCLodDirectionalVirtualShadowSmrtMaxLateralTexels = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalSmrtMaxLateralTexelsSettingName);
     m_clodDirectionalVirtualShadowSmrtMaxLateralTexels = getCLodDirectionalVirtualShadowSmrtMaxLateralTexels();
-    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxLateralTexels, VsmDirectionalSmrtMaxLateralTexelsSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowSmrtMaxLateralTexels, org::vsm::VsmDirectionalSmrtMaxLateralTexelsSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingGetter<bool>(VsmDirectionalReceiverTraceEnabledSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingSetter<bool>(VsmDirectionalReceiverTraceEnabledSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingGetter<bool>(org::vsm::VsmDirectionalReceiverTraceEnabledSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceEnabled = settingsManager.getSettingSetter<bool>(org::vsm::VsmDirectionalReceiverTraceEnabledSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceEnabled = getCLodDirectionalVirtualShadowReceiverTraceEnabled();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceEnabled, VsmDirectionalReceiverTraceEnabledSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceEnabled, org::vsm::VsmDirectionalReceiverTraceEnabledSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingGetter<uint32_t>(VsmDirectionalReceiverTraceSampleCountSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingSetter<uint32_t>(VsmDirectionalReceiverTraceSampleCountSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingGetter<uint32_t>(org::vsm::VsmDirectionalReceiverTraceSampleCountSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceSampleCount = settingsManager.getSettingSetter<uint32_t>(org::vsm::VsmDirectionalReceiverTraceSampleCountSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceSampleCount = getCLodDirectionalVirtualShadowReceiverTraceSampleCount();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceSampleCount, VsmDirectionalReceiverTraceSampleCountSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceSampleCount, org::vsm::VsmDirectionalReceiverTraceSampleCountSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingGetter<float>(VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingSetter<float>(VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld = getCLodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld, VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceMaxDistanceWorld, org::vsm::VsmDirectionalReceiverTraceMaxDistanceWorldSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingGetter<float>(VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingSetter<float>(VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale = getCLodDirectionalVirtualShadowReceiverTraceUncertaintyScale();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale, VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceUncertaintyScale, org::vsm::VsmDirectionalReceiverTraceUncertaintyScaleSettingName);
 
-    getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingGetter<float>(VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
-    setCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingSetter<float>(VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
+    getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingGetter<float>(org::vsm::VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
+    setCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = settingsManager.getSettingSetter<float>(org::vsm::VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
     m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale = getCLodDirectionalVirtualShadowReceiverTraceDepthSafetyScale();
-    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale, VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
+    observerSetting(m_clodDirectionalVirtualShadowReceiverTraceDepthSafetyScale, org::vsm::VsmDirectionalReceiverTraceDepthSafetyScaleSettingName);
 
     getNumDirectionalLightCascades = settingsManager.getSettingGetter<uint8_t>("numDirectionalLightCascades");
     setNumDirectionalLightCascades = settingsManager.getSettingSetter<uint8_t>("numDirectionalLightCascades");
     m_numDirectionalLightCascades = getNumDirectionalLightCascades();
     observerSetting(m_numDirectionalLightCascades, "numDirectionalLightCascades");
 
-    getCLodLodHeightMode = settingsManager.getSettingGetter<CLodLodHeightMode>(CLodLodHeightModeSettingName);
-    setCLodLodHeightMode = settingsManager.getSettingSetter<CLodLodHeightMode>(CLodLodHeightModeSettingName);
+    getCLodLodHeightMode = settingsManager.getSettingGetter<org::clod::CLodLodHeightMode>(org::clod::CLodLodHeightModeSettingName);
+    setCLodLodHeightMode = settingsManager.getSettingSetter<org::clod::CLodLodHeightMode>(org::clod::CLodLodHeightModeSettingName);
     m_currentCLodLodHeightMode = getCLodLodHeightMode();
-    observerSetting(m_currentCLodLodHeightMode, CLodLodHeightModeSettingName);
+    observerSetting(m_currentCLodLodHeightMode, org::clod::CLodLodHeightModeSettingName);
 
-    getCLodStreamingCpuUploadBudgetRequests = settingsManager.getSettingGetter<uint32_t>(CLodStreamingCpuUploadBudgetSettingName);
-    setCLodStreamingCpuUploadBudgetRequests = settingsManager.getSettingSetter<uint32_t>(CLodStreamingCpuUploadBudgetSettingName);
+    getCLodStreamingCpuUploadBudgetRequests = settingsManager.getSettingGetter<uint32_t>(org::clod::CLodStreamingCpuUploadBudgetSettingName);
+    setCLodStreamingCpuUploadBudgetRequests = settingsManager.getSettingSetter<uint32_t>(org::clod::CLodStreamingCpuUploadBudgetSettingName);
     m_clodStreamingCpuUploadBudgetRequests = getCLodStreamingCpuUploadBudgetRequests();
-    observerSetting(m_clodStreamingCpuUploadBudgetRequests, CLodStreamingCpuUploadBudgetSettingName);
+    observerSetting(m_clodStreamingCpuUploadBudgetRequests, org::clod::CLodStreamingCpuUploadBudgetSettingName);
 
-    getCLodStreamingEnableDirectStorage = settingsManager.getSettingGetter<bool>(CLodStreamingEnableDirectStorageSettingName);
-    setCLodStreamingEnableDirectStorage = settingsManager.getSettingSetter<bool>(CLodStreamingEnableDirectStorageSettingName);
+    getCLodStreamingEnableDirectStorage = settingsManager.getSettingGetter<bool>(org::clod::CLodStreamingEnableDirectStorageSettingName);
+    setCLodStreamingEnableDirectStorage = settingsManager.getSettingSetter<bool>(org::clod::CLodStreamingEnableDirectStorageSettingName);
     m_clodStreamingEnableDirectStorage = getCLodStreamingEnableDirectStorage();
-    observerSetting(m_clodStreamingEnableDirectStorage, CLodStreamingEnableDirectStorageSettingName);
+    observerSetting(m_clodStreamingEnableDirectStorage, org::clod::CLodStreamingEnableDirectStorageSettingName);
 
     // CLod's diagnostic buffers, looked up each frame.
-    using clod::CLodDiagnosticBuffer;
-    using clod::CLodDiagnosticBufferLookup;
-    using clod::CLodDiagnosticVariant;
+    using org::clod::CLodDiagnosticBuffer;
+    using org::clod::CLodDiagnosticBufferLookup;
+    using org::clod::CLodDiagnosticVariant;
     m_telemetryQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::VisibilityBuffer, CLodDiagnosticBuffer::WorkGraphTelemetry);
     m_shadowTelemetryQuery = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::Shadow, CLodDiagnosticBuffer::WorkGraphTelemetry);
     m_reyesTelemetryPhase1Query = CLodDiagnosticBufferLookup(CLodDiagnosticVariant::VisibilityBuffer, CLodDiagnosticBuffer::ReyesTelemetryPhase1);
@@ -280,20 +280,20 @@ void CLodDebugPanel::Initialize() {
 
 void CLodDebugPanel::Reset() {
     m_settingSubscriptions.clear();
-    m_telemetryQuery = clod::CLodDiagnosticBufferLookup{};
-    m_visibleClustersQuery = clod::CLodDiagnosticBufferLookup{};
-    m_visibleCounterQuery = clod::CLodDiagnosticBufferLookup{};
-    m_alphaDeepVisibilityCounterQuery = clod::CLodDiagnosticBufferLookup{};
-    m_alphaDeepVisibilityOverflowQuery = clod::CLodDiagnosticBufferLookup{};
-    m_alphaDeepVisibilityStatsQuery = clod::CLodDiagnosticBufferLookup{};
-    m_reyesTelemetryPhase1Query = clod::CLodDiagnosticBufferLookup{};
-    m_reyesTelemetryPhase2Query = clod::CLodDiagnosticBufferLookup{};
-    m_shadowReyesTelemetryPhase1Query = clod::CLodDiagnosticBufferLookup{};
-    m_shadowTelemetryQuery = clod::CLodDiagnosticBufferLookup{};
-    m_shadowVisibleCounterQuery = clod::CLodDiagnosticBufferLookup{};
-    m_shadowVisibleClustersQuery = clod::CLodDiagnosticBufferLookup{};
-    m_shadowVirtualShadowStatsQuery = clod::CLodDiagnosticBufferLookup{};
-    m_shadowVirtualShadowFrameQuery = clod::CLodDiagnosticBufferLookup{};
+    m_telemetryQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_visibleClustersQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_visibleCounterQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_alphaDeepVisibilityCounterQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_alphaDeepVisibilityOverflowQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_alphaDeepVisibilityStatsQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_reyesTelemetryPhase1Query = org::clod::CLodDiagnosticBufferLookup{};
+    m_reyesTelemetryPhase2Query = org::clod::CLodDiagnosticBufferLookup{};
+    m_shadowReyesTelemetryPhase1Query = org::clod::CLodDiagnosticBufferLookup{};
+    m_shadowTelemetryQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_shadowVisibleCounterQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_shadowVisibleClustersQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_shadowVirtualShadowStatsQuery = org::clod::CLodDiagnosticBufferLookup{};
+    m_shadowVirtualShadowFrameQuery = org::clod::CLodDiagnosticBufferLookup{};
     m_initialized = false;
 }
 
@@ -325,18 +325,18 @@ void CLodDebugPanel::DrawCulling() {
         setCLodFrustumCulling(m_clodFrustumCulling);
     }
     int clodCullingBackendIndex = static_cast<int>(m_clodCullingBackend);
-    if (ImGui::Combo("CLod Culling Backend", &clodCullingBackendIndex, CLodCullingBackendNames, CLodCullingBackendCount)) {
-        clodCullingBackendIndex = std::clamp(clodCullingBackendIndex, 0, CLodCullingBackendCount - 1);
-        m_clodCullingBackend = static_cast<CLodCullingBackend>(clodCullingBackendIndex);
+    if (ImGui::Combo("CLod Culling Backend", &clodCullingBackendIndex, org::clod::CLodCullingBackendNames, org::clod::CLodCullingBackendCount)) {
+        clodCullingBackendIndex = std::clamp(clodCullingBackendIndex, 0, org::clod::CLodCullingBackendCount - 1);
+        m_clodCullingBackend = static_cast<org::clod::CLodCullingBackend>(clodCullingBackendIndex);
         setCLodCullingBackend(m_clodCullingBackend);
     }
-    if (m_clodCullingBackend == CLodCullingBackend::PureCompute) {
+    if (m_clodCullingBackend == org::clod::CLodCullingBackend::PureCompute) {
         static constexpr uint32_t kPureComputePhase2ExpansionFactors[] = { 1u, 2u, 4u, 8u, 16u, 32u, 64u };
         static constexpr const char* kPureComputePhase2ExpansionFactorLabels[] = { "1", "2", "4", "8", "16", "32", "64" };
         static constexpr int kPureComputePhase2ExpansionFactorCount =
             static_cast<int>(sizeof(kPureComputePhase2ExpansionFactors) / sizeof(kPureComputePhase2ExpansionFactors[0]));
         m_clodPureComputePhase2ExpansionFactor =
-            CLodNormalizePureComputePhase2ExpansionFactor(m_clodPureComputePhase2ExpansionFactor);
+            org::clod::CLodNormalizePureComputePhase2ExpansionFactor(m_clodPureComputePhase2ExpansionFactor);
         int phase2ExpansionIndex = 0;
         for (int i = 0; i < kPureComputePhase2ExpansionFactorCount; ++i) {
             if (kPureComputePhase2ExpansionFactors[i] == m_clodPureComputePhase2ExpansionFactor) {
@@ -362,8 +362,8 @@ void CLodDebugPanel::DrawCulling() {
         const uint32_t capacity = static_cast<uint32_t>(std::clamp(visibleClusterCapacityM, 1, 30)) * 1000000u;
         m_clodVisibleClusterCapacity = std::clamp(
             capacity,
-            CLodMinVisibleClusterCapacity,
-            CLodMaxVisibleClusterCapacity);
+            org::clod::CLodMinVisibleClusterCapacity,
+            org::clod::CLodMaxVisibleClusterCapacity);
         setCLodVisibleClusterCapacity(m_clodVisibleClusterCapacity);
     }
     DrawCLodLodHeightModeCombo();
@@ -379,21 +379,21 @@ void CLodDebugPanel::DrawCulling() {
 
 void CLodDebugPanel::DrawRasterization() {
     int clodSoftwareRasterModeIndex = static_cast<int>(m_clodSoftwareRasterMode);
-    if (ImGui::Combo("Visibility/Alpha SW Raster Mode", &clodSoftwareRasterModeIndex, CLodSoftwareRasterModeNames, CLodSoftwareRasterModeCount)) {
-        clodSoftwareRasterModeIndex = std::clamp(clodSoftwareRasterModeIndex, 0, CLodSoftwareRasterModeCount - 1);
-        m_clodSoftwareRasterMode = static_cast<CLodSoftwareRasterMode>(clodSoftwareRasterModeIndex);
+    if (ImGui::Combo("Visibility/Alpha SW Raster Mode", &clodSoftwareRasterModeIndex, org::clod::CLodSoftwareRasterModeNames, org::clod::CLodSoftwareRasterModeCount)) {
+        clodSoftwareRasterModeIndex = std::clamp(clodSoftwareRasterModeIndex, 0, org::clod::CLodSoftwareRasterModeCount - 1);
+        m_clodSoftwareRasterMode = static_cast<org::clod::CLodSoftwareRasterMode>(clodSoftwareRasterModeIndex);
         setCLodSoftwareRasterMode(m_clodSoftwareRasterMode);
     }
     int clodVSMRasterModeIndex = static_cast<int>(m_clodVSMRasterMode);
-    if (ImGui::Combo("VSM Raster Mode", &clodVSMRasterModeIndex, CLodVSMRasterModeNames, CLodVSMRasterModeCount)) {
-        clodVSMRasterModeIndex = std::clamp(clodVSMRasterModeIndex, 0, CLodVSMRasterModeCount - 1);
-        m_clodVSMRasterMode = static_cast<CLodVSMRasterMode>(clodVSMRasterModeIndex);
+    if (ImGui::Combo("VSM Raster Mode", &clodVSMRasterModeIndex, org::clod::CLodVSMRasterModeNames, org::clod::CLodVSMRasterModeCount)) {
+        clodVSMRasterModeIndex = std::clamp(clodVSMRasterModeIndex, 0, org::clod::CLodVSMRasterModeCount - 1);
+        m_clodVSMRasterMode = static_cast<org::clod::CLodVSMRasterMode>(clodVSMRasterModeIndex);
         setCLodVSMRasterMode(m_clodVSMRasterMode);
     }
     int clodTransparencyModeIndex = static_cast<int>(m_clodTransparencyMode);
-    if (ImGui::Combo("Transparency Mode", &clodTransparencyModeIndex, CLodTransparencyModeNames, CLodTransparencyModeCount)) {
-        clodTransparencyModeIndex = std::clamp(clodTransparencyModeIndex, 0, CLodTransparencyModeCount - 1);
-        m_clodTransparencyMode = static_cast<CLodTransparencyMode>(clodTransparencyModeIndex);
+    if (ImGui::Combo("Transparency Mode", &clodTransparencyModeIndex, org::clod::CLodTransparencyModeNames, org::clod::CLodTransparencyModeCount)) {
+        clodTransparencyModeIndex = std::clamp(clodTransparencyModeIndex, 0, org::clod::CLodTransparencyModeCount - 1);
+        m_clodTransparencyMode = static_cast<org::clod::CLodTransparencyMode>(clodTransparencyModeIndex);
         setCLodTransparencyMode(m_clodTransparencyMode);
     }
     if (ImGui::Checkbox("Disable Reyes Tessellation / VSM Reyes Routing", &m_clodDisableReyesRasterization)) {
@@ -417,19 +417,19 @@ void CLodDebugPanel::DrawRasterization() {
             static_cast<int>(br::render::kTerrainReyesNormalMipBiasMax));
         setCLodReyesTerrainNormalMipBias(static_cast<uint32_t>(m_clodReyesTerrainNormalMipBias));
     }
-    if (ImGui::SliderFloat("Reyes Dice Rate Pixels", &m_clodReyesDiceRatePixels, CLodReyesDiceRatePixelsMin, CLodReyesDiceRatePixelsMax, "%.3f")) {
+    if (ImGui::SliderFloat("Reyes Dice Rate Pixels", &m_clodReyesDiceRatePixels, org::clod::CLodReyesDiceRatePixelsMin, org::clod::CLodReyesDiceRatePixelsMax, "%.3f")) {
         m_clodReyesDiceRatePixels = std::clamp(
             m_clodReyesDiceRatePixels,
-            CLodReyesDiceRatePixelsMin,
-            CLodReyesDiceRatePixelsMax);
+            org::clod::CLodReyesDiceRatePixelsMin,
+            org::clod::CLodReyesDiceRatePixelsMax);
         setCLodReyesDiceRatePixels(m_clodReyesDiceRatePixels);
     }
     if (ImGui::Checkbox("Reyes AABB Occlusion", &m_clodReyesUseAabbOcclusion)) {
         setCLodReyesUseAabbOcclusion(m_clodReyesUseAabbOcclusion);
     }
-    bool forceTraversalDepthRoot = m_clodForceTraversalDepthRoot != CLodForceTraversalDepthRootDisabled;
+    bool forceTraversalDepthRoot = m_clodForceTraversalDepthRoot != org::clod::CLodForceTraversalDepthRootDisabled;
     if (ImGui::Checkbox("Force CLod Traversal Depth Root", &forceTraversalDepthRoot)) {
-        m_clodForceTraversalDepthRoot = forceTraversalDepthRoot ? 0u : CLodForceTraversalDepthRootDisabled;
+        m_clodForceTraversalDepthRoot = forceTraversalDepthRoot ? 0u : org::clod::CLodForceTraversalDepthRootDisabled;
         setCLodForceTraversalDepthRoot(m_clodForceTraversalDepthRoot);
     }
     if (forceTraversalDepthRoot) {
@@ -447,15 +447,15 @@ void CLodDebugPanel::DrawVirtualShadows() {
         setCLodDisableVirtualShadowPageCaching(m_clodDisableVirtualShadowPageCaching);
     }
     int directionalLightClipmaps = static_cast<int>(m_numDirectionalLightCascades);
-    if (ImGui::SliderInt("Directional VSM Clipmaps", &directionalLightClipmaps, 1, static_cast<int>(VsmMaxSupportedClipmapCount))) {
-        directionalLightClipmaps = std::clamp(directionalLightClipmaps, 1, static_cast<int>(VsmMaxSupportedClipmapCount));
+    if (ImGui::SliderInt("Directional VSM Clipmaps", &directionalLightClipmaps, 1, static_cast<int>(org::vsm::VsmMaxSupportedClipmapCount))) {
+        directionalLightClipmaps = std::clamp(directionalLightClipmaps, 1, static_cast<int>(org::vsm::VsmMaxSupportedClipmapCount));
         m_numDirectionalLightCascades = static_cast<uint8_t>(directionalLightClipmaps);
         setNumDirectionalLightCascades(m_numDirectionalLightCascades);
     }
     static constexpr uint32_t kDirectionalVsmBackingResolutionOptions[] = {
-        VsmMinBackingResolution,
-        VsmMediumBackingResolution,
-        VsmMaxBackingResolution,
+        org::vsm::VsmMinBackingResolution,
+        org::vsm::VsmMediumBackingResolution,
+        org::vsm::VsmMaxBackingResolution,
     };
     static constexpr const char* kDirectionalVsmBackingResolutionLabels[] = {
         "4K",
@@ -464,7 +464,7 @@ void CLodDebugPanel::DrawVirtualShadows() {
     };
     int directionalVsmBackingResolutionIndex = 0;
     for (int optionIndex = 0; optionIndex < static_cast<int>(std::size(kDirectionalVsmBackingResolutionOptions)); ++optionIndex) {
-        if (VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution) ==
+        if (org::vsm::VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution) ==
             kDirectionalVsmBackingResolutionOptions[optionIndex]) {
             directionalVsmBackingResolutionIndex = optionIndex;
             break;
@@ -483,14 +483,14 @@ void CLodDebugPanel::DrawVirtualShadows() {
             kDirectionalVsmBackingResolutionOptions[directionalVsmBackingResolutionIndex];
         setCLodDirectionalVirtualShadowMaxBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution);
 
-        const uint32_t backingMaxPhysicalPages = VsmMaxPhysicalPageCountFromBackingResolution(
+        const uint32_t backingMaxPhysicalPages = org::vsm::VsmMaxPhysicalPageCountFromBackingResolution(
             m_clodDirectionalVirtualShadowMaxBackingResolution);
         if (m_clodDirectionalVirtualShadowMaxPhysicalPages > backingMaxPhysicalPages) {
             m_clodDirectionalVirtualShadowMaxPhysicalPages = backingMaxPhysicalPages;
             setCLodDirectionalVirtualShadowMaxPhysicalPages(m_clodDirectionalVirtualShadowMaxPhysicalPages);
         }
     }
-    const uint32_t backingMaxPhysicalPages = VsmMaxPhysicalPageCountFromBackingResolution(
+    const uint32_t backingMaxPhysicalPages = org::vsm::VsmMaxPhysicalPageCountFromBackingResolution(
         m_clodDirectionalVirtualShadowMaxBackingResolution);
     int maxPhysicalPages = static_cast<int>(m_clodDirectionalVirtualShadowMaxPhysicalPages);
     if (ImGui::SliderInt("Directional VSM Physical Pages", &maxPhysicalPages, 1, static_cast<int>(backingMaxPhysicalPages))) {
@@ -532,9 +532,9 @@ void CLodDebugPanel::DrawVirtualShadows() {
         // Which light's virtual shadow map the VSM debug output views show. The list holds only lights that have
         // one: the sun first, then spot and point lights that cast shadows and won faces in the budget.
         auto& settings = SettingsManager::GetInstance();
-        const auto indices = settings.getSettingGetter<std::vector<uint32_t>>(VsmDebugLightIndicesSettingName)();
-        const auto labels = settings.getSettingGetter<std::vector<std::string>>(VsmDebugLightLabelsSettingName)();
-        const uint32_t requested = settings.getSettingGetter<uint32_t>(VsmDebugLightSettingName)();
+        const auto indices = settings.getSettingGetter<std::vector<uint32_t>>(org::vsm::VsmDebugLightIndicesSettingName)();
+        const auto labels = settings.getSettingGetter<std::vector<std::string>>(org::vsm::VsmDebugLightLabelsSettingName)();
+        const uint32_t requested = settings.getSettingGetter<uint32_t>(org::vsm::VsmDebugLightSettingName)();
         const size_t count = (std::min)(indices.size(), labels.size());
         // The renderer shows the sun (the first entry) for the default or a light that lost its map.
         size_t shown = 0;
@@ -551,7 +551,7 @@ void CLodDebugPanel::DrawVirtualShadows() {
             for (size_t i = 0; i < count; ++i) {
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(labels[i].c_str(), i == shown)) {
-                    settings.getSettingSetter<uint32_t>(VsmDebugLightSettingName)(indices[i]);
+                    settings.getSettingSetter<uint32_t>(org::vsm::VsmDebugLightSettingName)(indices[i]);
                 }
                 ImGui::PopID();
             }
@@ -579,21 +579,21 @@ void CLodDebugPanel::DrawVirtualShadows() {
                 ImGui::SetTooltip("%s", tooltip);
             }
         };
-        uintSlider("VSM Page Render Budget", VsmDirectionalPageRenderBudgetSettingName, 4096,
+        uintSlider("VSM Page Render Budget", org::vsm::VsmDirectionalPageRenderBudgetSettingName, 4096,
             "New and invalidated pages rendered per frame; the rest wait. 0 is unlimited.");
-        uintSlider("VSM Upgrade Page Budget", VsmDirectionalUpgradePageRenderBudgetSettingName, 4096,
+        uintSlider("VSM Upgrade Page Budget", org::vsm::VsmDirectionalUpgradePageRenderBudgetSettingName, 4096,
             "Pages re-rendered per frame for streaming upgrades; the rest stay pending. 0 is unlimited.");
         // Capped: at 30 frames, pages waited long enough for their refined groups to be streamed out, and the
         // tail re-requested and re-rendered them indefinitely.
-        uintSlider("VSM Upgrade Cooldown (frames)", VsmUpgradeCooldownFramesSettingName, 16,
+        uintSlider("VSM Upgrade Cooldown (frames)", org::vsm::VsmUpgradeCooldownFramesSettingName, 16,
             "Frames a page waits after rendering before an upgrade renders it again. Pending upgrades are kept, "
             "so refinements arriving meanwhile share one re-render. 0 disables.");
     }
     {
         auto& settings = SettingsManager::GetInstance();
-        float lightStep = settings.getSettingGetter<float>(VsmDirectionalLightStepDegreesSettingName)();
+        float lightStep = settings.getSettingGetter<float>(org::vsm::VsmDirectionalLightStepDegreesSettingName)();
         if (ImGui::SliderFloat("Directional VSM Sun Step", &lightStep, 0.0f, 2.0f, "%.2f deg")) {
-            settings.getSettingSetter<float>(VsmDirectionalLightStepDegreesSettingName)(vsm::SanitizeLightStepDegrees(lightStep));
+            settings.getSettingSetter<float>(org::vsm::VsmDirectionalLightStepDegreesSettingName)(org::vsm::SanitizeLightStepDegrees(lightStep));
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", "How far the sun turns before its cached shadows are rendered again from its new direction. "
@@ -716,22 +716,22 @@ void CLodDebugPanel::DrawVirtualShadows() {
     }
     ImGui::TextDisabled(
         "Receiver escape is tested independently for every randomized SMRT ray.");
-    const VsmResolutionConfig virtualShadowConfig =
-        CLodVirtualShadowBuildRuntimeResolutionConfig();
+    const org::vsm::VsmResolutionConfig virtualShadowConfig =
+        org::clod::CLodVirtualShadowBuildRuntimeResolutionConfig();
     const float budgetDirectionalLodBias = m_clodDirectionalVirtualShadowAutoLodBias
-        ? VsmAutomaticDirectionalLodBiasFromBudget(
+        ? org::vsm::VsmAutomaticDirectionalLodBiasFromBudget(
             virtualShadowConfig.maxPhysicalPages,
             m_clodDirectionalVirtualShadowAutoLodBiasScale)
         : 0.0f;
     ImGui::Text(
         "Directional VSM Virtual Space: %u x %u pages (%u texels/page, fixed 16K)",
-        VsmFixedVirtualPageCountPerAxis,
-        VsmFixedVirtualPageCountPerAxis,
-        VsmPhysicalPageSize);
+        org::vsm::VsmFixedVirtualPageCountPerAxis,
+        org::vsm::VsmFixedVirtualPageCountPerAxis,
+        org::vsm::VsmPhysicalPageSize);
     ImGui::Text(
         "Directional VSM Backing Cap: %u x %u texels (%u pages max)",
-        VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
-        VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
+        org::vsm::VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
+        org::vsm::VsmSanitizeBackingResolution(m_clodDirectionalVirtualShadowMaxBackingResolution),
         backingMaxPhysicalPages);
     ImGui::Text(
         "Directional VSM Physical Atlas: %u x %u pages (%u total)",
@@ -784,7 +784,7 @@ void CLodDebugPanel::TryFinalizeCLodCaptureStats(CLodWorkGraphCaptureState& capt
     uniqueMeshlets.reserve(decodeCount > 0 ? decodeCount : 1);
 
     for (uint32_t i = 0; i < decodeCount; ++i) {
-        const VisibleCluster& cluster = captureState.capturePendingClusters[i];
+        const org::clod::VisibleCluster& cluster = captureState.capturePendingClusters[i];
         viewHistogram[cluster.viewID]++;
         instanceHistogram[cluster.instanceID]++;
         const uint64_t key = (static_cast<uint64_t>(cluster.instanceID) << 32ull) | (static_cast<uint64_t>(cluster.groupID) << 16ull) | static_cast<uint64_t>(cluster.localMeshletIndex);
@@ -1003,14 +1003,14 @@ void CLodDebugPanel::DrawTelemetry() {
                 [this](br::ReadbackCaptureResult&& result) {
                 m_clodTelemetry.capturePending = false;
 
-                constexpr size_t telemetryBytes = sizeof(uint32_t) * static_cast<size_t>(CLodWorkGraphCounterCount);
+                constexpr size_t telemetryBytes = sizeof(uint32_t) * static_cast<size_t>(org::clod::CLodWorkGraphCounterCount);
                 if (result.data.size() < telemetryBytes) {
                     m_clodTelemetry.status = "Capture failed: telemetry payload too small.";
                     spdlog::warn("CLod telemetry capture payload too small ({} bytes).", result.data.size());
                     return;
                 }
 
-                CLodWorkGraphTelemetryCounters decoded{};
+                org::clod::CLodWorkGraphTelemetryCounters decoded{};
                 std::memcpy(decoded.counters.data(), result.data.data(), telemetryBytes);
 
                 m_clodTelemetry.counters = decoded;
@@ -1018,38 +1018,38 @@ void CLodDebugPanel::DrawTelemetry() {
                 m_clodTelemetry.captureCount++;
                 m_clodTelemetry.status = "Capture completed.";
 
-                auto counter = [&](CLodWorkGraphCounterIndex idx) -> uint32_t {
+                auto counter = [&](org::clod::CLodWorkGraphCounterIndex idx) -> uint32_t {
                     return decoded.counters[static_cast<size_t>(idx)];
                     };
 
-                const uint32_t objectThreads = counter(CLodWorkGraphCounterIndex::ObjectCullThreads);
-                const uint32_t objectActive = counter(CLodWorkGraphCounterIndex::ObjectCullInRangeThreads);
-                const uint32_t traverseThreads = counter(CLodWorkGraphCounterIndex::TraverseNodesThreads);
-                const uint32_t traverseActive = counter(CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads);
-                const uint32_t clusterThreads = counter(CLodWorkGraphCounterIndex::ClusterCullThreads);
-                const uint32_t clusterActive = counter(CLodWorkGraphCounterIndex::ClusterCullInRangeThreads);
-                const uint32_t visibleWrites = counter(CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
-                const uint32_t bucketDispatchRecords = counter(CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
-                const uint32_t denseExpansionBuckets = counter(CLodWorkGraphCounterIndex::ClusterCullDenseExpansionBuckets);
-                const uint32_t denseClustersDispatched = counter(CLodWorkGraphCounterIndex::ClusterCullDenseClustersDispatched);
-                const uint32_t replayNodeInput = counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords);
-                const uint32_t replayMeshletInput = counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords);
-                const uint32_t voxelLeaves = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords);
-                const uint32_t voxelRejected = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords);
-                const uint32_t voxelHits = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits);
-                const uint32_t voxelMisses = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses);
-                const uint32_t voxelRasterWork = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords);
-                const uint32_t voxelRasterDropped = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped);
-                const uint32_t sortHistInputs = counter(CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
-                const uint32_t sortHistVoxels = counter(CLodWorkGraphCounterIndex::RasterSortHistogramVoxelSkipped);
-                const uint32_t sortHistTriangles = counter(CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors);
-                const uint32_t sortCompactInputs = counter(CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
-                const uint32_t sortCompactVoxels = counter(CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped);
-                const uint32_t sortCompactTriangles = counter(CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
-                const uint32_t rasterGroups = counter(CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
-                const uint32_t rasterInRange = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
-                const uint32_t rasterInitFailed = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
-                const uint32_t rasterOutputTris = counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
+                const uint32_t objectThreads = counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullThreads);
+                const uint32_t objectActive = counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads);
+                const uint32_t traverseThreads = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesThreads);
+                const uint32_t traverseActive = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads);
+                const uint32_t clusterThreads = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullThreads);
+                const uint32_t clusterActive = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullInRangeThreads);
+                const uint32_t visibleWrites = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
+                const uint32_t bucketDispatchRecords = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
+                const uint32_t denseExpansionBuckets = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullDenseExpansionBuckets);
+                const uint32_t denseClustersDispatched = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullDenseClustersDispatched);
+                const uint32_t replayNodeInput = counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords);
+                const uint32_t replayMeshletInput = counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords);
+                const uint32_t voxelLeaves = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords);
+                const uint32_t voxelRejected = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords);
+                const uint32_t voxelHits = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits);
+                const uint32_t voxelMisses = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses);
+                const uint32_t voxelRasterWork = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords);
+                const uint32_t voxelRasterDropped = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped);
+                const uint32_t sortHistInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
+                const uint32_t sortHistVoxels = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramVoxelSkipped);
+                const uint32_t sortHistTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors);
+                const uint32_t sortCompactInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
+                const uint32_t sortCompactVoxels = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped);
+                const uint32_t sortCompactTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
+                const uint32_t rasterGroups = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
+                const uint32_t rasterInRange = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
+                const uint32_t rasterInitFailed = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
+                const uint32_t rasterOutputTris = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
                 const char* clusterDispatchMode = (denseExpansionBuckets > 0u || denseClustersDispatched > 0u)
                     ? ((bucketDispatchRecords > 0u) ? "mixed" : "dense")
                     : "bucketed";
@@ -1122,13 +1122,13 @@ void CLodDebugPanel::DrawTelemetry() {
                         return;
                     }
 
-                    const size_t clusterBytes = PackedVisibleClusterStrideBytes;
+                    const size_t clusterBytes = org::clod::PackedVisibleClusterStrideBytes;
                     const size_t count = result.data.size() / clusterBytes;
                     m_clodTelemetry.capturePendingClusters.resize(count);
                     if (count > 0) {
                         const std::byte* rawClusters = result.data.data();
                         for (size_t i = 0; i < count; ++i) {
-                            m_clodTelemetry.capturePendingClusters[i] = DecodePackedVisibleCluster(rawClusters + i * clusterBytes);
+                            m_clodTelemetry.capturePendingClusters[i] = org::clod::DecodePackedVisibleCluster(rawClusters + i * clusterBytes);
                         }
                     }
 
@@ -1172,14 +1172,14 @@ void CLodDebugPanel::DrawTelemetry() {
                 [this](br::ReadbackCaptureResult&& result) {
                 m_shadowClodTelemetry.capturePending = false;
 
-                constexpr size_t telemetryBytes = sizeof(uint32_t) * static_cast<size_t>(CLodWorkGraphCounterCount);
+                constexpr size_t telemetryBytes = sizeof(uint32_t) * static_cast<size_t>(org::clod::CLodWorkGraphCounterCount);
                 if (result.data.size() < telemetryBytes) {
                     m_shadowClodTelemetry.status = "Capture failed: telemetry payload too small.";
                     spdlog::warn("CLod shadow telemetry capture payload too small ({} bytes).", result.data.size());
                     return;
                 }
 
-                CLodWorkGraphTelemetryCounters decoded{};
+                org::clod::CLodWorkGraphTelemetryCounters decoded{};
                 std::memcpy(decoded.counters.data(), result.data.data(), telemetryBytes);
 
                 m_shadowClodTelemetry.counters = decoded;
@@ -1187,38 +1187,38 @@ void CLodDebugPanel::DrawTelemetry() {
                 m_shadowClodTelemetry.captureCount++;
                 m_shadowClodTelemetry.status = "Capture completed.";
 
-                auto counter = [&](CLodWorkGraphCounterIndex idx) -> uint32_t {
+                auto counter = [&](org::clod::CLodWorkGraphCounterIndex idx) -> uint32_t {
                     return decoded.counters[static_cast<size_t>(idx)];
                     };
 
-                const uint32_t objectThreads = counter(CLodWorkGraphCounterIndex::ObjectCullThreads);
-                const uint32_t objectActive = counter(CLodWorkGraphCounterIndex::ObjectCullInRangeThreads);
-                const uint32_t traverseThreads = counter(CLodWorkGraphCounterIndex::TraverseNodesThreads);
-                const uint32_t traverseActive = counter(CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads);
-                const uint32_t clusterThreads = counter(CLodWorkGraphCounterIndex::ClusterCullThreads);
-                const uint32_t clusterActive = counter(CLodWorkGraphCounterIndex::ClusterCullInRangeThreads);
-                const uint32_t visibleWrites = counter(CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
-                const uint32_t bucketDispatchRecords = counter(CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
-                const uint32_t denseExpansionBuckets = counter(CLodWorkGraphCounterIndex::ClusterCullDenseExpansionBuckets);
-                const uint32_t denseClustersDispatched = counter(CLodWorkGraphCounterIndex::ClusterCullDenseClustersDispatched);
-                const uint32_t replayNodeInput = counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords);
-                const uint32_t replayMeshletInput = counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords);
-                const uint32_t voxelLeaves = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords);
-                const uint32_t voxelRejected = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords);
-                const uint32_t voxelHits = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits);
-                const uint32_t voxelMisses = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses);
-                const uint32_t voxelRasterWork = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords);
-                const uint32_t voxelRasterDropped = counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped);
-                const uint32_t sortHistInputs = counter(CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
-                const uint32_t sortHistVoxels = counter(CLodWorkGraphCounterIndex::RasterSortHistogramVoxelSkipped);
-                const uint32_t sortHistTriangles = counter(CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors);
-                const uint32_t sortCompactInputs = counter(CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
-                const uint32_t sortCompactVoxels = counter(CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped);
-                const uint32_t sortCompactTriangles = counter(CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
-                const uint32_t rasterGroups = counter(CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
-                const uint32_t rasterInRange = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
-                const uint32_t rasterInitFailed = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
-                const uint32_t rasterOutputTris = counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
+                const uint32_t objectThreads = counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullThreads);
+                const uint32_t objectActive = counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads);
+                const uint32_t traverseThreads = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesThreads);
+                const uint32_t traverseActive = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads);
+                const uint32_t clusterThreads = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullThreads);
+                const uint32_t clusterActive = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullInRangeThreads);
+                const uint32_t visibleWrites = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
+                const uint32_t bucketDispatchRecords = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
+                const uint32_t denseExpansionBuckets = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullDenseExpansionBuckets);
+                const uint32_t denseClustersDispatched = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullDenseClustersDispatched);
+                const uint32_t replayNodeInput = counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords);
+                const uint32_t replayMeshletInput = counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords);
+                const uint32_t voxelLeaves = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords);
+                const uint32_t voxelRejected = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords);
+                const uint32_t voxelHits = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits);
+                const uint32_t voxelMisses = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses);
+                const uint32_t voxelRasterWork = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords);
+                const uint32_t voxelRasterDropped = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped);
+                const uint32_t sortHistInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
+                const uint32_t sortHistVoxels = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramVoxelSkipped);
+                const uint32_t sortHistTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors);
+                const uint32_t sortCompactInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
+                const uint32_t sortCompactVoxels = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped);
+                const uint32_t sortCompactTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
+                const uint32_t rasterGroups = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
+                const uint32_t rasterInRange = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
+                const uint32_t rasterInitFailed = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
+                const uint32_t rasterOutputTris = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
                 const char* clusterDispatchMode = (denseExpansionBuckets > 0u || denseClustersDispatched > 0u)
                     ? ((bucketDispatchRecords > 0u) ? "mixed" : "dense")
                     : "bucketed";
@@ -1291,13 +1291,13 @@ void CLodDebugPanel::DrawTelemetry() {
                         return;
                     }
 
-                    const size_t clusterBytes = PackedVisibleClusterStrideBytes;
+                    const size_t clusterBytes = org::clod::PackedVisibleClusterStrideBytes;
                     const size_t count = result.data.size() / clusterBytes;
                     m_shadowClodTelemetry.capturePendingClusters.resize(count);
                     if (count > 0) {
                         const std::byte* rawClusters = result.data.data();
                         for (size_t i = 0; i < count; ++i) {
-                            m_shadowClodTelemetry.capturePendingClusters[i] = DecodePackedVisibleCluster(rawClusters + i * clusterBytes);
+                            m_shadowClodTelemetry.capturePendingClusters[i] = org::clod::DecodePackedVisibleCluster(rawClusters + i * clusterBytes);
                         }
                     }
 
@@ -1341,13 +1341,13 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(VsmStats)) {
+                if (result.data.size() < sizeof(org::vsm::VsmStats)) {
                     m_shadowVirtualShadowTelemetry.capturePending = false;
                     m_shadowVirtualShadowTelemetry.status = "Capture failed: VSM stats payload too small.";
                     return;
                 }
 
-                std::memcpy(&m_shadowVirtualShadowTelemetry.stats, result.data.data(), sizeof(VsmStats));
+                std::memcpy(&m_shadowVirtualShadowTelemetry.stats, result.data.data(), sizeof(org::vsm::VsmStats));
                 m_shadowVirtualShadowTelemetry.captureHasPendingStats = true;
                 TryFinalizeCLodVirtualShadowCapture(captureId);
             });
@@ -1361,13 +1361,13 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(VsmFrameInfo)) {
+                if (result.data.size() < sizeof(org::vsm::VsmFrameInfo)) {
                     m_shadowVirtualShadowTelemetry.capturePending = false;
                     m_shadowVirtualShadowTelemetry.status = "Capture failed: VSM frame payload too small.";
                     return;
                 }
 
-                std::memcpy(&m_shadowVirtualShadowTelemetry.frame, result.data.data(), sizeof(VsmFrameInfo));
+                std::memcpy(&m_shadowVirtualShadowTelemetry.frame, result.data.data(), sizeof(org::vsm::VsmFrameInfo));
                 m_shadowVirtualShadowTelemetry.captureHasPendingFrame = true;
                 TryFinalizeCLodVirtualShadowCapture(captureId);
             });
@@ -1405,13 +1405,13 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(CLodReyesTelemetry)) {
+                if (result.data.size() < sizeof(org::clod::CLodReyesTelemetry)) {
                     m_clodReyesTelemetryStatus = "Reyes capture failed: phase 1 payload too small.";
                     m_clodReyesTelemetryCapturePending = false;
                     return;
                 }
 
-                std::memcpy(&m_clodReyesTelemetryPendingPhase1, result.data.data(), sizeof(CLodReyesTelemetry));
+                std::memcpy(&m_clodReyesTelemetryPendingPhase1, result.data.data(), sizeof(org::clod::CLodReyesTelemetry));
                 m_clodReyesTelemetryHasPendingPhase1 = true;
                 TryFinalizeCLodReyesTelemetryCapture(captureId);
             });
@@ -1425,13 +1425,13 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(CLodReyesTelemetry)) {
+                if (result.data.size() < sizeof(org::clod::CLodReyesTelemetry)) {
                     m_clodReyesTelemetryStatus = "Reyes capture failed: phase 2 payload too small.";
                     m_clodReyesTelemetryCapturePending = false;
                     return;
                 }
 
-                std::memcpy(&m_clodReyesTelemetryPendingPhase2, result.data.data(), sizeof(CLodReyesTelemetry));
+                std::memcpy(&m_clodReyesTelemetryPendingPhase2, result.data.data(), sizeof(org::clod::CLodReyesTelemetry));
                 m_clodReyesTelemetryHasPendingPhase2 = true;
                 TryFinalizeCLodReyesTelemetryCapture(captureId);
             });
@@ -1466,13 +1466,13 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(CLodReyesTelemetry)) {
+                if (result.data.size() < sizeof(org::clod::CLodReyesTelemetry)) {
                     m_shadowClodReyesTelemetryStatus = "Shadow Reyes capture failed: phase 1 payload too small.";
                     m_shadowClodReyesTelemetryCapturePending = false;
                     return;
                 }
 
-                std::memcpy(&m_shadowClodReyesTelemetryPhase1, result.data.data(), sizeof(CLodReyesTelemetry));
+                std::memcpy(&m_shadowClodReyesTelemetryPhase1, result.data.data(), sizeof(org::clod::CLodReyesTelemetry));
                 m_shadowClodReyesTelemetryHasData = true;
                 m_shadowClodReyesTelemetryCapturePending = false;
                 m_shadowClodReyesTelemetryCaptureCount++;
@@ -1564,13 +1564,13 @@ void CLodDebugPanel::DrawTelemetry() {
                     return;
                 }
 
-                if (result.data.size() < sizeof(CLodDeepVisibilityStats)) {
+                if (result.data.size() < sizeof(org::clod::CLodDeepVisibilityStats)) {
                     m_clodAlphaTelemetryStatus = "Alpha capture failed: stats payload too small.";
                     m_clodAlphaTelemetryCapturePending = false;
                     return;
                 }
 
-                std::memcpy(&m_clodAlphaTelemetryPendingStats, result.data.data(), sizeof(CLodDeepVisibilityStats));
+                std::memcpy(&m_clodAlphaTelemetryPendingStats, result.data.data(), sizeof(org::clod::CLodDeepVisibilityStats));
                 m_clodAlphaTelemetryHasPendingStats = true;
                 TryFinalizeCLodAlphaTelemetryCapture(captureId);
             });
@@ -1583,14 +1583,14 @@ void CLodDebugPanel::DrawTelemetry() {
     ImGui::Text("Alpha Status: %s", m_clodAlphaTelemetryStatus.c_str());
 
     {
-        CLodStreamingOperationStats latestOps{};
-        if (TryReadCLodStreamingOperationStats(m_clodStreamingOpsLastSequence, latestOps)) {
+        org::clod::CLodStreamingOperationStats latestOps{};
+        if (org::clod::TryReadCLodStreamingOperationStats(m_clodStreamingOpsLastSequence, latestOps)) {
             m_clodStreamingOpsLatest = latestOps;
             m_clodStreamingOpsHistory.push_back({ std::chrono::steady_clock::now(), latestOps });
         }
 
-        CLodDirectionalShadowDebugSnapshot latestShadowDebug{};
-        if (TryReadCLodDirectionalShadowDebugSnapshot(m_directionalShadowDebugLastSequence, latestShadowDebug)) {
+        org::clod::CLodDirectionalShadowDebugSnapshot latestShadowDebug{};
+        if (org::clod::TryReadCLodDirectionalShadowDebugSnapshot(m_directionalShadowDebugLastSequence, latestShadowDebug)) {
             m_directionalShadowDebugLatest = latestShadowDebug;
         }
 
@@ -1605,7 +1605,7 @@ void CLodDebugPanel::DrawTelemetry() {
                 }),
             m_clodStreamingOpsHistory.end());
 
-        CLodStreamingOperationStats max5s{};
+        org::clod::CLodStreamingOperationStats max5s{};
         for (const auto& sample : m_clodStreamingOpsHistory) {
             max5s.loadRequested = std::max(max5s.loadRequested, sample.stats.loadRequested);
             max5s.loadUnique = std::max(max5s.loadUnique, sample.stats.loadUnique);
@@ -1846,7 +1846,7 @@ void CLodDebugPanel::DrawTelemetry() {
             ImGui::TextDisabled("No telemetry capture results yet.");
         }
         else {
-            auto counter = [&](CLodWorkGraphCounterIndex idx) -> uint32_t {
+            auto counter = [&](org::clod::CLodWorkGraphCounterIndex idx) -> uint32_t {
                 return captureState.counters.counters[static_cast<size_t>(idx)];
             };
 
@@ -1858,7 +1858,7 @@ void CLodDebugPanel::DrawTelemetry() {
             };
 
             ImGui::Text("Telemetry captures: %llu", static_cast<unsigned long long>(captureState.captureCount));
-            const uint32_t sourceGroupMismatchCount = counter(CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch);
+            const uint32_t sourceGroupMismatchCount = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch);
             if (sourceGroupMismatchCount != 0u) {
                 ImGui::TextColored(
                     ImVec4(1.0f, 0.15f, 0.10f, 1.0f),
@@ -1868,7 +1868,7 @@ void CLodDebugPanel::DrawTelemetry() {
             else {
                 ImGui::Text("Source group mismatches: %u", sourceGroupMismatchCount);
             }
-            const uint32_t zeroPageSlabCount = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedZeroPageSlab);
+            const uint32_t zeroPageSlabCount = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedZeroPageSlab);
             if (zeroPageSlabCount != 0u) {
                 ImGui::TextColored(
                     ImVec4(1.0f, 0.15f, 0.10f, 1.0f),
@@ -1880,15 +1880,15 @@ void CLodDebugPanel::DrawTelemetry() {
             }
             drawUtilizationRow(
                 "ObjectCull active draw threads",
-                counter(CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
-                counter(CLodWorkGraphCounterIndex::ObjectCullThreads));
+                counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullThreads));
             drawUtilizationRow(
                 "ObjectCull visible threads",
-                counter(CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
-                counter(CLodWorkGraphCounterIndex::ObjectCullInRangeThreads));
+                counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads));
 
-            const uint32_t objectCullRejectedFrustum = counter(CLodWorkGraphCounterIndex::ObjectCullRejectedFrustum);
-            const uint32_t objectCullInvalidBounds = counter(CLodWorkGraphCounterIndex::ObjectCullInvalidBounds);
+            const uint32_t objectCullRejectedFrustum = counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullRejectedFrustum);
+            const uint32_t objectCullInvalidBounds = counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInvalidBounds);
             const uint32_t objectCullRejectedTotal = objectCullRejectedFrustum + objectCullInvalidBounds;
             ImGui::Text("ObjectCull rejected: %u", objectCullRejectedTotal);
             if (objectCullRejectedTotal > 0u) {
@@ -1903,16 +1903,16 @@ void CLodDebugPanel::DrawTelemetry() {
             }
             drawUtilizationRow(
                 "TraverseNodes active child threads",
-                counter(CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesThreads));
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesActiveChildThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesThreads));
             drawUtilizationRow(
                 "ClusterCull in-range threads",
-                counter(CLodWorkGraphCounterIndex::ClusterCullInRangeThreads),
-                counter(CLodWorkGraphCounterIndex::ClusterCullThreads));
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullInRangeThreads),
+                counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullThreads));
 
-            const uint32_t bucketDispatchRecords = counter(CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
-            const uint32_t phase2Records = counter(CLodWorkGraphCounterIndex::ClusterCullDenseExpansionBuckets);
-            const uint32_t denseClustersDispatched = counter(CLodWorkGraphCounterIndex::ClusterCullDenseClustersDispatched);
+            const uint32_t bucketDispatchRecords = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
+            const uint32_t phase2Records = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullDenseExpansionBuckets);
+            const uint32_t denseClustersDispatched = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullDenseClustersDispatched);
             const bool denseDispatchActive = (phase2Records > 0u || denseClustersDispatched > 0u);
             const char* clusterDispatchMode = denseDispatchActive
                 ? ((bucketDispatchRecords > 0u) ? "mixed" : "phase2 records")
@@ -1924,32 +1924,32 @@ void CLodDebugPanel::DrawTelemetry() {
                 phase2Records,
                 denseClustersDispatched);
 
-            const uint32_t clusterActiveLanes = counter(CLodWorkGraphCounterIndex::ClusterCullActiveLanes);
-            const uint32_t clusterSurvivingLanes = counter(CLodWorkGraphCounterIndex::ClusterCullSurvivingLanes);
+            const uint32_t clusterActiveLanes = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullActiveLanes);
+            const uint32_t clusterSurvivingLanes = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullSurvivingLanes);
             drawUtilizationRow("ClusterCull surviving lanes", clusterSurvivingLanes, clusterActiveLanes);
 
             ImGui::Text("Traverse node records: internal=%u leaf=%u culled=%u rejectedByError=%u",
-                counter(CLodWorkGraphCounterIndex::TraverseNodesInternalNodeRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCulledNodeRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesRejectedByErrorRecords));
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesInternalNodeRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesLeafNodeRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCulledNodeRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesRejectedByErrorRecords));
 			ImGui::Text("Animated node bounds: explicit=%u explicitFrustumReject=%u overflowFallback=%u assemblyFallback=%u invalidFallback=%u",
-				counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsExplicitFrustumRejected),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsOverflowFallbacks),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsAssemblyFallbacks),
-				counter(CLodWorkGraphCounterIndex::NodeBoundsInvalidFallbacks));
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitEvaluations),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsExplicitFrustumRejected),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsOverflowFallbacks),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsAssemblyFallbacks),
+				counter(org::clod::CLodWorkGraphCounterIndex::NodeBoundsInvalidFallbacks));
 
             ImGui::Text("Voxel leaves: reached=%u rejectedByError=%u segmentPageHit=%u segmentPageMiss=%u rasterWork=%u rasterDrop=%u",
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped));
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelLeafRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRejectedByErrorRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageHits),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelSegmentPageMisses),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesVoxelRasterWorkDropped));
 
-            const uint32_t traverseCoalescedLaunches = counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedLaunches);
-            const uint32_t traverseCoalescedInputRecords = counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputRecords);
+            const uint32_t traverseCoalescedLaunches = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedLaunches);
+            const uint32_t traverseCoalescedInputRecords = counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputRecords);
             const float avgRecordsPerLaunch = (traverseCoalescedLaunches > 0)
                 ? (static_cast<float>(traverseCoalescedInputRecords) / static_cast<float>(traverseCoalescedLaunches))
                 : 0.0f;
@@ -1962,14 +1962,14 @@ void CLodDebugPanel::DrawTelemetry() {
                 packingPercent);
 
             std::array<uint32_t, 8> traverseInputHistogram = {
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount1),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount2),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount3),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount4),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount5),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount6),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount7),
-                counter(CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount8)
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount1),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount2),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount3),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount4),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount5),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount6),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount7),
+                counter(org::clod::CLodWorkGraphCounterIndex::TraverseNodesCoalescedInputCount8)
             };
 
             ImGui::TextUnformatted("Traverse coalesced input histogram (records per launch):");
@@ -1987,42 +1987,42 @@ void CLodDebugPanel::DrawTelemetry() {
                 ImPlot::EndPlot();
             }
 
-            const uint32_t clusterWaves = counter(CLodWorkGraphCounterIndex::ClusterCullWaves);
-            const uint32_t zeroSurvivorWaves = counter(CLodWorkGraphCounterIndex::ClusterCullZeroSurvivorWaves);
+            const uint32_t clusterWaves = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullWaves);
+            const uint32_t zeroSurvivorWaves = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullZeroSurvivorWaves);
             const uint32_t survivingWaves = (clusterWaves > zeroSurvivorWaves)
                 ? (clusterWaves - zeroSurvivorWaves)
                 : 0u;
             drawUtilizationRow("ClusterCull waves with survivors", survivingWaves, clusterWaves);
 
-            ImGui::Text("Visible cluster writes: %u", counter(CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites));
+            ImGui::Text("Visible cluster writes: %u", counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites));
 
             ImGui::Separator();
             ImGui::TextUnformatted("Raster bucket sort/compaction");
             {
-                const uint32_t histInputs = counter(CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
-                const uint32_t histVoxels = counter(CLodWorkGraphCounterIndex::RasterSortHistogramVoxelSkipped);
-                const uint32_t histReyes = counter(CLodWorkGraphCounterIndex::RasterSortHistogramReyesSkipped);
-                const uint32_t histTriangles = counter(CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors);
-                const uint32_t compactInputs = counter(CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
-                const uint32_t compactVoxels = counter(CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped);
-                const uint32_t compactReyes = counter(CLodWorkGraphCounterIndex::RasterSortCompactionReyesSkipped);
-                const uint32_t compactTriangles = counter(CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
-                const uint32_t rasterGroups = counter(CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
-                const uint32_t rasterInRange = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
-                const uint32_t rasterInitFailed = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
-                const uint32_t rasterOutputTriangles = counter(CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
-                const uint32_t rasterZeroTriangleOutputs = counter(CLodWorkGraphCounterIndex::RasterMeshShaderZeroTriangleOutputs);
-                const uint32_t rasterInitZeroPage = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedZeroPageSlab);
-                const uint32_t rasterInitMeshletOob = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedMeshletOutOfBounds);
-                const uint32_t rasterInitInvalidOutput = counter(CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedInvalidOutputCounts);
-                const uint32_t rasterSourceGroupMismatch = counter(CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch);
-                const uint32_t pixelInvocations = counter(CLodWorkGraphCounterIndex::RasterPixelShaderInvocations);
-                const uint32_t pixelScissorRejected = counter(CLodWorkGraphCounterIndex::RasterPixelScissorRejected);
-                const uint32_t pixelBoundsRejected = counter(CLodWorkGraphCounterIndex::RasterPixelTargetBoundsRejected);
-                const uint32_t pixelVisibilityWrites = counter(CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites);
-                const uint32_t pixelVsmClipmapRejected = counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowClipmapRejected);
-                const uint32_t pixelVsmPageRejected = counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected);
-                const uint32_t pixelVsmWrites = counter(CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites);
+                const uint32_t histInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramInputs);
+                const uint32_t histVoxels = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramVoxelSkipped);
+                const uint32_t histReyes = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramReyesSkipped);
+                const uint32_t histTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortHistogramTriangleContributors);
+                const uint32_t compactInputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionInputs);
+                const uint32_t compactVoxels = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionVoxelSkipped);
+                const uint32_t compactReyes = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionReyesSkipped);
+                const uint32_t compactTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterSortCompactionTriangleEmitted);
+                const uint32_t rasterGroups = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderGroups);
+                const uint32_t rasterInRange = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInRange);
+                const uint32_t rasterInitFailed = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailed);
+                const uint32_t rasterOutputTriangles = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderOutputTriangles);
+                const uint32_t rasterZeroTriangleOutputs = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderZeroTriangleOutputs);
+                const uint32_t rasterInitZeroPage = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedZeroPageSlab);
+                const uint32_t rasterInitMeshletOob = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedMeshletOutOfBounds);
+                const uint32_t rasterInitInvalidOutput = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderInitFailedInvalidOutputCounts);
+                const uint32_t rasterSourceGroupMismatch = counter(org::clod::CLodWorkGraphCounterIndex::RasterMeshShaderSourceGroupMismatch);
+                const uint32_t pixelInvocations = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelShaderInvocations);
+                const uint32_t pixelScissorRejected = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelScissorRejected);
+                const uint32_t pixelBoundsRejected = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelTargetBoundsRejected);
+                const uint32_t pixelVisibilityWrites = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVisibilityWrites);
+                const uint32_t pixelVsmClipmapRejected = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowClipmapRejected);
+                const uint32_t pixelVsmPageRejected = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowPageRejected);
+                const uint32_t pixelVsmWrites = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites);
                 ImGui::Text("Histogram: input=%u triangles=%u voxelsSkipped=%u reyesSkipped=%u",
                     histInputs,
                     histTriangles,
@@ -2058,18 +2058,18 @@ void CLodDebugPanel::DrawTelemetry() {
             ImGui::Separator();
             ImGui::TextUnformatted("ClusterCull meshlet rejection breakdown");
             {
-                const uint32_t rejFrustum = counter(CLodWorkGraphCounterIndex::ClusterCullRejectedFrustum);
-                const uint32_t rejCond2 = counter(CLodWorkGraphCounterIndex::ClusterCullRejectedCondition2);
-                const uint32_t rejOccl = counter(CLodWorkGraphCounterIndex::ClusterCullRejectedOcclusion);
-                const uint32_t rejOOR = counter(CLodWorkGraphCounterIndex::ClusterCullRejectedOutOfRange);
-                const uint32_t rejPageBounds = counter(CLodWorkGraphCounterIndex::ClusterCullRejectedPageBounds);
-                const uint32_t rejCleanPages = counter(CLodWorkGraphCounterIndex::ClusterCullRejectedCleanPages);
-                const uint32_t shadowClipmapMisses = counter(CLodWorkGraphCounterIndex::ClusterCullShadowClipmapMisses);
-                const uint32_t shadowDirtyRegionHits = counter(CLodWorkGraphCounterIndex::ClusterCullShadowDirtyRegionHits);
-                const uint32_t shadowDirtyQueries = counter(CLodWorkGraphCounterIndex::ClusterCullShadowDirtyQueries);
-                const uint32_t shadowDirtyClipped = counter(CLodWorkGraphCounterIndex::ClusterCullShadowDirtyQueriesClipped);
-                const uint32_t shadowDirtyCoarseMipChecks = counter(CLodWorkGraphCounterIndex::ClusterCullShadowDirtyRegionCoarseMipChecks);
-                const uint32_t survived = counter(CLodWorkGraphCounterIndex::ClusterCullSurvivingLanes);
+                const uint32_t rejFrustum = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedFrustum);
+                const uint32_t rejCond2 = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedCondition2);
+                const uint32_t rejOccl = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedOcclusion);
+                const uint32_t rejOOR = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedOutOfRange);
+                const uint32_t rejPageBounds = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedPageBounds);
+                const uint32_t rejCleanPages = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedCleanPages);
+                const uint32_t shadowClipmapMisses = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowClipmapMisses);
+                const uint32_t shadowDirtyRegionHits = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowDirtyRegionHits);
+                const uint32_t shadowDirtyQueries = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowDirtyQueries);
+                const uint32_t shadowDirtyClipped = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowDirtyQueriesClipped);
+                const uint32_t shadowDirtyCoarseMipChecks = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullShadowDirtyRegionCoarseMipChecks);
+                const uint32_t survived = counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullSurvivingLanes);
                 const uint32_t totalRejected = rejFrustum + rejCond2 + rejOccl + rejOOR + rejPageBounds + rejCleanPages;
 
                 ImGui::Text("Survived: %u", survived);
@@ -2103,9 +2103,9 @@ void CLodDebugPanel::DrawTelemetry() {
             ImGui::Separator();
             ImGui::TextUnformatted("SW/HW classification breakdown");
             {
-                const uint32_t contributing = counter(CLodWorkGraphCounterIndex::ClassifyContributing);
-                const uint32_t routedHW = counter(CLodWorkGraphCounterIndex::ClassifyRoutedHW);
-                const uint32_t routedSW = counter(CLodWorkGraphCounterIndex::ClassifyRoutedSW);
+                const uint32_t contributing = counter(org::clod::CLodWorkGraphCounterIndex::ClassifyContributing);
+                const uint32_t routedHW = counter(org::clod::CLodWorkGraphCounterIndex::ClassifyRoutedHW);
+                const uint32_t routedSW = counter(org::clod::CLodWorkGraphCounterIndex::ClassifyRoutedSW);
                 ImGui::Text("Contributing (survived cull): %u", contributing);
                 ImGui::Text("Routed -> HW: %u | SW: %u", routedHW, routedSW);
                 if (contributing > 0) {
@@ -2114,31 +2114,31 @@ void CLodDebugPanel::DrawTelemetry() {
                         100.0f * routedSW / (float)contributing);
                 }
                 ImGui::Text("  SW classification disabled (contributes but !swRasterEnabled): %u",
-                    counter(CLodWorkGraphCounterIndex::ClassifySwDisabled));
+                    counter(org::clod::CLodWorkGraphCounterIndex::ClassifySwDisabled));
             }
 
             ImGui::Separator();
             ImGui::TextUnformatted("Occlusion -> Phase 2 enqueue attempts");
             ImGui::Text("Node attempts: %u | Cluster attempts: %u",
-                counter(CLodWorkGraphCounterIndex::Phase1OcclusionNodeReplayEnqueueAttempts),
-                counter(CLodWorkGraphCounterIndex::Phase1OcclusionClusterReplayEnqueueAttempts));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase1OcclusionNodeReplayEnqueueAttempts),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase1OcclusionClusterReplayEnqueueAttempts));
 
             ImGui::TextUnformatted("Phase 2 replay launch validation");
             ImGui::Text("ReplayNode launches: %u | input records: %u",
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeLaunches),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeLaunches),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeInputRecords));
             ImGui::Text("ReplayNode emitted traverse records: %u",
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayNodeRecordsEmitted));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayNodeRecordsEmitted));
             ImGui::Text("ReplayMeshlet launches: %u | input records: %u | emitted bucket records: %u",
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletLaunches),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords),
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayMeshletBucketRecordsEmitted));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletLaunches),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletInputRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayMeshletBucketRecordsEmitted));
 
             ImGui::TextUnformatted("Phase 2 downstream consumption");
             ImGui::Text("Replay Traverse records consumed: %u",
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayTraverseRecordsConsumed));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayTraverseRecordsConsumed));
             ImGui::Text("Replay ClusterCull bucket records consumed: %u",
-                counter(CLodWorkGraphCounterIndex::Phase2ReplayClusterBucketRecordsConsumed));
+                counter(org::clod::CLodWorkGraphCounterIndex::Phase2ReplayClusterBucketRecordsConsumed));
         }
 
         ImGui::Separator();
@@ -2201,13 +2201,13 @@ void CLodDebugPanel::DrawTelemetry() {
         ImGui::TextDisabled("No VSM capture results yet.");
     }
     else {
-        const VsmStats& stats = m_shadowVirtualShadowTelemetry.stats;
-        const VsmFrameInfo& frameInfo = m_shadowVirtualShadowTelemetry.frame;
+        const org::vsm::VsmStats& stats = m_shadowVirtualShadowTelemetry.stats;
+        const org::vsm::VsmFrameInfo& frameInfo = m_shadowVirtualShadowTelemetry.frame;
         const uint32_t displayedClipmapCount = (std::min)(
             (std::max)((std::max)(stats.activeClipmapCount, stats.validClipmapCount), frameInfo.directionalClipmapCount),
-            VsmMaxSupportedClipmapCount);
+            org::vsm::VsmMaxSupportedClipmapCount);
         ImGui::Text("Captures: %llu", static_cast<unsigned long long>(m_shadowVirtualShadowTelemetry.captureCount));
-        ImGui::Text("Clipmaps: active=%u valid=%u supportedMax=%u", stats.activeClipmapCount, stats.validClipmapCount, VsmMaxSupportedClipmapCount);
+        ImGui::Text("Clipmaps: active=%u valid=%u supportedMax=%u", stats.activeClipmapCount, stats.validClipmapCount, org::vsm::VsmMaxSupportedClipmapCount);
         ImGui::Text(
             "Frame: index=%u publishedActive=%u virtualRes=%u pageTable=%u physicalAtlas=%ux%u maxPhysicalPages=%u maxRequests=%u lodBias=%.2f (applied %.2f)",
             frameInfo.frameIndex,
@@ -2393,7 +2393,7 @@ void CLodDebugPanel::DrawTelemetry() {
 
     ImGui::Separator();
     ImGui::TextUnformatted("Reyes Pipeline");
-    const auto drawReyesPhase = [](const char* label, const CLodReyesTelemetry& telemetry) {
+    const auto drawReyesPhase = [](const char* label, const org::clod::CLodReyesTelemetry& telemetry) {
         if (!ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_DefaultOpen)) {
             return;
         }
@@ -2441,7 +2441,7 @@ void CLodDebugPanel::DrawTelemetry() {
             telemetry.rasterTinyTriangleFallbackCount);
 
         ImGui::TextUnformatted("Per split pass");
-        for (uint32_t splitPassIndex = 0; splitPassIndex < CLodReyesMaxSplitPassCount; ++splitPassIndex) {
+        for (uint32_t splitPassIndex = 0; splitPassIndex < org::clod::CLodReyesMaxSplitPassCount; ++splitPassIndex) {
             ImGui::Text(
                 "  Split %u: input=%u children=%u diced=%u splitOverflow=%u diceOverflow=%u",
                 splitPassIndex,
@@ -2502,9 +2502,9 @@ void CLodDebugPanel::DrawCLodLodHeightModeCombo()
 {
     int modeIdx = static_cast<int>(m_currentCLodLodHeightMode);
 
-    if (ImGui::Combo("CLod LOD Height", &modeIdx, CLodLodHeightModeNames, CLodLodHeightModeCount))
+    if (ImGui::Combo("CLod LOD Height", &modeIdx, org::clod::CLodLodHeightModeNames, org::clod::CLodLodHeightModeCount))
     {
-        m_currentCLodLodHeightMode = static_cast<CLodLodHeightMode>(modeIdx);
+        m_currentCLodLodHeightMode = static_cast<org::clod::CLodLodHeightMode>(modeIdx);
         setCLodLodHeightMode(m_currentCLodLodHeightMode);
     }
 }

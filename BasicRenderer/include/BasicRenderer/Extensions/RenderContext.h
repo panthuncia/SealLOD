@@ -26,7 +26,7 @@ template<class T> class DynamicStructuredBuffer;
 class SortedUnsignedIntBuffer;
 struct PreparedImGuiDrawData;
 
-namespace clod {
+namespace org::clod {
 class ICLodRayTracingScene;
 }
 
@@ -80,7 +80,7 @@ struct RenderContext {
 	MaterialTextureStreamingStats materialTextureStreamingStats{};
 	br::render::EnvironmentWorkServices environmentWork;
 	uint64_t environmentRevision = 0; // As UpdateContext::environmentRevision.
-	std::shared_ptr<clod::ICLodRayTracingScene> clodRayTracingSystem;
+	std::shared_ptr<org::clod::ICLodRayTracingScene> clodRayTracingSystem;
 	std::shared_ptr<const br::render::PreparedViewFamilyState> viewFamily;
 	std::shared_ptr<const br::render::PublishedLightTableState> lightTables;
 	std::shared_ptr<const br::render::PublishedPoseState> poses;
@@ -90,7 +90,7 @@ struct RenderContext {
 	// Owner-thread snapshot used by delayed typed/transitioning packets. A
 	// recording worker must not enumerate the live ViewManager container.
 	uint32_t preparedRasterBucketCount = 0;
-	std::vector<MaterialRasterFlags> preparedRasterBucketFlags;
+	std::vector<uint32_t> preparedRasterBucketFlags; // MaterialRasterFlags, as CLod takes them
 	unsigned int outputType = 0;
 	unsigned int tonemapType = 0;
 	DirectX::XMUINT3 lightClusterSize{}; // The light grid: tiles across, tiles down, depth slices (MakeLightGridShape).
@@ -145,14 +145,14 @@ struct UpdateContext {
 	uint64_t environmentRevision = 0;
 	// Ordered ray-tracing build/trace service. The typed reflections pass captures
 	// all resource and program ownership before invoking it on a recording worker.
-	std::shared_ptr<clod::ICLodRayTracingScene> clodRayTracingSystem;
+	std::shared_ptr<org::clod::ICLodRayTracingScene> clodRayTracingSystem;
 	std::shared_ptr<const br::render::PreparedViewFamilyState> viewFamily;
 	std::shared_ptr<const br::render::PublishedLightTableState> lightTables;
 	std::shared_ptr<const br::render::PublishedPoseState> poses;
 	// Immutable logical-frame material-bucket snapshot. Pass Update/Prepare
 	// must use this rather than racing the live manager between phases.
 	uint32_t preparedRasterBucketCount = 0;
-	std::vector<MaterialRasterFlags> preparedRasterBucketFlags;
+	std::vector<uint32_t> preparedRasterBucketFlags; // MaterialRasterFlags, as CLod takes them
 	// Generation/frame-selected configuration. Worker preparation must not
 	// consult SettingsManager after the frame has been accepted.
 	unsigned int outputType = 0;

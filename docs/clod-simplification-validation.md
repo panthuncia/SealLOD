@@ -91,16 +91,16 @@ overrides are hashed into the cache key only when set.
 
 | Field / JSON key | Environment | Default | Meaning |
 |---|---|---|---|
-| `simplifyValidation` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION` | off | Turns validation on |
-| `simplifyValidationRetries` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_RETRIES` | 2 | Less aggressive targets after the configured one (capped at 16) |
-| `simplifyValidationFoldAngle` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_FOLD_ANGLE` | 90 | Degrees |
-| `simplifyValidationFoldArea` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_FOLD_AREA` | 0.01 | Fraction |
-| `simplifyValidationShadingAngle` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_SHADING_ANGLE` | 75 | Degrees |
-| `simplifyValidationShadingArea` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_SHADING_AREA` | 0.02 | Fraction |
-| `simplifyValidationRadiusScale` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_RADIUS_SCALE` | 1 | Radius over the group's error |
-| `simplifyValidationCoverageArea` | `BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_COVERAGE_AREA` | 0.01 | Fraction, for all three coverage checks |
+| `simplifyValidation` | `ORGCLOD_SIMPLIFY_VALIDATION` | off | Turns validation on |
+| `simplifyValidationRetries` | `ORGCLOD_SIMPLIFY_VALIDATION_RETRIES` | 2 | Less aggressive targets after the configured one (capped at 16) |
+| `simplifyValidationFoldAngle` | `ORGCLOD_SIMPLIFY_VALIDATION_FOLD_ANGLE` | 90 | Degrees |
+| `simplifyValidationFoldArea` | `ORGCLOD_SIMPLIFY_VALIDATION_FOLD_AREA` | 0.01 | Fraction |
+| `simplifyValidationShadingAngle` | `ORGCLOD_SIMPLIFY_VALIDATION_SHADING_ANGLE` | 75 | Degrees |
+| `simplifyValidationShadingArea` | `ORGCLOD_SIMPLIFY_VALIDATION_SHADING_AREA` | 0.02 | Fraction |
+| `simplifyValidationRadiusScale` | `ORGCLOD_SIMPLIFY_VALIDATION_RADIUS_SCALE` | 1 | Radius over the group's error |
+| `simplifyValidationCoverageArea` | `ORGCLOD_SIMPLIFY_VALIDATION_COVERAGE_AREA` | 0.01 | Fraction, for all three coverage checks |
 
-`BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_LOG=1` (diagnostics, not hashed) logs one line per candidate with its measured
+`ORGCLOD_SIMPLIFY_VALIDATION_LOG=1` (diagnostics, not hashed) logs one line per candidate with its measured
 fractions.
 
 These thresholds are experimental, not production constants.
@@ -238,10 +238,10 @@ sampled, not certified. The merge with the clusters' errors and the validation r
 
 | Field / JSON key | Environment | Default | Meaning |
 |---|---|---|---|
-| `simplifyUpdate` | `BASICRENDERER_CLOD_SIMPLIFY_UPDATE` | off | Turns replacement vertices on |
-| `simplifyUpdatePositions` | `BASICRENDERER_CLOD_SIMPLIFY_UPDATE_POSITIONS` | on | Off: `simplifyWithAttributes`, nothing moves, normals are still fitted |
-| `simplifyUpdateRefitAngle` | `BASICRENDERER_CLOD_SIMPLIFY_UPDATE_REFIT_ANGLE` | 5 | Degrees an unmoved vertex's best fitted normal must differ by to replace it |
-| `simplifyUpdateMeasuredError` | `BASICRENDERER_CLOD_SIMPLIFY_UPDATE_MEASURED_ERROR` | off | Report max(own error, measured deviation) for every candidate |
+| `simplifyUpdate` | `ORGCLOD_SIMPLIFY_UPDATE` | off | Turns replacement vertices on |
+| `simplifyUpdatePositions` | `ORGCLOD_SIMPLIFY_UPDATE_POSITIONS` | on | Off: `simplifyWithAttributes`, nothing moves, normals are still fitted |
+| `simplifyUpdateRefitAngle` | `ORGCLOD_SIMPLIFY_UPDATE_REFIT_ANGLE` | 5 | Degrees an unmoved vertex's best fitted normal must differ by to replace it |
+| `simplifyUpdateMeasuredError` | `ORGCLOD_SIMPLIFY_UPDATE_MEASURED_ERROR` | off | Report max(own error, measured deviation) for every candidate |
 
 Environment overrides are hashed into the cache key only when set. Each build logs `ClusterLOD simplify update: ...`:
 update candidates built, offered and accepted, replacement vertices committed and how many moved, locked vertices moved,
@@ -388,11 +388,11 @@ therefore committed together.
 
 | Field / JSON key | Environment | Default | Meaning |
 |---|---|---|---|
-| `simplifyOptimal` | `BASICRENDERER_CLOD_SIMPLIFY_OPTIMAL` | off | Turns optimal placement on (and replacement vertices with it) |
-| `simplifyOptimalSheetAngle` | `BASICRENDERER_CLOD_SIMPLIFY_OPTIMAL_SHEET_ANGLE` | 60 | Degrees a face may turn from its source-sheet reference |
-| `simplifyOptimalFlipAngle` | `BASICRENDERER_CLOD_SIMPLIFY_OPTIMAL_FLIP_ANGLE` | 75.5 | Degrees a face may rotate in one collapse |
-| `simplifyOptimalMoves` | `BASICRENDERER_CLOD_SIMPLIFY_OPTIMAL_MOVES` | 7 | Placements besides the endpoints, bits: 1 border/seam along the edge, 2 interior along the edge, 4 interior free solve |
-| `simplifyOptimalPreserveFolds` | `BASICRENDERER_CLOD_SIMPLIFY_OPTIMAL_PRESERVE_FOLDS` | off | meshoptimizer's fold quadrics in the loop (comparison only) |
+| `simplifyOptimal` | `ORGCLOD_SIMPLIFY_OPTIMAL` | off | Turns optimal placement on (and replacement vertices with it) |
+| `simplifyOptimalSheetAngle` | `ORGCLOD_SIMPLIFY_OPTIMAL_SHEET_ANGLE` | 60 | Degrees a face may turn from its source-sheet reference |
+| `simplifyOptimalFlipAngle` | `ORGCLOD_SIMPLIFY_OPTIMAL_FLIP_ANGLE` | 75.5 | Degrees a face may rotate in one collapse |
+| `simplifyOptimalMoves` | `ORGCLOD_SIMPLIFY_OPTIMAL_MOVES` | 7 | Placements besides the endpoints, bits: 1 border/seam along the edge, 2 interior along the edge, 4 interior free solve |
+| `simplifyOptimalPreserveFolds` | `ORGCLOD_SIMPLIFY_OPTIMAL_PRESERVE_FOLDS` | off | meshoptimizer's fold quadrics in the loop (comparison only) |
 
 Environment overrides are hashed into the cache key only when set. Each build logs a `ClusterLOD simplify optimal: ...` line:
 candidates built, offered and accepted; collapses, how many moved freely or along their edge, and second-placement fallbacks;
@@ -515,7 +515,7 @@ produced S(g):
 groups g's own clusters refine into. Every segment's `enter <= leave` then holds for each channel, so it holds for any combination
 of them the runtime takes (below). The quadric error is monotone already (meshoptimizer's merge), so `max` with it is too. A
 terminal group (nothing replaces it) gets geometric `FLT_MAX`, as its quadric error is, and appearance 0. Raw per-group values are
-not stored; `BASICRENDERER_CLOD_ERROR_CHANNELS_LOG=1` (diagnostics, not hashed) logs each group's own outward, inward and Q_N
+not stored; `ORGCLOD_ERROR_CHANNELS_LOG=1` (diagnostics, not hashed) logs each group's own outward, inward and Q_N
 measurements beside the envelope.
 
 Meshes that end up with voxel groups or a forked DAG keep no channels: their boundaries are set by voxel payloads, which these
@@ -576,10 +576,10 @@ those instances instead.
 
 | Setting | Kind | Default | Meaning |
 |---|---|---|---|
-| `lodErrorChannels` / `BASICRENDERER_CLOD_ERROR_CHANNELS` | build (hashed when set) | off | Measure and store the channels |
-| `BASICRENDERER_CLOD_ERROR_CHANNELS_LOG` | build diagnostics (not hashed) | off | One log line per group |
-| `clodLodGeometricChannel` (`SARP_CLOD_LOD_GEOMETRIC_CHANNEL`) | runtime setting | 0 | 0 quadric error, 1 measured deviation, 2 the larger |
-| `clodLodAppearanceWeight` (`SARP_CLOD_LOD_APPEARANCE_WEIGHT`) | runtime setting | 0 | Weight of the appearance channel (0: unused) |
+| `lodErrorChannels` / `ORGCLOD_ERROR_CHANNELS` | build (hashed when set) | off | Measure and store the channels |
+| `ORGCLOD_ERROR_CHANNELS_LOG` | build diagnostics (not hashed) | off | One log line per group |
+| `clodLodGeometricChannel` (`ORGCLOD_LOD_GEOMETRIC_CHANNEL`) | runtime setting | 0 | 0 quadric error, 1 measured deviation, 2 the larger |
+| `clodLodAppearanceWeight` (`ORGCLOD_LOD_APPEARANCE_WEIGHT`) | runtime setting | 0 | Weight of the appearance channel (0: unused) |
 
 The environment variables give the runtime settings' starting values for headless runs. Each build logs `ClusterLOD error channels:
 ...`: groups measured, simplified triangles and samples, samples without a source normal, original triangles followed, groups whose
@@ -588,7 +588,7 @@ geometric channel exceeds their quadric error, groups the envelope raised, and t
 ### Results on Bistro
 
 Suite [config/clod_eval/stage3.json](../config/clod_eval/stage3.json), measured 2026-11-17, Bistro without textures. Every
-variant with channels is the stage 2 or stage 4 build of the same name plus `BASICRENDERER_CLOD_ERROR_CHANNELS=1` ("update" is stage
+variant with channels is the stage 2 or stage 4 build of the same name plus `ORGCLOD_ERROR_CHANNELS=1` ("update" is stage
 2 without measured errors; "optimal + loose" is stage 4's loose validation). Rules are `quality.appearance` cut rules (`q` quadric,
 `m` measured, `max` the larger; `w` the appearance weight). Values interpolate `appearance.cut.*` to equal drawn triangles; "-"
 means the build cannot draw that few. Each build's untagged sweep (and its `q0` rule) is exactly the stage 1/2/4 row for it.
@@ -689,7 +689,7 @@ renderer.
 Stage 5 of the plan: groups that would stay terminal (the coarse-level triangle floor of builds without the sloppy fallback) try
 candidates that change topology the ordinary simplifier refuses, validated against the original like every other candidate. It is
 **off by default** (`simplifyTopology`); with it off nothing runs, and caches and hashes are unchanged (checked on Bistro, below).
-A diagnostic (`BASICRENDERER_CLOD_TOPOLOGY_DIAG=1`, not hashed, changes nothing built) classifies why terminal groups stop.
+A diagnostic (`ORGCLOD_TOPOLOGY_DIAG=1`, not hashed, changes nothing built) classifies why terminal groups stop.
 
 ### Why groups stop: the floor on Bistro
 
@@ -787,19 +787,19 @@ Restrictions are stage 2's: meshes without normals, with skinning, or without `p
 
 | Field / JSON key | Environment | Default | Meaning |
 |---|---|---|---|
-| `simplifyTopology` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY` | off | Turns topology candidates on (and replacement vertices with them) |
-| `simplifyTopologyRetries` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_RETRIES` | 2 | Less aggressive targets after the configured one (capped at 16) |
-| `simplifyTopologyRelaxUv` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_RELAX_UV` | off | Relax UV seams too, where the texture check allows it |
-| `simplifyTopologyTextureArea` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_AREA` | 0.02 | Area fraction allowed to slide past the tolerance; 1 or more turns the check off |
-| `simplifyTopologyTextureSlide` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_SLIDE` | 8 | Slide tolerance, in validation radii |
+| `simplifyTopology` | `ORGCLOD_SIMPLIFY_TOPOLOGY` | off | Turns topology candidates on (and replacement vertices with them) |
+| `simplifyTopologyRetries` | `ORGCLOD_SIMPLIFY_TOPOLOGY_RETRIES` | 2 | Less aggressive targets after the configured one (capped at 16) |
+| `simplifyTopologyRelaxUv` | `ORGCLOD_SIMPLIFY_TOPOLOGY_RELAX_UV` | off | Relax UV seams too, where the texture check allows it |
+| `simplifyTopologyTextureArea` | `ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_AREA` | 0.02 | Area fraction allowed to slide past the tolerance; 1 or more turns the check off |
+| `simplifyTopologyTextureSlide` | `ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_SLIDE` | 8 | Slide tolerance, in validation radii |
 
 The stage 1 thresholds (`simplifyValidation*` and their environment variables) also set how topology candidates are validated.
-Environment overrides are hashed into the cache key only when set. `BASICRENDERER_CLOD_TOPOLOGY_DIAG=1` (not hashed) adds the
+Environment overrides are hashed into the cache key only when set. `ORGCLOD_TOPOLOGY_DIAG=1` (not hashed) adds the
 classification. Each build with either logs `ClusterLOD topology: ...`: roots, groups terminal by rejection and stuck, with
 triangles; with the diagnostic, the stuck classes, components, small-component triangles, boundary-locked positions and UV-seam
 vertices (tiny, whole-number); and the topology counters: groups that tried, candidates offered, rejected (per reason, texture
 included), still stuck, accepted with their input triangles, relaxed vertices, texture checks and their time.
-`BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_LOG=1` also logs each texture check (`ClusterLOD topology texture: ...`, with the area
+`ORGCLOD_SIMPLIFY_VALIDATION_LOG=1` also logs each texture check (`ClusterLOD topology texture: ...`, with the area
 beyond 1, 2, 4 and 8 radii, for calibrating the tolerance).
 
 ### Results on Bistro
@@ -926,16 +926,16 @@ and every build with them on is byte-identical when rebuilt. No runtime, shader,
 
 | Field / JSON key | Environment | Default | Meaning |
 |---|---|---|---|
-| `simplifyUpdateUvTransfer` | `BASICRENDERER_CLOD_SIMPLIFY_UPDATE_UV_TRANSFER` | off | Every update candidate (stages 2, 4, 5) transfers every solved UV stream from the original |
-| `simplifyTopologyUpdateFallback` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_UPDATE_FALLBACK` | off | With `simplifyOptimal`, a rejected or stuck optimal topology candidate is followed by stage 2's |
-| `simplifyTopologyTextureCharts` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_CHARTS` | off | Texture check: chart identity |
-| `simplifyTopologyTextureTexels` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_TEXELS` | 0 (off) | Texture check: slide tolerance in texels of a nominal texture |
-| `simplifyTopologyTextureResolution` | `BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_RESOLUTION` | 512 | That nominal resolution |
+| `simplifyUpdateUvTransfer` | `ORGCLOD_SIMPLIFY_UPDATE_UV_TRANSFER` | off | Every update candidate (stages 2, 4, 5) transfers every solved UV stream from the original |
+| `simplifyTopologyUpdateFallback` | `ORGCLOD_SIMPLIFY_TOPOLOGY_UPDATE_FALLBACK` | off | With `simplifyOptimal`, a rejected or stuck optimal topology candidate is followed by stage 2's |
+| `simplifyTopologyTextureCharts` | `ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_CHARTS` | off | Texture check: chart identity |
+| `simplifyTopologyTextureTexels` | `ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_TEXELS` | 0 (off) | Texture check: slide tolerance in texels of a nominal texture |
+| `simplifyTopologyTextureResolution` | `ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_RESOLUTION` | 512 | That nominal resolution |
 
 Environment overrides are hashed into the cache key only when set. The `ClusterLOD simplify update` log line gains `uv_transferred`
 and `uv_transfer_outside`; the `ClusterLOD topology` line gains `texture_rejected_slide`, `texture_rejected_uv` and
 `texture_rejected_charts` (candidates each test alone would reject; set only when a follow-up test is on), and
-`BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_LOG=1` adds each test's area to the per-candidate texture line.
+`ORGCLOD_SIMPLIFY_VALIDATION_LOG=1` adds each test's area to the per-candidate texture line.
 
 ### 1. UV transfer for every update candidate
 

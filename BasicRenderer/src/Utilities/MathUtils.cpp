@@ -41,14 +41,14 @@ float LightRangeForIntensity(float intensity, float threshold) {
     return std::sqrt(intensity / threshold);
 }
 
-BoundingSphere ComputeConeBoundingSphere(const XMVECTOR& origin, const XMVECTOR& direction, float height, float halfAngle) {
+org::clod::BoundingSphere ComputeConeBoundingSphere(const XMVECTOR& origin, const XMVECTOR& direction, float height, float halfAngle) {
 	float r = height * std::tan(halfAngle);
 
 	float t = sqrt(height * height + r * r);
 
 	XMVECTOR center = origin + DirectX::XMVector4Normalize(direction) * height / 2;
 
-	BoundingSphere sphere;
+	org::clod::BoundingSphere sphere;
 	XMStoreFloat4(&sphere.sphere, center);
 	sphere.sphere.w = t;
 

@@ -367,9 +367,9 @@ surface) store no block. Meshes with voxel groups or a forked DAG drop their spr
 alpha'^2 = alpha^2 + min(scale * v, cap * alpha^2)
 ```
 
-`scale` is `clodNormalSpreadRoughnessScale` (default 1, `SARP_CLOD_NORMAL_SPREAD_ROUGHNESS` headless; 0 shades with the material's
+`scale` is `clodNormalSpreadRoughnessScale` (default 1, `ORGCLOD_NORMAL_SPREAD_ROUGHNESS` headless; 0 shades with the material's
 roughness alone). `cap` is `clodNormalSpreadRoughnessCap` (default 1, at most doubling `alpha^2`;
-`SARP_CLOD_NORMAL_SPREAD_ROUGHNESS_CAP`). `WidenPerceptualRoughness` is the C++ reference. BasicRenderer applies it to the specular
+`ORGCLOD_NORMAL_SPREAD_ROUGHNESS_CAP`). `WidenPerceptualRoughness` is the C++ reference. BasicRenderer applies it to the specular
 and coat roughness in raster material evaluation and path-traced hit shading
 ([clodNormalSpreadApply.hlsli](../BasicRenderer/shaders/Include/materials/clodNormalSpreadApply.hlsli)). Shadow rays and alpha
 tests are unaffected. Caches without blocks are unaffected at any setting.
@@ -384,7 +384,7 @@ tests are unaffected. Caches without blocks are unaffected at any setting.
 The figures behind these findings are not recorded outside the original document.
 
 **Diagnostics.** `clodDebugMaterialRoughness` and `clodDebugMaterialMetallic` (default -1, off;
-`SARP_CLOD_DEBUG_MATERIAL_ROUGHNESS` / `_METALLIC`) replace every surface's perceptual roughness or metalness before the widening,
+`ORGCLOD_DEBUG_MATERIAL_ROUGHNESS` / `_METALLIC`) replace every surface's perceptual roughness or metalness before the widening,
 for judging specular appearance on scenes without glossy materials.
 
 **Measurement.** CLodEval's `quality.specular`
@@ -442,7 +442,7 @@ On the runtime side nothing selects by the channels unless asked: `clodLodAppear
 to 0.
 
 Every field can be set back through the asset settings document (`config/asset_settings.json`, key `clod`, field names as in the
-struct) or its `BASICRENDERER_CLOD_*` variable (`ApplyClusterLODBuilderEnvironmentOverrides`). To measure against the build
+struct) or its `ORGCLOD_*` variable (`ApplyClusterLODBuilderEnvironmentOverrides`). To measure against the build
 without a default feature, set its variable to `0`.
 
 ### The cache key
@@ -492,7 +492,7 @@ smaller than its distance) that shell can hold thousands of candidates. Two limi
 The match comes in parts for callers that combine queries: `GatherNear` (the traversal, independent of the face), `SelectFacing`,
 `GatherNearJoint` (several reaches and the nearest distance in one traversal) and `MatchFacingCache` (memoized per exact point).
 They return exactly what `MatchFacing` and `NearestDistanceSquared` return.
-`BASICRENDERER_CLOD_QUERY_STATS=1` counts traversals by site (fit, channels, texture, other).
+`ORGCLOD_QUERY_STATS=1` counts traversals by site (fit, channels, texture, other).
 
 ### Samples and fit
 
@@ -519,7 +519,7 @@ primitives by about 2.1 us per triangle plus 4 us per vertex (Zorah, all cores b
 Build settings: field of `ClusterLODBuilderSettings` (also the asset settings key) and environment variable. All are hashed by
 effective value.
 
-| Setting | Variable (`BASICRENDERER_CLOD_` +) | Default | Meaning |
+| Setting | Variable (`ORGCLOD_` +) | Default | Meaning |
 |---|---|---|---|
 | `lodErrorChannelsTexture` | `ERROR_CHANNELS_TEXTURE` | 1 | Weight of `Q_T` against `Q_N`; 0 off. Needs `lodErrorChannels` |
 | `lodErrorChannelsTextureSlide` | `ERROR_CHANNELS_TEXTURE_SLIDE` | 8 | Slide tolerance in group errors |
@@ -551,10 +551,10 @@ Runtime settings:
 
 | Setting | Headless variable | Default | Meaning |
 |---|---|---|---|
-| `clodLodAppearanceWeight` | `SARP_CLOD_LOD_APPEARANCE_WEIGHT` | 0 | Stage 3's weight; selects by the texture term too |
-| `clodNormalSpreadRoughnessScale` | `SARP_CLOD_NORMAL_SPREAD_ROUGHNESS` | 1 | Scale of `v` in the widening |
-| `clodNormalSpreadRoughnessCap` | `SARP_CLOD_NORMAL_SPREAD_ROUGHNESS_CAP` | 1 | Widening cap in multiples of `alpha^2`; 0 off |
-| `clodDebugMaterialRoughness`, `clodDebugMaterialMetallic` | `SARP_CLOD_DEBUG_MATERIAL_ROUGHNESS`, `_METALLIC` | -1 | Diagnostics: override every material's value |
+| `clodLodAppearanceWeight` | `ORGCLOD_LOD_APPEARANCE_WEIGHT` | 0 | Stage 3's weight; selects by the texture term too |
+| `clodNormalSpreadRoughnessScale` | `ORGCLOD_NORMAL_SPREAD_ROUGHNESS` | 1 | Scale of `v` in the widening |
+| `clodNormalSpreadRoughnessCap` | `ORGCLOD_NORMAL_SPREAD_ROUGHNESS_CAP` | 1 | Widening cap in multiples of `alpha^2`; 0 off |
+| `clodDebugMaterialRoughness`, `clodDebugMaterialMetallic` | `ORGCLOD_DEBUG_MATERIAL_ROUGHNESS`, `_METALLIC` | -1 | Diagnostics: override every material's value |
 
 CLodEval suite keys: `texture_bakes` (above), `specular_footprint` (default 1) and `specular_spread_cap` (default 1). The suites
 [clod-evaluation.md](clod-evaluation.md) names for this stage (`config/clod_eval/stage6b.json` for the colour weight,

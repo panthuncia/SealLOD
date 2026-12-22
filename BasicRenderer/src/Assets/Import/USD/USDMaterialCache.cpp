@@ -213,7 +213,7 @@ std::string CanonicalSourceIdentifier(std::string sourceIdentifier) {
 // BR_TEST_REYES_ANY_HEIGHT changes what an import resolves (Material.h): a launch with it keeps its own manifest, as its CLod
 // identities do, so demo-preprocess's (without it) is not read by the displacement scenarios.
 std::filesystem::path ManifestPath(const std::string& sourceIdentifier) {
-	return CLodCache::GetCacheFilePathForSource(std::wstring(kManifestFileName),
+	return org::clod::CLodCache::GetCacheFilePathForSource(std::wstring(kManifestFileName),
 		CanonicalSourceIdentifier(sourceIdentifier) + TestReyesAnyHeightIdentitySuffix());
 }
 

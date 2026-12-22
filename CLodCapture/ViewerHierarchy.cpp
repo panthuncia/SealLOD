@@ -11,28 +11,28 @@
 
 namespace clodcapture {
 	namespace {
-		using clodeval::IsMergeRoot;
-		bool IsVoxel(const ClusterLODGroup& group) { return (group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u; }
-		bool HasMeasuredError(const ClusterLODGroup& group) { return std::isfinite(group.bounds.error) && group.bounds.error > 0.0f && group.bounds.error < 1.0e19f; }
+		using org::clod::eval::IsMergeRoot;
+		bool IsVoxel(const org::clod::ClusterLODGroup& group) { return (group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u; }
+		bool HasMeasuredError(const org::clod::ClusterLODGroup& group) { return std::isfinite(group.bounds.error) && group.bounds.error > 0.0f && group.bounds.error < 1.0e19f; }
 
 		std::string Identity(const std::string& source, const std::string& prim, const std::string& subset)
 		{
 			return source + "|" + prim + "|" + subset;
 		}
 
-		void MeasureVoxelGroup(const clodeval::CachedMesh& mesh, uint32_t groupIndex, GroupInfo& info)
+		void MeasureVoxelGroup(const org::clod::eval::CachedMesh& mesh, uint32_t groupIndex, GroupInfo& info)
 		{
-			const ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
-			const ClusterLODGroup& group = prebuilt.groups[groupIndex];
+			const org::clod::ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
+			const org::clod::ClusterLODGroup& group = prebuilt.groups[groupIndex];
 			for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-				const ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+				const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
 				uint32_t meshPage = 0;
-				CLodCache::VoxelPage page;
-				if (segment.meshletCount == 0u || !CLodCache::ResolveSegmentMeshPage(prebuilt, groupIndex, segment, meshPage) || !CLodCache::VoxelPage::Parse(mesh.Page(meshPage), page)) {
+				org::clod::CLodCache::VoxelPage page;
+				if (segment.meshletCount == 0u || !org::clod::CLodCache::ResolveSegmentMeshPage(prebuilt, groupIndex, segment, meshPage) || !org::clod::CLodCache::VoxelPage::Parse(mesh.Page(meshPage), page)) {
 					continue;
 				}
 				for (uint32_t cluster = segment.firstMeshletInPage; cluster < segment.firstMeshletInPage + segment.meshletCount && cluster < page.ClusterCount(); ++cluster) {
-					const CLodVoxelClusterRecord record = page.Cluster(cluster);
+					const org::clod::CLodVoxelClusterRecord record = page.Cluster(cluster);
 					info.voxelWidth = std::max(info.voxelWidth, record.aabbMinAndVoxelWidth.w);
 					info.cubes += record.cubeCount;
 					for (uint32_t cube = record.firstCube; cube < record.firstCube + record.cubeCount && cube < page.CubeCount(); ++cube) {
@@ -44,8 +44,8 @@ namespace clodcapture {
 
 		void BuildMesh(MeshInfo& info)
 		{
-			const clodeval::CachedMesh& mesh = *info.cache;
-			const ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
+			const org::clod::eval::CachedMesh& mesh = *info.cache;
+			const org::clod::ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
 			const size_t groupCount = prebuilt.groups.size();
 			info.name = mesh.Name();
 			info.assembly = prebuilt.cacheSource.sourceIdentifier.find("usd_clod_asset_assembly") != std::string::npos;
@@ -67,8 +67,8 @@ namespace clodcapture {
 			}
 			info.groups.assign(groupCount, GroupInfo{});
 			if (IsMergeRoot(prebuilt)) {
-				std::unique_ptr<clodeval::MergeHierarchy> merge = clodeval::ReadMergeHierarchy(mesh, true);
-				info.mergeReport = clodeval::FormatMergeReport(*merge, mesh);
+				std::unique_ptr<org::clod::eval::MergeHierarchy> merge = org::clod::eval::ReadMergeHierarchy(mesh, true);
+				info.mergeReport = org::clod::eval::FormatMergeReport(*merge, mesh);
 				info.mergeLevels = static_cast<int32_t>(merge->levels);
 				info.shortName = std::format("merge root {} ({} nodes, {} portals)", prebuilt.cacheSource.sourceIdentifier, merge->nodes.size(), merge->portals.size());
 				for (uint32_t n = 0; n < merge->nodes.size(); ++n) {
@@ -86,20 +86,20 @@ namespace clodcapture {
 
 			std::vector<std::vector<uint32_t>> children(groupCount), parents(groupCount);
 			for (uint32_t groupIndex = 0; groupIndex < groupCount; ++groupIndex) {
-				const ClusterLODGroup& group = prebuilt.groups[groupIndex];
+				const org::clod::ClusterLODGroup& group = prebuilt.groups[groupIndex];
 				GroupInfo& out = info.groups[groupIndex];
 				out.depth = group.depth;
 				out.voxel = IsVoxel(group);
-				out.assemblyVoxel = (group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u;
+				out.assemblyVoxel = (group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u;
 				out.leaveError = HasMeasuredError(group) ? group.bounds.error : kNoError;
 				float enter = kNoError;
 				for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-					const ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+					const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
 					if (segment.refinedGroup < 0 || static_cast<size_t>(segment.refinedGroup) >= groupCount) {
 						out.terminal = true;
 						enter = 0.0f;
 						if (!out.voxel) {
-							mesh.VisitSegmentMeshlets(groupIndex, segment, [&](const CLodCache::TrianglePage&, const CLodCache::TriangleMeshlet& meshlet) { info.leafTriangles += meshlet.triangleCount; });
+							mesh.VisitSegmentMeshlets(groupIndex, segment, [&](const org::clod::CLodCache::TrianglePage&, const org::clod::CLodCache::TriangleMeshlet& meshlet) { info.leafTriangles += meshlet.triangleCount; });
 						}
 						continue;
 					}
@@ -108,7 +108,7 @@ namespace clodcapture {
 						children[groupIndex].push_back(refined);
 						parents[refined].push_back(groupIndex);
 					}
-					const ClusterLODGroup& child = prebuilt.groups[refined];
+					const org::clod::ClusterLODGroup& child = prebuilt.groups[refined];
 					enter = std::min(enter, HasMeasuredError(child) ? child.bounds.error : 0.0f);
 				}
 				out.enterError = std::isfinite(enter) ? enter : 0.0f;
@@ -118,7 +118,7 @@ namespace clodcapture {
 				}
 				else {
 					for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-						mesh.VisitSegmentMeshlets(groupIndex, prebuilt.segments[segmentIndex], [&](const CLodCache::TrianglePage&, const CLodCache::TriangleMeshlet& meshlet) { out.triangles += meshlet.triangleCount; });
+						mesh.VisitSegmentMeshlets(groupIndex, prebuilt.segments[segmentIndex], [&](const org::clod::CLodCache::TrianglePage&, const org::clod::CLodCache::TriangleMeshlet& meshlet) { out.triangles += meshlet.triangleCount; });
 					}
 					++info.triangleGroups;
 				}
@@ -129,8 +129,8 @@ namespace clodcapture {
 				// A node's children are its child nodes' geometry and its portals, reached through its children group.
 				for (auto& list : children) list.clear();
 				for (auto& list : parents) list.clear();
-				const clodeval::MergeHierarchy& merge = *info.merge;
-				for (const clodeval::MergeNode& node : merge.nodes) {
+				const org::clod::eval::MergeHierarchy& merge = *info.merge;
+				for (const org::clod::eval::MergeNode& node : merge.nodes) {
 					for (const uint32_t c : node.childNodes) {
 						children[node.group].push_back(merge.nodes[c].group);
 						parents[merge.nodes[c].group].push_back(node.group);
@@ -263,7 +263,7 @@ namespace clodcapture {
 
 	void HierarchyIndex::StartLoading(std::filesystem::path cacheRoot)
 	{
-		m_thread = std::thread([this, root = std::move(cacheRoot)]() { Load(clodeval::FindCacheMetadata(root)); });
+		m_thread = std::thread([this, root = std::move(cacheRoot)]() { Load(org::clod::eval::FindCacheMetadata(root)); });
 	}
 
 	void HierarchyIndex::StartLoading(std::vector<std::string> metadataFiles)
@@ -288,7 +288,7 @@ namespace clodcapture {
 			workers.emplace_back([&]() {
 				for (size_t index = next.fetch_add(1u); index < paths.size(); index = next.fetch_add(1u)) {
 					std::string error;
-					meshes[index].cache = clodeval::CachedMesh::Open(paths[index], error);
+					meshes[index].cache = org::clod::eval::CachedMesh::Open(paths[index], error);
 					if (meshes[index].cache) {
 						BuildMesh(meshes[index]);
 					}
@@ -310,7 +310,7 @@ namespace clodcapture {
 		m_meshes = std::move(meshes);
 		for (int32_t index = 0; index < static_cast<int32_t>(m_meshes.size()); ++index) {
 			const MeshInfo& mesh = m_meshes[index];
-			const ClusterLODCacheSource& source = mesh.cache->Prebuilt().cacheSource;
+			const org::clod::ClusterLODCacheSource& source = mesh.cache->Prebuilt().cacheSource;
 			m_byIdentity.emplace(Identity(source.sourceIdentifier, source.primPath, source.subsetName), index);
 			m_maxDepth = std::max(m_maxDepth, mesh.maxDepth);
 			m_maxMergeLevel = std::max(m_maxMergeLevel, mesh.mergeLevels);
@@ -330,7 +330,7 @@ namespace clodcapture {
 			if (!root.merge) {
 				continue;
 			}
-			for (const clodeval::MergePart& part : root.merge->parts) {
+			for (const org::clod::eval::MergePart& part : root.merge->parts) {
 				std::error_code error;
 				const auto found = byPath.find(std::filesystem::weakly_canonical(part.metadataPath, error).generic_string());
 				if (found == byPath.end()) {
@@ -358,27 +358,27 @@ namespace clodcapture {
 		if (mesh < 0 || static_cast<size_t>(mesh) >= m_meshes.size()) {
 			return std::nullopt;
 		}
-		const clodeval::CachedMesh& cache = *m_meshes[mesh].cache;
-		const ClusterLODPrebuiltData& prebuilt = cache.Prebuilt();
+		const org::clod::eval::CachedMesh& cache = *m_meshes[mesh].cache;
+		const org::clod::ClusterLODPrebuiltData& prebuilt = cache.Prebuilt();
 		if (group >= prebuilt.groups.size()) {
 			return std::nullopt;
 		}
-		const ClusterLODGroup& record = prebuilt.groups[group];
+		const org::clod::ClusterLODGroup& record = prebuilt.groups[group];
 		for (uint32_t segmentIndex = record.firstSegment; segmentIndex < record.firstSegment + record.segmentCount; ++segmentIndex) {
-			const ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+			const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
 			if (segment.pageIndex != pageIndex || pageCluster < segment.firstMeshletInPage || pageCluster >= segment.firstMeshletInPage + segment.meshletCount) {
 				continue;
 			}
 			uint32_t meshPage = 0;
-			CLodCache::VoxelPage page;
-			if (!CLodCache::ResolveSegmentMeshPage(prebuilt, group, segment, meshPage) || !CLodCache::VoxelPage::Parse(cache.Page(meshPage), page) || pageCluster >= page.ClusterCount()) {
+			org::clod::CLodCache::VoxelPage page;
+			if (!org::clod::CLodCache::ResolveSegmentMeshPage(prebuilt, group, segment, meshPage) || !org::clod::CLodCache::VoxelPage::Parse(cache.Page(meshPage), page) || pageCluster >= page.ClusterCount()) {
 				return std::nullopt;
 			}
-			const CLodVoxelClusterRecord cluster = page.Cluster(pageCluster);
+			const org::clod::CLodVoxelClusterRecord cluster = page.Cluster(pageCluster);
 			if (cube >= cluster.cubeCount || cluster.firstCube + cube >= page.CubeCount()) {
 				return std::nullopt;
 			}
-			const CLodVoxelCubeRecord cubeRecord = page.Cube(cluster.firstCube + cube);
+			const org::clod::CLodVoxelCubeRecord cubeRecord = page.Cube(cluster.firstCube + cube);
 			CubeInfo out;
 			out.coord[0] = cubeRecord.cubeCoord & 0x3FFu;
 			out.coord[1] = (cubeRecord.cubeCoord >> 10u) & 0x3FFu;

@@ -38,8 +38,8 @@
 #include <BasicRenderer/Diagnostics/MaterialProgramStats.h>
 #include <BasicRenderer/Diagnostics/ModulePublicationStats.h>
 #include <ExampleMaterialKinds/ExampleKinds.h>
-#include <Hair/HairCommands.h>
-#include <Hair/HairExtension.h>
+#include <ORGHair/HairCommands.h>
+#include <ORGHair/HairExtension.h>
 #include "Integrations/Hair/BrHairBindings.h"
 #include "Integrations/Hair/BrHairExtension.h"
 #include "Integrations/Hair/BrHairSceneSource.h"
@@ -48,7 +48,7 @@
 #include <ExampleMaterialProviders/ExampleProviders.h>
 #include "Integrations/ExampleContributor/BrExampleContributor.h"
 #include "Integrations/DemoSplats/BrDemoSplats.h"
-#include <Terrain/Terrain.h>
+#include <ORGTerrainRVT/Terrain.h>
 #include <ExampleContributor/ExampleContributor.h>
 #include <ORGMaterials/MaterialKinds.h>
 #include <ORGMaterials/ProviderLibrary.h>
@@ -61,7 +61,7 @@
 #include <ProceduralWindIntegration/BrWindBindings.h>
 #include <ProceduralWindIntegration/BrWindShaderInterfaces.h>
 #include "Integrations/Transparency/BrOitBindings.h"
-#include <OIT/Samples/OitSampleSpheres.h>
+#include <ORGTransparency/Samples/OitSampleSpheres.h>
 
 #include <cstdio>
 
@@ -72,8 +72,8 @@
 #include <BasicRenderer/Assets/MaterialFlags.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
-#include <CLod/CLodCacheIdentity.h>
-#include <CLod/CLodCacheStore.h>
+#include <ORGClusterLOD/CLodCacheIdentity.h>
+#include <ORGClusterLOD/CLodCacheStore.h>
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
 #include <BasicRenderer/Assets/TexturePipeline.h>
@@ -98,7 +98,7 @@
 #include <BasicRenderer/StaticImport/StaticImportRuntime.h>
 #include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
-#include <CLod/CachePaths.h>
+#include <ORGClusterLOD/CachePaths.h>
 #include <ORGMaterials/Slab/SlabReference.h>
 #include <rhi_interop_dx12.h>
 #include <d3d12sdklayers.h>
@@ -1246,7 +1246,7 @@ private:
                 continue;
             }
             if (target == "stochastic_guide") {
-                // stochastic::res::Guide, registered by the stochastic lighting module with the denoiser in its (the Shading
+                // org::stochasticdi::res::Guide, registered by the stochastic lighting module with the denoiser in its (the Shading
                 // epoch's) graph.
                 auto* shading = renderer.GetFrameEpochRenderGraph(br::render::kShadingEpoch);
                 auto texture = shading ? shading->RequestCurrentResource(org::ResourceIdentifier{ "Stochastic::Guide" }, true) : nullptr;
@@ -2185,13 +2185,13 @@ std::shared_ptr<const ::org::materials::mtlx::Libraries> DemoMtlxLibraries();
 int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path& exampleProvidersShaders)
 {
     const auto start = std::chrono::steady_clock::now();
-    spdlog::info("Demo preprocess: started (cache root {})", clod::GetCacheRootPath().string());
+    spdlog::info("Demo preprocess: started (cache root {})", org::clod::GetCacheRootPath().string());
     br::TaskSchedulerManager::Config schedulerConfig{};
     schedulerConfig.reserveRenderCpu = false; // no render thread: every core
     br::TaskSchedulerManager::GetInstance().Initialize(schedulerConfig);
     br::assets::RegisterHeadlessStaticImportSettings();
     br::assets::InitializeShaderArtifactCompiler();
-    org::materials::slab::SetReferenceTableCacheProvider([] { return clod::GetCacheRootPath() / L"slab_reference_tables"; });
+    org::materials::slab::SetReferenceTableCacheProvider([] { return org::clod::GetCacheRootPath() / L"slab_reference_tables"; });
 
     // With the documents the run sees all of the demo's content, so what it requests becomes the store's protected set.
     const bool completeContent = FindCommandLinePath(commandLine, "--preprocess-documents").has_value();
@@ -2503,7 +2503,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         // set (CLodShaderInterfaceService).
         br::render::RegisterBrCLodShaderInterfaces(*interfaces);
     }
-    br::hair::RegisterBrHairShaderInterfaces(moduleHost, std::filesystem::current_path() / "HairShaders",
+    br::render::RegisterBrHairShaderInterfaces(moduleHost, std::filesystem::current_path() / "HairShaders",
         br::shaderstore::SourceRoot() / "shaders" / "host" / "hair");
     br::wind::RegisterBrWindShaderInterfaces(moduleHost, std::filesystem::current_path() / "WindShaders");
     // The example surface contributor (Plugins/ExampleContributor, OP8.4: analytic spheres written into the surface with a
@@ -2519,7 +2519,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         br::shaderstore::SourceRoot() / "shaders" / "host" / "example_contributor");
     if (exampleContributor) spdlog::info("Demo: example surface contributor");
     if (demoPreprocess) return RunDemoPreprocess(commandLine, exampleProvidersShaders);
-    const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
+    const auto hairRuntime = std::make_shared<org::hair::HairRuntime>();
     // CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode): BR_DEMO_CLOD_ALPHA=1 from the start, =0 never;
     // unset, on demand: added when the scene first has blended CLod geometry (Renderer::SetCLodAlphaOnDemand; Materials_Cutover.md
     // D141: without it blended objects draw nothing in raster).
@@ -2530,8 +2530,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (const char* rvt = std::getenv("BR_DEMO_TERRAIN_RVT")) demoPipelineOptions.terrainRvt = rvt[0] == '1';
     auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline(demoPipelineOptions);
     pipelineRecipe.AddExtension("Hair", [hairRuntime, &moduleHost] {
-        return std::make_unique<br::hair::BrHairExtension>(hairRuntime, &moduleHost, br::hair::HairExtensionDesc{});
-    }, br::render::kVisibilityEpoch, br::hair::MakeBrHairBindings());
+        return std::make_unique<br::render::BrHairExtension>(hairRuntime, &moduleHost, org::hair::HairExtensionDesc{});
+    }, br::render::kVisibilityEpoch, br::render::MakeBrHairBindings());
     // Opt-in (stage 4 M0 of the hair plugin): BR_DEMO_PROCEDURAL_WIND="strength,gust[,x,y]" adds the ProceduralWind plugin
     // with that wind state (Skyrim-space direction; with no world cache its field is that direction everywhere), so that a
     // scenario can check that hair reads the wind foliage does (docs/hair.md, "Physical drag and media (M0)").
@@ -2554,8 +2554,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         auto& params = sampleOptions.params;
         std::sscanf(sample, "%f,%f,%f,%f", &params.center[0], &params.center[1], &params.center[2], &params.ringRadius);
         pipelineRecipe.AddExtension("OitSampleSpheres", [sampleOptions]() mutable {
-            sampleOptions.enabled = [mode = br::extensions::MakeSettingGetter<CLodTransparencyMode>(CLodTransparencyModeSettingName)] {
-                return mode() == CLodTransparencyMode::AVBOIT;
+            sampleOptions.enabled = [mode = br::extensions::MakeSettingGetter<org::clod::CLodTransparencyMode>(org::clod::CLodTransparencyModeSettingName)] {
+                return mode() == org::clod::CLodTransparencyMode::AVBOIT;
             };
             return std::make_unique<OitSampleSpheresExtension>(sampleOptions);
         }, br::render::kShadingEpoch, br::render::MakeBrOitBindings());
@@ -2573,23 +2573,23 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }
     renderer.SetCLodAlphaOnDemand(clodAlphaSwitch == nullptr);
     renderer.Initialize(hwnd, x_res, y_res, std::move(pipelineRecipe));
-    hairRuntime->Initialize(std::make_shared<br::hair::BrHairSceneSource>(renderer), &moduleHost);
+    hairRuntime->Initialize(std::make_shared<br::render::BrHairSceneSource>(renderer), &moduleHost);
     spdlog::info("Renderer initialized.");
     // BR_DEMO_CLOD_TRANSPARENCY=<clodTransparencyMode index> picks the starting mode (default AVBOIT), so a run can start in a
     // mode instead of switching to it once the scene is loaded.
-    CLodTransparencyMode transparencyMode = CLodTransparencyMode::AVBOIT;
+    org::clod::CLodTransparencyMode transparencyMode = org::clod::CLodTransparencyMode::AVBOIT;
     if (const char* mode = std::getenv("BR_DEMO_CLOD_TRANSPARENCY"); mode && mode[0] >= '0' && mode[0] <= '9')
-        transparencyMode = static_cast<CLodTransparencyMode>(mode[0] - '0');
-    br::extensions::MakeSettingSetter<CLodTransparencyMode>(CLodTransparencyModeSettingName)(transparencyMode);
+        transparencyMode = static_cast<org::clod::CLodTransparencyMode>(mode[0] - '0');
+    br::extensions::MakeSettingSetter<org::clod::CLodTransparencyMode>(org::clod::CLodTransparencyModeSettingName)(transparencyMode);
     spdlog::info("CLOD transparency mode: {}", static_cast<int>(transparencyMode));
     // BR_DEMO_CLOD_CULLING=<clodCullingBackend index> and BR_DEMO_CLOD_SW_RASTER=<clodSoftwareRasterMode index> pick the
     // starting culling backend and software raster mode (switching the backend once rendering trips a graph replacement).
     if (const char* culling = std::getenv("BR_DEMO_CLOD_CULLING"); culling && culling[0] >= '0' && culling[0] <= '9') {
-        br::extensions::MakeSettingSetter<CLodCullingBackend>(CLodCullingBackendSettingName)(static_cast<CLodCullingBackend>(culling[0] - '0'));
+        br::extensions::MakeSettingSetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName)(static_cast<org::clod::CLodCullingBackend>(culling[0] - '0'));
         spdlog::info("CLOD culling backend: {}", culling[0] - '0');
     }
     if (const char* sw = std::getenv("BR_DEMO_CLOD_SW_RASTER"); sw && sw[0] >= '0' && sw[0] <= '9') {
-        br::extensions::MakeSettingSetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)(static_cast<CLodSoftwareRasterMode>(sw[0] - '0'));
+        br::extensions::MakeSettingSetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)(static_cast<org::clod::CLodSoftwareRasterMode>(sw[0] - '0'));
         spdlog::info("CLOD software raster mode: {}", sw[0] - '0');
     }
     br::extensions::MakeSettingSetter<bool>("rememberCameraPose")(
@@ -2744,7 +2744,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     // The control commands, for the pipe and for scripts. The pipe also runs without a sampling configuration.
     statisticalSampling.RegisterControlCommands(renderer, hwnd);
-    auto hairCommandRegistrations = br::hair::RegisterHairCommands(moduleHost, hairRuntime);
+    auto hairCommandRegistrations = org::hair::RegisterHairCommands(moduleHost, hairRuntime);
     const auto controlPipe = FindCommandLineValue(commandLine, "--sampling-control-pipe");
     if (controlPipe && !statisticalSampling.Enabled()) statisticalSampling.StartControlServer(*controlPipe);
 
@@ -2897,8 +2897,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 }
 
                 if (frameIndex % 120u == 0u) {
-                    CLodStreamingOperationStats stats{};
-                    if (TryReadCLodStreamingOperationStats(clodStressTelemetrySequence, stats)) {
+                    org::clod::CLodStreamingOperationStats stats{};
+                    if (org::clod::TryReadCLodStreamingOperationStats(clodStressTelemetrySequence, stats)) {
                         spdlog::info(
                             "CLod stress telemetry frame={}: resident={} pendingCpu={} diskIo={} pendingCommit={} ready={} maxCommitAge={} streamedBytes={}",
                             frameIndex,
@@ -3182,8 +3182,8 @@ ScriptProgramBindings& ScriptPrograms() {
 // bodies, OP9.4), so documents may use them. Null when they do not load.
 std::shared_ptr<const ::org::materials::mtlx::Libraries> DemoMtlxLibraries() {
     static const std::vector<std::filesystem::path> terrainLibraries{
-        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kProviderLibrary),
-        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(terrain::kLandLibrary) };
+        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(org::terrain::kProviderLibrary),
+        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(org::terrain::kLandLibrary) };
     static const std::shared_ptr<const ::org::materials::mtlx::Libraries> libraries =
         ::org::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_ORGMLIB, terrainLibraries);
     return libraries;
@@ -3603,16 +3603,16 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 ingest.AppendIndices(indices.data(), indices.size());
                 ingest.SetUvSets(std::move(uvSets));
                 // Its cluster hierarchy comes from the CLod cache, as a host's landscape does (a mesh draws from disk-backed pages).
-                CLodCacheLoader::MeshCacheIdentity identity{};
+                org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
                 identity.sourceIdentifier = std::format("demo-terrain://heightfield/v1/size/{}/height/{}/quads/{}{}", size, heightScale, kQuads, tint ? "/tint" : "");
                 identity.primPath = "/Demo/Terrain";
                 identity.subsetName = "heightfield";
-                auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(identity);
+                auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
                 if (!prebuilt) {
-                    ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
-                    ClusterLODPrebuiltData saved;
-                    if (CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &saved)) {
-                        prebuilt = CLodCacheLoader::TryLoadPrebuilt(identity);
+                    org::clod::ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
+                    org::clod::ClusterLODPrebuiltData saved;
+                    if (org::clod::CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &saved)) {
+                        prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
                         if (!prebuilt) prebuilt = std::move(saved);
                     }
                 }
@@ -4157,8 +4157,8 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             nlohmann::json response = nlohmann::json::object();
             const uint32_t pass = request.args.value("pass", 1u);
             const char* settingName = pass == 2u
-                ? CLodPureComputeReplayExpansionFactorSettingName
-                : CLodPureComputePhase2ExpansionFactorSettingName;
+                ? org::clod::CLodPureComputeReplayExpansionFactorSettingName
+                : org::clod::CLodPureComputePhase2ExpansionFactorSettingName;
             response["value"] = br::extensions::MakeSettingGetter<uint32_t>(settingName)();
             response["pass"] = pass == 2u ? 2u : 1u;
             return response;
@@ -4168,10 +4168,10 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             if (!m_finished) throw std::runtime_error("cannot change traversal expansion while profiling is active");
             const uint32_t pass = request.args.value("pass", 1u);
             const char* settingName = pass == 2u
-                ? CLodPureComputeReplayExpansionFactorSettingName
-                : CLodPureComputePhase2ExpansionFactorSettingName;
+                ? org::clod::CLodPureComputeReplayExpansionFactorSettingName
+                : org::clod::CLodPureComputePhase2ExpansionFactorSettingName;
             const uint32_t requested = request.args.at("value").get<uint32_t>();
-            const uint32_t normalized = CLodNormalizePureComputePhase2ExpansionFactor(requested);
+            const uint32_t normalized = org::clod::CLodNormalizePureComputePhase2ExpansionFactor(requested);
             br::extensions::MakeSettingSetter<uint32_t>(settingName)(normalized);
             response["value"] = normalized;
             response["pass"] = pass == 2u ? 2u : 1u;
@@ -4180,16 +4180,16 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         m_commands.Register("clod.mode.get", [this, &renderer, hwnd](const br::diagnostics::ControlRequest& request) {
             nlohmann::json response = nlohmann::json::object();
             const auto culling =
-                br::extensions::MakeSettingGetter<CLodCullingBackend>(CLodCullingBackendSettingName)();
+                br::extensions::MakeSettingGetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName)();
             const auto softwareRaster =
-                br::extensions::MakeSettingGetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)();
+                br::extensions::MakeSettingGetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)();
             response["culling"] =
-                culling == CLodCullingBackend::WorkGraph ? "work_graph" : "pure_compute";
+                culling == org::clod::CLodCullingBackend::WorkGraph ? "work_graph" : "pure_compute";
             response["software_raster"] =
-                softwareRaster == CLodSoftwareRasterMode::WorkGraph ? "work_graph" :
-                softwareRaster == CLodSoftwareRasterMode::Compute ? "compute" : "disabled";
+                softwareRaster == org::clod::CLodSoftwareRasterMode::WorkGraph ? "work_graph" :
+                softwareRaster == org::clod::CLodSoftwareRasterMode::Compute ? "compute" : "disabled";
             response["rigid_only"] =
-                br::extensions::MakeSettingGetter<bool>(CLodWorkGraphRigidOnlySettingName)();
+                br::extensions::MakeSettingGetter<bool>(org::clod::CLodWorkGraphRigidOnlySettingName)();
             return response;
         });
         m_commands.Register("clod.mode.set", [this, &renderer, hwnd](const br::diagnostics::ControlRequest& request) {
@@ -4198,27 +4198,27 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             const std::string cullingName = request.args.at("culling").get<std::string>();
             const std::string softwareRasterName =
                 request.args.at("software_raster").get<std::string>();
-            const CLodCullingBackend culling =
-                cullingName == "work_graph" ? CLodCullingBackend::WorkGraph :
-                cullingName == "pure_compute" ? CLodCullingBackend::PureCompute :
+            const org::clod::CLodCullingBackend culling =
+                cullingName == "work_graph" ? org::clod::CLodCullingBackend::WorkGraph :
+                cullingName == "pure_compute" ? org::clod::CLodCullingBackend::PureCompute :
                 throw std::runtime_error("culling must be 'pure_compute' or 'work_graph'");
-            const CLodSoftwareRasterMode softwareRaster =
-                softwareRasterName == "work_graph" ? CLodSoftwareRasterMode::WorkGraph :
-                softwareRasterName == "compute" ? CLodSoftwareRasterMode::Compute :
-                softwareRasterName == "disabled" ? CLodSoftwareRasterMode::Disabled :
+            const org::clod::CLodSoftwareRasterMode softwareRaster =
+                softwareRasterName == "work_graph" ? org::clod::CLodSoftwareRasterMode::WorkGraph :
+                softwareRasterName == "compute" ? org::clod::CLodSoftwareRasterMode::Compute :
+                softwareRasterName == "disabled" ? org::clod::CLodSoftwareRasterMode::Disabled :
                 throw std::runtime_error(
                     "software_raster must be 'disabled', 'compute', or 'work_graph'");
-            br::extensions::MakeSettingSetter<CLodCullingBackend>(CLodCullingBackendSettingName)(culling);
-            br::extensions::MakeSettingSetter<CLodSoftwareRasterMode>(CLodSoftwareRasterModeSettingName)(
+            br::extensions::MakeSettingSetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName)(culling);
+            br::extensions::MakeSettingSetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)(
                 softwareRaster);
             if (request.args.contains("rigid_only")) {
-                br::extensions::MakeSettingSetter<bool>(CLodWorkGraphRigidOnlySettingName)(
+                br::extensions::MakeSettingSetter<bool>(org::clod::CLodWorkGraphRigidOnlySettingName)(
                     request.args.at("rigid_only").get<bool>());
             }
             response["culling"] = cullingName;
             response["software_raster"] = softwareRasterName;
             response["rigid_only"] =
-                br::extensions::MakeSettingGetter<bool>(CLodWorkGraphRigidOnlySettingName)();
+                br::extensions::MakeSettingGetter<bool>(org::clod::CLodWorkGraphRigidOnlySettingName)();
             return response;
         });
         {
@@ -4256,155 +4256,155 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                     throw std::runtime_error("cannot change VSM performance settings while profiling is active");
                 }
                 if (request.command == "clod.vsm_perf.set") {
-    						const float requestedWindInner = request.args.value(
-    							"dynamic_wind_inner_radius",
-    							br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)());
-    						const float requestedWindOuter = request.args.value(
-    							"dynamic_wind_outer_radius",
-    							br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)());
-    						if (requestedWindInner < 0.0f || requestedWindOuter < requestedWindInner) {
-    							throw std::runtime_error("DynamicWind radii require 0 <= inner <= outer");
-    						}
-    						br::extensions::MakeSettingSetter<float>(ProceduralWindInnerRadiusSettingName)(requestedWindInner);
-    						br::extensions::MakeSettingSetter<float>(ProceduralWindOuterRadiusSettingName)(requestedWindOuter);
-    						if (request.args.contains("skinned_shadow_radius")) {
-    							const float radius = request.args.at("skinned_shadow_radius").get<float>();
-    							if (radius < 0.0f) throw std::runtime_error("skinned_shadow_radius must be non-negative");
-    							const float innerRadius = br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)();
-    							if (radius < innerRadius) {
-    								br::extensions::MakeSettingSetter<float>(ProceduralWindInnerRadiusSettingName)(radius);
-    							}
-    							br::extensions::MakeSettingSetter<float>(ProceduralWindOuterRadiusSettingName)(radius);
-    						}
-    						if (request.args.contains("skinned_shadow_dynamic_clipmap_count_override")) {
-    							int32_t requestedOverride = request.args.at(
-    								"skinned_shadow_dynamic_clipmap_count_override").get<int32_t>();
-    							if (requestedOverride < -1) {
-    								throw std::runtime_error("skinned shadow clipmap override must be -1 or non-negative");
-    							}
-    							const uint32_t activeClipmapCount =
-    								g_clodSkinnedShadowActiveClipmapCount.load(std::memory_order_relaxed);
-    							if (requestedOverride >= 0 && activeClipmapCount != 0u) {
-    								requestedOverride = std::min(requestedOverride, static_cast<int32_t>(activeClipmapCount));
-    							}
-    							br::extensions::MakeSettingSetter<int32_t>(VsmSkinnedShadowDynamicClipmapCountOverrideSettingName)(
-    								requestedOverride);
-    						}
+							const float requestedWindInner = request.args.value(
+								"dynamic_wind_inner_radius",
+								br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)());
+							const float requestedWindOuter = request.args.value(
+								"dynamic_wind_outer_radius",
+								br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)());
+							if (requestedWindInner < 0.0f || requestedWindOuter < requestedWindInner) {
+								throw std::runtime_error("DynamicWind radii require 0 <= inner <= outer");
+							}
+							br::extensions::MakeSettingSetter<float>(ProceduralWindInnerRadiusSettingName)(requestedWindInner);
+							br::extensions::MakeSettingSetter<float>(ProceduralWindOuterRadiusSettingName)(requestedWindOuter);
+							if (request.args.contains("skinned_shadow_radius")) {
+								const float radius = request.args.at("skinned_shadow_radius").get<float>();
+								if (radius < 0.0f) throw std::runtime_error("skinned_shadow_radius must be non-negative");
+								const float innerRadius = br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)();
+								if (radius < innerRadius) {
+									br::extensions::MakeSettingSetter<float>(ProceduralWindInnerRadiusSettingName)(radius);
+								}
+								br::extensions::MakeSettingSetter<float>(ProceduralWindOuterRadiusSettingName)(radius);
+							}
+							if (request.args.contains("skinned_shadow_dynamic_clipmap_count_override")) {
+								int32_t requestedOverride = request.args.at(
+									"skinned_shadow_dynamic_clipmap_count_override").get<int32_t>();
+								if (requestedOverride < -1) {
+									throw std::runtime_error("skinned shadow clipmap override must be -1 or non-negative");
+								}
+								const uint32_t activeClipmapCount =
+									org::clod::g_clodSkinnedShadowActiveClipmapCount.load(std::memory_order_relaxed);
+								if (requestedOverride >= 0 && activeClipmapCount != 0u) {
+									requestedOverride = std::min(requestedOverride, static_cast<int32_t>(activeClipmapCount));
+								}
+								br::extensions::MakeSettingSetter<int32_t>(org::vsm::VsmSkinnedShadowDynamicClipmapCountOverrideSettingName)(
+									requestedOverride);
+							}
                     if (request.args.contains("page_budget")) {
                         br::extensions::MakeSettingSetter<uint32_t>(
-                            VsmDirectionalPageRenderBudgetSettingName)(
+                            org::vsm::VsmDirectionalPageRenderBudgetSettingName)(
                             request.args.at("page_budget").get<uint32_t>());
                     }
                     if (request.args.contains("upgrade_budget")) {
                         br::extensions::MakeSettingSetter<uint32_t>(
-                            VsmDirectionalUpgradePageRenderBudgetSettingName)(
+                            org::vsm::VsmDirectionalUpgradePageRenderBudgetSettingName)(
                             request.args.at("upgrade_budget").get<uint32_t>());
                     }
                     if (request.args.contains("cache_disabled")) {
                         br::extensions::MakeSettingSetter<bool>(
-                            VsmDisableVirtualShadowPageCachingSettingName)(
+                            org::vsm::VsmDisableVirtualShadowPageCachingSettingName)(
                             request.args.at("cache_disabled").get<bool>());
                     }
                     if (request.args.contains("sw_raster_threshold")) {
                         br::extensions::MakeSettingSetter<uint32_t>(
-                            CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName)(
+                            org::clod::CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName)(
                             std::min(
                                 request.args.at("sw_raster_threshold").get<uint32_t>(),
                                 0xFFFFu));
                     }
                     if (request.args.contains("dynamic_wind_bounds_cache_enabled")) {
-                        br::extensions::MakeSettingSetter<bool>(CLodDynamicWindBoundsCacheEnabledSettingName)(
+                        br::extensions::MakeSettingSetter<bool>(org::clod::CLodDynamicWindBoundsCacheEnabledSettingName)(
                             request.args.at("dynamic_wind_bounds_cache_enabled").get<bool>());
                     }
                     if (request.args.contains("dynamic_wind_bounds_cache_mib")) {
-                        br::extensions::MakeSettingSetter<uint32_t>(CLodDynamicWindBoundsCacheMiBSettingName)(
+                        br::extensions::MakeSettingSetter<uint32_t>(org::clod::CLodDynamicWindBoundsCacheMiBSettingName)(
                             std::min(request.args.at("dynamic_wind_bounds_cache_mib").get<uint32_t>(), 256u));
                     }
                     if (request.args.contains("dynamic_wind_vertex_cache_enabled")) {
-                        br::extensions::MakeSettingSetter<bool>(CLodDynamicWindVertexCacheEnabledSettingName)(
+                        br::extensions::MakeSettingSetter<bool>(org::clod::CLodDynamicWindVertexCacheEnabledSettingName)(
                             request.args.at("dynamic_wind_vertex_cache_enabled").get<bool>());
                     }
                     if (request.args.contains("dynamic_wind_vertex_cache_mib")) {
-                        br::extensions::MakeSettingSetter<uint32_t>(CLodDynamicWindVertexCacheMiBSettingName)(
+                        br::extensions::MakeSettingSetter<uint32_t>(org::clod::CLodDynamicWindVertexCacheMiBSettingName)(
                             std::min(request.args.at("dynamic_wind_vertex_cache_mib").get<uint32_t>(), 512u));
                     }
                     if (request.args.contains("directional_lod_bias")) {
-                        br::extensions::MakeSettingSetter<float>(VsmDirectionalLodBiasSettingName)(
+                        br::extensions::MakeSettingSetter<float>(org::vsm::VsmDirectionalLodBiasSettingName)(
                             request.args.at("directional_lod_bias").get<float>());
                     }
                     if (request.args.contains("local_lod_bias")) {
-                        br::extensions::MakeSettingSetter<float>(VsmLocalLodBiasSettingName)(
+                        br::extensions::MakeSettingSetter<float>(org::vsm::VsmLocalLodBiasSettingName)(
                             request.args.at("local_lod_bias").get<float>());
                     }
                     if (request.args.contains("local_moving_lod_bias")) {
-                        br::extensions::MakeSettingSetter<float>(VsmLocalMovingLodBiasSettingName)(
+                        br::extensions::MakeSettingSetter<float>(org::vsm::VsmLocalMovingLodBiasSettingName)(
                             request.args.at("local_moving_lod_bias").get<float>());
                     }
                     if (request.args.contains("local_force_invalidate")) {
-                        br::extensions::MakeSettingSetter<bool>(VsmLocalForceInvalidateSettingName)(
+                        br::extensions::MakeSettingSetter<bool>(org::vsm::VsmLocalForceInvalidateSettingName)(
                             request.args.at("local_force_invalidate").get<bool>());
                     }
                     if (request.args.contains("raster_mode")) {
                         const std::string mode = request.args.at("raster_mode").get<std::string>();
-                        const CLodVSMRasterMode rasterMode =
-                            mode == "hardware" ? CLodVSMRasterMode::HardwareOnly :
-                            mode == "standard" ? CLodVSMRasterMode::Standard :
-                            mode == "reyes" ? CLodVSMRasterMode::Reyes :
+                        const org::clod::CLodVSMRasterMode rasterMode =
+                            mode == "hardware" ? org::clod::CLodVSMRasterMode::HardwareOnly :
+                            mode == "standard" ? org::clod::CLodVSMRasterMode::Standard :
+                            mode == "reyes" ? org::clod::CLodVSMRasterMode::Reyes :
                             throw std::runtime_error(
                                 "raster_mode must be 'hardware', 'standard', or 'reyes'");
-                        br::extensions::MakeSettingSetter<CLodVSMRasterMode>(
-                            CLodVSMRasterModeSettingName)(rasterMode);
+                        br::extensions::MakeSettingSetter<org::clod::CLodVSMRasterMode>(
+                            org::clod::CLodVSMRasterModeSettingName)(rasterMode);
                     }
                 }
                 response["page_budget"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    VsmDirectionalPageRenderBudgetSettingName)();
+                    org::vsm::VsmDirectionalPageRenderBudgetSettingName)();
                 response["upgrade_budget"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    VsmDirectionalUpgradePageRenderBudgetSettingName)();
+                    org::vsm::VsmDirectionalUpgradePageRenderBudgetSettingName)();
                 response["cache_disabled"] = br::extensions::MakeSettingGetter<bool>(
-                    VsmDisableVirtualShadowPageCachingSettingName)();
+                    org::vsm::VsmDisableVirtualShadowPageCachingSettingName)();
                 response["sw_raster_threshold"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName)();
+                    org::clod::CLodVirtualShadowSoftwareRasterDiameterThresholdSettingName)();
                 response["directional_lod_bias"] = br::extensions::MakeSettingGetter<float>(
-                    VsmDirectionalLodBiasSettingName)();
+                    org::vsm::VsmDirectionalLodBiasSettingName)();
                 response["local_lod_bias"] = br::extensions::MakeSettingGetter<float>(
-                    VsmLocalLodBiasSettingName)();
+                    org::vsm::VsmLocalLodBiasSettingName)();
                 response["local_moving_lod_bias"] = br::extensions::MakeSettingGetter<float>(
-                    VsmLocalMovingLodBiasSettingName)();
+                    org::vsm::VsmLocalMovingLodBiasSettingName)();
                 response["local_force_invalidate"] = br::extensions::MakeSettingGetter<bool>(
-                    VsmLocalForceInvalidateSettingName)();
-    					response["dynamic_wind_inner_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)();
-    					response["dynamic_wind_outer_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
-    					response["skinned_shadow_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
-    					response["skinned_shadow_dynamic_clipmap_count_override"] =
-    						br::extensions::MakeSettingGetter<int32_t>(VsmSkinnedShadowDynamicClipmapCountOverrideSettingName)();
-    					response["skinned_shadow_effective_dynamic_clipmap_count"] =
-    						g_clodSkinnedShadowEffectiveDynamicClipmapCount.load(std::memory_order_relaxed);
-    					response["skinned_shadow_clipmap_classification"] = nlohmann::json::array();
-    					const uint32_t activeShadowClipmapCount =
-    						g_clodSkinnedShadowActiveClipmapCount.load(std::memory_order_relaxed);
-    					const uint32_t dynamicShadowClipmapMask =
-    						g_clodSkinnedShadowDynamicClipmapMask.load(std::memory_order_relaxed);
-    					for (uint32_t clipmapIndex = 0u; clipmapIndex < activeShadowClipmapCount; ++clipmapIndex) {
-    						response["skinned_shadow_clipmap_classification"].push_back(
-    							(dynamicShadowClipmapMask & (1u << clipmapIndex)) != 0u ? "dynamic" : "static");
-    					}
-    					response["skinned_shadow_classification_generation"] =
-    						g_clodSkinnedShadowClassificationGeneration.load(std::memory_order_relaxed);
-    					response["skinned_shadow_one_shot_invalidations"] =
-    						g_clodSkinnedShadowOneShotInvalidationCount.load(std::memory_order_relaxed);
+                    org::vsm::VsmLocalForceInvalidateSettingName)();
+						response["dynamic_wind_inner_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindInnerRadiusSettingName)();
+						response["dynamic_wind_outer_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
+						response["skinned_shadow_radius"] = br::extensions::MakeSettingGetter<float>(ProceduralWindOuterRadiusSettingName)();
+						response["skinned_shadow_dynamic_clipmap_count_override"] =
+							br::extensions::MakeSettingGetter<int32_t>(org::vsm::VsmSkinnedShadowDynamicClipmapCountOverrideSettingName)();
+						response["skinned_shadow_effective_dynamic_clipmap_count"] =
+							org::clod::g_clodSkinnedShadowEffectiveDynamicClipmapCount.load(std::memory_order_relaxed);
+						response["skinned_shadow_clipmap_classification"] = nlohmann::json::array();
+						const uint32_t activeShadowClipmapCount =
+							org::clod::g_clodSkinnedShadowActiveClipmapCount.load(std::memory_order_relaxed);
+						const uint32_t dynamicShadowClipmapMask =
+							org::clod::g_clodSkinnedShadowDynamicClipmapMask.load(std::memory_order_relaxed);
+						for (uint32_t clipmapIndex = 0u; clipmapIndex < activeShadowClipmapCount; ++clipmapIndex) {
+							response["skinned_shadow_clipmap_classification"].push_back(
+								(dynamicShadowClipmapMask & (1u << clipmapIndex)) != 0u ? "dynamic" : "static");
+						}
+						response["skinned_shadow_classification_generation"] =
+							org::clod::g_clodSkinnedShadowClassificationGeneration.load(std::memory_order_relaxed);
+						response["skinned_shadow_one_shot_invalidations"] =
+							org::clod::g_clodSkinnedShadowOneShotInvalidationCount.load(std::memory_order_relaxed);
                 response["dynamic_wind_bounds_cache_enabled"] = br::extensions::MakeSettingGetter<bool>(
-                    CLodDynamicWindBoundsCacheEnabledSettingName)();
+                    org::clod::CLodDynamicWindBoundsCacheEnabledSettingName)();
                 response["dynamic_wind_bounds_cache_mib"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    CLodDynamicWindBoundsCacheMiBSettingName)();
+                    org::clod::CLodDynamicWindBoundsCacheMiBSettingName)();
                 response["dynamic_wind_vertex_cache_enabled"] = br::extensions::MakeSettingGetter<bool>(
-                    CLodDynamicWindVertexCacheEnabledSettingName)();
+                    org::clod::CLodDynamicWindVertexCacheEnabledSettingName)();
                 response["dynamic_wind_vertex_cache_mib"] = br::extensions::MakeSettingGetter<uint32_t>(
-                    CLodDynamicWindVertexCacheMiBSettingName)();
-                const CLodVSMRasterMode rasterMode = br::extensions::MakeSettingGetter<CLodVSMRasterMode>(
-                    CLodVSMRasterModeSettingName)();
+                    org::clod::CLodDynamicWindVertexCacheMiBSettingName)();
+                const org::clod::CLodVSMRasterMode rasterMode = br::extensions::MakeSettingGetter<org::clod::CLodVSMRasterMode>(
+                    org::clod::CLodVSMRasterModeSettingName)();
                 response["raster_mode"] =
-                    rasterMode == CLodVSMRasterMode::HardwareOnly ? "hardware" :
-                    rasterMode == CLodVSMRasterMode::Reyes ? "reyes" : "standard";
+                    rasterMode == org::clod::CLodVSMRasterMode::HardwareOnly ? "hardware" :
+                    rasterMode == org::clod::CLodVSMRasterMode::Reyes ? "reyes" : "standard";
                 return response;
             };
             m_commands.Register("clod.vsm_perf.get", handler);

@@ -239,7 +239,7 @@ bool BrWindSceneSource::DescribeSkeleton(const void* skeletonIdentity, WindSkele
 
 void BrWindSceneSource::PublishVisibilityTelemetry(const WindVisibilityTelemetry& telemetry) const
 {
-    PublishCLodTelemetrySnapshot(g_dynamicWindVisibility, DynamicWindVisibilitySnapshot{
+    org::clod::PublishCLodTelemetrySnapshot(org::clod::g_dynamicWindVisibility, org::clod::DynamicWindVisibilitySnapshot{
         .phase1Accepted = telemetry.phase1Accepted,
         .phase2Accepted = telemetry.phase2Accepted,
         .deferred = telemetry.deferred,

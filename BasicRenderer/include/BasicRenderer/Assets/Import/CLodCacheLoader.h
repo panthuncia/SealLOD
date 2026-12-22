@@ -12,7 +12,7 @@
 
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 
-namespace CLodCacheLoader {
+namespace org::clod::CLodCacheLoader {
 
 MeshCacheIdentity BuildIdentity(
 	const pxr::UsdGeomMesh& mesh,

@@ -1,4 +1,4 @@
 #pragma once
 
 // Moved to the ClusterLOD module.
-#include <CLod/Runtime/CLodGeometryTypes.h>
+#include <ORGClusterLOD/Runtime/CLodGeometryTypes.h>

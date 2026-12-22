@@ -111,15 +111,15 @@ SourceMesh MakeBumpySheet(uint32_t resolution)
 	return mesh;
 }
 
-ClusterLODPrebuildArtifacts Build(
+org::clod::ClusterLODPrebuildArtifacts Build(
 	const SourceMesh& mesh,
-	ClusterLODCoveragePreservationMode mode,
-	ClusterLODVoxelForkMode fork = ClusterLODVoxelForkMode::Off)
+	org::clod::ClusterLODCoveragePreservationMode mode,
+	org::clod::ClusterLODVoxelForkMode fork = org::clod::ClusterLODVoxelForkMode::Off)
 {
-	ClusterLODBuilderSettings settings = GetDefaultBuilderSettings();
+	org::clod::ClusterLODBuilderSettings settings = org::clod::GetDefaultBuilderSettings();
 	settings.coveragePreservationMode = mode;
 	settings.voxelFork = fork;
-	return BuildClusterLODArtifactsFromGeometry(
+	return org::clod::BuildClusterLODArtifactsFromGeometry(
 		mesh.vertices,
 		MeshVertexLayout::BaseVertexSize,
 		nullptr,
@@ -134,8 +134,8 @@ fs::path FindMetadataFile(const fs::path& root, const std::string& primPath)
 {
 	for (const auto& entry : fs::recursive_directory_iterator(root)) {
 		if (entry.path().extension() == L".clodmeta") {
-			const auto opened = CLodCache::OpenMetadataFile(entry.path());
-			if (opened.status == CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
+			const auto opened = org::clod::CLodCache::OpenMetadataFile(entry.path());
+			if (opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
 				return entry.path();
 			}
 		}
@@ -143,50 +143,50 @@ fs::path FindMetadataFile(const fs::path& root, const std::string& primPath)
 	return {};
 }
 
-std::vector<std::vector<std::byte>> ReadAllPages(const CLodCache::OpenedMetadata& opened)
+std::vector<std::vector<std::byte>> ReadAllPages(const org::clod::CLodCache::OpenedMetadata& opened)
 {
-	const ClusterLODPrebuiltData& prebuilt = opened.data.prebuiltData;
+	const org::clod::ClusterLODPrebuiltData& prebuilt = opened.data.prebuiltData;
 	std::ifstream container;
 	uint32_t pageCount = 0;
-	CHECK(CLodCache::OpenContainerFile(opened.containerPath, container, pageCount));
+	CHECK(org::clod::CLodCache::OpenContainerFile(opened.containerPath, container, pageCount));
 	CHECK(pageCount == prebuilt.pageDiskLocators.size());
-	CLodCache::LoadedGroupPayload payload;
+	org::clod::CLodCache::LoadedGroupPayload payload;
 	const std::vector<bool> fetchAll;
-	CHECK(CLodCache::LoadMeshPagesSelective(container, prebuilt.pageDiskLocators, 0u, pageCount, fetchAll, payload));
+	CHECK(org::clod::CLodCache::LoadMeshPagesSelective(container, prebuilt.pageDiskLocators, 0u, pageCount, fetchAll, payload));
 	CHECK(payload.pageBlobs.size() == pageCount);
 	return std::move(payload.pageBlobs);
 }
 
 // The triangles that are never refined further are the original mesh, whatever the hierarchy did.
 void CheckTerminalGeometryMatchesSource(
-	const ClusterLODPrebuiltData& prebuilt,
+	const org::clod::ClusterLODPrebuiltData& prebuilt,
 	const std::vector<std::vector<std::byte>>& pages,
 	const SourceMesh& source)
 {
 	uint64_t terminalTriangles = 0;
 	double terminalArea = 0.0;
 	for (uint32_t groupIndex = 0; groupIndex < prebuilt.groups.size(); ++groupIndex) {
-		const ClusterLODGroup& group = prebuilt.groups[groupIndex];
-		if ((group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u) {
+		const org::clod::ClusterLODGroup& group = prebuilt.groups[groupIndex];
+		if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u) {
 			continue;
 		}
 		for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-			const ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+			const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
 			if (segment.refinedGroup != -1 || segment.meshletCount == 0u) {
 				continue;
 			}
 			uint32_t meshPage = 0;
-			CHECK(CLodCache::ResolveSegmentMeshPage(prebuilt, groupIndex, segment, meshPage));
+			CHECK(org::clod::CLodCache::ResolveSegmentMeshPage(prebuilt, groupIndex, segment, meshPage));
 			CHECK(meshPage < pages.size());
-			CLodCache::TrianglePage page;
+			org::clod::CLodCache::TrianglePage page;
 			std::string error;
-			if (!CLodCache::TrianglePage::Parse(pages[meshPage], page, &error)) {
+			if (!org::clod::CLodCache::TrianglePage::Parse(pages[meshPage], page, &error)) {
 				std::fprintf(stderr, "triangle page %u: %s\n", meshPage, error.c_str());
 				++g_failures;
 				continue;
 			}
 			for (uint32_t index = 0; index < segment.meshletCount; ++index) {
-				const CLodCache::TriangleMeshlet meshlet = page.Meshlet(segment.firstMeshletInPage + index);
+				const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(segment.firstMeshletInPage + index);
 				CHECK(meshlet.refinedGroup == -1);
 				terminalTriangles += meshlet.triangleCount;
 				for (uint32_t triangle = 0; triangle < meshlet.triangleCount; ++triangle) {
@@ -204,20 +204,20 @@ void CheckTerminalGeometryMatchesSource(
 
 void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source)
 {
-	const ClusterLODPrebuildArtifacts artifacts = Build(source, ClusterLODCoveragePreservationMode::PrioritizeEdges);
-	const ClusterLODPrebuiltData& built = artifacts.prebuiltData;
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
+	const org::clod::ClusterLODPrebuiltData& built = artifacts.prebuiltData;
 	CHECK(built.groups.size() > 1u);
 	CHECK(built.voxelPageCount == 0u);
 	CHECK(built.maxDepth > 0u);
 
-	CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/triangles", "", false };
-	CHECK(CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/triangles", "", false };
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
 
 	const fs::path metadataPath = FindMetadataFile(root, "/triangles");
 	CHECK(!metadataPath.empty());
-	const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(metadataPath);
-	CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok);
-	const ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
+	const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(metadataPath);
+	CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok);
+	const org::clod::ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
 	CHECK(loaded.groups.size() == built.groups.size());
 	CHECK(loaded.segments.size() == built.segments.size());
 	CHECK(loaded.nodes.size() == built.nodes.size());
@@ -231,12 +231,12 @@ void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source
 
 	// The named streams account for every byte of a page, which the memory metrics rely on.
 	for (const auto& blob : pages) {
-		CHECK(CLodCache::GetPageKind(blob) == CLodCache::PageKind::Triangle);
-		CLodCache::TrianglePage page;
-		CHECK(CLodCache::TrianglePage::Parse(blob, page));
+		CHECK(org::clod::CLodCache::GetPageKind(blob) == org::clod::CLodCache::PageKind::Triangle);
+		org::clod::CLodCache::TrianglePage page;
+		CHECK(org::clod::CLodCache::TrianglePage::Parse(blob, page));
 		CHECK(page.HasHostWords()); // the default settings' hook gives every cluster a host word
 		uint64_t streamBytes = 0;
-		for (const CLodCache::PageStream& stream : page.Streams()) {
+		for (const org::clod::CLodCache::PageStream& stream : page.Streams()) {
 			streamBytes += stream.sizeBytes;
 		}
 		CHECK(streamBytes == blob.size());
@@ -245,32 +245,32 @@ void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source
 
 	// A normal survives its 16-bit oct encoding well enough to measure normal error against.
 	const auto& firstPage = pages.front();
-	CLodCache::TrianglePage page;
-	CHECK(CLodCache::TrianglePage::Parse(firstPage, page));
+	org::clod::CLodCache::TrianglePage page;
+	CHECK(org::clod::CLodCache::TrianglePage::Parse(firstPage, page));
 	CHECK(page.HasNormals());
-	const CLodCache::TriangleMeshlet meshlet = page.Meshlet(0u);
+	const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(0u);
 	const DirectX::XMFLOAT3 normal = page.Normal(meshlet, 0u);
 	CHECK(std::abs(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z - 1.0f) < 1.0e-4f);
 }
 
 void TestVoxelRoundTrip(const fs::path& root, const SourceMesh& source)
 {
-	const ClusterLODPrebuildArtifacts artifacts = Build(source, ClusterLODCoveragePreservationMode::Voxel);
-	const ClusterLODPrebuiltData& built = artifacts.prebuiltData;
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = Build(source, org::clod::ClusterLODCoveragePreservationMode::Voxel);
+	const org::clod::ClusterLODPrebuiltData& built = artifacts.prebuiltData;
 	CHECK(built.voxelPageCount > 0u);
 	CHECK(built.voxelPageBase == built.trianglePageCount);
 
-	CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/voxels", "", false };
-	CHECK(CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
-	const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(FindMetadataFile(root, "/voxels"));
-	CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok);
-	const ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/voxels", "", false };
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
+	const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(FindMetadataFile(root, "/voxels"));
+	CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok);
+	const org::clod::ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
 	const auto pages = ReadAllPages(opened);
 	CheckTerminalGeometryMatchesSource(loaded, pages, source);
 
 	uint64_t voxelGroups = 0;
-	for (const ClusterLODGroup& group : loaded.groups) {
-		if ((group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u) {
+	for (const org::clod::ClusterLODGroup& group : loaded.groups) {
+		if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u) {
 			++voxelGroups;
 			CHECK(group.representationError > 0.0f);
 		}
@@ -281,28 +281,28 @@ void TestVoxelRoundTrip(const fs::path& root, const SourceMesh& source)
 	uint64_t cells = 0;
 	for (uint32_t meshPage = loaded.voxelPageBase; meshPage < loaded.voxelPageBase + loaded.voxelPageCount; ++meshPage) {
 		const auto& blob = pages[meshPage];
-		CHECK(CLodCache::GetPageKind(blob) == CLodCache::PageKind::Voxel);
-		CLodCache::VoxelPage page;
+		CHECK(org::clod::CLodCache::GetPageKind(blob) == org::clod::CLodCache::PageKind::Voxel);
+		org::clod::CLodCache::VoxelPage page;
 		std::string error;
-		if (!CLodCache::VoxelPage::Parse(blob, page, &error)) {
+		if (!org::clod::CLodCache::VoxelPage::Parse(blob, page, &error)) {
 			std::fprintf(stderr, "voxel page %u: %s\n", meshPage, error.c_str());
 			++g_failures;
 			continue;
 		}
 		uint64_t streamBytes = 0;
-		for (const CLodCache::PageStream& stream : page.Streams()) {
+		for (const org::clod::CLodCache::PageStream& stream : page.Streams()) {
 			streamBytes += stream.sizeBytes;
 		}
 		CHECK(streamBytes == blob.size());
 		for (uint32_t clusterIndex = 0; clusterIndex < page.ClusterCount(); ++clusterIndex) {
-			const CLodVoxelClusterRecord cluster = page.Cluster(clusterIndex);
+			const org::clod::CLodVoxelClusterRecord cluster = page.Cluster(clusterIndex);
 			CHECK(cluster.aabbMinAndVoxelWidth.w > 0.0f);
-			CHECK(cluster.cubeCount <= CLOD_VOXEL_MAX_CUBES_PER_CLUSTER);
+			CHECK(cluster.cubeCount <= org::clod::CLOD_VOXEL_MAX_CUBES_PER_CLUSTER);
 		}
 		cubes += page.CubeCount();
 		cells += page.AttributeCount();
 		for (uint32_t attributeIndex = 0; attributeIndex < page.AttributeCount(); ++attributeIndex) {
-			const CLodVoxelAttributeSample attribute = page.Attribute(attributeIndex);
+			const org::clod::CLodVoxelAttributeSample attribute = page.Attribute(attributeIndex);
 			CHECK(attribute.opacity >= 0.0f && attribute.opacity <= 1.0f);
 		}
 	}
@@ -314,40 +314,40 @@ void TestVoxelRoundTrip(const fs::path& root, const SourceMesh& source)
 // voxel ones are the triangle build's, and each branch is closed (a group refines only into groups in its branches).
 void TestVoxelForkRoundTrip(const fs::path& root, const SourceMesh& source)
 {
-	const ClusterLODPrebuildArtifacts triangles = Build(source, ClusterLODCoveragePreservationMode::PrioritizeEdges);
-	const ClusterLODPrebuildArtifacts artifacts =
-		Build(source, ClusterLODCoveragePreservationMode::PrioritizeEdges, ClusterLODVoxelForkMode::Forced);
-	const ClusterLODPrebuiltData& built = artifacts.prebuiltData;
+	const org::clod::ClusterLODPrebuildArtifacts triangles = Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
+	const org::clod::ClusterLODPrebuildArtifacts artifacts =
+		Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, org::clod::ClusterLODVoxelForkMode::Forced);
+	const org::clod::ClusterLODPrebuiltData& built = artifacts.prebuiltData;
 	CHECK(built.voxelPageCount > 0u);
 	CHECK(built.voxelPageBase == built.trianglePageCount);
 	CHECK(built.trianglePageCount >= triangles.prebuiltData.trianglePageCount);
 
 	uint32_t triangleOnly = 0, voxelOnly = 0, shadows = 0, boundary = 0, voxelGroups = 0;
 	for (uint32_t index = 0; index < built.groups.size(); ++index) {
-		const ClusterLODGroup& group = built.groups[index];
-		triangleOnly += (group.flags & CLOD_GROUP_FLAG_BRANCH_TRIANGLE) != 0u ? 1u : 0u;
-		voxelOnly += (group.flags & CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u ? 1u : 0u;
-		shadows += (group.flags & CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u ? 1u : 0u;
-		voxelGroups += (group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u ? 1u : 0u;
+		const org::clod::ClusterLODGroup& group = built.groups[index];
+		triangleOnly += (group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_TRIANGLE) != 0u ? 1u : 0u;
+		voxelOnly += (group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u ? 1u : 0u;
+		shadows += (group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u ? 1u : 0u;
+		voxelGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u ? 1u : 0u;
 		if (group.branchGroupId >= 0) {
 			++boundary;
 			CHECK(static_cast<size_t>(group.branchGroupId) < built.groups.size());
-			CHECK((built.groups[group.branchGroupId].flags & CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u);
-			CHECK(ClusterLODGroupBranches(group.flags) == CLOD_BRANCH_ALL);
+			CHECK((built.groups[group.branchGroupId].flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u);
+			CHECK(org::clod::ClusterLODGroupBranches(group.flags) == org::clod::CLOD_BRANCH_ALL);
 		}
-		if ((group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u) {
-			CHECK((group.flags & CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u);
+		if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u) {
+			CHECK((group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u);
 		}
-		if ((group.flags & CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
+		if ((group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
 			CHECK(group.segmentCount == 0u && group.pageCount == 0u);
 			continue;
 		}
-		const uint32_t branches = ClusterLODGroupBranches(group.flags);
+		const uint32_t branches = org::clod::ClusterLODGroupBranches(group.flags);
 		for (uint32_t s = 0; s < group.segmentCount; ++s) {
 			const int32_t child = built.segments[group.firstSegment + s].refinedGroup;
 			if (child < 0) continue;
 			// Every branch the parent is in has the child.
-			CHECK((ClusterLODGroupBranches(built.groups[child].flags) & branches) == branches);
+			CHECK((org::clod::ClusterLODGroupBranches(built.groups[child].flags) & branches) == branches);
 		}
 	}
 	std::fprintf(stderr, "fork: groups=%zu triangle_only=%u voxel_only=%u voxel=%u shadows=%u boundary=%u\n",
@@ -362,20 +362,20 @@ void TestVoxelForkRoundTrip(const fs::path& root, const SourceMesh& source)
 	const auto& plain = triangles.prebuiltData.groups;
 	CHECK(built.groups.size() == plain.size() + voxelOnly + shadows);
 	for (size_t index = 0; index < plain.size() && index < built.groups.size(); ++index) {
-		const ClusterLODGroup& a = plain[index];
-		const ClusterLODGroup& b = built.groups[index];
+		const org::clod::ClusterLODGroup& a = plain[index];
+		const org::clod::ClusterLODGroup& b = built.groups[index];
 		CHECK(std::memcmp(&a.bounds, &b.bounds, sizeof(a.bounds)) == 0);
 		CHECK(a.depth == b.depth && a.meshletCount == b.meshletCount && a.segmentCount == b.segmentCount);
 		CHECK(a.parentGroupId == b.parentGroupId);
 		CHECK(a.maxParentError == b.maxParentError);
-		CHECK((b.flags & CLOD_GROUP_FLAG_BRANCH_VOXEL) == 0u);
+		CHECK((b.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL) == 0u);
 	}
 
-	CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/fork", "", false };
-	CHECK(CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
-	const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(FindMetadataFile(root, "/fork"));
-	CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok);
-	const ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/fork", "", false };
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
+	const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(FindMetadataFile(root, "/fork"));
+	CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok);
+	const org::clod::ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
 	CHECK(loaded.groups.size() == built.groups.size());
 	for (size_t index = 0; index < loaded.groups.size(); ++index) {
 		CHECK(loaded.groups[index].branchGroupId == built.groups[index].branchGroupId);
@@ -384,10 +384,10 @@ void TestVoxelForkRoundTrip(const fs::path& root, const SourceMesh& source)
 	const auto pages = ReadAllPages(opened);
 	CheckTerminalGeometryMatchesSource(loaded, pages, source);
 	for (uint32_t meshPage = 0; meshPage < loaded.trianglePageCount; ++meshPage) {
-		CHECK(CLodCache::GetPageKind(pages[meshPage]) == CLodCache::PageKind::Triangle);
+		CHECK(org::clod::CLodCache::GetPageKind(pages[meshPage]) == org::clod::CLodCache::PageKind::Triangle);
 	}
 	for (uint32_t meshPage = loaded.voxelPageBase; meshPage < loaded.voxelPageBase + loaded.voxelPageCount; ++meshPage) {
-		CHECK(CLodCache::GetPageKind(pages[meshPage]) == CLodCache::PageKind::Voxel);
+		CHECK(org::clod::CLodCache::GetPageKind(pages[meshPage]) == org::clod::CLodCache::PageKind::Voxel);
 	}
 }
 
@@ -396,69 +396,69 @@ void TestVoxelForkRoundTrip(const fs::path& root, const SourceMesh& source)
 // instance roots, so each view resolves the part's fork below its instances.
 void TestForkedAssemblyPart(const fs::path& root, const SourceMesh& source)
 {
-	const ClusterLODPrebuildArtifacts forked =
-		Build(source, ClusterLODCoveragePreservationMode::PrioritizeEdges, ClusterLODVoxelForkMode::Forced);
-	const ClusterLODPrebuildArtifacts plain = Build(source, ClusterLODCoveragePreservationMode::PrioritizeEdges);
+	const org::clod::ClusterLODPrebuildArtifacts forked =
+		Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, org::clod::ClusterLODVoxelForkMode::Forced);
+	const org::clod::ClusterLODPrebuildArtifacts plain = Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
 	const auto& forkedGroups = forked.prebuiltData.groups;
 	uint32_t copied = static_cast<uint32_t>(forkedGroups.size());
-	while (copied != 0u && (forkedGroups[copied - 1u].flags & CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
+	while (copied != 0u && (forkedGroups[copied - 1u].flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
 		--copied;
 	}
 	const uint32_t partShadows = static_cast<uint32_t>(forkedGroups.size()) - copied;
 	CHECK(partShadows > 0u);
 
-	const std::vector<ClusterLODAssemblyPart> parts = {
-		ClusterLODAssemblyPart{ .artifacts = &forked, .coverageVertices = &source.vertices, .coverageIndices = &source.indices, .coverageVertexSize = MeshVertexLayout::BaseVertexSize },
-		ClusterLODAssemblyPart{ .artifacts = &plain, .coverageVertices = &source.vertices, .coverageIndices = &source.indices, .coverageVertexSize = MeshVertexLayout::BaseVertexSize },
+	const std::vector<org::clod::ClusterLODAssemblyPart> parts = {
+		org::clod::ClusterLODAssemblyPart{ .artifacts = &forked, .coverageVertices = &source.vertices, .coverageIndices = &source.indices, .coverageVertexSize = MeshVertexLayout::BaseVertexSize },
+		org::clod::ClusterLODAssemblyPart{ .artifacts = &plain, .coverageVertices = &source.vertices, .coverageIndices = &source.indices, .coverageVertexSize = MeshVertexLayout::BaseVertexSize },
 	};
-	std::vector<ClusterLODAssemblyInstanceSpec> instances(3);
+	std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances(3);
 	instances[1].transform.row0.w = 2.0f;
 	instances[2].partIndex = 1u;
 	instances[2].transform.row1.w = 2.0f;
 
 	bool threw = false;
 	try {
-		(void)BuildClusterLODAssemblyArtifacts(parts, instances, GetDefaultBuilderSettings(), 8u, true);
+		(void)org::clod::BuildClusterLODAssemblyArtifacts(parts, instances, org::clod::GetDefaultBuilderSettings(), 8u, true);
 	}
 	catch (const std::runtime_error&) {
 		threw = true;
 	}
 	CHECK(threw);  // assembly voxel parents are in no branch
 
-	const ClusterLODPrebuildArtifacts assembly =
-		BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(parts, instances, GetDefaultBuilderSettings(), 8u);
-	const ClusterLODPrebuiltData& built = assembly.prebuiltData;
+	const org::clod::ClusterLODPrebuildArtifacts assembly =
+		org::clod::BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(parts, instances, org::clod::GetDefaultBuilderSettings(), 8u);
+	const org::clod::ClusterLODPrebuiltData& built = assembly.prebuiltData;
 	CHECK(built.groups.size() > copied);
 	uint32_t shadows = 0u;
 	for (uint32_t index = 0; index < built.groups.size(); ++index) {
-		const ClusterLODGroup& group = built.groups[index];
-		CHECK((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) == 0u);
-		if ((group.flags & CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
+		const org::clod::ClusterLODGroup& group = built.groups[index];
+		CHECK((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) == 0u);
+		if ((group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
 			++shadows;
 			CHECK(group.segmentCount == 0u && group.pageCount == 0u);
 			continue;
 		}
-		const uint32_t branches = ClusterLODGroupBranches(group.flags);
+		const uint32_t branches = org::clod::ClusterLODGroupBranches(group.flags);
 		for (uint32_t s = 0; s < group.segmentCount; ++s) {
 			const int32_t child = built.segments[group.firstSegment + s].refinedGroup;
 			if (child >= 0) {
-				CHECK((ClusterLODGroupBranches(built.groups[child].flags) & branches) == branches);
+				CHECK((org::clod::ClusterLODGroupBranches(built.groups[child].flags) & branches) == branches);
 			}
 		}
 	}
 	CHECK(shadows == partShadows);
 	// The forked part is part 0, copied first: its groups keep their flags, parents and voxel-branch shadows.
 	for (uint32_t index = 0; index < copied && index < built.groups.size(); ++index) {
-		const ClusterLODGroup& a = forkedGroups[index];
-		const ClusterLODGroup& b = built.groups[index];
+		const org::clod::ClusterLODGroup& a = forkedGroups[index];
+		const org::clod::ClusterLODGroup& b = built.groups[index];
 		CHECK(a.flags == b.flags && a.depth == b.depth && a.segmentCount == b.segmentCount);
 		CHECK(std::memcmp(&a.bounds, &b.bounds, sizeof(a.bounds)) == 0);
 		CHECK(a.parentGroupId == b.parentGroupId && a.maxParentError == b.maxParentError);
 		CHECK((a.branchGroupId >= 0) == (b.branchGroupId >= 0));
 		if (a.branchGroupId >= 0 && b.branchGroupId >= 0 && static_cast<size_t>(b.branchGroupId) < built.groups.size()) {
-			const ClusterLODGroup& oldShadow = forkedGroups[a.branchGroupId];
-			const ClusterLODGroup& newShadow = built.groups[b.branchGroupId];
-			CHECK((newShadow.flags & CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u);
+			const org::clod::ClusterLODGroup& oldShadow = forkedGroups[a.branchGroupId];
+			const org::clod::ClusterLODGroup& newShadow = built.groups[b.branchGroupId];
+			CHECK((newShadow.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u);
 			CHECK(std::memcmp(&oldShadow.bounds, &newShadow.bounds, sizeof(oldShadow.bounds)) == 0);
 			CHECK(oldShadow.parentGroupId == newShadow.parentGroupId && oldShadow.maxParentError == newShadow.maxParentError);
 		}
@@ -466,10 +466,10 @@ void TestForkedAssemblyPart(const fs::path& root, const SourceMesh& source)
 	CHECK(built.assemblyInstances.size() == instances.size());
 	CHECK(built.voxelPageCount > 0u);
 
-	CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/forked-assembly", "", false };
-	CHECK(CLodCacheLoader::SavePrebuilt(identity, built, assembly.cacheBuildData.AsPayload()));
-	const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(FindMetadataFile(root, "/forked-assembly"));
-	CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok);
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/forked-assembly", "", false };
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, assembly.cacheBuildData.AsPayload()));
+	const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(FindMetadataFile(root, "/forked-assembly"));
+	CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok);
 	CHECK(opened.data.prebuiltData.groups.size() == built.groups.size());
 	CHECK(ReadAllPages(opened).size() == built.trianglePageCount + built.voxelPageCount);
 }
@@ -493,7 +493,7 @@ void TestVoxelReplaceClosure()
 	const std::vector<uint8_t> buildMask = { 1u, 1u, 1u, 1u, 1u, 0u };    // the seed and everything below it
 	const std::vector<uint32_t> terminalSegments = { 4u, 0u, 0u, 0u, 0u, 0u };
 	uint32_t kept = 0u;
-	const std::vector<uint8_t> replace = clod_detail::ComputeVoxelReplaceClosure(parents, replaceMask, buildMask, terminalSegments, &kept);
+	const std::vector<uint8_t> replace = org::clod::clod_detail::ComputeVoxelReplaceClosure(parents, replaceMask, buildMask, terminalSegments, &kept);
 	CHECK((replace == std::vector<uint8_t>{ 0u, 0u, 0u, 1u, 1u, 0u }));
 	CHECK(kept == 2u);
 	for (size_t child = 0; child < parents.size(); ++child) {
@@ -505,18 +505,18 @@ void TestVoxelReplaceClosure()
 	// Without the stuck sibling, everything below the seed without terminal segments is replaced, as before.
 	std::vector<std::vector<uint32_t>> treeParents = parents;
 	treeParents[2] = { 4u };
-	const std::vector<uint8_t> tree = clod_detail::ComputeVoxelReplaceClosure(treeParents, replaceMask, buildMask, terminalSegments, &kept);
+	const std::vector<uint8_t> tree = org::clod::clod_detail::ComputeVoxelReplaceClosure(treeParents, replaceMask, buildMask, terminalSegments, &kept);
 	CHECK((tree == std::vector<uint8_t>{ 0u, 1u, 1u, 1u, 1u, 0u }));
 	CHECK(kept == 0u);
 }
 
 void TestOpenFailures(const fs::path& root)
 {
-	CHECK(CLodCache::OpenMetadataFile(root / "missing.clodmeta").status == CLodCache::OpenMetadataStatus::NotFound);
+	CHECK(org::clod::CLodCache::OpenMetadataFile(root / "missing.clodmeta").status == org::clod::CLodCache::OpenMetadataStatus::NotFound);
 
 	const fs::path garbagePath = root / "garbage.clodmeta";
 	std::ofstream(garbagePath, std::ios::binary) << "this is not a cache";
-	CHECK(CLodCache::OpenMetadataFile(garbagePath).status == CLodCache::OpenMetadataStatus::BadHeader);
+	CHECK(org::clod::CLodCache::OpenMetadataFile(garbagePath).status == org::clod::CLodCache::OpenMetadataStatus::BadHeader);
 
 	// A cache from another build reports which schema it has rather than looking corrupt.
 	const fs::path source = FindMetadataFile(root, "/triangles");
@@ -525,13 +525,13 @@ void TestOpenFailures(const fs::path& root)
 	{
 		std::fstream file(stale, std::ios::binary | std::ios::in | std::ios::out);
 		constexpr std::streamoff kEnvelopeBytes = sizeof(uint32_t) * 2 + sizeof(uint64_t);
-		const uint32_t otherSchema = CLodCache::kSchemaVersion + 1u;
+		const uint32_t otherSchema = org::clod::CLodCache::kSchemaVersion + 1u;
 		file.seekp(kEnvelopeBytes);
 		file.write(reinterpret_cast<const char*>(&otherSchema), sizeof(otherSchema));
 	}
-	const auto mismatch = CLodCache::OpenMetadataFile(stale);
-	CHECK(mismatch.status == CLodCache::OpenMetadataStatus::SchemaMismatch);
-	CHECK(mismatch.foundSchemaVersion == CLodCache::kSchemaVersion + 1u);
+	const auto mismatch = org::clod::CLodCache::OpenMetadataFile(stale);
+	CHECK(mismatch.status == org::clod::CLodCache::OpenMetadataStatus::SchemaMismatch);
+	CHECK(mismatch.foundSchemaVersion == org::clod::CLodCache::kSchemaVersion + 1u);
 
 	// The schemas before the single layout (81: no appearance blocks, 82: UV remap section, 83: normal spread section) are
 	// rejected as other schemas, not read: their bodies have no appearance counts where this one has them.
@@ -544,8 +544,8 @@ void TestOpenFailures(const fs::path& root)
 			file.seekp(kEnvelopeBytes);
 			file.write(reinterpret_cast<const char*>(&oldSchema), sizeof(oldSchema));
 		}
-		const auto opened = CLodCache::OpenMetadataFile(old);
-		CHECK(opened.status == CLodCache::OpenMetadataStatus::SchemaMismatch && opened.foundSchemaVersion == oldSchema);
+		const auto opened = org::clod::CLodCache::OpenMetadataFile(old);
+		CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::SchemaMismatch && opened.foundSchemaVersion == oldSchema);
 		fs::remove(old);
 	}
 
@@ -553,7 +553,7 @@ void TestOpenFailures(const fs::path& root)
 	const fs::path truncated = root / "truncated.clodmeta";
 	fs::copy_file(source, truncated, fs::copy_options::overwrite_existing);
 	fs::resize_file(truncated, fs::file_size(truncated) - 8u);
-	CHECK(CLodCache::OpenMetadataFile(truncated).status != CLodCache::OpenMetadataStatus::Ok);
+	CHECK(org::clod::CLodCache::OpenMetadataFile(truncated).status != org::clod::CLodCache::OpenMetadataStatus::Ok);
 	fs::remove(stale);
 	fs::remove(truncated);
 	fs::remove(garbagePath);
@@ -581,9 +581,9 @@ void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& sourc
 {
 	const std::vector<MeshUvSetData> uvSets = SheetUvSet(source);
 	const auto build = [&](bool spread) {
-		ClusterLODBuilderSettings settings = GetDefaultBuilderSettings();
+		org::clod::ClusterLODBuilderSettings settings = org::clod::GetDefaultBuilderSettings();
 		settings.lodNormalSpread = spread;
-		return BuildClusterLODArtifactsFromGeometry(
+		return org::clod::BuildClusterLODArtifactsFromGeometry(
 			source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, uvSets, VertexFlags::VERTEX_NORMALS, settings);
 	};
 	struct Case {
@@ -591,21 +591,21 @@ void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& sourc
 		bool spread;
 	};
 	for (const Case c : { Case{ "/appearance-none", false }, Case{ "/appearance-spread", true } }) {
-		const ClusterLODPrebuildArtifacts artifacts = build(c.spread);
-		const ClusterLODPrebuiltData& built = artifacts.prebuiltData;
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = build(c.spread);
+		const org::clod::ClusterLODPrebuiltData& built = artifacts.prebuiltData;
 		CHECK(built.uvRemapClusters == 0u && built.uvRemapBytes == 0u); // remaps need the importer's material
 		CHECK(c.spread ? built.normalSpreadClusters > 0u && built.normalSpreadBytes > 0u : built.normalSpreadClusters == 0u && built.normalSpreadBytes == 0u);
 
-		CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", c.primPath, "", false };
-		CHECK(CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
+		org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", c.primPath, "", false };
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
 		const fs::path metadataPath = FindMetadataFile(root, c.primPath);
-		const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(metadataPath);
-		CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok && opened.foundSchemaVersion == CLodCache::kSchemaVersion);
-		const ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
-		CHECK(opened.data.schemaVersion == CLodCache::kSchemaVersion);
+		const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(metadataPath);
+		CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.foundSchemaVersion == org::clod::CLodCache::kSchemaVersion);
+		const org::clod::ClusterLODPrebuiltData& loaded = opened.data.prebuiltData;
+		CHECK(opened.data.schemaVersion == org::clod::CLodCache::kSchemaVersion);
 		CHECK(loaded.uvRemapClusters == built.uvRemapClusters && loaded.uvRemapBytes == built.uvRemapBytes);
 		CHECK(loaded.normalSpreadClusters == built.normalSpreadClusters && loaded.normalSpreadBytes == built.normalSpreadBytes);
-		const std::optional<ClusterLODPrebuiltData> viaLoader = CLodCacheLoader::TryLoadPrebuilt(identity);
+		const std::optional<org::clod::ClusterLODPrebuiltData> viaLoader = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
 		CHECK(viaLoader.has_value() && viaLoader->normalSpreadClusters == built.normalSpreadClusters && viaLoader->uvRemapClusters == 0u);
 
 		// The pages hold what the counts say, and decode.
@@ -613,9 +613,9 @@ void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& sourc
 		uint32_t blocks = 0, pagesWithBit = 0;
 		uint64_t blockBytes = 0;
 		for (uint32_t meshPage = 0; meshPage < loaded.trianglePageCount && meshPage < pages.size(); ++meshPage) {
-			CLodCache::TrianglePage page;
+			org::clod::CLodCache::TrianglePage page;
 			std::string error;
-			if (!CLodCache::TrianglePage::Parse(pages[meshPage], page, &error)) {
+			if (!org::clod::CLodCache::TrianglePage::Parse(pages[meshPage], page, &error)) {
 				std::fprintf(stderr, "%s page %u: %s\n", c.primPath, meshPage, error.c_str());
 				++g_failures;
 				continue;
@@ -636,16 +636,16 @@ void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& sourc
 
 	// Counts without bytes (or bytes without counts) are corrupt, not a mesh without blocks.
 	{
-		const ClusterLODPrebuildArtifacts artifacts = build(false);
-		ClusterLODPrebuiltData bad = artifacts.prebuiltData;
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = build(false);
+		org::clod::ClusterLODPrebuiltData bad = artifacts.prebuiltData;
 		bad.uvRemapClusters = 1u;
-		CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/appearance-bad-counts", "", false };
-		CHECK(CLodCacheLoader::SavePrebuilt(identity, bad, artifacts.cacheBuildData.AsPayload()));
+		org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/appearance-bad-counts", "", false };
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, bad, artifacts.cacheBuildData.AsPayload()));
 		bool foundCorrupt = false;
 		for (const auto& entry : fs::recursive_directory_iterator(root)) {
 			if (entry.path().extension() != L".clodmeta") continue;
-			const auto opened = CLodCache::OpenMetadataFile(entry.path());
-			if (opened.status == CLodCache::OpenMetadataStatus::Corrupt) foundCorrupt = true;
+			const auto opened = org::clod::CLodCache::OpenMetadataFile(entry.path());
+			if (opened.status == org::clod::CLodCache::OpenMetadataStatus::Corrupt) foundCorrupt = true;
 		}
 		CHECK(foundCorrupt);
 	}
@@ -664,25 +664,25 @@ void TestAttributeSetRoundTrip(const fs::path& root, const SourceMesh& source)
 	mask.weight = 0.05f;
 	for (const DirectX::XMFLOAT2& uv : sets.front().values) mask.values.push_back({ 0.25f + 0.5f * uv.x, 0.0f });
 	sets.push_back(mask);
-	ClusterLODBuilderSettings settings = GetDefaultBuilderSettings();
-	const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+	org::clod::ClusterLODBuilderSettings settings = org::clod::GetDefaultBuilderSettings();
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 		source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, sets, VertexFlags::VERTEX_NORMALS, settings);
-	CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/attribute-sets", "", false };
-	CHECK(CLodCacheLoader::SavePrebuilt(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
-	const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(FindMetadataFile(root, "/attribute-sets"));
-	CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok);
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/attribute-sets", "", false };
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+	const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(FindMetadataFile(root, "/attribute-sets"));
+	CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok);
 	const auto pages = ReadAllPages(opened);
 	uint32_t meshlets = 0;
 	float lowest = 1.0f, highest = 0.0f;
 	for (uint32_t meshPage = 0; meshPage < opened.data.prebuiltData.trianglePageCount && meshPage < pages.size(); ++meshPage) {
-		CLodCache::TrianglePage page;
-		if (!CLodCache::TrianglePage::Parse(pages[meshPage], page)) {
+		org::clod::CLodCache::TrianglePage page;
+		if (!org::clod::CLodCache::TrianglePage::Parse(pages[meshPage], page)) {
 			++g_failures;
 			continue;
 		}
 		CHECK(page.UvSetCount() == 2u);
 		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
-			const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
 			CHECK(page.UvComponents(meshletIndex, 0u) == 2u && page.UvComponents(meshletIndex, 1u) == 1u && page.UvComponents(meshletIndex, 2u) == 0u);
 			for (uint32_t vertex = 0; vertex < meshlet.vertexCount; ++vertex) {
 				const DirectX::XMFLOAT2 value = page.Uv(meshletIndex, meshlet, 1u, vertex);
@@ -702,17 +702,17 @@ void TestAttributeSetRoundTrip(const fs::path& root, const SourceMesh& source)
 // follows the effective values: a variable set to its default keys the same caches as leaving it unset, any other value does not.
 void TestDefaultsAndCacheKey()
 {
-	const ClusterLODBuilderSettings defaults = GetDefaultBuilderSettings();
+	const org::clod::ClusterLODBuilderSettings defaults = org::clod::GetDefaultBuilderSettings();
 	CHECK(defaults.disableSloppyFallback && defaults.simplifyUpdate && !defaults.simplifyUpdateMeasuredError && defaults.simplifyUpdateUvTransfer);
 	CHECK(defaults.lodErrorChannels && defaults.lodErrorChannelsTexture == 1.0f);
 	CHECK(defaults.simplifyTopology && defaults.simplifyTopologyRelaxUv && defaults.simplifyTopologyTextureCharts &&
 		defaults.simplifyTopologyTextureColor == 10.0f);
-	CHECK(defaults.coveragePreservationMode == ClusterLODCoveragePreservationMode::PrioritizeEdges);
+	CHECK(defaults.coveragePreservationMode == org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
 	CHECK(!defaults.simplifyValidation && !defaults.simplifyOptimal && !defaults.lodNormalSpread && defaults.lodErrorChannelsTextureRemap == 0.0f &&
 		defaults.lodErrorChannelsTextureRemapLayout == 1u && defaults.lodErrorChannelsTextureColor == 0.0f);
-	CHECK(!ClusterLODUvRemapActive(defaults) && !ClusterLODNormalSpreadActive(defaults) && ClusterLODTopologyTextureColorActive(defaults));
+	CHECK(!org::clod::ClusterLODUvRemapActive(defaults) && !org::clod::ClusterLODNormalSpreadActive(defaults) && org::clod::ClusterLODTopologyTextureColorActive(defaults));
 	// The struct and GetDefaultBuilderSettings agree on everything the key hashes by value.
-	const ClusterLODBuilderSettings plain{};
+	const org::clod::ClusterLODBuilderSettings plain{};
 	CHECK(plain.disableSloppyFallback == defaults.disableSloppyFallback && plain.simplifyTopologyTextureColor == defaults.simplifyTopologyTextureColor &&
 		plain.sloppyFallbackErrorFactor == defaults.sloppyFallbackErrorFactor && plain.simplifyPermissive == defaults.simplifyPermissive &&
 		plain.normalAttributeWeight == defaults.normalAttributeWeight);
@@ -721,79 +721,79 @@ void TestDefaultsAndCacheKey()
 	const auto keyWith = [](std::vector<std::pair<const char*, const char*>> variables) {
 		for (const auto& [name, value] : variables) _putenv_s(name, value);
 		uint64_t key = 0;
-		ClusterLODBuilderSettings effective{};
+		org::clod::ClusterLODBuilderSettings effective{};
 		std::thread([&] {
-			key = CLodCache::ComputeBuildConfigHash("clod_format_test.key");
-			effective = GetDefaultBuilderSettings("clod_format_test.key");
+			key = org::clod::CLodCache::ComputeBuildConfigHash("clod_format_test.key");
+			effective = org::clod::GetDefaultBuilderSettings("clod_format_test.key");
 		}).join();
 		for (const auto& [name, value] : variables) _putenv_s(name, "");
 		return std::pair{ key, effective };
 	};
 	const auto [unset, unsetSettings] = keyWith({});
 	const auto [explicitDefaults, explicitSettings] = keyWith({
-		{ "BASICRENDERER_CLOD_DISABLE_SLOPPY_FALLBACK", "1" }, { "BASICRENDERER_CLOD_SIMPLIFY_UPDATE", "1" },
-		{ "BASICRENDERER_CLOD_SIMPLIFY_UPDATE_MEASURED_ERROR", "0" }, { "BASICRENDERER_CLOD_ERROR_CHANNELS", "1" },
-		{ "BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY", "1" }, { "BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_RELAX_UV", "1" },
-		{ "BASICRENDERER_CLOD_SIMPLIFY_UPDATE_UV_TRANSFER", "1" }, { "BASICRENDERER_CLOD_ERROR_CHANNELS_TEXTURE", "1" },
-		{ "BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_CHARTS", "1" }, { "BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_COLOR", "10.0" },
-		{ "BASICRENDERER_CLOD_NORMAL_SPREAD", "0" }, { "BASICRENDERER_CLOD_ERROR_CHANNELS_TEXTURE_REMAP_LAYOUT", "1" } });
+		{ "ORGCLOD_DISABLE_SLOPPY_FALLBACK", "1" }, { "ORGCLOD_SIMPLIFY_UPDATE", "1" },
+		{ "ORGCLOD_SIMPLIFY_UPDATE_MEASURED_ERROR", "0" }, { "ORGCLOD_ERROR_CHANNELS", "1" },
+		{ "ORGCLOD_SIMPLIFY_TOPOLOGY", "1" }, { "ORGCLOD_SIMPLIFY_TOPOLOGY_RELAX_UV", "1" },
+		{ "ORGCLOD_SIMPLIFY_UPDATE_UV_TRANSFER", "1" }, { "ORGCLOD_ERROR_CHANNELS_TEXTURE", "1" },
+		{ "ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_CHARTS", "1" }, { "ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_COLOR", "10.0" },
+		{ "ORGCLOD_NORMAL_SPREAD", "0" }, { "ORGCLOD_ERROR_CHANNELS_TEXTURE_REMAP_LAYOUT", "1" } });
 	CHECK(unset == explicitDefaults);
-	const auto [noTopology, noTopologySettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY", "0" } });
+	const auto [noTopology, noTopologySettings] = keyWith({ { "ORGCLOD_SIMPLIFY_TOPOLOGY", "0" } });
 	CHECK(noTopology != unset && !noTopologySettings.simplifyTopology && unsetSettings.simplifyTopology);
-	const auto [sloppy, sloppySettings] = keyWith({ { "BASICRENDERER_CLOD_DISABLE_SLOPPY_FALLBACK", "0" } });
+	const auto [sloppy, sloppySettings] = keyWith({ { "ORGCLOD_DISABLE_SLOPPY_FALLBACK", "0" } });
 	CHECK(sloppy != unset && !sloppySettings.disableSloppyFallback);
 	// The last resort is on by default, has its own key when off, and does nothing (same key) under the global fallback.
 	CHECK(unsetSettings.sloppyLastResort);
-	const auto [noLastResort, noLastResortSettings] = keyWith({ { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT", "0" } });
+	const auto [noLastResort, noLastResortSettings] = keyWith({ { "ORGCLOD_SLOPPY_LAST_RESORT", "0" } });
 	CHECK(noLastResort != unset && noLastResort != sloppy && !noLastResortSettings.sloppyLastResort);
 	const auto [sloppyNoLastResort, sloppyNoLastResortSettings] =
-		keyWith({ { "BASICRENDERER_CLOD_DISABLE_SLOPPY_FALLBACK", "0" }, { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT", "0" } });
+		keyWith({ { "ORGCLOD_DISABLE_SLOPPY_FALLBACK", "0" }, { "ORGCLOD_SLOPPY_LAST_RESORT", "0" } });
 	CHECK(sloppyNoLastResort == sloppy);
 	// Rejected groups are off by default (only stuck ones); fit and the last resort's error factor are keyed, all only with the
 	// last resort on.
-	const auto [withRejected, withRejectedSettings] = keyWith({ { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT_REJECTED", "1" } });
+	const auto [withRejected, withRejectedSettings] = keyWith({ { "ORGCLOD_SLOPPY_LAST_RESORT_REJECTED", "1" } });
 	CHECK(!unsetSettings.sloppyLastResortRejected && withRejectedSettings.sloppyLastResortRejected);
 	CHECK(withRejected != unset && withRejected != noLastResort);
-	const auto [noFit, noFitSettings] = keyWith({ { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT_FIT", "0" } });
+	const auto [noFit, noFitSettings] = keyWith({ { "ORGCLOD_SLOPPY_LAST_RESORT_FIT", "0" } });
 	CHECK(unsetSettings.sloppyLastResortFit && !noFitSettings.sloppyLastResortFit);
 	CHECK(noFit != unset && noFit != noLastResort && noFit != withRejected);
-	const auto [factor, factorSettings] = keyWith({ { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT_ERROR_FACTOR", "4" } });
+	const auto [factor, factorSettings] = keyWith({ { "ORGCLOD_SLOPPY_LAST_RESORT_ERROR_FACTOR", "4" } });
 	CHECK(unsetSettings.sloppyLastResortErrorFactor == 0.0f && factorSettings.sloppyLastResortErrorFactor == 4.0f);
 	CHECK(factor != unset && factor != noFit);
-	const auto [offAll, offAllSettings] = keyWith({ { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT", "0" }, { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT_REJECTED", "1" },
-		{ "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT_FIT", "0" }, { "BASICRENDERER_CLOD_SLOPPY_LAST_RESORT_ERROR_FACTOR", "4" } });
+	const auto [offAll, offAllSettings] = keyWith({ { "ORGCLOD_SLOPPY_LAST_RESORT", "0" }, { "ORGCLOD_SLOPPY_LAST_RESORT_REJECTED", "1" },
+		{ "ORGCLOD_SLOPPY_LAST_RESORT_FIT", "0" }, { "ORGCLOD_SLOPPY_LAST_RESORT_ERROR_FACTOR", "4" } });
 	CHECK(offAll == noLastResort);
-	const auto [colour, colourSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_TOPOLOGY_TEXTURE_COLOR", "0" } });
-	CHECK(colour != unset && colourSettings.simplifyTopologyTextureColor == 0.0f && !ClusterLODTopologyTextureColorActive(colourSettings));
-	const auto [layout2, layout2Settings] = keyWith({ { "BASICRENDERER_CLOD_ERROR_CHANNELS_TEXTURE_REMAP_LAYOUT", "2" } });
+	const auto [colour, colourSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_TOPOLOGY_TEXTURE_COLOR", "0" } });
+	CHECK(colour != unset && colourSettings.simplifyTopologyTextureColor == 0.0f && !org::clod::ClusterLODTopologyTextureColorActive(colourSettings));
+	const auto [layout2, layout2Settings] = keyWith({ { "ORGCLOD_ERROR_CHANNELS_TEXTURE_REMAP_LAYOUT", "2" } });
 	CHECK(layout2 != unset && layout2Settings.lodErrorChannelsTextureRemapLayout == 2u);
-	const auto [spread, spreadSettings] = keyWith({ { "BASICRENDERER_CLOD_NORMAL_SPREAD", "1" } });
+	const auto [spread, spreadSettings] = keyWith({ { "ORGCLOD_NORMAL_SPREAD", "1" } });
 	CHECK(spread != unset && spreadSettings.lodNormalSpread && spread != layout2);
 	CHECK(explicitSettings.simplifyTopology == unsetSettings.simplifyTopology);
 	// Build cost defaults: facing bins (grid 8) and one error-channel area sample per triangle, keyed by effective value: the
 	// explicit defaults (1 is grid 8, and a sample count other than 1 or 2 is 4) key as unset; other values differ.
-	CHECK(unsetSettings.simplifyMatchFacingBins == 8u && ClusterLODMatchFacingGrid(unsetSettings) == 8u && unsetSettings.lodErrorChannelsSamples == 1u &&
+	CHECK(unsetSettings.simplifyMatchFacingBins == 8u && org::clod::ClusterLODMatchFacingGrid(unsetSettings) == 8u && unsetSettings.lodErrorChannelsSamples == 1u &&
 		unsetSettings.simplifyValidationSamples == 4u && unsetSettings.simplifyUpdateFitSamples == 31u && unsetSettings.simplifyMatchCandidates == 0u);
-	const auto [costDefaults, costDefaultsSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_FACING_BINS", "8" },
-		{ "BASICRENDERER_CLOD_ERROR_CHANNELS_SAMPLES", "1" }, { "BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_SAMPLES", "4" },
-		{ "BASICRENDERER_CLOD_SIMPLIFY_UPDATE_FIT_SAMPLES", "31" }, { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_REACH", "1.1" } });
+	const auto [costDefaults, costDefaultsSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_MATCH_FACING_BINS", "8" },
+		{ "ORGCLOD_ERROR_CHANNELS_SAMPLES", "1" }, { "ORGCLOD_SIMPLIFY_VALIDATION_SAMPLES", "4" },
+		{ "ORGCLOD_SIMPLIFY_UPDATE_FIT_SAMPLES", "31" }, { "ORGCLOD_SIMPLIFY_MATCH_REACH", "1.1" } });
 	CHECK(costDefaults == unset);
-	const auto [binsOne, binsOneSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_FACING_BINS", "1" } });
-	CHECK(binsOne == unset && ClusterLODMatchFacingGrid(binsOneSettings) == 8u);
-	const auto [samplesThree, samplesThreeSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_VALIDATION_SAMPLES", "3" } });
+	const auto [binsOne, binsOneSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_MATCH_FACING_BINS", "1" } });
+	CHECK(binsOne == unset && org::clod::ClusterLODMatchFacingGrid(binsOneSettings) == 8u);
+	const auto [samplesThree, samplesThreeSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_VALIDATION_SAMPLES", "3" } });
 	CHECK(samplesThree == unset && samplesThreeSettings.simplifyValidationSamples == 3u);
-	const auto [exactMatch, exactMatchSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_FACING_BINS", "0" } });
-	CHECK(exactMatch != unset && ClusterLODMatchFacingGrid(exactMatchSettings) == 0u);
-	const auto [bins16, bins16Settings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_FACING_BINS", "16" } });
-	CHECK(bins16 != unset && bins16 != exactMatch && ClusterLODMatchFacingGrid(bins16Settings) == 16u);
-	const auto [channelSamples4, channelSamples4Settings] = keyWith({ { "BASICRENDERER_CLOD_ERROR_CHANNELS_SAMPLES", "4" } });
+	const auto [exactMatch, exactMatchSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_MATCH_FACING_BINS", "0" } });
+	CHECK(exactMatch != unset && org::clod::ClusterLODMatchFacingGrid(exactMatchSettings) == 0u);
+	const auto [bins16, bins16Settings] = keyWith({ { "ORGCLOD_SIMPLIFY_MATCH_FACING_BINS", "16" } });
+	CHECK(bins16 != unset && bins16 != exactMatch && org::clod::ClusterLODMatchFacingGrid(bins16Settings) == 16u);
+	const auto [channelSamples4, channelSamples4Settings] = keyWith({ { "ORGCLOD_ERROR_CHANNELS_SAMPLES", "4" } });
 	CHECK(channelSamples4 != unset && channelSamples4 != exactMatch && channelSamples4Settings.lodErrorChannelsSamples == 4u);
 	// Under facing bins the candidate limit does nothing (same key); without them it has its own.
-	const auto [binsWithCap, binsWithCapSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_CANDIDATES", "16" } });
+	const auto [binsWithCap, binsWithCapSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_MATCH_CANDIDATES", "16" } });
 	CHECK(binsWithCap == unset && binsWithCapSettings.simplifyMatchCandidates == 16u);
-	const auto [cap, capSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_FACING_BINS", "0" }, { "BASICRENDERER_CLOD_SIMPLIFY_MATCH_CANDIDATES", "16" } });
-	CHECK(cap != exactMatch && cap != unset && ClusterLODMatchFacingGrid(capSettings) == 0u);
-	const auto [fitMask, fitMaskSettings] = keyWith({ { "BASICRENDERER_CLOD_SIMPLIFY_UPDATE_FIT_SAMPLES", "17" } });
+	const auto [cap, capSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_MATCH_FACING_BINS", "0" }, { "ORGCLOD_SIMPLIFY_MATCH_CANDIDATES", "16" } });
+	CHECK(cap != exactMatch && cap != unset && org::clod::ClusterLODMatchFacingGrid(capSettings) == 0u);
+	const auto [fitMask, fitMaskSettings] = keyWith({ { "ORGCLOD_SIMPLIFY_UPDATE_FIT_SAMPLES", "17" } });
 	CHECK(fitMask != unset && fitMaskSettings.simplifyUpdateFitSamples == 17u);
 }
 
@@ -819,18 +819,18 @@ uint32_t ReferenceSkyrimXYRadiusWord(const DirectX::XMFLOAT3* positions, const u
 // Only for pages without UV sets (whose directory and appearance blocks hold page offsets too).
 std::vector<std::byte> StripHostWords(const std::vector<std::byte>& page)
 {
-	CLodPageHeader header{};
+	org::clod::CLodPageHeader header{};
 	std::memcpy(&header, page.data(), sizeof(header));
-	if ((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u) return page;
+	if ((header.attributeMask & org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u) return page;
 	CHECK(header.uvSetCount == 0u);
-	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(CLodMeshletDescriptor));
+	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(org::clod::CLodMeshletDescriptor));
 	const uint32_t shift = (header.meshletCount * 4u + 3u) & ~3u;
 	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionBitstreamOffset, &header.normalArrayOffset, &header.colorArrayOffset,
 			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
 			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
 		if (*offset != 0u) *offset -= shift;
 	}
-	header.attributeMask &= ~CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
+	header.attributeMask &= ~org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
 	std::vector<std::byte> stripped = page;
 	stripped.erase(stripped.begin() + static_cast<std::ptrdiff_t>(at), stripped.begin() + static_cast<std::ptrdiff_t>(at + shift));
 	std::memcpy(stripped.data(), &header, sizeof(header));
@@ -842,9 +842,9 @@ std::vector<std::byte> StripHostWords(const std::vector<std::byte>& page)
 // and is otherwise the same pages. Both round-trip through the cache, and their streams account for every byte.
 void TestClusterHostWord(const fs::path& root)
 {
-	const ClusterLODBuilderSettings defaults = GetDefaultBuilderSettings();
+	const org::clod::ClusterLODBuilderSettings defaults = org::clod::GetDefaultBuilderSettings();
 	CHECK(static_cast<bool>(defaults.clusterHostWord));
-	CHECK(!ClusterLODBuilderSettings{}.clusterHostWord);
+	CHECK(!org::clod::ClusterLODBuilderSettings{}.clusterHostWord);
 	if (!defaults.clusterHostWord) return;
 
 	const std::vector<DirectX::XMFLOAT3> positions = {
@@ -862,7 +862,7 @@ void TestClusterHostWord(const fs::path& root)
 		{ { 4u, 3u, 0u, 2u, 1u }, 1.0f },
 	};
 	for (const Case& test : cases) {
-		ClusterLODClusterHostWordInput input{};
+		org::clod::ClusterLODClusterHostWordInput input{};
 		input.positions = positions.data();
 		input.vertexIndices = test.indices.data();
 		input.vertexCount = static_cast<uint32_t>(test.indices.size());
@@ -873,34 +873,34 @@ void TestClusterHostWord(const fs::path& root)
 	}
 	{
 		const uint32_t indices[] = { 0u, 1u };
-		ClusterLODClusterHostWordInput input{ positions.data(), indices, 2u, { 0.0f, 0.0f, 0.0f, 1.0f } };
+		org::clod::ClusterLODClusterHostWordInput input{ positions.data(), indices, 2u, { 0.0f, 0.0f, 0.0f, 1.0f } };
 		CHECK(std::bit_cast<float>(defaults.clusterHostWord(input).value_or(0u)) == 2.0f);
 	}
 
 	// Built pages: every triangle cluster's host word is the reference over the positions the page stores (the build's own,
 	// unquantized, in cluster order).
 	const SourceMesh source = MakeBumpySheet(48u);
-	const auto build = [&](const ClusterLODBuilderSettings& settings) {
-		return BuildClusterLODArtifactsFromGeometry(
+	const auto build = [&](const org::clod::ClusterLODBuilderSettings& settings) {
+		return org::clod::BuildClusterLODArtifactsFromGeometry(
 			source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, {}, VertexFlags::VERTEX_NORMALS, settings);
 	};
-	const ClusterLODPrebuildArtifacts withHook = build(defaults);
-	ClusterLODBuilderSettings noHookSettings = defaults;
+	const org::clod::ClusterLODPrebuildArtifacts withHook = build(defaults);
+	org::clod::ClusterLODBuilderSettings noHookSettings = defaults;
 	noHookSettings.clusterHostWord = nullptr;
-	const ClusterLODPrebuildArtifacts withoutHook = build(noHookSettings);
-	ClusterLODBuilderSettings nothingSettings = defaults;
-	nothingSettings.clusterHostWord = [](const ClusterLODClusterHostWordInput&) -> std::optional<uint32_t> { return std::nullopt; };
-	const ClusterLODPrebuildArtifacts returnsNothing = build(nothingSettings);
+	const org::clod::ClusterLODPrebuildArtifacts withoutHook = build(noHookSettings);
+	org::clod::ClusterLODBuilderSettings nothingSettings = defaults;
+	nothingSettings.clusterHostWord = [](const org::clod::ClusterLODClusterHostWordInput&) -> std::optional<uint32_t> { return std::nullopt; };
+	const org::clod::ClusterLODPrebuildArtifacts returnsNothing = build(nothingSettings);
 	const auto& hookPages = withHook.cacheBuildData.meshPageBlobs;
 	const auto& plainPages = withoutHook.cacheBuildData.meshPageBlobs;
 	CHECK(!hookPages.empty() && hookPages.size() == plainPages.size());
 	CHECK(returnsNothing.cacheBuildData.meshPageBlobs == plainPages);
 	uint32_t clustersChecked = 0;
 	for (size_t pageIndex = 0; pageIndex < hookPages.size() && pageIndex < plainPages.size(); ++pageIndex) {
-		if (CLodCache::GetPageKind(hookPages[pageIndex]) != CLodCache::PageKind::Triangle) continue;
-		CLodCache::TrianglePage page;
-		CLodCache::TrianglePage plainPage;
-		if (!CLodCache::TrianglePage::Parse(hookPages[pageIndex], page) || !CLodCache::TrianglePage::Parse(plainPages[pageIndex], plainPage)) {
+		if (org::clod::CLodCache::GetPageKind(hookPages[pageIndex]) != org::clod::CLodCache::PageKind::Triangle) continue;
+		org::clod::CLodCache::TrianglePage page;
+		org::clod::CLodCache::TrianglePage plainPage;
+		if (!org::clod::CLodCache::TrianglePage::Parse(hookPages[pageIndex], page) || !org::clod::CLodCache::TrianglePage::Parse(plainPages[pageIndex], plainPage)) {
 			CHECK(false);
 			continue;
 		}
@@ -908,7 +908,7 @@ void TestClusterHostWord(const fs::path& root)
 		CHECK(page.Header().uvDescriptorOffset == 0u &&
 			page.Header().positionBitstreamOffset == plainPage.Header().positionBitstreamOffset + ((page.MeshletCount() * 4u + 3u) & ~3u));
 		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
-			const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
 			std::vector<DirectX::XMFLOAT3> clusterPositions(meshlet.vertexCount);
 			std::vector<uint32_t> order(meshlet.vertexCount);
 			for (uint32_t v = 0; v < meshlet.vertexCount; ++v) {
@@ -919,11 +919,11 @@ void TestClusterHostWord(const fs::path& root)
 				ReferenceSkyrimXYRadiusWord(clusterPositions.data(), order.data(), meshlet.vertexCount, meshlet.descriptor.bounds.w);
 			CHECK(page.HostWord(meshletIndex) == expected);
 			uint32_t stored = 0u;
-			std::memcpy(&stored, hookPages[pageIndex].data() + CLodPageHostWordOffset(page.Header().descriptorOffset, page.MeshletCount(), meshletIndex),
+			std::memcpy(&stored, hookPages[pageIndex].data() + org::clod::CLodPageHostWordOffset(page.Header().descriptorOffset, page.MeshletCount(), meshletIndex),
 				sizeof(stored));
 			CHECK(stored == expected);
-			CHECK(CLodDescriptorMaterialSlot(meshlet.descriptor) == 0u);
-			CHECK(CLodDescriptorMaterialSlot(plainPage.Meshlet(meshletIndex).descriptor) == 0u);
+			CHECK(org::clod::CLodDescriptorMaterialSlot(meshlet.descriptor) == 0u);
+			CHECK(org::clod::CLodDescriptorMaterialSlot(plainPage.Meshlet(meshletIndex).descriptor) == 0u);
 			CHECK(plainPage.HostWord(meshletIndex, 0xDEADBEEFu) == 0xDEADBEEFu); // no array: the fallback
 			++clustersChecked;
 		}
@@ -935,29 +935,29 @@ void TestClusterHostWord(const fs::path& root)
 	// Both kinds of page round-trip, and their named streams cover them: the host words as their own stream.
 	struct Saved {
 		const char* primPath;
-		const ClusterLODPrebuildArtifacts* artifacts;
+		const org::clod::ClusterLODPrebuildArtifacts* artifacts;
 		bool hostWords;
 	};
 	for (const Saved& saved : { Saved{ "/host-words", &withHook, true }, Saved{ "/no-host-words", &withoutHook, false } }) {
-		CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", saved.primPath, "", false };
-		CHECK(CLodCacheLoader::SavePrebuilt(identity, saved.artifacts->prebuiltData, saved.artifacts->cacheBuildData.AsPayload()));
+		org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", saved.primPath, "", false };
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, saved.artifacts->prebuiltData, saved.artifacts->cacheBuildData.AsPayload()));
 		const fs::path metadataPath = FindMetadataFile(root, saved.primPath);
 		CHECK(!metadataPath.empty());
 		if (metadataPath.empty()) continue;
-		const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(metadataPath);
-		CHECK(opened.status == CLodCache::OpenMetadataStatus::Ok && opened.foundSchemaVersion == CLodCache::kSchemaVersion);
+		const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(metadataPath);
+		CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.foundSchemaVersion == org::clod::CLodCache::kSchemaVersion);
 		const auto pages = ReadAllPages(opened);
 		CHECK(pages == saved.artifacts->cacheBuildData.meshPageBlobs);
 		for (const auto& blob : pages) {
-			CLodCache::TrianglePage page;
-			if (!CLodCache::TrianglePage::Parse(blob, page)) {
+			org::clod::CLodCache::TrianglePage page;
+			if (!org::clod::CLodCache::TrianglePage::Parse(blob, page)) {
 				CHECK(false);
 				continue;
 			}
 			CHECK(page.HasHostWords() == saved.hostWords);
 			uint64_t streamBytes = 0;
 			uint64_t hostWordBytes = 0;
-			for (const CLodCache::PageStream& stream : page.Streams()) {
+			for (const org::clod::CLodCache::PageStream& stream : page.Streams()) {
 				streamBytes += stream.sizeBytes;
 				if (std::strcmp(stream.name, "host_words") == 0) hostWordBytes += stream.sizeBytes;
 			}
@@ -968,14 +968,14 @@ void TestClusterHostWord(const fs::path& root)
 	}
 
 	// A page claiming host words it has no room for is refused.
-	if (!hookPages.empty() && CLodCache::GetPageKind(hookPages.front()) == CLodCache::PageKind::Triangle) {
-		CLodPageHeader header{};
+	if (!hookPages.empty() && org::clod::CLodCache::GetPageKind(hookPages.front()) == org::clod::CLodCache::PageKind::Triangle) {
+		org::clod::CLodPageHeader header{};
 		std::memcpy(&header, hookPages.front().data(), sizeof(header));
-		const size_t descriptorEnd = static_cast<size_t>(header.descriptorOffset) + static_cast<size_t>(header.meshletCount) * sizeof(CLodMeshletDescriptor);
+		const size_t descriptorEnd = static_cast<size_t>(header.descriptorOffset) + static_cast<size_t>(header.meshletCount) * sizeof(org::clod::CLodMeshletDescriptor);
 		CHECK(descriptorEnd < hookPages.front().size());
 		const std::vector<std::byte> truncated(hookPages.front().begin(), hookPages.front().begin() + static_cast<std::ptrdiff_t>(descriptorEnd));
-		CLodCache::TrianglePage page;
-		CHECK(!CLodCache::TrianglePage::Parse(truncated, page));
+		org::clod::CLodCache::TrianglePage page;
+		CHECK(!org::clod::CLodCache::TrianglePage::Parse(truncated, page));
 	}
 }
 
@@ -983,57 +983,57 @@ void TestClusterHostWord(const fs::path& root)
 // index past its micromaps is refused rather than built from.
 void TestOpacityMicromapRoundTrip(const fs::path& root)
 {
-	CLodCache::OpacityMicromapCoverageKey key{};
+	org::clod::CLodCache::OpacityMicromapCoverageKey key{};
 	key.reads[0].texture = "textures/trees/leaf.dds|processed";
 	key.readCount = 1u;
 	key.cutoff = 128.0f / 255.0f;
-	const uint32_t identity = CLodCache::OpacityMicromapIdentity(key);
+	const uint32_t identity = org::clod::CLodCache::OpacityMicromapIdentity(key);
 	CHECK(identity != 0u);
-	CHECK(identity == CLodCache::OpacityMicromapIdentity(key));
-	CLodCache::OpacityMicromapCoverageKey other = key;
+	CHECK(identity == org::clod::CLodCache::OpacityMicromapIdentity(key));
+	org::clod::CLodCache::OpacityMicromapCoverageKey other = key;
 	other.cutoff = 100.0f / 255.0f;
-	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	CHECK(identity != org::clod::CLodCache::OpacityMicromapIdentity(other));
 	other = key;
 	other.reads[0].texture = "textures/trees/leaf2.dds|processed";
-	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	CHECK(identity != org::clod::CLodCache::OpacityMicromapIdentity(other));
 	other = key;
 	other.reads[0].channel = 0u;
-	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	CHECK(identity != org::clod::CLodCache::OpacityMicromapIdentity(other));
 	other = key;
 	other.uvSet = 1u;
-	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	CHECK(identity != org::clod::CLodCache::OpacityMicromapIdentity(other));
 	other = key;
 	other.transform[2] = 0.5f;
-	CHECK(identity != CLodCache::OpacityMicromapIdentity(other));
+	CHECK(identity != org::clod::CLodCache::OpacityMicromapIdentity(other));
 
 	const std::wstring container = (root / "clod_0123.clodbin").wstring();
-	const std::wstring path = CLodCache::OpacityMicromapPath(container, identity);
+	const std::wstring path = org::clod::CLodCache::OpacityMicromapPath(container, identity);
 	CHECK(fs::path(path).parent_path() == root);
 	CHECK(fs::path(path).extension() == L".clodomm");
 
 	// Group 1 of 3: two clusters, two level-4 micromaps (64 bytes each), the rest special indices.
-	CLodCache::OpacityMicromapGroupInput group{};
+	org::clod::CLodCache::OpacityMicromapGroupInput group{};
 	group.groupLocalIndex = 1u;
 	group.clusterCount = 2u;
-	group.descs = { { 0u, 4u, CLodCache::kOpacityMicromapFormat4State }, { 64u, 4u, CLodCache::kOpacityMicromapFormat4State } };
-	group.indices.assign(2u * CLodCache::kOpacityMicromapMaxTrianglesPerCluster, -2);
+	group.descs = { { 0u, 4u, org::clod::CLodCache::kOpacityMicromapFormat4State }, { 64u, 4u, org::clod::CLodCache::kOpacityMicromapFormat4State } };
+	group.indices.assign(2u * org::clod::CLodCache::kOpacityMicromapMaxTrianglesPerCluster, -2);
 	group.indices[0] = 0;
-	group.indices[CLodCache::kOpacityMicromapMaxTrianglesPerCluster + 5u] = 1;
+	group.indices[org::clod::CLodCache::kOpacityMicromapMaxTrianglesPerCluster + 5u] = 1;
 	group.indices[3] = -1;
 	group.data.resize(128u);
 	for (size_t i = 0; i < group.data.size(); ++i) group.data[i] = static_cast<std::byte>(i * 7u);
-	CLodCache::OpacityMicromapFileInfo info{};
+	org::clod::CLodCache::OpacityMicromapFileInfo info{};
 	info.identity = identity;
 	info.subdivisionLevel = 4u;
 	info.containerBytes = 123456u;
 	info.groupCount = 3u;
 	std::string error;
-	CHECK(CLodCache::SaveOpacityMicromaps(path, info, std::span(&group, 1), &error));
+	CHECK(org::clod::CLodCache::SaveOpacityMicromaps(path, info, std::span(&group, 1), &error));
 
-	const auto file = CLodCache::OpacityMicromapFile::Open(path, identity, 123456u, &error);
+	const auto file = org::clod::CLodCache::OpacityMicromapFile::Open(path, identity, 123456u, &error);
 	CHECK(file != nullptr);
 	if (file) {
-		CLodCache::OpacityMicromapGroupView view{};
+		org::clod::CLodCache::OpacityMicromapGroupView view{};
 		CHECK(!file->Group(0u, view));
 		CHECK(!file->Group(2u, view));
 		CHECK(file->Group(1u, view));
@@ -1041,20 +1041,20 @@ void TestOpacityMicromapRoundTrip(const fs::path& root)
 		CHECK(view.descs.size() == 2u && view.descs[1].byteOffset == 64u && view.descs[1].subdivisionLevel == 4u);
 		CHECK(view.levelCounts[4] == 2u);
 		CHECK(view.data.size() == 128u && std::memcmp(view.data.data(), group.data.data(), 128u) == 0);
-		CHECK(view.indices.size() == 2u * CLodCache::kOpacityMicromapIndexUnitBytes);
+		CHECK(view.indices.size() == 2u * org::clod::CLodCache::kOpacityMicromapIndexUnitBytes);
 		CHECK(std::memcmp(view.indices.data(), group.indices.data(), view.indices.size()) == 0);
 		CHECK(view.blob.data() + view.indicesOffset == view.indices.data());
 		CHECK(view.blob.data() + view.dataOffset == view.data.data());
 	}
-	CHECK(CLodCache::OpacityMicromapFile::Open(path, identity + 1u, 123456u, &error) == nullptr);
-	CHECK(CLodCache::OpacityMicromapFile::Open(path, identity, 123457u, &error) == nullptr);
-	CHECK(CLodCache::OpacityMicromapFile::Open((root / "missing.clodomm").wstring(), identity, 123456u, &error) == nullptr);
+	CHECK(org::clod::CLodCache::OpacityMicromapFile::Open(path, identity + 1u, 123456u, &error) == nullptr);
+	CHECK(org::clod::CLodCache::OpacityMicromapFile::Open(path, identity, 123457u, &error) == nullptr);
+	CHECK(org::clod::CLodCache::OpacityMicromapFile::Open((root / "missing.clodomm").wstring(), identity, 123456u, &error) == nullptr);
 
 	// An index past the group's micromaps.
 	group.indices[7] = 2;
 	const std::wstring bad = (root / "bad.clodomm").wstring();
-	CHECK(CLodCache::SaveOpacityMicromaps(bad, info, std::span(&group, 1), &error));
-	CHECK(CLodCache::OpacityMicromapFile::Open(bad, identity, 123456u, &error) == nullptr);
+	CHECK(org::clod::CLodCache::SaveOpacityMicromaps(bad, info, std::span(&group, 1), &error));
+	CHECK(org::clod::CLodCache::OpacityMicromapFile::Open(bad, identity, 123456u, &error) == nullptr);
 	std::error_code ignored;
 	fs::remove(path, ignored);
 	fs::remove(bad, ignored);
@@ -1084,29 +1084,29 @@ void TestProcessedTextureLayoutMatchesDevice()
 
 void TestCacheOnlyMode(const SourceMesh& source)
 {
-	CHECK(CLodCache::GetCacheOnlyViolationCount() == 0u);
-	CLodCache::SetCacheOnlyMode(true);
+	CHECK(org::clod::CLodCache::GetCacheOnlyViolationCount() == 0u);
+	org::clod::CLodCache::SetCacheOnlyMode(true);
 
 	// A saved cache still loads.
-	CLodCacheLoader::MeshCacheIdentity saved{ "clod_format_test.source", "/triangles", "", false };
-	CHECK(CLodCacheLoader::TryLoadPrebuilt(saved).has_value());
+	org::clod::CLodCacheLoader::MeshCacheIdentity saved{ "clod_format_test.source", "/triangles", "", false };
+	CHECK(org::clod::CLodCacheLoader::TryLoadPrebuilt(saved).has_value());
 
 	// A miss is not an error by itself, because importers look before they build...
-	CLodCacheLoader::MeshCacheIdentity missing{ "clod_format_test.source", "/not-built", "", false };
-	CHECK(!CLodCacheLoader::TryLoadPrebuilt(missing).has_value());
-	CHECK(CLodCache::GetCacheOnlyViolationCount() == 0u);
+	org::clod::CLodCacheLoader::MeshCacheIdentity missing{ "clod_format_test.source", "/not-built", "", false };
+	CHECK(!org::clod::CLodCacheLoader::TryLoadPrebuilt(missing).has_value());
+	CHECK(org::clod::CLodCache::GetCacheOnlyViolationCount() == 0u);
 
 	// ...but the build that would follow it is.
 	bool threw = false;
 	try {
-		(void)Build(source, ClusterLODCoveragePreservationMode::PrioritizeEdges);
+		(void)Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
 	}
 	catch (const std::runtime_error&) {
 		threw = true;
 	}
 	CHECK(threw);
-	CHECK(CLodCache::GetCacheOnlyViolationCount() == 1u);
-	CLodCache::SetCacheOnlyMode(false);
+	CHECK(org::clod::CLodCache::GetCacheOnlyViolationCount() == 1u);
+	org::clod::CLodCache::SetCacheOnlyMode(false);
 }
 // A KTX2 written by libktx: levels given bottom-up from level 0, optionally Zstandard supercompressed.
 std::vector<uint8_t> WriteTestKtx2(uint32_t vkFormat, uint32_t width, uint32_t height, const std::vector<std::vector<uint8_t>>& levels, bool zstd)
@@ -1140,7 +1140,7 @@ std::vector<uint8_t> WriteTestKtx2(uint32_t vkFormat, uint32_t width, uint32_t h
 	return file;
 }
 
-bool TexelIs(const clod_texture::Texture& texture, uint32_t level, uint32_t x, uint32_t y, std::array<uint8_t, 4> expected, int tolerance = 0)
+bool TexelIs(const org::clod::clod_texture::Texture& texture, uint32_t level, uint32_t x, uint32_t y, std::array<uint8_t, 4> expected, int tolerance = 0)
 {
 	if (level >= texture.Levels()) return false;
 	const uint8_t* texel = &texture.mips[level][(static_cast<size_t>(y) * texture.MipWidth(level) + x) * 4u];
@@ -1161,9 +1161,9 @@ void TestKtx2TextureDecode()
 	std::vector<uint8_t> level0;
 	for (int block = 0; block < 4; ++block) level0.insert(level0.end(), red.begin(), red.end());
 	const std::vector<uint8_t> bc1 = WriteTestKtx2(132u, 8u, 8u, { level0, blue }, true);
-	CHECK(clod_texture::IsKtx2(bc1) && clod_texture::Ktx2DecoderIdentity(bc1) == clod_texture::kKtx2DecoderRevision);
+	CHECK(org::clod::clod_texture::IsKtx2(bc1) && org::clod::clod_texture::Ktx2DecoderIdentity(bc1) == org::clod::clod_texture::kKtx2DecoderRevision);
 	std::string error;
-	const auto decoded = clod_texture::DecodeKtx2(bc1, &error);
+	const auto decoded = org::clod::clod_texture::DecodeKtx2(bc1, &error);
 	CHECK(decoded != nullptr);
 	if (decoded != nullptr) {
 		CHECK(decoded->width == 8u && decoded->height == 8u && decoded->Levels() == 4u);
@@ -1188,12 +1188,12 @@ void TestKtx2TextureDecode()
 	put(1u, 1);  // p-bit 0
 	put(1u, 1);  // p-bit 1 (indices stay 0)
 	const std::vector<uint8_t> bc7File = WriteTestKtx2(146u, 4u, 4u, { std::vector<uint8_t>(bc7.begin(), bc7.end()) }, false);
-	const auto bc7Decoded = clod_texture::DecodeKtx2(bc7File, &error);
+	const auto bc7Decoded = org::clod::clod_texture::DecodeKtx2(bc7File, &error);
 	CHECK(bc7Decoded != nullptr && TexelIs(*bc7Decoded, 0, 0, 0, { 201, 101, 51, 255 }) && TexelIs(*bc7Decoded, 0, 3, 2, { 201, 101, 51, 255 }));
 
 	// B8G8R8A8 sRGB: swizzled, bytes untouched.
 	const std::vector<uint8_t> bgraFile = WriteTestKtx2(50u, 2u, 1u, { { 10, 20, 30, 40, 50, 60, 70, 80 } }, false);
-	const auto bgra = clod_texture::DecodeKtx2(bgraFile, &error);
+	const auto bgra = org::clod::clod_texture::DecodeKtx2(bgraFile, &error);
 	CHECK(bgra != nullptr && bgra->Levels() == 2u && TexelIs(*bgra, 0, 0, 0, { 30, 20, 10, 40 }) && TexelIs(*bgra, 0, 1, 0, { 70, 60, 50, 80 }));
 
 	// Basis UASTC (when this libktx can encode it): transcoded to RGBA8 near the solid colour it encoded.
@@ -1218,8 +1218,8 @@ void TestKtx2TextureDecode()
 				ktxTexture_WriteToMemory(ktxTexture(texture), &written, &writtenSize) == KTX_SUCCESS) {
 				const std::vector<uint8_t> uastc(written, written + writtenSize);
 				std::free(written);
-				CHECK(clod_texture::Ktx2DecoderIdentity(uastc) == clod_texture::kKtx2DecoderRevision);
-				const auto transcoded = clod_texture::DecodeKtx2(uastc, &error);
+				CHECK(org::clod::clod_texture::Ktx2DecoderIdentity(uastc) == org::clod::clod_texture::kKtx2DecoderRevision);
+				const auto transcoded = org::clod::clod_texture::DecodeKtx2(uastc, &error);
 				CHECK(transcoded != nullptr && transcoded->width == 16u && TexelIs(*transcoded, 0, 5, 9, { 180, 90, 30, 255 }, 4));
 			}
 			ktxTexture_Destroy(ktxTexture(texture));
@@ -1228,11 +1228,11 @@ void TestKtx2TextureDecode()
 
 	// Refused: BC6H (float), and anything that is not a KTX2.
 	const std::vector<uint8_t> bc6File = WriteTestKtx2(143u, 4u, 4u, { std::vector<uint8_t>(16u, 0u) }, false);
-	CHECK(clod_texture::IsKtx2(bc6File) && clod_texture::Ktx2DecoderIdentity(bc6File) == 0u);
-	CHECK(clod_texture::DecodeKtx2(bc6File, &error) == nullptr && !error.empty());
+	CHECK(org::clod::clod_texture::IsKtx2(bc6File) && org::clod::clod_texture::Ktx2DecoderIdentity(bc6File) == 0u);
+	CHECK(org::clod::clod_texture::DecodeKtx2(bc6File, &error) == nullptr && !error.empty());
 	const std::vector<uint8_t> png = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13 };
-	CHECK(!clod_texture::IsKtx2(png) && clod_texture::Ktx2DecoderIdentity(png) == 0u && clod_texture::DecodeKtx2(png) == nullptr);
-	CHECK(clod_texture::DecodeKtx2(std::span<const uint8_t>(bc1.data(), 100u)) == nullptr); // truncated
+	CHECK(!org::clod::clod_texture::IsKtx2(png) && org::clod::clod_texture::Ktx2DecoderIdentity(png) == 0u && org::clod::clod_texture::DecodeKtx2(png) == nullptr);
+	CHECK(org::clod::clod_texture::DecodeKtx2(std::span<const uint8_t>(bc1.data(), 100u)) == nullptr); // truncated
 }
 }
 

@@ -34,7 +34,7 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	const pxr::UsdStageRefPtr& stage,
 	pxr::UsdTimeCode geomTimeCode);
 
-ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
+org::clod::ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
 	const pxr::GfMatrix4d& matrix,
 	double metersPerUnit);
 
@@ -135,7 +135,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 	const std::vector<const MeshPreprocessResult*>& preprocessedSubmeshes,
 	const std::string& identitySuffix = {});
 
-std::optional<CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAssemblyIdentity(
+std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAssemblyIdentity(
 	const pxr::UsdStageRefPtr& stage,
 	const std::string& sourceIdentifier,
 	pxr::UsdTimeCode geomTimeCode,
@@ -147,7 +147,7 @@ std::string BuildWholeAssetAssemblyBucketIdentitySuffix(
 	const std::string& materialPath);
 
 void AppendWholeAssetAssemblyBucketIdentity(
-	CLodCacheLoader::MeshCacheIdentity& identity,
+	org::clod::CLodCacheLoader::MeshCacheIdentity& identity,
 	bool skinned,
 	std::uint64_t skinDomain,
 	const std::string& materialPath);

@@ -1,17 +1,42 @@
 #include <BasicRenderer/Assets/CachePaths.h>
+#include <ORGClusterLOD/DefaultCLodSettings.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <shared_mutex>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <vector>
 
-// The cache root and path helpers are CLod's (CLod/CachePaths.h); the source-path identity below is BasicRenderer's.
+#include <windows.h>
+
+// The cache root and path helpers are CLod's (ORGClusterLOD/CachePaths.h); the source-path identity and the environment
+// variables below are BasicRenderer's.
 
 namespace {
+std::filesystem::path EnvironmentCacheRoot()
+{
+	const DWORD length = ::GetEnvironmentVariableA("SARP_CACHE_ROOT", nullptr, 0);
+	if (length > 1) {
+		std::vector<char> root(length);
+		if (::GetEnvironmentVariableA("SARP_CACHE_ROOT", root.data(), length) != 0) return std::filesystem::path(root.data());
+	}
+	return {};
+}
+
+std::filesystem::path EnvironmentAssetSettingsPath()
+{
+	char* value = nullptr;
+	std::size_t length = 0;
+	if (_dupenv_s(&value, &length, "SARP_ASSET_SETTINGS_CONFIG") != 0) return {};
+	const std::unique_ptr<char, decltype(&std::free)> owned(value, &std::free);
+	return length > 1 ? std::filesystem::path(owned.get()) : std::filesystem::path();
+}
+
 std::filesystem::path RemapBuildOutputAssetPath(const std::filesystem::path& canonicalPath)
 {
 	std::vector<std::filesystem::path> parts;
@@ -46,6 +71,16 @@ std::filesystem::path RemapBuildOutputAssetPath(const std::filesystem::path& can
 	return canonicalPath;
 }
 }
+
+namespace br {
+
+bool InstallCLodHostPaths() noexcept {
+	org::clod::SetCacheRootProvider(&EnvironmentCacheRoot);
+	org::clod::SetAssetSettingsPathProvider(&EnvironmentAssetSettingsPath);
+	return true;
+}
+
+} // namespace br
 
 std::string NormalizeCacheSourcePath(const std::string& path) {
 	if (path.empty()) return path;

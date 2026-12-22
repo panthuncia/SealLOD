@@ -18,12 +18,12 @@
 
 struct MeshPreprocessResult {
 	MeshIngestBuilder ingest;
-	CLodCacheLoader::MeshCacheIdentity cacheIdentity;
+	org::clod::CLodCacheLoader::MeshCacheIdentity cacheIdentity;
 	std::string sourcePrimPath;
 	std::string materialPath;
 	MaterialDescription cachedMaterial;
-	std::optional<ClusterLODPrebuiltData> prebuiltData;
-	std::shared_ptr<const ClusterLODPrebuildArtifacts> transientArtifacts;
+	std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
+	std::shared_ptr<const org::clod::ClusterLODPrebuildArtifacts> transientArtifacts;
 	br::import::RenderablePrototypeGeometry prototypeGeometry;
 	bool forceDoubleSidedPreview = false;
 	bool geometricDisplacementOptIn = false;
@@ -49,8 +49,8 @@ struct MeshPreprocessResult {
 
 	MeshPreprocessResult(
 		MeshIngestBuilder&& ingestData,
-		CLodCacheLoader::MeshCacheIdentity&& identity,
-		std::optional<ClusterLODPrebuiltData>&& prebuilt,
+		org::clod::CLodCacheLoader::MeshCacheIdentity&& identity,
+		std::optional<org::clod::ClusterLODPrebuiltData>&& prebuilt,
 		bool forceDoubleSidedPreviewMaterial = false,
 		br::import::RenderablePrototypeGeometry prototype = {})
 		: ingest(std::move(ingestData))

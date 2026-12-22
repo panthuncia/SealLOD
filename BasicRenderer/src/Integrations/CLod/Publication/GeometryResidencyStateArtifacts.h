@@ -6,7 +6,7 @@
 
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 
-class PagePool;
+namespace org::clod { class PagePool; }
 namespace org { class ResourceGroup; }
 
 namespace br::render {
@@ -36,7 +36,7 @@ struct GeometryResidencyDelta {
 // arrives as one version rather than a version per mesh.
 struct GeometryResidencyDeltaInput {
     std::vector<GeometryResidencyDelta> deltas;
-    std::shared_ptr<PagePool> pagePool;
+    std::shared_ptr<org::clod::PagePool> pagePool;
     std::shared_ptr<org::ResourceGroup> slabResources;
     std::uint64_t storageGeneration = 0;
 };
@@ -49,7 +49,7 @@ struct PublishedGeometryResidencyState {
     // These retained owners make the publication self-contained. A frame that
     // selected this artifact remains valid even after a successor residency
     // generation is published or the manager facade is torn down.
-    std::shared_ptr<PagePool> pagePool;
+    std::shared_ptr<org::clod::PagePool> pagePool;
     std::shared_ptr<org::ResourceGroup> slabResources;
     std::uint64_t storageGeneration = 0;
 };

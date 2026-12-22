@@ -60,7 +60,7 @@ struct HandOver {
 };
 
 struct MeshInfo {
-	std::unique_ptr<clodeval::CachedMesh> cache;
+	std::unique_ptr<org::clod::eval::CachedMesh> cache;
 	std::string name;
 	std::string shortName;  // fits a table: an assembly's prim and subset say nothing, since all of them share one
 	bool assembly = false;
@@ -74,7 +74,7 @@ struct MeshInfo {
 	int32_t maxVoxelLevel = -1;
 
 	// A merge root's tree and report, or a part some root in the index opens.
-	std::shared_ptr<const clodeval::MergeHierarchy> merge;
+	std::shared_ptr<const org::clod::eval::MergeHierarchy> merge;
 	std::string mergeReport;
 	int32_t mergeLevels = 0;
 	std::string portalUse;  // for a part: which roots open it, and how often

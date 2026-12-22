@@ -1,7 +1,7 @@
 #include "Assets/Textures/Pipeline/TexturePipelineStages.h"
 #include "Utilities/Utilities.h"
 
-#include <DepthPyramid/DepthPyramid.h>
+#include <ORGDepthPyramid/DepthPyramid.h>
 
 #include <wrl.h>
 #include <shobjidl.h>
@@ -53,7 +53,7 @@ void ThrowIfFailed(HRESULT hr) {
     }
 }
 
-std::shared_ptr<Mesh> MeshFromData(MeshData&& meshData, std::wstring name, std::optional<ClusterLODPrebuiltData>&& prebuiltClusterLOD) {
+std::shared_ptr<Mesh> MeshFromData(MeshData&& meshData, std::wstring name, std::optional<org::clod::ClusterLODPrebuiltData>&& prebuiltClusterLOD) {
     const bool hasTexcoords = !meshData.uvSets.empty() && !meshData.uvSets[0].values.empty();
     const bool hasColors = meshData.colors.size() == (meshData.positions.size() / 3u);
     bool hasJoints = !meshData.joints.empty() && !meshData.weights.empty();
@@ -592,7 +592,7 @@ std::vector<Cascade> setupDirectionalClipmaps(
     // snapping ownership to an adjacent integer clip level.
     const float clipZeroScale = unscaledClipZeroScale *
         std::max(resolutionScale, 1.0e-4f);
-    const float ndcPageSize = 2.0f / static_cast<float>(VsmFixedVirtualPageCountPerAxis);
+    const float ndcPageSize = 2.0f / static_cast<float>(org::vsm::VsmFixedVirtualPageCountPerAxis);
     const float clampedShadowDistanceLowerBound = std::max(shadowDistanceLowerBound, 1.0f);
     const float clipHeightOffsetScale = 5.0f;
     const float clipNearScale = 0.01f;
@@ -1404,7 +1404,7 @@ Components::DepthMap CreateDepthMapComponent(unsigned int xRes, unsigned int yRe
     // Linear depth, which the depth pyramid (Plugins/DepthPyramid) reduces in place: its shape is the module's. The clears
     // (FLT_MAX: nothing drawn) need the render target and non-shader-visible views.
     // Mip history: the next frame's first culling phase tests against it.
-    org::TextureDescription downsampledDesc = depthpyramid::DescribeTexture(xRes, yRes, arraySize, isCubemap);
+    org::TextureDescription downsampledDesc = org::depthpyramid::DescribeTexture(xRes, yRes, arraySize, isCubemap);
 	downsampledDesc.hasNonShaderVisibleUAV = true;
     downsampledDesc.hasRTV = true;
 	downsampledDesc.rtvFormat = rhi::Format::R32_Float;

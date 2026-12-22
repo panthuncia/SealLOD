@@ -54,22 +54,22 @@ namespace br::render {
 
         // The material evaluation passes' root constants: the module's classification, CLod's fetch and material resolve
         // options, and the program host's (materialsHostRootConstants.h). Each owner declares its slots; none may share one.
-        static_assert((kMaterialsClassifyRootConstantMask & kCLodFetchRootConstantMask) == 0u
-                && (kMaterialsClassifyRootConstantMask & kCLodMaterialResolveRootConstantMask) == 0u
+        static_assert((kMaterialsClassifyRootConstantMask & org::clod::kCLodFetchRootConstantMask) == 0u
+                && (kMaterialsClassifyRootConstantMask & org::clod::kCLodMaterialResolveRootConstantMask) == 0u
                 && (kMaterialsClassifyRootConstantMask & kMaterialsHostRootConstantMask) == 0u
-                && (kCLodFetchRootConstantMask & kCLodMaterialResolveRootConstantMask) == 0u
-                && (kCLodFetchRootConstantMask & kMaterialsHostRootConstantMask) == 0u
-                && (kCLodMaterialResolveRootConstantMask & kMaterialsHostRootConstantMask) == 0u,
+                && (org::clod::kCLodFetchRootConstantMask & org::clod::kCLodMaterialResolveRootConstantMask) == 0u
+                && (org::clod::kCLodFetchRootConstantMask & kMaterialsHostRootConstantMask) == 0u
+                && (org::clod::kCLodMaterialResolveRootConstantMask & kMaterialsHostRootConstantMask) == 0u,
             "the material evaluation passes' root constant ranges overlap");
         // The module's compose constants (OP7.6) are past slot 31: a 64-bit mask.
-        static_assert((kMaterialsOverlayRootConstantMask & (uint64_t{ kMaterialsClassifyRootConstantMask } | kCLodFetchRootConstantMask
-                | kCLodMaterialResolveRootConstantMask | kMaterialsHostRootConstantMask)) == 0u,
+        static_assert((kMaterialsOverlayRootConstantMask & (uint64_t{ kMaterialsClassifyRootConstantMask } | org::clod::kCLodFetchRootConstantMask
+                | org::clod::kCLodMaterialResolveRootConstantMask | kMaterialsHostRootConstantMask)) == 0u,
             "the compose stages' root constants overlap the material evaluation passes' others");
 
-        constexpr std::string_view kRvtPrefixes[] = { terrain::kRvtResourcePrefix };
+        constexpr std::string_view kRvtPrefixes[] = { org::terrain::kRvtResourcePrefix };
 
         org::modules::IModuleHost& ModuleHost() {
-            if (auto* host = clod::CLodModuleHost()) return *host;
+            if (auto* host = org::clod::CLodModuleHost()) return *host;
             return BrDefaultModuleHost();
         }
 
@@ -162,7 +162,7 @@ namespace br::render {
             bindings.constants.push_back(inputs.reyesDiceQueue
                 ? ViewConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, builder.ShaderResource(inputs.reyesDiceQueue))
                 : ValueConstant(VISBUF_REYES_DICE_QUEUE_DESCRIPTOR_INDEX, UINT32_MAX));
-            const uint32_t patchIndexBase = CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity);
+            const uint32_t patchIndexBase = org::clod::CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity);
             bindings.constants.push_back(ValueConstant(VISBUF_REYES_PATCH_INDEX_BASE, patchIndexBase));
             const bool tessTables = inputs.reyesTessTableConfigs && inputs.reyesTessTableVertices && inputs.reyesTessTableTriangles;
             if (tessTables) {
@@ -216,8 +216,8 @@ namespace br::render {
                 // fetch's constants a Field source's query reads.
                 frame.width = resolution.x;
                 frame.height = resolution.y;
-                frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
-                frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesObjectNormalMapBlend()));
+                frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, org::clod::CLodReyesUseNormalMaps() ? 1u : 0u);
+                frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(org::clod::CLodReyesObjectNormalMapBlend()));
                 return true;
             case Stage::Evaluate: {
                 // Evaluation takes its programs from an update's publication only.
@@ -238,10 +238,10 @@ namespace br::render {
                         spdlog::info("Material evaluation: {} steps (program bins)", frame.programs.size());
                 }
                 if (frame.programs.empty()) return true;
-                frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, CLodReyesUseNormalMaps() ? 1u : 0u);
+                frame.constants.emplace_back(VISBUF_REYES_USE_NORMAL_MAPS, org::clod::CLodReyesUseNormalMaps() ? 1u : 0u);
                 frame.constants.emplace_back(MATERIALS_HOST_REYES_TERRAIN_NORMAL_BLEND_AS_UINT, std::bit_cast<uint32_t>(BrTerrainReyesNormalBlend()));
                 frame.constants.emplace_back(MATERIALS_HOST_REYES_TERRAIN_NORMAL_MIP_BIAS, BrTerrainReyesNormalMipBias());
-                frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(CLodReyesObjectNormalMapBlend()));
+                frame.constants.emplace_back(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT, std::bit_cast<uint32_t>(org::clod::CLodReyesObjectNormalMapBlend()));
                 return true;
             }
             default:
@@ -430,7 +430,7 @@ namespace br::render {
         options.host = &ModuleHost();
         options.shaderDirectory = BrModuleShaderDirectory(org::materials::kShaderPrefix);
         const ClusterViews views{ inputs.visibleClusters, inputs.reyesDiceQueue, inputs.visibleClusterTransformIndices,
-            CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity) };
+            org::clod::CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity) };
         // The compose stages (OP7.6): their pipelines over every registered overlay source, built while one is registered; an
         // object opting in or out changes neither.
         options.fieldDefines = BrMaterialComposeFieldDefines();

@@ -14,11 +14,11 @@
 namespace br::render {
 
 	namespace {
-		std::optional<cortao::Frame> ReadFrame(const org::IHostExecutionData* hostData) {
+		std::optional<org::cortao::Frame> ReadFrame(const org::IHostExecutionData* hostData) {
 			const auto* update = hostData ? hostData->Get<UpdateContext>() : nullptr;
 			if (update == nullptr || !update->hasPrimaryCamera) return std::nullopt;
 			const auto& camera = update->primaryCamera.info;
-			cortao::Frame frame;
+			org::cortao::Frame frame;
 			DirectX::XMStoreFloat4x4(&frame.view, camera.view);
 			DirectX::XMStoreFloat4x4(&frame.viewInverse, camera.viewInverse);
 			DirectX::XMStoreFloat4x4(&frame.jitteredProjection, camera.jitteredProjection);
@@ -31,12 +31,12 @@ namespace br::render {
 		}
 	}
 
-	cortao::Options MakeBrCortaoOptions() {
+	org::cortao::Options MakeBrCortaoOptions() {
 		auto& settings = SettingsManager::GetInstance();
-		cortao::Options options;
+		org::cortao::Options options;
 		if (auto* host = CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
-		options.shaderDirectory = BrModuleShaderDirectory(cortao::kShaderPrefix);
+		options.shaderDirectory = BrModuleShaderDirectory(org::cortao::kShaderPrefix);
 		options.renderSize = settings.getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 		options.sampleCount = settings.getSettingGetter<uint32_t>(br::ambient_occlusion::CortaoSampleCountSettingName)();
 		options.linearDepth = std::string(Builtin::PrimaryCamera::LinearDepthMap);

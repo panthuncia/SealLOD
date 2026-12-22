@@ -8,12 +8,12 @@
 #include <string>
 #include <vector>
 
-#include <CLod/CLodSourceTypes.h>
+#include <ORGClusterLOD/CLodSourceTypes.h>
 
 class Material;
 
-// CLod's UV set type (CLod/CLodSourceTypes.h): the builder takes a mesh's UV sets as they are.
-using MeshUvSetData = clod::UvSetData;
+// CLod's UV set type (ORGClusterLOD/CLodSourceTypes.h): the builder takes a mesh's UV sets as they are.
+using MeshUvSetData = org::clod::UvSetData;
 
 struct MeshData {
     std::vector<float> positions;

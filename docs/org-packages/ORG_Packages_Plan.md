@@ -1,6 +1,6 @@
 # ORG packages: plan for outside consumers (proposal, 2026-12-21)
 
-Status: **stages 1 and 2 are done (2026-12-22), the rename (section 7) is next, and the rest is a proposal.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
+Status: **stages 1 and 2 and the rename (section 7) are done (2026-12-22), and the rest is a proposal.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
 studies were made by reading code. Nothing was run to reproduce a bug. "Checked" below means that a second reader confirmed the
 claim in the code.
 
@@ -66,7 +66,8 @@ callers, so it can run beside 3 or 5 in a worktree.
 4. **The CLod format from one schema** (section 5).
 5. **One breaking pass for names**, as Materials had: `org::<package>`, one include prefix each, `detail/` for internals, Core
    targets without the graph where that makes sense, settings ids, environment variables moved to the host. All at once, so
-   that consumers break once. Hair only with its owner session.
+   that consumers break once. **Names, include prefixes and environment variables done 2026-12-22** (section 7); `detail/`, Core targets
+   and settings ids are open.
 6. **A plain-ORG sample and headless test per package**, after Hair's `PlainOrgHost`. For VSM, first move clipmap building and local
    face selection from BR into the package.
 7. **Vulkan for packages.** The shipped module host makes only DXIL, while Community Shaders runs on Vulkan by default. Prove it with
@@ -133,3 +134,10 @@ Repositories and packages keep their `ORG-*` names, and shader folder prefixes (
 Host names inside the packages go too: Materials' `BR_materials_*` glTF extensions become `ORG_materials_*`, its `br.*` names `orgm.*`,
 and the `BR_*`, `BASICRENDERER_*` and `SARP_*` environment variables become options the host sets (or `ORGM_*` and the like for tests).
 Order: Materials first, then the other eight together.
+
+**Done 2026-12-22, all nine.** What differs from the plan: the environment variables were renamed by prefix and did not become host
+options. What ORG-ClusterLOD reads is `ORGCLOD_*` (`ORGCLOD_RT_*` for ray tracing, `ORGCLOD_CACHE_PACK`), what ORG-Hair reads is
+`ORGHAIR_*`; variables that only a host reads keep their names (`SARP_RT_PATH_TRACING`, `SARP_CLOD_UNIFIED_CULLING` ...). The cache root
+and the asset settings path are given by the host (`SetCacheRootProvider`, `SetAssetSettingsPathProvider`). In ClusterLOD the resource
+names are in `org::clod::res`, `rt` and `in`, and in VirtualShadowMaps in `org::vsm::res` and `in::view`. The names of the graph's resources (`"Vsm::Frame"`)
+are as before. Hair's staged shaders are in `HairShaders/ORGHair/`; the other staged shader folders stay.

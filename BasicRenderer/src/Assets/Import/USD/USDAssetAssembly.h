@@ -52,11 +52,11 @@ using namespace pxr;
 		bool forceDoubleSided = false;
 	};
 
-std::optional<CLodCacheLoader::MeshCacheIdentity> BuildAssetAssemblyIdentity(
+std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildAssetAssemblyIdentity(
     const UsdStageRefPtr& stage, const std::string& sourceIdentifier,
     UsdTimeCode geomTimeCode, const AssetAssemblyBucketInfo& bucket);
 std::shared_ptr<Mesh> BuildMeshFromAssetAssemblyPrebuilt(
-    std::optional<ClusterLODPrebuiltData>&& prebuilt,
+    std::optional<org::clod::ClusterLODPrebuiltData>&& prebuilt,
     const std::shared_ptr<Material>& material);
 
 

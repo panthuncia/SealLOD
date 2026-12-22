@@ -1,6 +1,6 @@
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 
-#include <CLod/Runtime/CLodRasterBucketTraits.h>
+#include <ORGClusterLOD/Runtime/CLodRasterBucketTraits.h>
 
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 
@@ -18,28 +18,28 @@ static_assert(BR_MATERIAL_RASTER_FLAGS_SKINNED == MaterialRasterFlagsSkinned, "t
 // transparent surface.
 uint32_t BrCLodRasterBucketTraits(uint32_t hostRasterFlags)
 {
-	uint32_t traits = CLodRasterBucketTraitNone;
+	uint32_t traits = org::clod::CLodRasterBucketTraitNone;
 	if ((hostRasterFlags & MaterialRasterFlagsAlphaTest) != 0u) {
-		traits |= CLodRasterBucketTraitAlphaTest;
+		traits |= org::clod::CLodRasterBucketTraitAlphaTest;
 	}
 	if ((hostRasterFlags & MaterialRasterFlagsDoubleSided) != 0u) {
-		traits |= CLodRasterBucketTraitDoubleSided;
+		traits |= org::clod::CLodRasterBucketTraitDoubleSided;
 	}
 	if ((hostRasterFlags & MaterialRasterFlagsGeometricDisplacement) != 0u) {
-		traits |= CLodRasterBucketTraitDisplaced;
+		traits |= org::clod::CLodRasterBucketTraitDisplaced;
 	}
 	if ((hostRasterFlags & MaterialRasterFlagsSkinned) != 0u) {
-		traits |= CLodRasterBucketTraitSkinned;
+		traits |= org::clod::CLodRasterBucketTraitSkinned;
 	}
 	if ((hostRasterFlags & MaterialRasterFlagsDepthOffset) != 0u) {
-		traits |= CLodRasterBucketTraitDepthOffset;
+		traits |= org::clod::CLodRasterBucketTraitDepthOffset;
 	}
 	// A material's own bucket has no surface in AVBOIT and deep visibility, which skip it: a blended row shades in its program's
 	// forward bucket, and draws nothing there until it has one (clodHostMaterial.hlsli; Materials_Cutover.md stage 14f).
 	if (GetForwardProgram(static_cast<MaterialRasterFlags>(hostRasterFlags)) != 0u && (hostRasterFlags & MaterialRasterFlagsCoverageProgram) == 0u) {
-		traits |= CLodRasterBucketTraitShadingVariant;
+		traits |= org::clod::CLodRasterBucketTraitShadingVariant;
 	} else {
-		traits |= CLodRasterBucketTraitNoTransparentSurface;
+		traits |= org::clod::CLodRasterBucketTraitNoTransparentSurface;
 	}
 	return traits;
 }

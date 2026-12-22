@@ -153,7 +153,7 @@ namespace USDLoader {
 			part.localMatrix = DirectX::XMMatrixIdentity();
 			part.name = "__CachedMaterialCLodAssembly";
 			for (auto& entry : *manifest) {
-				auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(entry.identity);
+				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(entry.identity);
 				if (!prebuilt || prebuilt->assemblyInstances.empty()) {
 					loadingCache.Clear();
 					spdlog::warn("USD cached material assembly is incomplete for source '{}' material '{}'.", options.sourceIdentifier, entry.material.name);
@@ -200,9 +200,9 @@ namespace USDLoader {
 		}
 
 		static std::mutex memoizedAssemblyGuard;
-		static std::unordered_map<std::string, CLodCacheLoader::MeshCacheIdentity> memoizedAssemblyIdentities;
+		static std::unordered_map<std::string, org::clod::CLodCacheLoader::MeshCacheIdentity> memoizedAssemblyIdentities;
 		auto tryLoadMemoizedAssembly = [&]() -> std::optional<ImportedAssetPayload> {
-			std::optional<CLodCacheLoader::MeshCacheIdentity> identity;
+			std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> identity;
 			{
 				std::lock_guard memoLock(memoizedAssemblyGuard);
 				if (const auto it = memoizedAssemblyIdentities.find(canonicalFileKey);
@@ -213,13 +213,13 @@ namespace USDLoader {
 			if (!identity) {
 				return std::nullopt;
 			}
-			auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(*identity);
+			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
 			if (!prebuilt || prebuilt->assemblyInstances.empty()) {
 				std::lock_guard memoLock(memoizedAssemblyGuard);
 				memoizedAssemblyIdentities.erase(canonicalFileKey);
 				return std::nullopt;
 			}
-			MeshIngestBuilder ingest(0u, 0u, 0u, GetDefaultBuilderSettings());
+			MeshIngestBuilder ingest(0u, 0u, 0u, org::clod::GetDefaultBuilderSettings());
 			auto mesh = ingest.Build(
 				Material::GetDefaultMaterial(), std::move(prebuilt), MeshCpuDataPolicy::ReleaseAfterUpload);
 			if (!mesh) {
@@ -257,7 +257,7 @@ namespace USDLoader {
 		if (payload) {
 			if (auto identity = BuildPointInstancerAssemblyIdentity(
 				stage, options.sourceIdentifier, GetUsdGeometrySampleTime(stage));
-				identity && CLodCacheLoader::TryLoadPrebuilt(*identity).has_value()) {
+				identity && org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity).has_value()) {
 				std::lock_guard memoLock(memoizedAssemblyGuard);
 				memoizedAssemblyIdentities.insert_or_assign(canonicalFileKey, std::move(*identity));
 			}

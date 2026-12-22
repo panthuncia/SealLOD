@@ -1,5 +1,5 @@
 #pragma once
 
-// Moved to CLod/ClusterLODShaderTypes.h, CLod's own header. This path stays for existing includers.
+// Moved to ORGClusterLOD/ClusterLODShaderTypes.h, CLod's own header. This path stays for existing includers.
 
-#include <CLod/ClusterLODShaderTypes.h>
+#include <ORGClusterLOD/ClusterLODShaderTypes.h>

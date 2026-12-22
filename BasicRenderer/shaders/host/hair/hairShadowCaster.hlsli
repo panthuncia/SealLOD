@@ -4,7 +4,7 @@
 // BasicRenderer's hair.shadowcaster (Plugins/Hair/shaders/interfaces/hairShadowCaster.hlsli): the virtual shadow
 // map's clipmaps as views, its page lookups, and the depth encoding and atomic write of its writer contract (vsm.writer,
 // VsmShaders/vsmWriter.hlsli). Hair is a deformable caster (kVsmWriterMobilitySkinnedOrDeformable). The descriptors
-// arrive from the writer's context (vsm::WriterContext, VSM/VsmWriter.h) through hair's root constants, so the interface
+// arrive from the writer's context (vsm::WriterContext, ORGVirtualShadowMaps/VsmWriter.h) through hair's root constants, so the interface
 // names no resources.
 
 #include "HairHost/brHairHostCommon.hlsli"

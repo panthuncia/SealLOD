@@ -407,8 +407,9 @@ basicrenderer_resolve_dependencies("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURREN
 add_subdirectory("Scripting" "${CMAKE_CURRENT_BINARY_DIR}/_scripting")
 add_subdirectory ("BasicRenderer")
 # CLod's GPU-free module (the ORG-ClusterLOD repository): cache format, generator, CLodEval. BasicRenderer's caches share its
-# cache root, which SARP_CACHE_ROOT names.
-set(CLOD_CACHE_ROOT_ENVIRONMENT_VARIABLE "SARP_CACHE_ROOT")
+# cache root, which SARP_CACHE_ROOT names (br::InstallCLodHostPaths). CLodEval runs BasicRenderer's tools with these variables.
+set(CLOD_EVAL_CACHE_ROOT_VARIABLE "SARP_CACHE_ROOT")
+set(CLOD_EVAL_ASSET_SETTINGS_VARIABLE "SARP_ASSET_SETTINGS_CONFIG")
 set(CLOD_SPDLOG_TARGET "${BASICRENDERER_SPDLOG_TARGET}")
 set(CLOD_TBB_LINK_LIBRARY "${BASICRENDERER_VCPKG_TBB12_LIBRARY}")
 set(CLOD_EVAL_PROVENANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -424,7 +425,7 @@ if(DEFINED CLOD_WITH_TRANSPARENCY AND NOT CLOD_WITH_TRANSPARENCY)
 endif()
 add_subdirectory("Plugins/ClusterLOD")
 # The virtual shadow map library (the ORG-VirtualShadowMaps repository): the writer contract CLod, grass and hair draw through,
-# the page management and its graph extension (VSM/VsmExtension.h), and its shaders.
+# the page management and its graph extension (ORGVirtualShadowMaps/VsmExtension.h), and its shaders.
 add_subdirectory("Plugins/VirtualShadows")
 # The transparency module (the ORG-Transparency repository): the contract a geometry provider's transparent passes use
 # (CLod's transparent output includes it), the AVBOIT extension the renderer adds around them, and a sample provider.

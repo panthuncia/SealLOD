@@ -366,9 +366,9 @@ Read through `Runtime/Settings/RendererSettingsHelpers.h` (`ReadTruthyEnvironmen
 | `SARP_SKYRIM_SOFT_LIGHT_TRANSMISSION=1` | The `skyrimSoftLightTransmission` setting's default (Q8); a process without settings reads it directly. |
 | `BR_PT_SUBSURFACE_FALLBACK=1`, `BR_PT_SUBSURFACE_WALK=1` | The `pathTracingSubsurfaceMode` setting's default (0 the hybrid estimator, 1 its local fallback, 2 the full random walk; the fallback wins when both are set). |
 | `BR_PT_PROGRAM_TINT=1` | Path traced primary hits glow green (magenta through the proxy): the programs' hit groups ran. |
-| `BR_RT_PIXEL_WATCH=<luminance>` | Compiles the path tracer's pixel watch in (above 0) and logs suspicious pixels and hits. Was `SARP_RT_PIXEL_WATCH`. |
+| `ORGCLOD_RT_PIXEL_WATCH=<luminance>` | Compiles the path tracer's pixel watch in (above 0) and logs suspicious pixels and hits. Was `SARP_RT_PIXEL_WATCH`. |
 | `BR_RT_PIXEL_WATCH_PICK=u,v;u,v` | Pixels whose primary hits the watch records (up to four). Was `SARP_RT_PIXEL_WATCH_PICK`. |
-| `BR_RT_PIXEL_WATCH_CSV=<path>` | With the watch on, also writes its records to a CSV (CLod's `CLodRayTracingSystem`). Was `SARP_RT_PIXEL_WATCH_CSV`. |
+| `ORGCLOD_RT_PIXEL_WATCH_CSV=<path>` | With the watch on, also writes its records to a CSV (CLod's `CLodRayTracingSystem`). Was `SARP_RT_PIXEL_WATCH_CSV`. |
 | `BR_TEST_SKIP_EMPTY_BINS=1` | Test: skips the evaluation steps of bins empty at the last readback (unsafe; measures empty steps). |
 | `BR_TEST_NO_RUNTIME_GATES=1` | Test (D193 (b)): programs generated at runtime have no runtime gates. |
 | `BR_TEST_SKYRIM_SOURCE_OFF=1`, `BR_TEST_SKYRIM_SHADER_OFF=1`, `BR_TEST_SKYRIM_4B_OFF=1`, `BR_TEST_SKYRIM_5A_OFF=1`, `BR_TEST_SKYRIM_5B_OFF=1`, `BR_TEST_SKYRIM_PBR_FULL=1` | Tests (OP11): A/Bs of the Skyrim library's stages on one build (`MaterialDescriptionGraph.cpp`, `Material.cpp`). |

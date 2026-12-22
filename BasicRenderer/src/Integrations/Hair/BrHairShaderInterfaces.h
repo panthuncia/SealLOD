@@ -9,7 +9,7 @@
 
 #include <filesystem>
 
-namespace br::hair {
+namespace br::render {
 
 // Registers every interface with the host's shader interface service: its include path, the renderer resources its HLSL names
 // (with access, optionality and mips) and its defines. Also registers, with the host's pipeline service, the shader roots the
@@ -21,4 +21,4 @@ namespace br::hair {
 void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::filesystem::path& shaderDir,
     const std::filesystem::path& hostShaderDir);
 
-} // namespace br::hair
+} // namespace br::render

@@ -22,8 +22,8 @@
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Lighting/Shading/RenderPasses/SlabTileClassificationPasses.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
-#include <CLod/Runtime/CLodRayTracing.h>
-#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <ORGMaterials/ClosureLighting.h>
 #include "../shaders/PerPassRootConstants/rayTracedSubsurfaceRootConstants.h"
 
@@ -43,7 +43,7 @@ struct RayTracedSubsurfaceResources {
 };
 
 struct RayTracedSubsurfaceFrame {
-	std::shared_ptr<clod::ICLodRayTracingScene> system;
+	std::shared_ptr<org::clod::ICLodRayTracingScene> system;
 	uint32_t width = 0u;
 	uint32_t height = 0u;
 };
@@ -65,7 +65,7 @@ struct RayTracedSubsurfaceBindings {
 class RayTracedSubsurfacePass
 	: public org::TypedRenderGraphPass<RayTracedSubsurfacePass, RayTracedSubsurfaceFrame, RayTracedSubsurfaceBindings> {
 public:
-	RayTracedSubsurfacePass(std::shared_ptr<clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
+	RayTracedSubsurfacePass(std::shared_ptr<org::clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
 		std::shared_ptr<RayTracedSubsurfaceResources> resources, bool resolve)
 		: m_system(std::move(system)), m_slabs(std::move(slabs)), m_resources(std::move(resources)), m_resolve(resolve) {
 	}
@@ -125,7 +125,7 @@ public:
 			Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
 			Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
 		builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
-		clod::DeclareCLodRayTracing(builder);
+		org::clod::DeclareCLodRayTracing(builder);
 		if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
 		bindings.pipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Lighting/rayTracedSubsurface.hlsl",
 			L"RtSubsurfaceTraceCS", "CLod.RayTracing.SubsurfaceTrace.PSO"));
@@ -176,13 +176,13 @@ public:
 	}
 
 private:
-	std::shared_ptr<clod::ICLodRayTracingScene> m_system;
+	std::shared_ptr<org::clod::ICLodRayTracingScene> m_system;
 	std::shared_ptr<org::ResourceGroup> m_slabs;
 	std::shared_ptr<RayTracedSubsurfaceResources> m_resources;
 	bool m_resolve = false;
 };
 
-inline void BuildRayTracedSubsurfacePasses(org::RenderGraph* graph, std::shared_ptr<clod::ICLodRayTracingScene> system,
+inline void BuildRayTracedSubsurfacePasses(org::RenderGraph* graph, std::shared_ptr<org::clod::ICLodRayTracingScene> system,
 	std::shared_ptr<org::ResourceGroup> slabs) {
 	const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
 	const auto texture = [&](rhi::ContentLifetime lifetime, const char* name) {

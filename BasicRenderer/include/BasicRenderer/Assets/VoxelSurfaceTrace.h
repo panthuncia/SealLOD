@@ -1,5 +1,5 @@
 #pragma once
 
-// Moved to CLod/VoxelSurfaceTrace.h, CLod's own header. This path stays for existing includers.
+// Moved to ORGClusterLOD/VoxelSurfaceTrace.h, CLod's own header. This path stays for existing includers.
 
-#include <CLod/VoxelSurfaceTrace.h>
+#include <ORGClusterLOD/VoxelSurfaceTrace.h>

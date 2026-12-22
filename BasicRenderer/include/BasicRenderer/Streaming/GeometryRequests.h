@@ -15,13 +15,13 @@ struct StaticMeshTemplateRequest {
 	std::shared_ptr<Material> material;
 	// A hierarchy root's palette rows (Mesh::GetMaterialPalette order), each built from a material its template
 	// admitted. Empty for an ordinary mesh.
-	std::vector<CLodMaterialPaletteEntry> palette;
+	std::vector<org::clod::CLodMaterialPaletteEntry> palette;
 };
 
 struct StaticMeshTemplateRegistration {
 	uint32_t meshTemplateIndex = 0;
 	uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
-	BoundingSphere skinnedAssemblyBounds{};
+	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
 	bool valid = false;
 	bool pendingResources = false;

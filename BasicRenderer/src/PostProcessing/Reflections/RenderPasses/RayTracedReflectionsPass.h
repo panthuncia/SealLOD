@@ -12,13 +12,13 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
-#include <CLod/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Resources/PixelBuffer.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
-#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <ORGMaterials/ClosureLighting.h>
 #include <ORGMaterials/SurfaceContract.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
@@ -38,7 +38,7 @@
 inline constexpr uint32_t kRayTracedReflectionHitStride = 80u;
 
 struct RayTracedReflectionsFrameData {
-    std::shared_ptr<clod::ICLodRayTracingScene> service;
+    std::shared_ptr<org::clod::ICLodRayTracingScene> service;
     uint32_t width = 0u;
     uint32_t height = 0u;
     float maxDistance = 0.0f;
@@ -65,7 +65,7 @@ public:
     // The hit buffer both passes and the hit classification share, at render resolution.
     static std::shared_ptr<org::Buffer> CreateHitBuffer() {
         const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-        auto hits = CreateAliasedUnmaterializedStructuredBuffer(uint64_t(resolution.x) * resolution.y, kRayTracedReflectionHitStride, true, false, false, false);
+        auto hits = org::clod::CreateAliasedUnmaterializedStructuredBuffer(uint64_t(resolution.x) * resolution.y, kRayTracedReflectionHitStride, true, false, false, false);
         hits->SetName("CLod RT reflection hits");
         return hits;
     }
@@ -96,7 +96,7 @@ public:
         // Materials seen in reflections ask for their mips like any others.
         builder.UnorderedAccess(Builtin::Material::TextureStreamingFeedbackBuffer);
         bindings.hits = builder.UnorderedAccess(m_hits).View();
-        clod::DeclareCLodRayTracing(builder);
+        org::clod::DeclareCLodRayTracing(builder);
         if (m_mode == Mode::Trace) {
             // The primary surface the rays leave from.
             builder.ShaderResource(Builtin::Color::HDRColorTarget, Builtin::PrimaryCamera::DepthTexture, Builtin::Surface::NormalRoughness,

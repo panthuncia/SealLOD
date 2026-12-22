@@ -51,7 +51,7 @@
 #include <BasicRenderer/Extensions/ResourceComponent.h>
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
-#include <CLod/Runtime/CLodDiagnostics.h>
+#include <ORGClusterLOD/Runtime/CLodDiagnostics.h>
 #include "Integrations/CLod/BrCLodDebugPanel.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"

@@ -1,5 +1,5 @@
 #pragma once
 
-// Moved to CLod/ClusterLODTextureDecode.h, CLod's own header. This path stays for existing includers.
+// Moved to ORGClusterLOD/ClusterLODTextureDecode.h, CLod's own header. This path stays for existing includers.
 
-#include <CLod/ClusterLODTextureDecode.h>
+#include <ORGClusterLOD/ClusterLODTextureDecode.h>

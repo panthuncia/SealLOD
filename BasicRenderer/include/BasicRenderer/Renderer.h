@@ -105,7 +105,7 @@ class VersionedBufferRuntime;
 class RenderGraphIOService;
 }
 namespace br::telemetry { enum class CpuTaskDomain : uint8_t; }
-class CLodStreamingSystem;
+namespace org::clod { class CLodStreamingSystem; }
 class ObjectManager;
 class LightManager;
 class Environment;
@@ -118,7 +118,7 @@ class MaterialManager;
 class TerrainManager;
 class MeshManager;
 namespace br { class ReadbackManager; class FrameReadbackCaptures; }
-namespace clod { class ICLodRayTracingSystem; }
+namespace org::clod { class ICLodRayTracingSystem; }
 
 namespace org::runtime {
 class IUploadPolicyService;
@@ -609,7 +609,7 @@ private:
     // Diagnostic and telemetry captures (br::GetReadbackCaptureService). ORG has no capture service any more.
     std::shared_ptr<br::FrameReadbackCaptures> m_readbackCaptures;
     std::unique_ptr<TextureFactory> m_pTextureFactory;
-    std::shared_ptr<clod::ICLodRayTracingSystem> m_clodRayTracingSystem = nullptr;
+    std::shared_ptr<org::clod::ICLodRayTracingSystem> m_clodRayTracingSystem = nullptr;
     // 0 raster, 1 raytraced, 2 raster with agreement against rays counted. See "rayTracedPrimaryVisibilityMode".
     uint32_t m_rayTracedPrimaryVisibilityMode = 0u;
     bool m_rayTracedShadows = false;

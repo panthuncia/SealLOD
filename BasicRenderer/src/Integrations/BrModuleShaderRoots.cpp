@@ -1,14 +1,14 @@
 #include "Integrations/BrModuleShaderRoots.h"
 
-#include <CLod/Runtime/CLodHost.h>
-#include <CORTAO/Cortao.h>
-#include <DepthPyramid/DepthPyramid.h>
+#include <ORGClusterLOD/Runtime/CLodHost.h>
+#include <ORGCORTAO/Cortao.h>
+#include <ORGDepthPyramid/DepthPyramid.h>
 #include <ORGMaterials/Materials.h>
 #include <ORGMaterials/ShaderRoots.h>
-#include <OIT/OitAvboitExtension.h>
-#include <StochasticLighting/StochasticLighting.h>
-#include <Terrain/Terrain.h>
-#include <VSM/VsmNames.h>
+#include <ORGTransparency/OitAvboitExtension.h>
+#include <ORGStochasticDI/StochasticLighting.h>
+#include <ORGTerrainRVT/Terrain.h>
+#include <ORGVirtualShadowMaps/VsmNames.h>
 
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 
@@ -56,22 +56,22 @@ namespace br {
 		// key in the store covers the whole prefix table: a prefix added later would re-key what compiles after it, and the
 		// offline replay of the compile manifest would miss. The renderer's own shaders include CLod's, the VSM's, the
 		// transparency module's and the terrain module's headers through their prefixes too.
-		for (const std::string_view prefix : { clod::kShaderPrefix, vsm::kShaderPrefix, oit::kShaderPrefix, terrain::kShaderPrefix,
-				 stochastic::kShaderPrefix, cortao::kShaderPrefix, depthpyramid::kShaderPrefix }) {
+		for (const std::string_view prefix : { org::clod::kShaderPrefix, org::vsm::kShaderPrefix, org::oit::kShaderPrefix, org::terrain::kShaderPrefix,
+				 org::stochasticdi::kShaderPrefix, org::cortao::kShaderPrefix, org::depthpyramid::kShaderPrefix }) {
 			RegisterIfFree(prefix, BrModuleShaderDirectory(prefix));
 		}
 		// The renderer's implementations of the modules' HLSL interfaces, one folder per module under shaders/host/. The modules'
 		// shaders include them through the module's host prefix (kHostShaderPrefix).
 		const std::filesystem::path host = br::shaderstore::SourceRoot() / L"shaders" / L"host";
-		RegisterIfFree(clod::kHostShaderPrefix, host / L"clod");
-		RegisterIfFree(vsm::kHostShaderPrefix, host / L"vsm");
-		RegisterIfFree(oit::kHostShaderPrefix, host / L"oit");
-		RegisterIfFree(terrain::kHostShaderPrefix, host / L"terrain");
-		RegisterIfFree(stochastic::kHostShaderPrefix, host / L"stochastic");
+		RegisterIfFree(org::clod::kHostShaderPrefix, host / L"clod");
+		RegisterIfFree(org::vsm::kHostShaderPrefix, host / L"vsm");
+		RegisterIfFree(org::oit::kHostShaderPrefix, host / L"oit");
+		RegisterIfFree(org::terrain::kHostShaderPrefix, host / L"terrain");
+		RegisterIfFree(org::stochasticdi::kHostShaderPrefix, host / L"stochastic");
 		RegisterIfFree(::org::materials::kHostShaderPrefix, host / L"materials");
 		// The module ABI headers, which the renderer stages beside the VSM's shaders: the complete set. Modules that stage their
 		// own copy register the prefix only when nobody has.
-		RegisterIfFree("ORGModuleServices/", BrModuleShaderDirectory(vsm::kShaderPrefix) / L"ORGModuleServices");
+		RegisterIfFree("ORGModuleServices/", BrModuleShaderDirectory(org::vsm::kShaderPrefix) / L"ORGModuleServices");
 		// The materials module's parallel loops run on the renderer's oneTBB from here on. Its lookup tables use them once
 		// per process: when the module object is made (CreateBrMaterialsModule, at startup, on this thread), or before that when a
 		// program with a THIN_MEDIUM closure is fitted. No frame waits on one.

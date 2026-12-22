@@ -7,7 +7,7 @@
 namespace org::modules { class IShaderInterfaceService; }
 
 // BasicRenderer's bindings for the CLod extensions: each logical name of CLodResourceNames.h ("CLod::Groups",
-// "Vsm::PageTable", "CLodRt::Tlas", "CLodIn::View::Cameras", ...) to the renderer's graph name for it, and the renderer's
+// "org::vsm::res::PageTable", "CLodRt::Tlas", "CLodIn::View::Cameras", ...) to the renderer's graph name for it, and the renderer's
 // implementations of CLod's shader interfaces (CLodShaderInterfaces.h), which own the material data CLod's shaders read.
 namespace br::render {
 
@@ -23,7 +23,7 @@ namespace br::render {
 	// become logical names.
 	org::ModuleBindings MakeBrCLodBindings();
 
-	// Registers BasicRenderer's implementations of CLod's material shader interfaces (clod::kShaderInterfaces): for each, the
+	// Registers BasicRenderer's implementations of CLod's material shader interfaces (org::clod::kShaderInterfaces): for each, the
 	// renderer's resources its HLSL reads by name, with the access CLod's passes have always declared them with. Call it on the
 	// service CLod uses (CLodShaderInterfaceService): the module host's before the renderer builds its graph; CLod's own service
 	// registers these itself.
@@ -32,7 +32,7 @@ namespace br::render {
 	// (BrProviderResources.h): the renderer calls it on the current module host's service when it requests a new set, before
 	// the graph is rebuilt for it (RefreshBrCLodDisplacementInterface).
 	void RegisterBrCLodDisplacementInterface(org::modules::IShaderInterfaceService& service);
-	// The same on the service CLod uses now (clod::CLodShaderInterfaceService).
+	// The same on the service CLod uses now (org::clod::CLodShaderInterfaceService).
 	void RefreshBrCLodDisplacementInterface();
 	// clod.material.raster (a programmable coverage's raster buckets) likewise: with the provider resource sets the passes declare
 	// now while the material programs have a coverage dispatch (OP9.2). The renderer refreshes it when the coverage dispatch

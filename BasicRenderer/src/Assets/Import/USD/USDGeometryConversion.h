@@ -21,7 +21,7 @@ USDGeometryExtractor::ExtractOptions BuildGeometryExtractOptions(
 bool ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(
     const USDGeometryExtractor::ExtractOptions& options);
 
-std::optional<CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
+std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
     const pxr::UsdStageRefPtr& stage, const std::string& sourceIdentifier, pxr::UsdTimeCode geomTimeCode);
 void TryLoadPointInstancerAssemblyMesh(
     const pxr::UsdStageRefPtr& stage, pxr::UsdTimeCode geomTimeCode, const std::string& sourceIdentifier);

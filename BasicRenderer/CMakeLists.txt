@@ -643,11 +643,11 @@ add_library(BasicRendererHeaders INTERFACE)
 add_library(BasicRenderer::Headers ALIAS BasicRendererHeaders)
 target_include_directories(BasicRendererHeaders INTERFACE
     "${BASICRENDERER_SOURCE_ROOT}/include"
-    # CLod's public headers (CLod/..., ThirdParty/meshoptimizer/clusterlod.h), which BasicRenderer's public headers include.
+    # CLod's public headers (ORGClusterLOD/..., ThirdParty/meshoptimizer/clusterlod.h), which BasicRenderer's public headers include.
     "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/include"
-    # The VSM's public headers (VSM/...): the writer contract BasicRenderer's caster header aliases.
+    # The VSM's public headers (ORGVirtualShadowMaps/...): the writer contract BasicRenderer's caster header aliases.
     "${BASICRENDERER_REPO_ROOT}/Plugins/VirtualShadows/include"
-    # The transparency module's contract (OIT/...): the AVBOIT passes and CLod's transparent output use it.
+    # The transparency module's contract (ORGTransparency/...): the AVBOIT passes and CLod's transparent output use it.
     "${BASICRENDERER_REPO_ROOT}/Plugins/Transparency/include"
     # The materials module's public headers (ORGMaterials/...): the shared GPU row types ShaderBuffers.h aliases, and its names.
     "${BASICRENDERER_REPO_ROOT}/Plugins/Materials/include")

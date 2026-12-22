@@ -22,14 +22,14 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Runtime/GraphIntegration/Resolvers/ResourceGroupResolver.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include <CLod/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include "Pipeline/PipelineState/RtShaderTable.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Pipeline/PassSupport/PassRevision.h"
 #include <cstring>
-#include <CLod/RootConstants/clodRayTracingSetupRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodRayTracingSetupRootConstants.h>
 #include <ORGMaterials/ClosureLighting.h>
 #include <ORGMaterials/Materials.h>
 #include "Lighting/PathTracing/PathTracePrograms.h"
@@ -160,7 +160,7 @@ private:
 
 // One run's values. Update makes them each run (the frame number, the accumulation restart, the table).
 struct PathTraceRun {
-    std::shared_ptr<clod::ICLodRayTracingScene> system;
+    std::shared_ptr<org::clod::ICLodRayTracingScene> system;
     std::shared_ptr<const br::lens::LensPublishedState> lens; // The physical lens this frame traces through; inactive is a pinhole.
     std::shared_ptr<const br::render::RtShaderTable> table;
     bool programs = false; // The table has material programs' hit groups.
@@ -174,7 +174,7 @@ struct PathTraceRun {
 // (pathTrace.lib.hlsl), and the accumulation restart is in the flags only when the pass accumulates, so a still camera replays
 // an accumulating trace and any camera replays the default one. The revision names the rest.
 struct PathTraceFrameData {
-    std::shared_ptr<clod::ICLodRayTracingScene> system;
+    std::shared_ptr<org::clod::ICLodRayTracingScene> system;
     std::shared_ptr<const br::render::RtShaderTable> table;
     uint32_t maxBounces = 0u;
     uint32_t flags = 0u;
@@ -201,7 +201,7 @@ struct PathTraceBindings {
 // Replaces raster, material evaluation and deferred lighting. Everything after it reads HDRColorTarget as usual.
 class PathTracePass : public org::TypedRenderGraphPass<PathTracePass, PathTraceFrameData, PathTraceBindings> {
 public:
-    PathTracePass(std::shared_ptr<PathTraceState> state, std::shared_ptr<clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
+    PathTracePass(std::shared_ptr<PathTraceState> state, std::shared_ptr<org::clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
         bool terrainRvt, bool rayReconstruction, std::shared_ptr<br::lens::LensManager> lens = {});
 
     PathTraceBindings Declare(org::PassBuilder& builder);
@@ -241,7 +241,7 @@ public:
 
 private:
     std::shared_ptr<PathTraceState> m_state;
-    std::shared_ptr<clod::ICLodRayTracingScene> m_system; // For its pixel watch's declaration; recording uses the frame's.
+    std::shared_ptr<org::clod::ICLodRayTracingScene> m_system; // For its pixel watch's declaration; recording uses the frame's.
     std::shared_ptr<org::ResourceGroup> m_slabs;
     bool m_terrainRvt = false;
     bool m_rayReconstruction = false;

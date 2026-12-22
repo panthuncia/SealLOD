@@ -13,7 +13,7 @@
 #include <BasicRenderer/Assets/TexturePipeline.h>
 #include <BasicRenderer/Extensions/FrameEpochs.h>
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
-#include <CLod/Runtime/CLodAnchors.h>
+#include <ORGClusterLOD/Runtime/CLodAnchors.h>
 #include <ORGMaterials/ProviderLibrary.h>
 #include <ORGMaterials/Graph/MaterialProviders.h>
 
@@ -235,7 +235,7 @@ namespace br::demo_splats {
 			void GatherStructuralPasses(org::RenderGraph&, std::vector<org::ExternalPassDesc>& out) override {
 				if (!m_pass) return;
 				out.push_back(org::ExternalPassDesc::Render("DemoSplats::Upload", std::make_shared<UploadPass>(m_resources))
-						.At(org::ExternalInsertPoint::Before(std::string(clod::CLodAnchorPassName(clod::kAnchorStreamingBegin)))));
+						.At(org::ExternalInsertPoint::Before(std::string(org::clod::CLodAnchorPassName(org::clod::kAnchorStreamingBegin)))));
 			}
 
 			std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override {

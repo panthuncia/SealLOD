@@ -2332,17 +2332,17 @@ std::optional<br::import::ImportedAssetPayload> LoadImportedAssetFromSceneCache(
     try {
         const std::filesystem::path sourcePath(sourceLocation);
         const auto begin = std::chrono::steady_clock::now();
-        std::vector<std::optional<ClusterLODPrebuiltData>> prebuilt(scene.primitives.size());
+        std::vector<std::optional<org::clod::ClusterLODPrebuiltData>> prebuilt(scene.primitives.size());
         std::atomic<size_t> missing{ 0 };
         TaskSchedulerManager::GetInstance().ParallelFor("GlTFLoader::LoadSceneCache", scene.primitives.size(), [&](size_t index) {
             const auto& primitive = scene.primitives[index];
-            CLodCacheLoader::MeshCacheIdentity identity{};
+            org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
             identity.sourceIdentifier = scene.sourceIdentifier;
             identity.primPath = primitive.primPath;
             identity.subsetName = "";
             identity.doubleSidedVoxelSourceNormals = primitive.doubleSidedVoxelSourceNormals;
             identity.appearanceHash = primitive.clodAppearanceHash;
-            prebuilt[index] = CLodCacheLoader::TryLoadPrebuilt(identity);
+            prebuilt[index] = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
             if (!prebuilt[index]) missing.fetch_add(1, std::memory_order_relaxed);
         });
         const auto cacheReadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();

@@ -440,7 +440,7 @@ namespace USDLoader {
 		return false;
 	}
 
-	std::optional<CLodCacheLoader::MeshCacheIdentity> BuildAssetAssemblyIdentity(
+	std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildAssetAssemblyIdentity(
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
@@ -788,7 +788,7 @@ namespace USDLoader {
 	}
 
 	std::shared_ptr<Mesh> BuildMeshFromAssetAssemblyPrebuilt(
-		std::optional<ClusterLODPrebuiltData>&& prebuilt,
+		std::optional<org::clod::ClusterLODPrebuiltData>&& prebuilt,
 		const std::shared_ptr<Material>& material)
 	{
 		if (!prebuilt) {
@@ -805,7 +805,7 @@ namespace USDLoader {
 			0u,
 			0u,
 			baseSkeleton ? VertexFlags::VERTEX_SKINNED : 0u,
-			GetDefaultBuilderSettings());
+			org::clod::GetDefaultBuilderSettings());
 		auto mesh = ingest.Build(material ? material : Material::GetDefaultMaterial(), std::move(prebuilt), MeshCpuDataPolicy::ReleaseAfterUpload);
 		if (mesh && baseSkeleton) {
 			mesh->SetBaseSkin(baseSkeleton);
@@ -831,7 +831,7 @@ namespace USDLoader {
 			if (!identity) {
 				return false;
 			}
-			auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(*identity);
+			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
 			if (!prebuilt || prebuilt->groups.empty() || prebuilt->assemblyInstances.empty()) {
 				meshes.clear();
 				return false;
@@ -886,8 +886,8 @@ namespace USDLoader {
 
 		struct BuildBucket {
 			const AssetAssemblyBucketInfo* info = nullptr;
-			std::vector<ClusterLODAssemblyPart> parts;
-			std::vector<ClusterLODAssemblyInstanceSpec> instances;
+			std::vector<org::clod::ClusterLODAssemblyPart> parts;
+			std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
 			std::unordered_map<const MeshPreprocessResult*, uint32_t> partByResult;
 			std::vector<MeshUvSetData> representativeUvSets;
 			std::string staticTextureOverrideSourceName;
@@ -915,7 +915,7 @@ namespace USDLoader {
 			}
 			else {
 				partIndex = static_cast<uint32_t>(bucket.parts.size());
-				bucket.parts.push_back(ClusterLODAssemblyPart{
+				bucket.parts.push_back(org::clod::ClusterLODAssemblyPart{
 					.artifacts = result.transientArtifacts.get(),
 					.coverageVertices = &result.ingest.GetVertices(),
 					.coverageIndices = &result.ingest.GetIndices(),
@@ -925,7 +925,7 @@ namespace USDLoader {
 					.doubleSidedCoverageTriangles = result.forceDoubleSidedPreview });
 				bucket.partByResult.emplace(&result, partIndex);
 			}
-			bucket.instances.push_back(ClusterLODAssemblyInstanceSpec{
+			bucket.instances.push_back(org::clod::ClusterLODAssemblyInstanceSpec{
 				.partIndex = partIndex,
 				.rootNode = 0u,
 				.transform = USDGeometryExtractor::AssemblyTransformFromUsdMatrix(transform, stageContext.metersPerUnit),
@@ -1280,12 +1280,12 @@ namespace USDLoader {
 				return fail("material bucket produced no parts or instances");
 			}
 			try {
-				ClusterLODBuilderSettings assemblySettings = GetDefaultBuilderSettings(sourceIdentifier);
+				org::clod::ClusterLODBuilderSettings assemblySettings = org::clod::GetDefaultBuilderSettings(sourceIdentifier);
 				assemblySettings.doubleSidedVoxelSourceNormals =
 					bucket.forceDoubleSided ||
 					(bucket.info != nullptr && bucket.info->forceDoubleSided);
-				ClusterLODPrebuildArtifacts assemblyArtifacts =
-					BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(
+				org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts =
+					org::clod::BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(
 						bucket.parts,
 						bucket.instances,
 						assemblySettings,
@@ -1299,15 +1299,15 @@ namespace USDLoader {
 				if (!identity) {
 					return fail("could not derive the material-bucket cache identity");
 				}
-				ClusterLODPrebuiltData savedPrebuiltData;
-				if (!CLodCacheLoader::SavePrebuiltLocked(
+				org::clod::ClusterLODPrebuiltData savedPrebuiltData;
+				if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(
 					*identity,
 					assemblyArtifacts.prebuiltData,
 					assemblyArtifacts.cacheBuildData.AsPayload(),
 					&savedPrebuiltData)) {
 					return fail("material-bucket cache save failed");
 				}
-				auto prebuiltData = CLodCacheLoader::TryLoadPrebuilt(*identity);
+				auto prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
 				if (!prebuiltData || prebuiltData->assemblyInstances.empty()) {
 					return fail("material-bucket cache could not be reopened after save or contained no assembly instances");
 				}

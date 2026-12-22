@@ -3,7 +3,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Diagnostics/Menu/Menu.h"
 #include "Camera/Lens/LensManager.h"
-#include <CLod/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include <BasicRenderer/Modules/BrModuleHost.h>
 #include "Integrations/CLod/BrCLodDebugPanel.h"
 
@@ -756,8 +756,8 @@ void Menu::Render(const RenderContext& context, rhi::CommandList commandList) {
     const float fps = ImGui::GetIO().Framerate;
     const float msPerFrame = fps > 0.0f ? (1000.0f / fps) : 0.0f;
 
-    clod::SetCLodTelemetryRequested(
-        clod::CLodTelemetryRequester::Menu,
+    org::clod::SetCLodTelemetryRequested(
+        org::clod::CLodTelemetryRequester::Menu,
         (m_menuEnabled && showCLodTelemetry) || br::render::IsCLodDebugCapturePending());
 
     if (m_externalPanel) {

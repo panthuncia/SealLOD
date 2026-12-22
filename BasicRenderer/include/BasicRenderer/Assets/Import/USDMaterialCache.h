@@ -43,7 +43,7 @@ namespace USDMaterialCache {
 inline constexpr std::uint32_t kManifestVersion = 21;
 
 struct AssemblyMaterialEntry {
-	CLodCacheLoader::MeshCacheIdentity identity;
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity;
 	MaterialDescription material; // the row's description (and the program's, for an entry without a source)
 	// A network or document source (OP9.6): kind, network, shaderNode, document and documentMaterial; no row, no textures.
 	std::optional<MaterialGraphSource> source;

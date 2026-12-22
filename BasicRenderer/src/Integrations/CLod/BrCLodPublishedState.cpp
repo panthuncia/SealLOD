@@ -4,7 +4,7 @@
 #include <memory>
 #include <utility>
 
-#include <CLod/Runtime/CLodPhase.h>
+#include <ORGClusterLOD/Runtime/CLodPhase.h>
 
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodFrame.h>
@@ -20,7 +20,7 @@ namespace br::render {
 
 	namespace {
 
-		class BrCLodNonResidentBitsBinding final : public clod::ICLodNonResidentBitsBinding {
+		class BrCLodNonResidentBitsBinding final : public org::clod::ICLodNonResidentBitsBinding {
 		public:
 			explicit BrCLodNonResidentBitsBinding(std::shared_ptr<org::Buffer> fallback)
 				: m_resolver(std::make_shared<PublishedStateResourceResolver>(
@@ -31,7 +31,7 @@ namespace br::render {
 
 			std::shared_ptr<org::IResourceResolver> Resolver() const override { return m_resolver; }
 
-			std::shared_ptr<org::Buffer> FrameBits(const clod::CLodFrame& frame) const override {
+			std::shared_ptr<org::Buffer> FrameBits(const org::clod::CLodFrame& frame) const override {
 				// The frame's host publication is a PublishedRendererState (BrCLodFrameSource).
 				const auto published = std::static_pointer_cast<const PublishedRendererState>(frame.hostPublication);
 				const auto resources = m_resolver->ResolveFrom(published);
@@ -42,13 +42,13 @@ namespace br::render {
 			std::shared_ptr<PublishedStateResourceResolver> m_resolver;
 		};
 
-		class BrCLodPublishedState final : public clod::ICLodPublishedState {
+		class BrCLodPublishedState final : public org::clod::ICLodPublishedState {
 		public:
-			std::shared_ptr<clod::ICLodNonResidentBitsBinding> BindNonResidentBits(std::shared_ptr<org::Buffer> fallback) const override {
+			std::shared_ptr<org::clod::ICLodNonResidentBitsBinding> BindNonResidentBits(std::shared_ptr<org::Buffer> fallback) const override {
 				return std::make_shared<BrCLodNonResidentBitsBinding>(std::move(fallback));
 			}
 
-			void DeclareCullingInputs(org::RenderPassBuilder& builder, const clod::CLodPhase& phase, bool clodOnly) const override {
+			void DeclareCullingInputs(org::RenderPassBuilder& builder, const org::clod::CLodPhase& phase, bool clodOnly) const override {
 				PublishedResourceQuery drawLists{};
 				drawLists.owner = PublishedFragmentKind::ActiveDrawLists;
 				drawLists.usage = PublishedResourceUsage::ActiveDrawList;
@@ -69,7 +69,7 @@ namespace br::render {
 
 	} // namespace
 
-	std::shared_ptr<const clod::ICLodPublishedState> MakeBrCLodPublishedState() {
+	std::shared_ptr<const org::clod::ICLodPublishedState> MakeBrCLodPublishedState() {
 		return std::make_shared<const BrCLodPublishedState>();
 	}
 

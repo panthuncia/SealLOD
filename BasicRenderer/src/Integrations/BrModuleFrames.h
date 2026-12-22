@@ -8,7 +8,7 @@ struct UpdateContext;
 
 // Every module's frame for one frame, made once, when the renderer makes the frame's host data (RendererFrameInputs, which
 // forwards TryGet to them), and for a frame-graph build's expected first frame (FrameBuildInputs::lastFrames). The modules'
-// passes read their own with org::modules::ReadHostFrame (ReadCLodFrame, vsm::ReadFrame, ...). Each frame lives as long as
+// passes read their own with org::modules::ReadHostFrame (ReadCLodFrame, org::vsm::ReadFrame, ...). Each frame lives as long as
 // its host data, so nothing here caches, locks or tracks lifetimes.
 namespace br::render {
 

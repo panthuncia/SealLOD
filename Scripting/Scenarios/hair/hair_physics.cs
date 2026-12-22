@@ -16,7 +16,7 @@
 // Writes <HAIR_PHYSICS_OUT>.json and <HAIR_PHYSICS_OUT>_<solver>_<segments>.trace (hair.dump sim_trace). Environment:
 // HAIR_PHYSICS_OUT (default hair_physics in the temporary directory), HAIR_PHYSICS_SOLVERS (rod,fast),
 // HAIR_PHYSICS_SEGMENTS (8,16,32,64), HAIR_PHYSICS_SUBSTEPS (4). The cosserat solver takes its other settings from the
-// runtime (BR_HAIR_COSSERAT_* in the environment).
+// runtime (ORGHAIR_COSSERAT_* in the environment).
 //   BasicRenderer.exe --script scenarios/hair/hair_physics.cs --script-exit --script-fixed-dt 0.0166667
 
 [Scenario("hair-physics", TimeoutSeconds = 3600, Description = "Single-strand physics suite on the GPU: cantilever deflection, first mode and objectivity per solver and resolution.")]

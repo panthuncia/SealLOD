@@ -124,24 +124,24 @@ template <> std::function<std::int32_t()> MakeSettingGetter<std::int32_t>(const 
 	return SettingsManager::GetInstance().getSettingGetter<std::int32_t>(name);
 }
 
-template <> std::function<CLodVSMRasterMode()> MakeSettingGetter<CLodVSMRasterMode>(const std::string& name)
+template <> std::function<org::clod::CLodVSMRasterMode()> MakeSettingGetter<org::clod::CLodVSMRasterMode>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingGetter<CLodVSMRasterMode>(name);
+	return SettingsManager::GetInstance().getSettingGetter<org::clod::CLodVSMRasterMode>(name);
 }
 
-template <> std::function<CLodSoftwareRasterMode()> MakeSettingGetter<CLodSoftwareRasterMode>(const std::string& name)
+template <> std::function<org::clod::CLodSoftwareRasterMode()> MakeSettingGetter<org::clod::CLodSoftwareRasterMode>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingGetter<CLodSoftwareRasterMode>(name);
+	return SettingsManager::GetInstance().getSettingGetter<org::clod::CLodSoftwareRasterMode>(name);
 }
 
-template <> std::function<CLodCullingBackend()> MakeSettingGetter<CLodCullingBackend>(const std::string& name)
+template <> std::function<org::clod::CLodCullingBackend()> MakeSettingGetter<org::clod::CLodCullingBackend>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingGetter<CLodCullingBackend>(name);
+	return SettingsManager::GetInstance().getSettingGetter<org::clod::CLodCullingBackend>(name);
 }
 
-template <> std::function<CLodTransparencyMode()> MakeSettingGetter<CLodTransparencyMode>(const std::string& name)
+template <> std::function<org::clod::CLodTransparencyMode()> MakeSettingGetter<org::clod::CLodTransparencyMode>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingGetter<CLodTransparencyMode>(name);
+	return SettingsManager::GetInstance().getSettingGetter<org::clod::CLodTransparencyMode>(name);
 }
 
 template <> std::function<void(bool)> MakeSettingSetter<bool>(const std::string& name)
@@ -179,24 +179,24 @@ template <> std::function<void(UpscaleQualityMode)> MakeSettingSetter<UpscaleQua
 	return SettingsManager::GetInstance().getSettingSetter<UpscaleQualityMode>(name);
 }
 
-template <> std::function<void(CLodVSMRasterMode)> MakeSettingSetter<CLodVSMRasterMode>(const std::string& name)
+template <> std::function<void(org::clod::CLodVSMRasterMode)> MakeSettingSetter<org::clod::CLodVSMRasterMode>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingSetter<CLodVSMRasterMode>(name);
+	return SettingsManager::GetInstance().getSettingSetter<org::clod::CLodVSMRasterMode>(name);
 }
 
-template <> std::function<void(CLodCullingBackend)> MakeSettingSetter<CLodCullingBackend>(const std::string& name)
+template <> std::function<void(org::clod::CLodCullingBackend)> MakeSettingSetter<org::clod::CLodCullingBackend>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingSetter<CLodCullingBackend>(name);
+	return SettingsManager::GetInstance().getSettingSetter<org::clod::CLodCullingBackend>(name);
 }
 
-template <> std::function<void(CLodSoftwareRasterMode)> MakeSettingSetter<CLodSoftwareRasterMode>(const std::string& name)
+template <> std::function<void(org::clod::CLodSoftwareRasterMode)> MakeSettingSetter<org::clod::CLodSoftwareRasterMode>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingSetter<CLodSoftwareRasterMode>(name);
+	return SettingsManager::GetInstance().getSettingSetter<org::clod::CLodSoftwareRasterMode>(name);
 }
 
-template <> std::function<void(CLodTransparencyMode)> MakeSettingSetter<CLodTransparencyMode>(const std::string& name)
+template <> std::function<void(org::clod::CLodTransparencyMode)> MakeSettingSetter<org::clod::CLodTransparencyMode>(const std::string& name)
 {
-	return SettingsManager::GetInstance().getSettingSetter<CLodTransparencyMode>(name);
+	return SettingsManager::GetInstance().getSettingSetter<org::clod::CLodTransparencyMode>(name);
 }
 
 } // namespace br::extensions

@@ -44,7 +44,7 @@
 
 namespace {
 namespace fs = std::filesystem;
-using namespace clodeval;
+using namespace org::clod::eval;
 
 int g_failures = 0;
 
@@ -93,9 +93,9 @@ SourceMesh MakeSheet(uint32_t resolution, float zOffset, float amplitude = 1.0f)
 
 // The builder defaults are the recommended build (every stage on that it uses). These tests measure each stage against a build
 // without it, so they start from the defaults with those stages off (the defaults before they changed).
-ClusterLODBuilderSettings StagesOffSettings()
+org::clod::ClusterLODBuilderSettings StagesOffSettings()
 {
-	ClusterLODBuilderSettings settings = GetDefaultBuilderSettings();
+	org::clod::ClusterLODBuilderSettings settings = org::clod::GetDefaultBuilderSettings();
 	settings.disableSloppyFallback = false;
 	settings.simplifyUpdate = false;
 	settings.simplifyUpdateUvTransfer = false;
@@ -111,16 +111,16 @@ ClusterLODBuilderSettings StagesOffSettings()
 fs::path SaveBuild(
 	const fs::path& root,
 	const SourceMesh& source,
-	ClusterLODCoveragePreservationMode mode,
+	org::clod::ClusterLODCoveragePreservationMode mode,
 	const std::string& primPath,
-	ClusterLODVoxelForkMode fork = ClusterLODVoxelForkMode::Off)
+	org::clod::ClusterLODVoxelForkMode fork = org::clod::ClusterLODVoxelForkMode::Off)
 {
-	ClusterLODBuilderSettings settings = StagesOffSettings();
+	org::clod::ClusterLODBuilderSettings settings = StagesOffSettings();
 	settings.coveragePreservationMode = mode;
 	settings.voxelFork = fork;
-	const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 		source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, {}, VertexFlags::VERTEX_NORMALS, settings);
-	CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 	for (const fs::path& path : FindCacheMetadata(root)) {
 		std::string error;
 		const auto mesh = CachedMesh::Open(path, error);
@@ -159,7 +159,7 @@ void TestTriangleHierarchy(const fs::path& root)
 {
 	constexpr uint32_t kResolution = 256u;
 	const SourceMesh source = MakeSheet(kResolution, 0.0f);
-	const fs::path metadata = SaveBuild(root, source, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/triangles");
+	const fs::path metadata = SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/triangles");
 	const ResultSet results = Analyze(metadata, "triangles");
 
 	CHECK(Value(results, "hierarchy.leaf_triangles") == static_cast<double>(source.indices.size() / 3u));
@@ -189,7 +189,7 @@ void TestTriangleHierarchy(const fs::path& root)
 	const double pages = Value(results, "memory.triangle_pages.bytes");
 	CHECK(streamTotal == pages);
 	uint64_t pageBytes = 0;
-	for (const ClusterLODGroupDiskLocator& locator : mesh->Prebuilt().pageDiskLocators) {
+	for (const org::clod::ClusterLODGroupDiskLocator& locator : mesh->Prebuilt().pageDiskLocators) {
 		pageBytes += locator.blobSizeBytes;
 	}
 	CHECK(pages == static_cast<double>(pageBytes));
@@ -203,7 +203,7 @@ void TestTriangleHierarchy(const fs::path& root)
 void TestNormalQuality(const fs::path& root)
 {
 	const SourceMesh source = MakeSheet(128u, 0.0f, 0.0f);
-	const ResultSet agreeing = Analyze(SaveBuild(root, source, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/normals_agree"), "normals_agree");
+	const ResultSet agreeing = Analyze(SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/normals_agree"), "normals_agree");
 	CHECK(Value(agreeing, "normals.leaf_triangles") == static_cast<double>(source.indices.size() / 3u));
 	CHECK(Value(agreeing, "normals.leaf_inverted_area_fraction") == 0.0);
 	CHECK(Value(agreeing, "normals.simplified_triangles") > 0.0);
@@ -227,7 +227,7 @@ void TestNormalQuality(const fs::path& root)
 		normal = { -normal.x, -normal.y, -normal.z };
 		std::memcpy(negated.vertices.data() + offset + MeshVertexLayout::NormalOffset, &normal, sizeof(normal));
 	}
-	const ResultSet inverted = Analyze(SaveBuild(root, negated, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/normals_negated"), "normals_negated");
+	const ResultSet inverted = Analyze(SaveBuild(root, negated, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/normals_negated"), "normals_negated");
 	CHECK(Value(inverted, "normals.leaf_inverted_area_fraction") == 1.0);
 	CHECK(Value(inverted, "normals.inverted_area_fraction") == 1.0);
 	CHECK(Value(inverted, "normals.flipped_vs_source_area_fraction") == 0.0);
@@ -379,7 +379,7 @@ void TestAppearanceMeasure()
 void TestAppearanceCuts(const fs::path& root)
 {
 	const SourceMesh source = MakeSheet(128u, 0.0f, 1.0f);
-	const ResultSet results = Analyze(SaveBuild(root, source, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/appearance"), "appearance");
+	const ResultSet results = Analyze(SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/appearance"), "appearance");
 	const auto cutTags = [](int exponent) { return Tags{ { "cut", std::format("{:g}", std::ldexp(1.0, exponent)) } }; };
 	const double leaves = Value(results, "hierarchy.leaf_triangles");
 	CHECK(Value(results, "appearance.cut.triangles", cutTags(-14)) == leaves);
@@ -405,7 +405,7 @@ void TestAppearanceCuts(const fs::path& root)
 void TestVoxelHierarchy(const fs::path& root)
 {
 	const SourceMesh source = MakeSheet(256u, 0.0f);
-	const fs::path metadata = SaveBuild(root, source, ClusterLODCoveragePreservationMode::Voxel, "/voxels");
+	const fs::path metadata = SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::Voxel, "/voxels");
 	const ResultSet results = Analyze(metadata, "voxels");
 
 	CHECK(Value(results, "hierarchy.voxel_groups") > 0.0);
@@ -444,11 +444,11 @@ void TestVoxelHierarchy(const fs::path& root)
 std::vector<double> CheckBranchCoversOnce(const CachedMesh& view, const char* label, bool measureArea)
 {
 	std::vector<double> areas;
-	const ClusterLODPrebuiltData& prebuilt = view.Prebuilt();
+	const org::clod::ClusterLODPrebuiltData& prebuilt = view.Prebuilt();
 	uint64_t edges = 0, nonMonotonic = 0, badChildren = 0, roots = 0, finiteRoots = 0;
 	std::vector<bool> hasParent(prebuilt.groups.size(), false);
 	for (uint32_t index = 0; index < prebuilt.groups.size(); ++index) {
-		const ClusterLODGroup& group = prebuilt.groups[index];
+		const org::clod::ClusterLODGroup& group = prebuilt.groups[index];
 		for (uint32_t s = 0; s < group.segmentCount; ++s) {
 			const int32_t child = prebuilt.segments[group.firstSegment + s].refinedGroup;
 			if (child < 0) continue;
@@ -473,12 +473,12 @@ std::vector<double> CheckBranchCoversOnce(const CachedMesh& view, const char* la
 	for (const float cut : { 0.0f, 1.0e-4f, 1.0e-3f, 4.0e-3f, 1.6e-2f, 6.4e-2f, 0.25f, 1.0f, 1.0e6f }) {
 		double area = 0.0;
 		for (uint32_t index = 0; index < prebuilt.groups.size(); ++index) {
-			const ClusterLODGroup& group = prebuilt.groups[index];
+			const org::clod::ClusterLODGroup& group = prebuilt.groups[index];
 			if (!(group.bounds.error > cut)) continue;
 			for (uint32_t s = 0; s < group.segmentCount; ++s) {
-				const ClusterLODGroupSegment& segment = prebuilt.segments[group.firstSegment + s];
+				const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[group.firstSegment + s];
 				if (segment.refinedGroup >= 0 && prebuilt.groups[segment.refinedGroup].bounds.error > cut) continue;
-				CHECK(view.VisitSegmentMeshlets(index, segment, [&](const CLodCache::TrianglePage& page, const CLodCache::TriangleMeshlet& meshlet) {
+				CHECK(view.VisitSegmentMeshlets(index, segment, [&](const org::clod::CLodCache::TrianglePage& page, const org::clod::CLodCache::TriangleMeshlet& meshlet) {
 					for (uint32_t t = 0; t < meshlet.triangleCount; ++t) {
 						const auto tri = page.Triangle(meshlet, t);
 						const DirectX::XMFLOAT3 a = page.Position(meshlet, tri[0]), b = page.Position(meshlet, tri[1]), c = page.Position(meshlet, tri[2]);
@@ -497,18 +497,18 @@ std::vector<double> CheckBranchCoversOnce(const CachedMesh& view, const char* la
 void TestVoxelFork(const fs::path& root)
 {
 	const SourceMesh source = MakeSheet(256u, 0.0f);
-	const fs::path metadata = SaveBuild(root, source, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/fork", ClusterLODVoxelForkMode::Forced);
+	const fs::path metadata = SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/fork", org::clod::ClusterLODVoxelForkMode::Forced);
 	std::string error;
 	const auto mesh = CachedMesh::Open(metadata, error);
 	CHECK(mesh != nullptr);
 	if (!mesh) return;
 	CHECK(mesh->IsForked());
 	{
-		const auto triangles = CachedMesh::Open(SaveBuild(root, source, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/fork-reference"), error);
+		const auto triangles = CachedMesh::Open(SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/fork-reference"), error);
 		CHECK(triangles != nullptr);
 		if (!triangles) return;
 		CHECK(!triangles->IsForked());
-		const auto view = mesh->BranchView(CLOD_BRANCH_TRIANGLE, "");
+		const auto view = mesh->BranchView(org::clod::CLOD_BRANCH_TRIANGLE, "");
 		CHECK(view->Prebuilt().groups.size() == triangles->Prebuilt().groups.size());
 		CHECK(view->LeafGeometryHash() == triangles->LeafGeometryHash());
 		// The triangle branch draws exactly what the triangle build draws, at every cut.
@@ -516,10 +516,10 @@ void TestVoxelFork(const fs::path& root)
 		const std::vector<double> branch = CheckBranchCoversOnce(*view, "triangle branch", true);
 		CHECK(!built.empty() && built == branch);
 	}
-	const auto voxel = mesh->BranchView(CLOD_BRANCH_VOXEL, "");
+	const auto voxel = mesh->BranchView(org::clod::CLOD_BRANCH_VOXEL, "");
 	CheckBranchCoversOnce(*voxel, "voxel branch", false);
 	uint64_t voxelGroups = 0;
-	for (const ClusterLODGroup& group : voxel->Prebuilt().groups) voxelGroups += (group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u ? 1u : 0u;
+	for (const org::clod::ClusterLODGroup& group : voxel->Prebuilt().groups) voxelGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u ? 1u : 0u;
 	CHECK(voxelGroups > 0u);
 
 	// Analysis measures each branch under its own name.
@@ -536,9 +536,9 @@ void TestLeafGeometryHash(const fs::path& root)
 	const SourceMesh moved = MakeSheet(256u, 1.0f);
 	const auto open = [](const fs::path& path) { std::string error; return CachedMesh::Open(path, error); };
 
-	const auto triangles = open(SaveBuild(root, source, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/hash-triangles"));
-	const auto voxels = open(SaveBuild(root, source, ClusterLODCoveragePreservationMode::Voxel, "/hash-voxels"));
-	const auto other = open(SaveBuild(root, moved, ClusterLODCoveragePreservationMode::PrioritizeEdges, "/hash-moved"));
+	const auto triangles = open(SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/hash-triangles"));
+	const auto voxels = open(SaveBuild(root, source, org::clod::ClusterLODCoveragePreservationMode::Voxel, "/hash-voxels"));
+	const auto other = open(SaveBuild(root, moved, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/hash-moved"));
 	CHECK(triangles->LeafGeometryHash() == voxels->LeafGeometryHash());
 	CHECK(triangles->LeafGeometryHash() != other->LeafGeometryHash());
 }
@@ -563,11 +563,11 @@ struct LayoutSource {
 	}
 };
 
-std::unique_ptr<CachedMesh> SaveAndOpen(const fs::path& root, const LayoutSource& source, const ClusterLODBuilderSettings& settings, const std::string& primPath)
+std::unique_ptr<CachedMesh> SaveAndOpen(const fs::path& root, const LayoutSource& source, const org::clod::ClusterLODBuilderSettings& settings, const std::string& primPath)
 {
-	const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 		source.vertices, source.stride, nullptr, 0u, source.indices, source.uvSets, source.flags, settings);
-	CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 	for (const fs::path& path : FindCacheMetadata(root)) {
 		std::string error;
 		auto mesh = CachedMesh::Open(path, error);
@@ -579,10 +579,10 @@ std::unique_ptr<CachedMesh> SaveAndOpen(const fs::path& root, const LayoutSource
 	return nullptr;
 }
 
-ClusterLODBuilderSettings ReplacementSettings(bool update, bool validate)
+org::clod::ClusterLODBuilderSettings ReplacementSettings(bool update, bool validate)
 {
-	ClusterLODBuilderSettings settings = StagesOffSettings();
-	settings.coveragePreservationMode = ClusterLODCoveragePreservationMode::PrioritizeEdges;
+	org::clod::ClusterLODBuilderSettings settings = StagesOffSettings();
+	settings.coveragePreservationMode = org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges;
 	settings.disableSloppyFallback = true;
 	// These tests measure what each stage does to groups simplification leaves stuck, so stuck groups stay terminal here (the
 	// last-resort sloppy fallback, on by default, would simplify them all; CLodCacheFormatTests covers it).
@@ -601,23 +601,23 @@ struct DecodedCorner {
 template <typename Visit>
 void ForEachSimplifiedTriangle(const CachedMesh& mesh, Visit&& visit)
 {
-	const ClusterLODPrebuiltData& data = mesh.Prebuilt();
+	const org::clod::ClusterLODPrebuiltData& data = mesh.Prebuilt();
 	for (uint32_t groupIndex = 0; groupIndex < data.groups.size(); ++groupIndex) {
-		const ClusterLODGroup& group = data.groups[groupIndex];
+		const org::clod::ClusterLODGroup& group = data.groups[groupIndex];
 		for (uint32_t segmentIndex = 0; segmentIndex < group.segmentCount; ++segmentIndex) {
-			const ClusterLODGroupSegment& segment = data.segments[group.firstSegment + segmentIndex];
+			const org::clod::ClusterLODGroupSegment& segment = data.segments[group.firstSegment + segmentIndex];
 			if (segment.refinedGroup < 0 || segment.meshletCount == 0u) {
 				continue;
 			}
 			uint32_t meshPage = 0;
-			CLodCache::TrianglePage page;
-			if (!CLodCache::ResolveSegmentMeshPage(data, groupIndex, segment, meshPage) || !CLodCache::TrianglePage::Parse(mesh.Page(meshPage), page)) {
+			org::clod::CLodCache::TrianglePage page;
+			if (!org::clod::CLodCache::ResolveSegmentMeshPage(data, groupIndex, segment, meshPage) || !org::clod::CLodCache::TrianglePage::Parse(mesh.Page(meshPage), page)) {
 				CHECK(false);
 				continue;
 			}
 			for (uint32_t index = 0; index < segment.meshletCount; ++index) {
 				const uint32_t meshletIndex = segment.firstMeshletInPage + index;
-				const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+				const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
 				for (uint32_t triangle = 0; triangle < meshlet.triangleCount; ++triangle) {
 					const auto corners = page.Triangle(meshlet, triangle);
 					std::array<DecodedCorner, 3> decoded;
@@ -636,7 +636,7 @@ void ForEachSimplifiedTriangle(const CachedMesh& mesh, Visit&& visit)
 uint32_t CountGroupsWithFlag(const CachedMesh& mesh, uint32_t flag)
 {
 	uint32_t count = 0;
-	for (const ClusterLODGroup& group : mesh.Prebuilt().groups) {
+	for (const org::clod::ClusterLODGroup& group : mesh.Prebuilt().groups) {
 		count += (group.flags & flag) != 0u ? 1u : 0u;
 	}
 	return count;
@@ -651,7 +651,7 @@ bool SameBuild(const CachedMesh& a, const CachedMesh& b)
 		return false;
 	}
 	for (size_t index = 0; index < groupsA.size(); ++index) {
-		if (std::memcmp(&groupsA[index], &groupsB[index], sizeof(ClusterLODGroup)) != 0) {
+		if (std::memcmp(&groupsA[index], &groupsB[index], sizeof(org::clod::ClusterLODGroup)) != 0) {
 			return false;
 		}
 	}
@@ -682,11 +682,11 @@ void TestReplacementVerticesOffAndDeterminism(const fs::path& root)
 		return;
 	}
 	CHECK(on->LeafGeometryHash() == off->LeafGeometryHash());
-	CHECK(CountGroupsWithFlag(*off, CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) == 0u);
-	CHECK(CountGroupsWithFlag(*on, CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) > 0u);
+	CHECK(CountGroupsWithFlag(*off, org::clod::CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) == 0u);
+	CHECK(CountGroupsWithFlag(*on, org::clod::CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) > 0u);
 	CHECK(SameBuild(*off, *offAgain));
 	// Follow-up: the UV transfer acts only on update candidates.
-	ClusterLODBuilderSettings offTransfer = ReplacementSettings(false, false);
+	org::clod::ClusterLODBuilderSettings offTransfer = ReplacementSettings(false, false);
 	offTransfer.simplifyUpdateUvTransfer = true;
 	const auto offTransferred = SaveAndOpen(root, source, offTransfer, "/replace-off-transfer");
 	CHECK(offTransferred && SameBuild(*off, *offTransferred));
@@ -708,16 +708,16 @@ void TestValidationFlags(const fs::path& root)
 		if (!mesh) {
 			continue;
 		}
-		const ClusterLODPrebuiltData& data = mesh->Prebuilt();
+		const org::clod::ClusterLODPrebuiltData& data = mesh->Prebuilt();
 		std::vector<bool> simplified(data.groups.size(), false);
-		for (const ClusterLODGroupSegment& segment : data.segments) {
+		for (const org::clod::ClusterLODGroupSegment& segment : data.segments) {
 			if (segment.refinedGroup >= 0 && static_cast<size_t>(segment.refinedGroup) < simplified.size()) {
 				simplified[segment.refinedGroup] = true;
 			}
 		}
 		uint32_t simplifiedCount = 0, flagged = 0, acceptedSimplified = 0;
 		for (size_t index = 0; index < data.groups.size(); ++index) {
-			const uint32_t outcome = ClusterLODGroupSimplifyValidation(data.groups[index].flags);
+			const uint32_t outcome = org::clod::ClusterLODGroupSimplifyValidation(data.groups[index].flags);
 			flagged += outcome != 0u ? 1u : 0u;
 			if (simplified[index]) {
 				++simplifiedCount;
@@ -810,7 +810,7 @@ void TestReplacementVerticesOnPlane(const fs::path& root)
 				// average of it over the vertex's triangles, so within a few degrees on this smooth field).
 				CHECK(offGrid > 0u);
 				CHECK(worstNormalCos > 0.99);
-				CHECK(CountGroupsWithFlag(*mesh, CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) > 0u);
+				CHECK(CountGroupsWithFlag(*mesh, org::clod::CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) > 0u);
 			}
 			if (badUv != 0u || offPlane != 0u || worstNormalCos <= 0.99) {
 				std::fprintf(stderr, "%s: corners=%llu off_plane=%llu off_grid=%llu bad_uv=%llu worst_normal_cos=%.6f\n", name.c_str(),
@@ -866,9 +866,9 @@ void TestReplacementVerticesOnGrooves(const fs::path& root)
 	CHECK(Value(updateResults, "normals.inverted_area_fraction") < 0.01);
 }
 
-ClusterLODBuilderSettings OptimalSettings(bool optimal, bool validate)
+org::clod::ClusterLODBuilderSettings OptimalSettings(bool optimal, bool validate)
 {
-	ClusterLODBuilderSettings settings = ReplacementSettings(true, validate);
+	org::clod::ClusterLODBuilderSettings settings = ReplacementSettings(true, validate);
 	settings.simplifyOptimal = optimal;
 	return settings;
 }
@@ -882,7 +882,7 @@ void TestOptimalOffAndDeterminism(const fs::path& root)
 	source.vertices = sheet.vertices;
 	source.indices = sheet.indices;
 
-	ClusterLODBuilderSettings offTuned = OptimalSettings(false, false);
+	org::clod::ClusterLODBuilderSettings offTuned = OptimalSettings(false, false);
 	offTuned.simplifyOptimalSheetAngle = 20.0f;
 	offTuned.simplifyOptimalMoves = 0u;
 	const auto update = SaveAndOpen(root, source, OptimalSettings(false, false), "/optimal-off");
@@ -897,7 +897,7 @@ void TestOptimalOffAndDeterminism(const fs::path& root)
 	}
 	CHECK(SameBuild(*update, *off));
 	CHECK(on->LeafGeometryHash() == update->LeafGeometryHash());
-	CHECK(CountGroupsWithFlag(*on, CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) > 0u);
+	CHECK(CountGroupsWithFlag(*on, org::clod::CLOD_GROUP_FLAG_SIMPLIFY_REPLACED) > 0u);
 	CHECK(SameBuild(*on, *onAgain));
 	CHECK(SameBuild(*onValidated, *onValidatedAgain));
 	CHECK(!SameBuild(*on, *update));
@@ -998,9 +998,9 @@ void TestOptimalOnRoughPanels(const fs::path& root)
 	}
 }
 
-ClusterLODBuilderSettings TopologySettings(bool topology, bool validate)
+org::clod::ClusterLODBuilderSettings TopologySettings(bool topology, bool validate)
 {
-	ClusterLODBuilderSettings settings = ReplacementSettings(true, validate);
+	org::clod::ClusterLODBuilderSettings settings = ReplacementSettings(true, validate);
 	settings.simplifyTopology = topology;
 	return settings;
 }
@@ -1011,8 +1011,8 @@ constexpr uint32_t kMethodTopology = 2u;
 uint32_t CountGroupsWithMethod(const CachedMesh& mesh, uint32_t method)
 {
 	uint32_t count = 0;
-	for (const ClusterLODGroup& group : mesh.Prebuilt().groups) {
-		count += ((group.flags & CLOD_GROUP_SIMPLIFY_METHOD_MASK) >> CLOD_GROUP_SIMPLIFY_METHOD_SHIFT) == method ? 1u : 0u;
+	for (const org::clod::ClusterLODGroup& group : mesh.Prebuilt().groups) {
+		count += ((group.flags & org::clod::CLOD_GROUP_SIMPLIFY_METHOD_MASK) >> org::clod::CLOD_GROUP_SIMPLIFY_METHOD_SHIFT) == method ? 1u : 0u;
 	}
 	return count;
 }
@@ -1054,7 +1054,7 @@ LayoutSource MakeFacetedDome(uint32_t resolution)
 void TestTopologyOffAndDeterminism(const fs::path& root)
 {
 	const LayoutSource source = MakeFacetedDome(48u);
-	ClusterLODBuilderSettings offTuned = TopologySettings(false, false);
+	org::clod::ClusterLODBuilderSettings offTuned = TopologySettings(false, false);
 	offTuned.simplifyTopologyRetries = 5u;
 	offTuned.simplifyTopologyRelaxUv = true;
 	offTuned.simplifyTopologyTextureArea = 0.5f;
@@ -1111,7 +1111,7 @@ void TestTopologyOnFacetedDome(const fs::path& root)
 	CHECK(Value(v, inverted) < 0.005);
 
 	// UVs follow the surface: UV = (x, y) is linear in position, so every decoded simplified corner must still carry its own xy.
-	ClusterLODBuilderSettings unchecked = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings unchecked = TopologySettings(true, false);
 	unchecked.simplifyTopologyTextureArea = 1.0f;
 	const auto crossed = SaveAndOpen(root, source, unchecked, "/faceted-topology-unchecked");
 	if (!crossed) {
@@ -1144,8 +1144,8 @@ void TestTopologyOnFacetedDome(const fs::path& root)
 void TestSloppyLastResort(const fs::path& root)
 {
 	const LayoutSource source = MakeFacetedDome(64u);
-	ClusterLODBuilderSettings stuckSettings = TopologySettings(false, false);
-	ClusterLODBuilderSettings lastResortSettings = stuckSettings;
+	org::clod::ClusterLODBuilderSettings stuckSettings = TopologySettings(false, false);
+	org::clod::ClusterLODBuilderSettings lastResortSettings = stuckSettings;
 	lastResortSettings.sloppyLastResort = true;
 	const auto stuck = SaveAndOpen(root, source, stuckSettings, "/last-resort-off");
 	const auto lastResort = SaveAndOpen(root, source, lastResortSettings, "/last-resort-on");
@@ -1158,7 +1158,7 @@ void TestSloppyLastResort(const fs::path& root)
 	constexpr uint32_t kMethodSloppy = 3u;
 	const auto countRoots = [](const CachedMesh& mesh) {
 		uint32_t roots = 0u;
-		for (const ClusterLODGroup& group : mesh.Prebuilt().groups) {
+		for (const org::clod::ClusterLODGroup& group : mesh.Prebuilt().groups) {
 			if (group.parentGroupId < 0) {
 				++roots;
 			}
@@ -1233,10 +1233,10 @@ void TestTopologyTextureCheck(const fs::path& root)
 
 	// The default slide tolerance (8 radii) is calibrated to let stage 2's own UV drift through and so lets crossings through at
 	// coarse levels, where the radius grows past the charts' separation; a strict tolerance shows the mechanism at every level.
-	ClusterLODBuilderSettings relaxUv = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings relaxUv = TopologySettings(true, false);
 	relaxUv.simplifyTopologyRelaxUv = true;
 	relaxUv.simplifyTopologyTextureSlide = 1.0f;
-	ClusterLODBuilderSettings unchecked = relaxUv;
+	org::clod::ClusterLODBuilderSettings unchecked = relaxUv;
 	unchecked.simplifyTopologyTextureArea = 1.0f;
 	const auto keep = SaveAndOpen(root, source, TopologySettings(true, false), "/charts-keep");
 	const auto checked = SaveAndOpen(root, source, relaxUv, "/charts-relax-checked");
@@ -1332,7 +1332,7 @@ void TestUpdateUvTransfer(const fs::path& root)
 	{
 		const char* name;
 		LayoutSource source;
-		ClusterLODBuilderSettings settings;
+		org::clod::ClusterLODBuilderSettings settings;
 		bool faceted;
 	};
 	const Case cases[] = {
@@ -1342,7 +1342,7 @@ void TestUpdateUvTransfer(const fs::path& root)
 	};
 	for (const Case& test : cases) {
 		const LayoutSource& source = test.source;
-		ClusterLODBuilderSettings transfer = test.settings;
+		org::clod::ClusterLODBuilderSettings transfer = test.settings;
 		transfer.simplifyUpdateUvTransfer = true;
 		const std::string name = test.name;
 		const auto solve = SaveAndOpen(root, source, test.settings, "/" + name + "-solve");
@@ -1417,11 +1417,11 @@ void TestUpdateUvTransfer(const fs::path& root)
 void TestOptimalTopology(const fs::path& root)
 {
 	const LayoutSource source = MakeFacetedDome(64u);
-	ClusterLODBuilderSettings optimal = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings optimal = TopologySettings(true, false);
 	optimal.simplifyOptimal = true;
-	ClusterLODBuilderSettings fallback = optimal;
+	org::clod::ClusterLODBuilderSettings fallback = optimal;
 	fallback.simplifyTopologyUpdateFallback = true;
-	ClusterLODBuilderSettings fallbackValidated = TopologySettings(true, true);
+	org::clod::ClusterLODBuilderSettings fallbackValidated = TopologySettings(true, true);
 	fallbackValidated.simplifyOptimal = true;
 	fallbackValidated.simplifyTopologyUpdateFallback = true;
 	const auto topology = SaveAndOpen(root, source, TopologySettings(true, false), "/faceted-opt-topology");
@@ -1466,11 +1466,11 @@ void TestOptimalTopology(const fs::path& root)
 void TestTopologyTextureChartsAndTexels(const fs::path& root)
 {
 	const LayoutSource source = MakeChartDome();
-	ClusterLODBuilderSettings relaxUv = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings relaxUv = TopologySettings(true, false);
 	relaxUv.simplifyTopologyRelaxUv = true;
-	ClusterLODBuilderSettings charts = relaxUv;
+	org::clod::ClusterLODBuilderSettings charts = relaxUv;
 	charts.simplifyTopologyTextureCharts = true;
-	ClusterLODBuilderSettings texels = relaxUv;
+	org::clod::ClusterLODBuilderSettings texels = relaxUv;
 	texels.simplifyTopologyTextureTexels = 4.0f;
 	const auto keep = SaveAndOpen(root, source, TopologySettings(true, false), "/charts2-keep");
 	const auto slide = SaveAndOpen(root, source, relaxUv, "/charts2-relax-slide");
@@ -1501,14 +1501,14 @@ ResultSet AnalyzeWithRules(const fs::path& metadata, const std::string& build, c
 void TestTextureChannel(const fs::path& root)
 {
 	const LayoutSource source = MakeChartDome();
-	ClusterLODBuilderSettings base = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings base = TopologySettings(true, false);
 	base.simplifyTopologyRelaxUv = true;
 	base.simplifyTopologyTextureArea = 1.0f;  // no texture check: let candidates cross charts
 	base.lodErrorChannels = true;
-	ClusterLODBuilderSettings zero = base;
+	org::clod::ClusterLODBuilderSettings zero = base;
 	zero.lodErrorChannelsTexture = 0.0f;
 	zero.lodErrorChannelsTextureSlide = 3.0f;
-	ClusterLODBuilderSettings texture = base;
+	org::clod::ClusterLODBuilderSettings texture = base;
 	texture.lodErrorChannelsTexture = 1.0f;
 	const auto plain = SaveAndOpen(root, source, base, "/texture-channel-plain");
 	const auto off = SaveAndOpen(root, source, zero, "/texture-channel-zero");
@@ -1523,12 +1523,12 @@ void TestTextureChannel(const fs::path& root)
 		const auto& nb = b.Prebuilt().nodes;
 		if (na.size() != nb.size()) return false;
 		for (size_t index = 0; index < na.size(); ++index) {
-			ClusterLODNode x = na[index], y = nb[index];
+			org::clod::ClusterLODNode x = na[index], y = nb[index];
 			if (ignoreAppearance) {
 				x.traversalMetric.maxAppearanceError = 0.0f;
 				y.traversalMetric.maxAppearanceError = 0.0f;
 			}
-			if (std::memcmp(&x, &y, sizeof(ClusterLODNode)) != 0) return false;
+			if (std::memcmp(&x, &y, sizeof(org::clod::ClusterLODNode)) != 0) return false;
 		}
 		return true;
 	};
@@ -1608,7 +1608,7 @@ void TestSourceTextures(const fs::path& root)
 	}
 	const fs::path png = root / "source-textures.png";
 	std::string error;
-	CHECK(clodeval::image::WritePng(png, 4u, 4u, rgb, error));
+	CHECK(org::clod::eval::image::WritePng(png, 4u, 4u, rgb, error));
 	std::ifstream pngFile(png, std::ios::binary);
 	std::vector<char> image((std::istreambuf_iterator<char>(pngFile)), std::istreambuf_iterator<char>());
 	while (image.size() % 4u != 0u) image.push_back(0);
@@ -1719,19 +1719,19 @@ void TestSourceTexturesKtx2(const fs::path& root)
 void TestTextureColor(const fs::path& root)
 {
 	const LayoutSource source = MakeChartDome();
-	ClusterLODBuilderSettings binary = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings binary = TopologySettings(true, false);
 	binary.simplifyTopologyRelaxUv = true;
 	binary.simplifyTopologyTextureArea = 1.0f; // no texture check: let candidates cross charts
 	binary.lodErrorChannels = true;
 	binary.lodErrorChannelsTexture = 1.0f;
-	ClusterLODBuilderSettings plainSettings = binary;
+	org::clod::ClusterLODBuilderSettings plainSettings = binary;
 	plainSettings.lodErrorChannelsTexture = 0.0f;
-	ClusterLODBuilderSettings color = binary;
+	org::clod::ClusterLODBuilderSettings color = binary;
 	color.lodErrorChannelsTextureColor = 10.0f;
 
 	// 64x64 textures over the dome's 8x8 atlas (each tile's chart fills 0.12 of its 0.125 cell).
 	const auto makeTexture = [](bool contrasting) {
-		auto texture = std::make_shared<clod_texture::Texture>();
+		auto texture = std::make_shared<org::clod::clod_texture::Texture>();
 		texture->width = texture->height = 64u;
 		std::vector<uint8_t> texels(64u * 64u * 4u, 255u);
 		for (uint32_t y = 0; y < 64u; ++y) {
@@ -1750,23 +1750,23 @@ void TestTextureColor(const fs::path& root)
 			}
 		}
 		texture->mips.push_back(std::move(texels));
-		clod_texture::BuildMips(*texture);
-		return std::shared_ptr<const clod_texture::Texture>(std::move(texture));
+		org::clod::clod_texture::BuildMips(*texture);
+		return std::shared_ptr<const org::clod::clod_texture::Texture>(std::move(texture));
 	};
-	const auto makeAppearance = [](std::shared_ptr<const clod_texture::Texture> texture) {
-		ClusterLODMaterialAppearance appearance;
+	const auto makeAppearance = [](std::shared_ptr<const org::clod::clod_texture::Texture> texture) {
+		org::clod::ClusterLODMaterialAppearance appearance;
 		appearance.hasBaseColorTexture = true;
 		appearance.contentHash = 1u;
 		appearance.decodeBaseColor = [texture] { return texture; };
 		return appearance;
 	};
-	const ClusterLODMaterialAppearance uniform = makeAppearance(makeTexture(false));
-	const ClusterLODMaterialAppearance contrasting = makeAppearance(makeTexture(true));
-	const auto build = [&](const ClusterLODBuilderSettings& settings, const ClusterLODMaterialAppearance* appearance, const std::string& primPath)
+	const org::clod::ClusterLODMaterialAppearance uniform = makeAppearance(makeTexture(false));
+	const org::clod::ClusterLODMaterialAppearance contrasting = makeAppearance(makeTexture(true));
+	const auto build = [&](const org::clod::ClusterLODBuilderSettings& settings, const org::clod::ClusterLODMaterialAppearance* appearance, const std::string& primPath)
 		-> std::unique_ptr<CachedMesh> {
-		const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 			source.vertices, source.stride, nullptr, 0u, source.indices, source.uvSets, source.flags, settings, nullptr, appearance);
-		CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 		for (const fs::path& path : FindCacheMetadata(root)) {
 			std::string error;
 			auto mesh = CachedMesh::Open(path, error);
@@ -1788,7 +1788,7 @@ void TestTextureColor(const fs::path& root)
 	const auto nodesEqual = [](const CachedMesh& a, const CachedMesh& b) {
 		const auto& na = a.Prebuilt().nodes;
 		const auto& nb = b.Prebuilt().nodes;
-		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(ClusterLODNode)) == 0;
+		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(org::clod::ClusterLODNode)) == 0;
 	};
 	CHECK(SameBuild(*plain, *bin) && SameBuild(*plain, *flat) && SameBuild(*plain, *sharp));
 	CHECK(nodesEqual(*bin, *noMaterial));
@@ -1815,15 +1815,15 @@ void TestTextureColor(const fs::path& root)
 	CHECK(sharpAdded > 10.0 * flatAdded);
 
 	// The appearance hash is part of the entry's key (its stored subset) and not of the mesh name CLodEval compares by.
-	const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 		source.vertices, source.stride, nullptr, 0u, source.indices, source.uvSets, source.flags, color, nullptr, &contrasting);
-	CLodCacheLoader::MeshCacheIdentity identity{ "clod_eval_test.source", "/texture-color-keyed", "", false };
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_eval_test.source", "/texture-color-keyed", "", false };
 	identity.appearanceHash = 0x123456789abcdef0ull;
-	CHECK(CLodCacheLoader::SavePrebuilt(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
-	CHECK(CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
-	CLodCacheLoader::MeshCacheIdentity unkeyed = identity;
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+	CHECK(org::clod::CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
+	org::clod::CLodCacheLoader::MeshCacheIdentity unkeyed = identity;
 	unkeyed.appearanceHash = 0u;
-	CHECK(!CLodCacheLoader::TryLoadPrebuilt(unkeyed).has_value());
+	CHECK(!org::clod::CLodCacheLoader::TryLoadPrebuilt(unkeyed).has_value());
 	for (const fs::path& path : FindCacheMetadata(root)) {
 		std::string error;
 		auto mesh = CachedMesh::Open(path, error);
@@ -1840,19 +1840,19 @@ void TestTextureColor(const fs::path& root)
 void TestTopologyTextureColor(const fs::path& root)
 {
 	const LayoutSource source = MakeChartDome();
-	ClusterLODBuilderSettings relaxUv = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings relaxUv = TopologySettings(true, false);
 	relaxUv.simplifyTopologyRelaxUv = true;
-	ClusterLODBuilderSettings charts = relaxUv;
+	org::clod::ClusterLODBuilderSettings charts = relaxUv;
 	charts.simplifyTopologyTextureCharts = true;
-	ClusterLODBuilderSettings color = charts;
+	org::clod::ClusterLODBuilderSettings color = charts;
 	color.simplifyTopologyTextureColor = 3.0f;
-	ClusterLODBuilderSettings colorNoCharts = relaxUv;
+	org::clod::ClusterLODBuilderSettings colorNoCharts = relaxUv;
 	colorNoCharts.simplifyTopologyTextureColor = 3.0f;
-	CHECK(!ClusterLODTopologyTextureColorActive(charts) && ClusterLODTopologyTextureColorActive(color) && !ClusterLODTopologyTextureColorActive(colorNoCharts));
-	CHECK(ClusterLODMaterialAppearanceWanted(color) && !ClusterLODMaterialAppearanceWanted(charts));
+	CHECK(!org::clod::ClusterLODTopologyTextureColorActive(charts) && org::clod::ClusterLODTopologyTextureColorActive(color) && !org::clod::ClusterLODTopologyTextureColorActive(colorNoCharts));
+	CHECK(org::clod::ClusterLODMaterialAppearanceWanted(color) && !org::clod::ClusterLODMaterialAppearanceWanted(charts));
 
 	const auto makeTexture = [](bool contrasting) {
-		auto texture = std::make_shared<clod_texture::Texture>();
+		auto texture = std::make_shared<org::clod::clod_texture::Texture>();
 		texture->width = texture->height = 64u;
 		std::vector<uint8_t> texels(64u * 64u * 4u, 255u);
 		for (uint32_t y = 0; y < 64u; ++y) {
@@ -1865,23 +1865,23 @@ void TestTopologyTextureColor(const fs::path& root)
 			}
 		}
 		texture->mips.push_back(std::move(texels));
-		clod_texture::BuildMips(*texture);
-		return std::shared_ptr<const clod_texture::Texture>(std::move(texture));
+		org::clod::clod_texture::BuildMips(*texture);
+		return std::shared_ptr<const org::clod::clod_texture::Texture>(std::move(texture));
 	};
-	const auto makeAppearance = [](std::shared_ptr<const clod_texture::Texture> texture) {
-		ClusterLODMaterialAppearance appearance;
+	const auto makeAppearance = [](std::shared_ptr<const org::clod::clod_texture::Texture> texture) {
+		org::clod::ClusterLODMaterialAppearance appearance;
 		appearance.hasBaseColorTexture = true;
 		appearance.contentHash = 1u;
 		appearance.decodeBaseColor = [texture] { return texture; };
 		return appearance;
 	};
-	const ClusterLODMaterialAppearance uniform = makeAppearance(makeTexture(false));
-	const ClusterLODMaterialAppearance contrasting = makeAppearance(makeTexture(true));
-	const auto build = [&](const ClusterLODBuilderSettings& settings, const ClusterLODMaterialAppearance* appearance, const std::string& primPath)
+	const org::clod::ClusterLODMaterialAppearance uniform = makeAppearance(makeTexture(false));
+	const org::clod::ClusterLODMaterialAppearance contrasting = makeAppearance(makeTexture(true));
+	const auto build = [&](const org::clod::ClusterLODBuilderSettings& settings, const org::clod::ClusterLODMaterialAppearance* appearance, const std::string& primPath)
 		-> std::unique_ptr<CachedMesh> {
-		const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 			source.vertices, source.stride, nullptr, 0u, source.indices, source.uvSets, source.flags, settings, nullptr, appearance);
-		CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 		for (const fs::path& path : FindCacheMetadata(root)) {
 			std::string error;
 			auto mesh = CachedMesh::Open(path, error);
@@ -1920,7 +1920,7 @@ void TestTopologyTextureColor(const fs::path& root)
 // them), and malformed blocks are rejected.
 void TestUvRemapBlock()
 {
-	using namespace clod_uv_remap;
+	using namespace org::clod::clod_uv_remap;
 	CHECK(NodeIndex(4u, 0u, 0u) == 0u && NodeIndex(4u, 3u, 0u) == 3u && NodeIndex(4u, 0u, 1u) == 4u && NodeIndex(4u, 0u, 3u) == 9u);
 	CHECK(SubTriangleIndex(4u, 2u, 0u, false) == 4u && SubTriangleIndex(4u, 0u, 1u, false) == 5u && SubTriangleIndex(4u, 0u, 2u, false) == 8u);
 	std::vector<TriangleRemap> triangles(4);
@@ -1996,16 +1996,16 @@ void TestUvRemapBlock()
 void TestTextureRemap(const fs::path& root)
 {
 	const LayoutSource source = MakeChartDome();
-	ClusterLODBuilderSettings binary = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings binary = TopologySettings(true, false);
 	binary.simplifyTopologyRelaxUv = true;
 	binary.simplifyTopologyTextureArea = 1.0f; // no texture check: let candidates cross charts
 	binary.lodErrorChannels = true;
 	binary.lodErrorChannelsTexture = 1.0f;
-	ClusterLODBuilderSettings remap = binary;
+	org::clod::ClusterLODBuilderSettings remap = binary;
 	remap.lodErrorChannelsTextureRemap = 0.01f;
-	CHECK(!ClusterLODUvRemapActive(binary) && ClusterLODUvRemapActive(remap) && ClusterLODMaterialAppearanceWanted(remap));
+	CHECK(!org::clod::ClusterLODUvRemapActive(binary) && org::clod::ClusterLODUvRemapActive(remap) && org::clod::ClusterLODMaterialAppearanceWanted(remap));
 
-	auto texture = std::make_shared<clod_texture::Texture>();
+	auto texture = std::make_shared<org::clod::clod_texture::Texture>();
 	texture->width = texture->height = 64u;
 	std::vector<uint8_t> texels(64u * 64u * 4u, 200u);
 	for (uint32_t y = 0; y < 64u; ++y) {
@@ -2014,19 +2014,19 @@ void TestTextureRemap(const fs::path& root)
 		}
 	}
 	texture->mips.push_back(std::move(texels));
-	clod_texture::BuildMips(*texture);
-	ClusterLODMaterialAppearance opaque;
+	org::clod::clod_texture::BuildMips(*texture);
+	org::clod::ClusterLODMaterialAppearance opaque;
 	opaque.hasBaseColorTexture = true;
 	opaque.contentHash = 7u;
-	opaque.decodeBaseColor = [texture] { return std::shared_ptr<const clod_texture::Texture>(texture); };
-	ClusterLODMaterialAppearance masked = opaque;
+	opaque.decodeBaseColor = [texture] { return std::shared_ptr<const org::clod::clod_texture::Texture>(texture); };
+	org::clod::ClusterLODMaterialAppearance masked = opaque;
 	masked.alphaMasked = true;
 
-	const auto build = [&](const ClusterLODBuilderSettings& settings, const ClusterLODMaterialAppearance* appearance, const std::string& primPath)
+	const auto build = [&](const org::clod::ClusterLODBuilderSettings& settings, const org::clod::ClusterLODMaterialAppearance* appearance, const std::string& primPath)
 		-> std::unique_ptr<CachedMesh> {
-		const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 			source.vertices, source.stride, nullptr, 0u, source.indices, source.uvSets, source.flags, settings, nullptr, appearance);
-		CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 		for (const fs::path& path : FindCacheMetadata(root)) {
 			std::string error;
 			auto mesh = CachedMesh::Open(path, error);
@@ -2047,12 +2047,12 @@ void TestTextureRemap(const fs::path& root)
 	const auto nodesEqual = [](const CachedMesh& a, const CachedMesh& b) {
 		const auto& na = a.Prebuilt().nodes;
 		const auto& nb = b.Prebuilt().nodes;
-		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(ClusterLODNode)) == 0;
+		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(org::clod::ClusterLODNode)) == 0;
 	};
 	const auto schemaOf = [&](const std::string& primPath) {
 		for (const fs::path& path : FindCacheMetadata(root)) {
-			const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(path);
-			if (opened.status == CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
+			const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(path);
+			if (opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
 				return opened.foundSchemaVersion;
 			}
 		}
@@ -2060,14 +2060,14 @@ void TestTextureRemap(const fs::path& root)
 	};
 
 	// Off, masked and without a material: no remap blocks (zero counts in the one schema), the texture term's build.
-	CHECK(plain->Prebuilt().uvRemapClusters == 0u && plain->Prebuilt().uvRemapBytes == 0u && schemaOf("/texture-remap-off") == CLodCache::kSchemaVersion);
+	CHECK(plain->Prebuilt().uvRemapClusters == 0u && plain->Prebuilt().uvRemapBytes == 0u && schemaOf("/texture-remap-off") == org::clod::CLodCache::kSchemaVersion);
 	CHECK(maskedBuild->Prebuilt().uvRemapClusters == 0u && SameBuild(*plain, *maskedBuild) && nodesEqual(*plain, *maskedBuild));
 	CHECK(noMaterial->Prebuilt().uvRemapClusters == 0u && SameBuild(*plain, *noMaterial) && nodesEqual(*plain, *noMaterial));
 
 	// On: the same groups and segments (by refinement), blocks in the pages, the same schema.
-	const ClusterLODPrebuiltData& data = on->Prebuilt();
+	const org::clod::ClusterLODPrebuiltData& data = on->Prebuilt();
 	CHECK(data.uvRemapClusters > 0u && data.uvRemapBytes > 0u);
-	CHECK(schemaOf("/texture-remap-on") == CLodCache::kSchemaVersion);
+	CHECK(schemaOf("/texture-remap-on") == org::clod::CLodCache::kSchemaVersion);
 	CHECK(data.groups.size() == plain->Prebuilt().groups.size() && data.segments.size() == plain->Prebuilt().segments.size());
 	for (size_t segment = 0; segment < data.segments.size() && segment < plain->Prebuilt().segments.size(); ++segment) {
 		CHECK(data.segments[segment].refinedGroup == plain->Prebuilt().segments[segment].refinedGroup &&
@@ -2076,9 +2076,9 @@ void TestTextureRemap(const fs::path& root)
 	uint32_t blocks = 0, remappedTriangles = 0, movedSamples = 0;
 	uint64_t blockBytes = 0;
 	for (uint32_t pageIndex = 0; pageIndex < on->PageCount(); ++pageIndex) {
-		CLodCache::TrianglePage page;
+		org::clod::CLodCache::TrianglePage page;
 		std::string error;
-		if (!CLodCache::TrianglePage::Parse(on->Page(pageIndex), page, &error)) {
+		if (!org::clod::CLodCache::TrianglePage::Parse(on->Page(pageIndex), page, &error)) {
 			std::fprintf(stderr, "texture remap: page %u: %s\n", pageIndex, error.c_str());
 			CHECK(false);
 			continue;
@@ -2087,13 +2087,13 @@ void TestTextureRemap(const fs::path& root)
 			const std::span<const std::byte> block = page.UvRemapBlock(meshletIndex);
 			if (block.empty()) continue;
 			CHECK(page.HasUvRemap());
-			const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
 			CHECK(meshlet.refinedGroup >= 0); // only simplified clusters
-			CHECK(clod_uv_remap::ValidateBlock(block, meshlet.triangleCount));
+			CHECK(org::clod::clod_uv_remap::ValidateBlock(block, meshlet.triangleCount));
 			++blocks;
 			blockBytes += block.size();
 			for (uint32_t triangle = 0; triangle < meshlet.triangleCount; ++triangle) {
-				const clod_uv_remap::Sample sample = clod_uv_remap::Evaluate(block, triangle, 1.0f / 3.0f, 1.0f / 3.0f);
+				const org::clod::clod_uv_remap::Sample sample = org::clod::clod_uv_remap::Evaluate(block, triangle, 1.0f / 3.0f, 1.0f / 3.0f);
 				if (!sample.remapped) continue;
 				++remappedTriangles;
 				const auto corners = page.Triangle(meshlet, triangle);
@@ -2132,7 +2132,7 @@ void TestTextureRemap(const fs::path& root)
 // exact affine map; a one-region triangle without cells; a grid triangle beside them in the same block; the version gate.
 void TestUvRemapRegions()
 {
-	using namespace clod_uv_remap;
+	using namespace org::clod::clod_uv_remap;
 	std::vector<TriangleRemap> triangles(3);
 	// Triangle 0: n = 2 (one cell). Region 0: uv = (b1, b2) * 2 + (10, 20); region 1: uv = (b1, b2) * (-3) + (40, 50). The cell's
 	// line is b1 = 0.5 (theta 0, offset 0): b1 > 0.5 reads region 1.
@@ -2230,26 +2230,26 @@ void TestUvRemapRegions()
 	CHECK(!ValidateBlock(tooMany, 1u));
 }
 
-// Stage 6 step 2 refinement: the region layout (BASICRENDERER_CLOD_ERROR_CHANNELS_TEXTURE_REMAP_LAYOUT=2) on the chart dome with
+// Stage 6 step 2 refinement: the region layout (ORGCLOD_ERROR_CHANNELS_TEXTURE_REMAP_LAYOUT=2) on the chart dome with
 // crossings let through. The same groups, segments and nodes as layout 1, region triangles in the one block layout, which decode exactly
 // to the original's UV where they are seen along the normal, appearance no higher than the texture term's, deterministic, and beside
 // normal spread blocks in the same pages.
 void TestTextureRemapRegions(const fs::path& root)
 {
 	const LayoutSource source = MakeChartDome();
-	ClusterLODBuilderSettings binary = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings binary = TopologySettings(true, false);
 	binary.simplifyTopologyRelaxUv = true;
 	binary.simplifyTopologyTextureArea = 1.0f;
 	binary.lodErrorChannels = true;
 	binary.lodErrorChannelsTexture = 1.0f;
-	ClusterLODBuilderSettings grid = binary;
+	org::clod::ClusterLODBuilderSettings grid = binary;
 	grid.lodErrorChannelsTextureRemap = 0.01f;
-	ClusterLODBuilderSettings regions = grid;
+	org::clod::ClusterLODBuilderSettings regions = grid;
 	regions.lodErrorChannelsTextureRemapLayout = 2u;
-	ClusterLODBuilderSettings regionsSpread = regions;
+	org::clod::ClusterLODBuilderSettings regionsSpread = regions;
 	regionsSpread.lodNormalSpread = true;
 
-	auto texture = std::make_shared<clod_texture::Texture>();
+	auto texture = std::make_shared<org::clod::clod_texture::Texture>();
 	texture->width = texture->height = 64u;
 	std::vector<uint8_t> texels(64u * 64u * 4u, 200u);
 	for (uint32_t y = 0; y < 64u; ++y) {
@@ -2258,16 +2258,16 @@ void TestTextureRemapRegions(const fs::path& root)
 		}
 	}
 	texture->mips.push_back(std::move(texels));
-	clod_texture::BuildMips(*texture);
-	ClusterLODMaterialAppearance opaque;
+	org::clod::clod_texture::BuildMips(*texture);
+	org::clod::ClusterLODMaterialAppearance opaque;
 	opaque.hasBaseColorTexture = true;
 	opaque.contentHash = 7u;
-	opaque.decodeBaseColor = [texture] { return std::shared_ptr<const clod_texture::Texture>(texture); };
+	opaque.decodeBaseColor = [texture] { return std::shared_ptr<const org::clod::clod_texture::Texture>(texture); };
 
-	const auto build = [&](const ClusterLODBuilderSettings& settings, const std::string& primPath) -> std::unique_ptr<CachedMesh> {
-		const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+	const auto build = [&](const org::clod::ClusterLODBuilderSettings& settings, const std::string& primPath) -> std::unique_ptr<CachedMesh> {
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 			source.vertices, source.stride, nullptr, 0u, source.indices, source.uvSets, source.flags, settings, nullptr, &opaque);
-		CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 		for (const fs::path& path : FindCacheMetadata(root)) {
 			std::string error;
 			auto mesh = CachedMesh::Open(path, error);
@@ -2288,20 +2288,20 @@ void TestTextureRemapRegions(const fs::path& root)
 	const auto nodesEqual = [](const CachedMesh& a, const CachedMesh& b) {
 		const auto& na = a.Prebuilt().nodes;
 		const auto& nb = b.Prebuilt().nodes;
-		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(ClusterLODNode)) == 0;
+		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(org::clod::ClusterLODNode)) == 0;
 	};
 	const auto schemaOf = [&](const std::string& primPath) {
 		for (const fs::path& path : FindCacheMetadata(root)) {
-			const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(path);
-			if (opened.status == CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
+			const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(path);
+			if (opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
 				return opened.foundSchemaVersion;
 			}
 		}
 		return 0u;
 	};
-	const ClusterLODPrebuiltData& data = on->Prebuilt();
+	const org::clod::ClusterLODPrebuiltData& data = on->Prebuilt();
 	CHECK(onGrid->Prebuilt().uvRemapClusters > 0u && data.uvRemapClusters > 0u);
-	CHECK(schemaOf("/remap-regions-on") == CLodCache::kSchemaVersion && schemaOf("/remap-regions-grid") == CLodCache::kSchemaVersion);
+	CHECK(schemaOf("/remap-regions-on") == org::clod::CLodCache::kSchemaVersion && schemaOf("/remap-regions-grid") == org::clod::CLodCache::kSchemaVersion);
 	CHECK(data.groups.size() == plain->Prebuilt().groups.size() && data.segments.size() == plain->Prebuilt().segments.size());
 	for (size_t segment = 0; segment < data.segments.size() && segment < plain->Prebuilt().segments.size(); ++segment) {
 		CHECK(data.segments[segment].refinedGroup == plain->Prebuilt().segments[segment].refinedGroup &&
@@ -2331,9 +2331,9 @@ void TestTextureRemapRegions(const fs::path& root)
 	uint32_t blocks = 0, regionTriangles = 0, regionSamples = 0, exactSamples = 0;
 	uint64_t blockBytes = 0;
 	for (uint32_t pageIndex = 0; pageIndex < on->PageCount(); ++pageIndex) {
-		CLodCache::TrianglePage page;
+		org::clod::CLodCache::TrianglePage page;
 		std::string error;
-		if (!CLodCache::TrianglePage::Parse(on->Page(pageIndex), page, &error)) {
+		if (!org::clod::CLodCache::TrianglePage::Parse(on->Page(pageIndex), page, &error)) {
 			std::fprintf(stderr, "remap regions: page %u: %s\n", pageIndex, error.c_str());
 			CHECK(false);
 			continue;
@@ -2341,12 +2341,12 @@ void TestTextureRemapRegions(const fs::path& root)
 		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
 			const std::span<const std::byte> block = page.UvRemapBlock(meshletIndex);
 			if (block.empty()) continue;
-			const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
-			CHECK(meshlet.refinedGroup >= 0 && clod_uv_remap::ValidateBlock(block, meshlet.triangleCount));
+			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			CHECK(meshlet.refinedGroup >= 0 && org::clod::clod_uv_remap::ValidateBlock(block, meshlet.triangleCount));
 			++blocks;
 			blockBytes += block.size();
 			for (uint32_t triangle = 0; triangle < meshlet.triangleCount; ++triangle) {
-				if (!clod_uv_remap::Evaluate(block, triangle, 0.25f, 0.25f).region) continue;
+				if (!org::clod::clod_uv_remap::Evaluate(block, triangle, 0.25f, 0.25f).region) continue;
 				++regionTriangles;
 				const auto corners = page.Triangle(meshlet, triangle);
 				DirectX::XMFLOAT3 p[3];
@@ -2354,7 +2354,7 @@ void TestTextureRemapRegions(const fs::path& root)
 				const DirectX::XMVECTOR a = DirectX::XMLoadFloat3(&p[0]), b = DirectX::XMLoadFloat3(&p[1]), c = DirectX::XMLoadFloat3(&p[2]);
 				const DirectX::XMVECTOR n = DirectX::XMVector3Normalize(DirectX::XMVector3Cross(DirectX::XMVectorSubtract(b, a), DirectX::XMVectorSubtract(c, a)));
 				for (const auto& w : { std::array<float, 2>{ 0.2f, 0.2f }, std::array<float, 2>{ 0.6f, 0.2f }, std::array<float, 2>{ 0.2f, 0.6f } }) {
-					const clod_uv_remap::Sample sample = clod_uv_remap::Evaluate(block, triangle, w[0], w[1]);
+					const org::clod::clod_uv_remap::Sample sample = org::clod::clod_uv_remap::Evaluate(block, triangle, w[0], w[1]);
 					const DirectX::XMVECTOR point = DirectX::XMVectorAdd(DirectX::XMVectorScale(a, 1.0f - w[0] - w[1]),
 						DirectX::XMVectorAdd(DirectX::XMVectorScale(b, w[0]), DirectX::XMVectorScale(c, w[1])));
 					// The frontmost leaf crossing along n, by brute force.
@@ -2417,20 +2417,20 @@ void TestTextureRemapRegions(const fs::path& root)
 	{
 		bool patched = false;
 		for (uint32_t pageIndex = 0; pageIndex < on->PageCount() && !patched; ++pageIndex) {
-			CLodCache::TrianglePage page;
-			if (!CLodCache::TrianglePage::Parse(on->Page(pageIndex), page, nullptr)) continue;
+			org::clod::CLodCache::TrianglePage page;
+			if (!org::clod::CLodCache::TrianglePage::Parse(on->Page(pageIndex), page, nullptr)) continue;
 			for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount() && !patched; ++meshletIndex) {
 				const std::span<const std::byte> block = page.UvRemapBlock(meshletIndex);
 				if (block.empty()) continue;
 				uint32_t word = 0u;
 				std::memcpy(&word, block.data() + 4u, sizeof(word));
-				CHECK((word >> 16u) == clod_uv_remap::kVersion);
+				CHECK((word >> 16u) == org::clod::clod_uv_remap::kVersion);
 				const std::span<const std::byte> original = on->Page(pageIndex);
 				std::vector<std::byte> bytes(original.begin(), original.end());
 				word = (word & 0xFFFFu) | (2u << 16u);
 				std::memcpy(bytes.data() + (block.data() - original.data()) + 4u, &word, sizeof(word));
-				CLodCache::TrianglePage stale;
-				CHECK(!CLodCache::TrianglePage::Parse(bytes, stale, nullptr));
+				org::clod::CLodCache::TrianglePage stale;
+				CHECK(!org::clod::CLodCache::TrianglePage::Parse(bytes, stale, nullptr));
 				patched = true;
 			}
 		}
@@ -2440,46 +2440,46 @@ void TestTextureRemapRegions(const fs::path& root)
 	// Deterministic, and beside normal spread blocks (the same schema, both counts, the same nodes).
 	CHECK(SameBuild(*on, *again) && nodesEqual(*on, *again));
 	CHECK(spread->Prebuilt().uvRemapClusters == data.uvRemapClusters && spread->Prebuilt().normalSpreadClusters > 0u);
-	CHECK(schemaOf("/remap-regions-spread") == CLodCache::kSchemaVersion && nodesEqual(*on, *spread));
+	CHECK(schemaOf("/remap-regions-spread") == org::clod::CLodCache::kSchemaVersion && nodesEqual(*on, *spread));
 	for (uint32_t pageIndex = 0; pageIndex < spread->PageCount(); ++pageIndex) {
-		CLodCache::TrianglePage page;
-		CHECK(CLodCache::TrianglePage::Parse(spread->Page(pageIndex), page, nullptr));
+		org::clod::CLodCache::TrianglePage page;
+		CHECK(org::clod::CLodCache::TrianglePage::Parse(spread->Page(pageIndex), page, nullptr));
 	}
 }
 
 // Stage 6 step 3: normal spread blocks. The block format and the roughness widening, by hand.
 void TestNormalSpreadBlock()
 {
-	CHECK(clod_normal_spread::Encode(0.0) == 0u && clod_normal_spread::Encode(-1.0) == 0u);
-	CHECK(clod_normal_spread::Encode(1.0) == 255u && clod_normal_spread::Encode(4.0) == 255u);
+	CHECK(org::clod::clod_normal_spread::Encode(0.0) == 0u && org::clod::clod_normal_spread::Encode(-1.0) == 0u);
+	CHECK(org::clod::clod_normal_spread::Encode(1.0) == 255u && org::clod::clod_normal_spread::Encode(4.0) == 255u);
 	for (const double v : { 0.0001, 0.001, 0.01, 0.1, 0.5 }) {
-		const float decoded = clod_normal_spread::Decode(clod_normal_spread::Encode(v));
+		const float decoded = org::clod::clod_normal_spread::Decode(org::clod::clod_normal_spread::Encode(v));
 		CHECK(std::fabs(std::sqrt(decoded) - std::sqrt(v)) <= 0.5f / 255.0f + 1.0e-6f); // half a step of sqrt(v)
 	}
 	// alpha'^2 = alpha^2 + min(scale v, cap alpha^2), with alpha = roughness^2; never below the material's roughness, never above 1.
-	const float widened = clod_normal_spread::WidenPerceptualRoughness(0.8f, 0.1f, 1.0f, 1.0f);
+	const float widened = org::clod::clod_normal_spread::WidenPerceptualRoughness(0.8f, 0.1f, 1.0f, 1.0f);
 	CHECK(std::fabs(std::pow(widened, 4.0f) - (std::pow(0.8f, 4.0f) + 0.1f)) < 1.0e-5f);
-	const float capped = clod_normal_spread::WidenPerceptualRoughness(0.5f, 0.1f, 1.0f, 1.0f); // 0.1 > alpha^2 = 0.0625
+	const float capped = org::clod::clod_normal_spread::WidenPerceptualRoughness(0.5f, 0.1f, 1.0f, 1.0f); // 0.1 > alpha^2 = 0.0625
 	CHECK(std::fabs(std::pow(capped, 4.0f) - 2.0f * 0.0625f) < 1.0e-5f);
-	CHECK(clod_normal_spread::WidenPerceptualRoughness(0.3f, 0.0f, 1.0f, 1.0f) == 0.3f);
-	CHECK(clod_normal_spread::WidenPerceptualRoughness(0.3f, 0.5f, 0.0f, 1.0f) == 0.3f);
-	CHECK(clod_normal_spread::WidenPerceptualRoughness(0.3f, 0.5f, 1.0f, 0.0f) == 0.3f);
-	CHECK(clod_normal_spread::WidenPerceptualRoughness(0.95f, 1.0f, 1.0f, 4.0f) == 1.0f);
+	CHECK(org::clod::clod_normal_spread::WidenPerceptualRoughness(0.3f, 0.0f, 1.0f, 1.0f) == 0.3f);
+	CHECK(org::clod::clod_normal_spread::WidenPerceptualRoughness(0.3f, 0.5f, 0.0f, 1.0f) == 0.3f);
+	CHECK(org::clod::clod_normal_spread::WidenPerceptualRoughness(0.3f, 0.5f, 1.0f, 0.0f) == 0.3f);
+	CHECK(org::clod::clod_normal_spread::WidenPerceptualRoughness(0.95f, 1.0f, 1.0f, 4.0f) == 1.0f);
 
 	const std::vector<uint8_t> zeros(7u, 0u);
-	CHECK(clod_normal_spread::EncodeBlock(zeros).empty());
+	CHECK(org::clod::clod_normal_spread::EncodeBlock(zeros).empty());
 	std::vector<uint8_t> bytes{ 0u, 3u, 0u, 200u, 17u };
-	const std::vector<std::byte> block = clod_normal_spread::EncodeBlock(bytes);
-	CHECK(block.size() == clod_normal_spread::BlockSize(5u) && block.size() == 12u && (block.size() % 4u) == 0u);
-	CHECK(clod_normal_spread::ValidateBlock(block, 5u));
-	CHECK(!clod_normal_spread::ValidateBlock(block, 6u));
-	CHECK(!clod_normal_spread::ValidateBlock(std::span<const std::byte>(block).first(8u), 5u));
+	const std::vector<std::byte> block = org::clod::clod_normal_spread::EncodeBlock(bytes);
+	CHECK(block.size() == org::clod::clod_normal_spread::BlockSize(5u) && block.size() == 12u && (block.size() % 4u) == 0u);
+	CHECK(org::clod::clod_normal_spread::ValidateBlock(block, 5u));
+	CHECK(!org::clod::clod_normal_spread::ValidateBlock(block, 6u));
+	CHECK(!org::clod::clod_normal_spread::ValidateBlock(std::span<const std::byte>(block).first(8u), 5u));
 	for (uint32_t vertex = 0; vertex < bytes.size(); ++vertex) {
-		CHECK(clod_normal_spread::VertexByte(block, vertex) == bytes[vertex]);
+		CHECK(org::clod::clod_normal_spread::VertexByte(block, vertex) == bytes[vertex]);
 	}
 	std::vector<std::byte> broken = block;
 	broken[0] = std::byte{ 0 };
-	CHECK(!clod_normal_spread::ValidateBlock(broken, 5u));
+	CHECK(!org::clod::clod_normal_spread::ValidateBlock(broken, 5u));
 }
 
 // A flat panel over [0,1]^2 with UV = xy whose shading normals carry fine relief where x < bumpyBelow (each vertex tilted by up to
@@ -2526,14 +2526,14 @@ LayoutSource MakeBumpyPanel(uint32_t resolution, float bumpyBelow)
 void TestNormalSpread(const fs::path& root)
 {
 	const LayoutSource bumpy = MakeBumpyPanel(64u, 0.5f);
-	ClusterLODBuilderSettings off = ReplacementSettings(false, false);
-	ClusterLODBuilderSettings on = off;
+	org::clod::ClusterLODBuilderSettings off = ReplacementSettings(false, false);
+	org::clod::ClusterLODBuilderSettings on = off;
 	on.lodNormalSpread = true;
-	CHECK(!ClusterLODNormalSpreadActive(off) && ClusterLODNormalSpreadActive(on));
+	CHECK(!org::clod::ClusterLODNormalSpreadActive(off) && org::clod::ClusterLODNormalSpreadActive(on));
 	const auto schemaOf = [&](const std::string& primPath) {
 		for (const fs::path& path : FindCacheMetadata(root)) {
-			const CLodCache::OpenedMetadata opened = CLodCache::OpenMetadataFile(path);
-			if (opened.status == CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
+			const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(path);
+			if (opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.data.prebuiltData.cacheSource.primPath == primPath) {
 				return opened.foundSchemaVersion;
 			}
 		}
@@ -2542,7 +2542,7 @@ void TestNormalSpread(const fs::path& root)
 	const auto nodesEqual = [](const CachedMesh& a, const CachedMesh& b) {
 		const auto& na = a.Prebuilt().nodes;
 		const auto& nb = b.Prebuilt().nodes;
-		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(ClusterLODNode)) == 0;
+		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(org::clod::ClusterLODNode)) == 0;
 	};
 	// Every simplified corner's position, normal and stored spread, in page order.
 	struct SpreadCorner {
@@ -2555,18 +2555,18 @@ void TestNormalSpread(const fs::path& root)
 		blockBytes = 0u;
 		blocksOnLeaves = false;
 		for (uint32_t pageIndex = 0; pageIndex < mesh.PageCount(); ++pageIndex) {
-			CLodCache::TrianglePage page;
+			org::clod::CLodCache::TrianglePage page;
 			std::string error;
-			if (!CLodCache::TrianglePage::Parse(mesh.Page(pageIndex), page, &error)) {
+			if (!org::clod::CLodCache::TrianglePage::Parse(mesh.Page(pageIndex), page, &error)) {
 				std::fprintf(stderr, "normal spread: page %u: %s\n", pageIndex, error.c_str());
 				CHECK(false);
 				continue;
 			}
 			for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
-				const CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+				const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
 				const std::span<const std::byte> block = page.NormalSpreadBlock(meshletIndex);
 				if (!block.empty()) {
-					CHECK(page.HasNormalSpread() && clod_normal_spread::ValidateBlock(block, meshlet.vertexCount));
+					CHECK(page.HasNormalSpread() && org::clod::clod_normal_spread::ValidateBlock(block, meshlet.vertexCount));
 					++blocks;
 					blockBytes += block.size();
 					blocksOnLeaves = blocksOnLeaves || meshlet.refinedGroup < 0;
@@ -2595,14 +2595,14 @@ void TestNormalSpread(const fs::path& root)
 
 	// Off: no blocks, zero counts, the one schema.
 	CHECK(plain->Prebuilt().normalSpreadClusters == 0u && plain->Prebuilt().normalSpreadBytes == 0u && plainBlocks == 0u &&
-		schemaOf("/spread-off") == CLodCache::kSchemaVersion);
+		schemaOf("/spread-off") == org::clod::CLodCache::kSchemaVersion);
 	// On: the same hierarchy and geometry, blocks only on simplified clusters, counted as stored, the same schema.
-	const ClusterLODPrebuiltData& data = spread->Prebuilt();
-	CHECK(schemaOf("/spread-on") == CLodCache::kSchemaVersion);
+	const org::clod::ClusterLODPrebuiltData& data = spread->Prebuilt();
+	CHECK(schemaOf("/spread-on") == org::clod::CLodCache::kSchemaVersion);
 	CHECK(blocks > 0u && blocks == data.normalSpreadClusters && blockBytes == data.normalSpreadBytes && !leafBlocks);
 	CHECK(data.groups.size() == plain->Prebuilt().groups.size() && data.segments.size() == plain->Prebuilt().segments.size());
 	for (size_t group = 0; group < data.groups.size() && group < plain->Prebuilt().groups.size(); ++group) {
-		CHECK(std::memcmp(&data.groups[group], &plain->Prebuilt().groups[group], sizeof(ClusterLODGroup)) == 0);
+		CHECK(std::memcmp(&data.groups[group], &plain->Prebuilt().groups[group], sizeof(org::clod::ClusterLODGroup)) == 0);
 	}
 	CHECK(nodesEqual(*plain, *spread)); // no channels: the nodes are untouched
 	CHECK(spreadCorners.size() == plainCorners.size());
@@ -2634,15 +2634,15 @@ void TestNormalSpread(const fs::path& root)
 	CHECK(bumpyCount > 0u && flatCount > 0u);
 	CHECK(bumpyMean > 0.03);       // the relief tilts normals by up to ~30 degrees
 	CHECK(flatMean < bumpyMean * 0.02);
-	CHECK(flatMax <= clod_normal_spread::Decode(2u));
+	CHECK(flatMax <= org::clod::clod_normal_spread::Decode(2u));
 
 	// Deterministic.
 	CHECK(SameBuild(*spread, *again) && nodesEqual(*spread, *again));
 
 	// With channels: the channels are those of the build without the spread.
-	ClusterLODBuilderSettings channels = off;
+	org::clod::ClusterLODBuilderSettings channels = off;
 	channels.lodErrorChannels = true;
-	ClusterLODBuilderSettings channelsSpread = channels;
+	org::clod::ClusterLODBuilderSettings channelsSpread = channels;
 	channelsSpread.lodNormalSpread = true;
 	const auto withChannels = SaveAndOpen(root, bumpy, channels, "/spread-channels-off");
 	const auto withChannelsSpread = SaveAndOpen(root, bumpy, channelsSpread, "/spread-channels-on");
@@ -2654,20 +2654,20 @@ void TestNormalSpread(const fs::path& root)
 	// A flat panel with flat normals hides nothing: no blocks.
 	const auto flat = SaveAndOpen(root, MakeBumpyPanel(32u, 0.0f), on, "/spread-flat");
 	if (flat) {
-		CHECK(flat->Prebuilt().normalSpreadClusters == 0u && schemaOf("/spread-flat") == CLodCache::kSchemaVersion);
+		CHECK(flat->Prebuilt().normalSpreadClusters == 0u && schemaOf("/spread-flat") == org::clod::CLodCache::kSchemaVersion);
 	}
 
 	// With UV remap blocks: both in the same pages, the same schema, both validating (Parse checks both).
 	const LayoutSource dome = MakeChartDome();
-	ClusterLODBuilderSettings remap = TopologySettings(true, false);
+	org::clod::ClusterLODBuilderSettings remap = TopologySettings(true, false);
 	remap.simplifyTopologyRelaxUv = true;
 	remap.simplifyTopologyTextureArea = 1.0f;
 	remap.lodErrorChannels = true;
 	remap.lodErrorChannelsTexture = 1.0f;
 	remap.lodErrorChannelsTextureRemap = 0.01f;
-	ClusterLODBuilderSettings remapSpread = remap;
+	org::clod::ClusterLODBuilderSettings remapSpread = remap;
 	remapSpread.lodNormalSpread = true;
-	auto texture = std::make_shared<clod_texture::Texture>();
+	auto texture = std::make_shared<org::clod::clod_texture::Texture>();
 	texture->width = texture->height = 64u;
 	std::vector<uint8_t> texels(64u * 64u * 4u, 200u);
 	for (uint32_t y = 0; y < 64u; ++y) {
@@ -2676,15 +2676,15 @@ void TestNormalSpread(const fs::path& root)
 		}
 	}
 	texture->mips.push_back(std::move(texels));
-	clod_texture::BuildMips(*texture);
-	ClusterLODMaterialAppearance opaque;
+	org::clod::clod_texture::BuildMips(*texture);
+	org::clod::ClusterLODMaterialAppearance opaque;
 	opaque.hasBaseColorTexture = true;
 	opaque.contentHash = 7u;
-	opaque.decodeBaseColor = [texture] { return std::shared_ptr<const clod_texture::Texture>(texture); };
-	const auto buildWith = [&](const ClusterLODBuilderSettings& settings, const std::string& primPath) -> std::unique_ptr<CachedMesh> {
-		const ClusterLODPrebuildArtifacts artifacts = BuildClusterLODArtifactsFromGeometry(
+	opaque.decodeBaseColor = [texture] { return std::shared_ptr<const org::clod::clod_texture::Texture>(texture); };
+	const auto buildWith = [&](const org::clod::ClusterLODBuilderSettings& settings, const std::string& primPath) -> std::unique_ptr<CachedMesh> {
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
 			dome.vertices, dome.stride, nullptr, 0u, dome.indices, dome.uvSets, dome.flags, settings, nullptr, &opaque);
-		CHECK(CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
 		for (const fs::path& path : FindCacheMetadata(root)) {
 			std::string error;
 			auto mesh = CachedMesh::Open(path, error);
@@ -2699,13 +2699,13 @@ void TestNormalSpread(const fs::path& root)
 		CHECK(false);
 		return;
 	}
-	CHECK(schemaOf("/spread-remap-off") == CLodCache::kSchemaVersion && schemaOf("/spread-remap-on") == CLodCache::kSchemaVersion);
+	CHECK(schemaOf("/spread-remap-off") == org::clod::CLodCache::kSchemaVersion && schemaOf("/spread-remap-on") == org::clod::CLodCache::kSchemaVersion);
 	CHECK(remapOnly->Prebuilt().normalSpreadClusters == 0u && both->Prebuilt().uvRemapClusters > 0u && both->Prebuilt().normalSpreadClusters > 0u);
 	CHECK(nodesEqual(*remapOnly, *both)); // the same channels: the spread changes no selection
 	uint32_t remapBlocks = 0, spreadBlocks = 0, pagesWithBoth = 0;
 	for (uint32_t pageIndex = 0; pageIndex < both->PageCount(); ++pageIndex) {
-		CLodCache::TrianglePage page;
-		if (!CLodCache::TrianglePage::Parse(both->Page(pageIndex), page)) {
+		org::clod::CLodCache::TrianglePage page;
+		if (!org::clod::CLodCache::TrianglePage::Parse(both->Page(pageIndex), page)) {
 			CHECK(false);
 			continue;
 		}
@@ -2743,9 +2743,9 @@ ResultSet MakeResults(const std::string& build, double memory, double quality)
 	return results;
 }
 
-ClusterLODBuilderSettings ChannelSettings(bool channels)
+org::clod::ClusterLODBuilderSettings ChannelSettings(bool channels)
 {
-	ClusterLODBuilderSettings settings = ReplacementSettings(false, false);
+	org::clod::ClusterLODBuilderSettings settings = ReplacementSettings(false, false);
 	settings.lodErrorChannels = channels;
 	return settings;
 }
@@ -2786,14 +2786,14 @@ void TestErrorChannelsOffAndWeightZero(const fs::path& root)
 	CHECK(nodesOff.size() == nodesOn.size());
 	bool nodesMatch = nodesOff.size() == nodesOn.size();
 	for (size_t index = 0; nodesMatch && index < nodesOff.size(); ++index) {
-		const ClusterLODNode& a = nodesOff[index];
-		ClusterLODNode b = nodesOn[index];
+		const org::clod::ClusterLODNode& a = nodesOff[index];
+		org::clod::ClusterLODNode b = nodesOn[index];
 		CHECK(a.traversalMetric.channelFlags == 0u && a.traversalMetric.maxMeasuredGeometricError == 0.0f && a.traversalMetric.maxAppearanceError == 0.0f);
-		CHECK(b.traversalMetric.channelFlags == CLOD_NODE_CHANNELS_PRESENT);
+		CHECK(b.traversalMetric.channelFlags == org::clod::CLOD_NODE_CHANNELS_PRESENT);
 		b.traversalMetric.maxMeasuredGeometricError = 0.0f;
 		b.traversalMetric.maxAppearanceError = 0.0f;
 		b.traversalMetric.channelFlags = 0u;
-		nodesMatch = std::memcmp(&a, &b, sizeof(ClusterLODNode)) == 0;
+		nodesMatch = std::memcmp(&a, &b, sizeof(org::clod::ClusterLODNode)) == 0;
 	}
 	CHECK(nodesMatch);
 
@@ -2832,12 +2832,12 @@ void TestErrorChannelsMonotone(const fs::path& root)
 	if (!mesh) {
 		return;
 	}
-	const ClusterLODPrebuiltData& data = mesh->Prebuilt();
+	const org::clod::ClusterLODPrebuiltData& data = mesh->Prebuilt();
 	const GroupErrorChannels channels = ReadGroupErrorChannels(data);
 	CHECK(channels.present);
 	uint32_t edges = 0, violations = 0, positiveGeometric = 0, positiveAppearance = 0;
 	for (uint32_t group = 0; group < data.groups.size(); ++group) {
-		const ClusterLODGroup& record = data.groups[group];
+		const org::clod::ClusterLODGroup& record = data.groups[group];
 		for (uint32_t s = 0; s < record.segmentCount; ++s) {
 			const int32_t child = data.segments[record.firstSegment + s].refinedGroup;
 			if (child < 0) {
@@ -2854,17 +2854,17 @@ void TestErrorChannelsMonotone(const fs::path& root)
 	CHECK(positiveGeometric == edges);
 	CHECK(positiveAppearance == edges);
 	uint32_t nodeViolations = 0;
-	for (const ClusterLODNode& node : data.nodes) {
-		if (node.range.isGroup == CLOD_NODE_SEGMENT_LEAF) {
+	for (const org::clod::ClusterLODNode& node : data.nodes) {
+		if (node.range.isGroup == org::clod::CLOD_NODE_SEGMENT_LEAF) {
 			nodeViolations += node.traversalMetric.maxMeasuredGeometricError != channels.measured[node.range.ownerGroupId] ||
 				node.traversalMetric.maxAppearanceError != channels.appearance[node.range.ownerGroupId] ? 1u : 0u;
 			continue;
 		}
-		if (node.range.isGroup != CLOD_NODE_INTERNAL) {
+		if (node.range.isGroup != org::clod::CLOD_NODE_INTERNAL) {
 			continue;
 		}
 		for (uint32_t c = 0; c <= node.range.countMinusOne; ++c) {
-			const ClusterLODTraversalMetric& child = data.nodes[node.range.indexOrOffset + c].traversalMetric;
+			const org::clod::ClusterLODTraversalMetric& child = data.nodes[node.range.indexOrOffset + c].traversalMetric;
 			nodeViolations += node.traversalMetric.maxMeasuredGeometricError < child.maxMeasuredGeometricError ||
 				node.traversalMetric.maxAppearanceError < child.maxAppearanceError ? 1u : 0u;
 		}
@@ -2934,7 +2934,7 @@ void TestAppearanceDelaysMisShadedLevels(const fs::path& root)
 	const CutRule withAppearance{ "m1", CutGeometricChannel::Measured, 1.0f };
 	uint32_t raised = 0, lowered = 0;
 	for (size_t group = 0; group < reliefChannels.measured.size(); ++group) {
-		const ClusterLODGroup& record = relief->Prebuilt().groups[group];
+		const org::clod::ClusterLODGroup& record = relief->Prebuilt().groups[group];
 		const float without = SelectionError(record.bounds.error, reliefChannels.measured[group], reliefChannels.appearance[group], geometryOnly);
 		const float with = SelectionError(record.bounds.error, reliefChannels.measured[group], reliefChannels.appearance[group], withAppearance);
 		raised += with > without ? 1u : 0u;
@@ -3075,14 +3075,14 @@ void TestVoxelSurfaceTrace()
 			}
 		}
 	}
-	const auto whole = CLodCache::TraceVoxelSurface({ &sheetList, 1u }, allCells, origin, kWidth);
+	const auto whole = org::clod::CLodCache::TraceVoxelSurface({ &sheetList, 1u }, allCells, origin, kWidth);
 	CHECK(whole.wallShare > 0.1f);
 	CHECK(whole.SurfaceLoss() < 0.001f);
-	const auto gaps = CLodCache::TraceVoxelSurface({ &sheetList, 1u }, someCells, origin, kWidth);
+	const auto gaps = org::clod::CLodCache::TraceVoxelSurface({ &sheetList, 1u }, someCells, origin, kWidth);
 	CHECK(std::abs(gaps.wallShare - whole.wallShare) < 0.001f);
 	CHECK(gaps.wallDeficit > 0.2f);
 	CHECK(gaps.SurfaceLoss() > whole.SurfaceLoss() + 0.02f);
-	const auto none = CLodCache::TraceVoxelSurface({ &sheetList, 1u }, {}, origin, kWidth);
+	const auto none = org::clod::CLodCache::TraceVoxelSurface({ &sheetList, 1u }, {}, origin, kWidth);
 	CHECK(std::abs(none.wallDeficit - 1.0f) < 0.001f);
 	CHECK(std::abs(none.SurfaceLoss() - none.wallShare) < 0.001f);
 
@@ -3101,25 +3101,25 @@ void TestVoxelSurfaceTrace()
 		needles.push_back({ base.x + 0.01f, base.y, base.z + 0.01f });
 	}
 	const std::span<const XMFLOAT3> needleList(needles);
-	const auto aggregate = CLodCache::TraceVoxelSurface({ &needleList, 1u }, {}, origin, kWidth);
+	const auto aggregate = org::clod::CLodCache::TraceVoxelSurface({ &needleList, 1u }, {}, origin, kWidth);
 	// Clearly stopped rays, though few: 4000 slivers stop about 0.9% of the block rays under the ray grid of 2026-11-19
 	// (9bbe3c50; the old grid stopped over 1%). The triangle culling is exact, so this is the grid, not lost hits.
 	CHECK(aggregate.meanSource > 0.005f);
 	CHECK(aggregate.SurfaceLoss() < 0.001f);
 
 	// Coarse enough that a block is wider than the sheet, it is no longer a wall.
-	const auto coarse = CLodCache::TraceVoxelSurface({ &sheetList, 1u }, {}, origin, 2.0f);
+	const auto coarse = org::clod::CLodCache::TraceVoxelSurface({ &sheetList, 1u }, {}, origin, 2.0f);
 	CHECK(coarse.wallShare < whole.wallShare);
 
 	// Splitting the triangles across lists changes nothing.
 	const std::array<std::span<const XMFLOAT3>, 2> split{ sheetList.subspan(0u, 3u), sheetList.subspan(3u) };
-	const auto splitResult = CLodCache::TraceVoxelSurface(split, someCells, origin, kWidth);
+	const auto splitResult = org::clod::CLodCache::TraceVoxelSurface(split, someCells, origin, kWidth);
 	CHECK(splitResult.SurfaceLoss() == gaps.SurfaceLoss());
 }
 
 void TestImageKernels()
 {
-	using namespace clodeval::image;
+	using namespace org::clod::eval::image;
 	const auto approx = [](double a, double b, double tolerance = 1.0e-6) { return std::abs(a - b) <= tolerance; };
 	const auto check = [](bool passed, const char* what) {
 		if (!passed) {
@@ -3198,26 +3198,26 @@ void TestImageKernels()
 	fs::remove_all(directory);
 
 	// A 90 degree view is twice as tall as it is far away.
-	check(approx(clodeval::TelephotoDistance(10.0, 90.0), 5.0), "telephoto distance");
-	const clodeval::TransitionPick pick = clodeval::PickTransition({ { 0.25, 0.0 }, { 0.5, 0.1 }, { 1.0, 0.6 }, { 2.0, 0.99 } });
+	check(approx(org::clod::eval::TelephotoDistance(10.0, 90.0), 5.0), "telephoto distance");
+	const org::clod::eval::TransitionPick pick = org::clod::eval::PickTransition({ { 0.25, 0.0 }, { 0.5, 0.1 }, { 1.0, 0.6 }, { 2.0, 0.99 } });
 	check(pick.hasLow && pick.low == 0.5 && pick.hasMid && pick.mid == 1.0 && pick.hasHigh && pick.high == 2.0, "transition thresholds");
-	check(!clodeval::PickTransition({ { 1.0, 0.1 } }).hasMid, "a hierarchy that never turns to voxels has no transition");
-	const std::vector<double> fine = clodeval::FineThresholds(8u);
+	check(!org::clod::eval::PickTransition({ { 1.0, 0.1 } }).hasMid, "a hierarchy that never turns to voxels has no transition");
+	const std::vector<double> fine = org::clod::eval::FineThresholds(8u);
 	check(fine.size() == 9u && approx(fine.front(), 0.25) && approx(fine.back(), 2.5) && std::ranges::find(fine, 1.0) != fine.end(), "fine thresholds surround one pixel");
 	// A plateau at 0.94 with a later rise must not push "after" onto the later rise.
-	const auto chosen = clodeval::PickBeforeAfter({ { 0.25, 0.0 }, { 0.5, 0.01 }, { 1.0, 0.5 }, { 1.5, 0.94 }, { 2.5, 0.95 } });
+	const auto chosen = org::clod::eval::PickBeforeAfter({ { 0.25, 0.0 }, { 0.5, 0.01 }, { 1.0, 0.5 }, { 1.5, 0.94 }, { 2.5, 0.95 } });
 	check(chosen.first == 0.5 && chosen.second == 1.5, "before and after surround the first switch");
 
 	// A view at 2 radii and a corner view, both placed from a sphere at (1, 2, 3).
-	clodeval::SuiteCapture capture;
+	org::clod::eval::SuiteCapture capture;
 	capture.distances = { 2.0 };
 	capture.cornerDistances = { 4.0 };
 	capture.cornerNdc = 0.5;
 	capture.fovDegrees = 90.0;  // tangent 1
 	capture.width = 200u;
 	capture.height = 100u;
-	const clodeval::AssetFrame frame{ { 1.0, 2.0, 3.0 }, 10.0 };
-	const auto rig = clodeval::MakeRig(capture, frame);
+	const org::clod::eval::AssetFrame frame{ { 1.0, 2.0, 3.0 }, 10.0 };
+	const auto rig = org::clod::eval::MakeRig(capture, frame);
 	check(rig.size() == 2u && rig[0].name == "d2" && approx(rig[0].position[2], 23.0) && approx(rig[0].position[1], 5.0), "rig distance");
 	// Sideways by ndc * tangent * aspect * distance = 0.5 * 1 * 2 * 40 = 40, and up by 0.5 * 1 * 40 = 20.
 	check(rig[1].name == "corner4" && approx(rig[1].position[0], 1.0 - 40.0) && approx(rig[1].lookAt[1], 2.0 - 20.0), "rig corner offset");

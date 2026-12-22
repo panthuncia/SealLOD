@@ -310,7 +310,7 @@ flecs::entity Scene::CreateLightECS(std::wstring name, Components::LightType typ
 		lightInfo.boundingSphere = { { position.x, position.y, position.z, maxRange } };
 		break;
 	case Components::LightType::Directional:
-		lightInfo.sourceHalfAngleDegrees = VsmDefaultDirectionalSourceAngleDegrees;
+		lightInfo.sourceHalfAngleDegrees = org::vsm::VsmDefaultDirectionalSourceAngleDegrees;
 		break;
 	}
 

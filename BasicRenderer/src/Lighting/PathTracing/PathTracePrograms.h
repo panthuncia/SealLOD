@@ -46,7 +46,7 @@ namespace br::render {
 	PathTraceProgramLibrary MakePathTraceProgramLibrary(const std::vector<org::modules::PipelineShaderDefine>& binDefines, bool proxy, bool transmits,
 		bool sceneTransmits);
 
-	// Whether the pixel watch is on (pathTracingWatch.hlsli; BR_RT_PIXEL_WATCH=<luminance> above 0, read once). The path tracer's
+	// Whether the pixel watch is on (pathTracingWatch.hlsli; ORGCLOD_RT_PIXEL_WATCH=<luminance> above 0, read once). The path tracer's
 	// main library and every program's closest hit then compile with PATH_TRACE_WATCH=1; without it the watch is not in the
 	// code at all (a program closest hit's watch, PathTraceWatchProgramHit, was about an eighth of its DXC work: CT2). A debug
 	// session with the watch on compiles its closest hits on demand unless the preprocess ran with it too.

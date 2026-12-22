@@ -37,13 +37,13 @@ bool ShaderVariantRequestService::RequestShaderVariant(const ShaderVariantReques
 		return !br::render::IsMaterialProgramBinKey(normalized.materialBinKey) ||
 			br::render::RequestBrMaterialEvaluationProgram(normalized.materialBinKey).Ready();
 	case ShaderVariantKind::ClusterLODSoftwareRaster:
-		return clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind).Ready();
+		return org::clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind).Ready();
 	default:
 		break;
 	}
 	// CLod's hardware raster families: the pipelines its raster passes request (AVBOIT shading for host flags 0).
 	if (const auto outputKind = ShaderVariantRasterOutputKind(normalized.kind))
-		return clod::CLodRequestHardwareRasterPipeline(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
+		return org::clod::CLodRequestHardwareRasterPipeline(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
 			normalized.singleView).Ready();
 
 	return false;

@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-// RenderContext.h defines MaterialRasterFlags (UpdateContext::preparedRasterBucketFlags); BrCLodSceneInputs.h the published
+// RenderContext.h defines UpdateContext (preparedRasterBucketFlags); BrCLodSceneInputs.h the published
 // indirect state.
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Runtime/GraphIntegration/FrameBuild.h"
@@ -20,22 +20,22 @@ namespace br::render {
 	namespace {
 
 		// The view family's CLod views (empty for none).
-		clod::CLodFrameViews CLodViewsOf(const std::shared_ptr<const PreparedViewFamilyState>& family) {
+		org::clod::CLodFrameViews CLodViewsOf(const std::shared_ptr<const PreparedViewFamilyState>& family) {
 			if (!family || family->views.empty()) return {};
-			return clod::CLodFrameViews(std::make_shared<const std::vector<clod::CLodViewInput>>(MakeCLodViewInputs(family->views)));
+			return org::clod::CLodFrameViews(std::make_shared<const std::vector<org::clod::CLodViewInput>>(MakeCLodViewInputs(family->views)));
 		}
 
 	} // namespace
 
-	static_assert(static_cast<uint32_t>(clod::CLodShadowingMode::None) == static_cast<uint32_t>(ShadowingMode::None));
-	static_assert(static_cast<uint32_t>(clod::CLodShadowingMode::VirtualShadowMaps) == static_cast<uint32_t>(ShadowingMode::VirtualShadowMaps));
-	static_assert(static_cast<uint32_t>(clod::CLodShadowingMode::StochasticRayTraced) == static_cast<uint32_t>(ShadowingMode::StochasticRayTraced));
-	static_assert(clod::kCLodNotStaged == UINT32_MAX, "UpdateContext::stagedRun's unstaged value");
+	static_assert(static_cast<uint32_t>(org::clod::CLodShadowingMode::None) == static_cast<uint32_t>(ShadowingMode::None));
+	static_assert(static_cast<uint32_t>(org::clod::CLodShadowingMode::VirtualShadowMaps) == static_cast<uint32_t>(ShadowingMode::VirtualShadowMaps));
+	static_assert(static_cast<uint32_t>(org::clod::CLodShadowingMode::StochasticRayTraced) == static_cast<uint32_t>(ShadowingMode::StochasticRayTraced));
+	static_assert(org::clod::kCLodNotStaged == UINT32_MAX, "UpdateContext::stagedRun's unstaged value");
 
-	std::shared_ptr<const clod::CLodFrame> MakeBrCLodFrame(const std::shared_ptr<const UpdateContext>& owned) {
+	std::shared_ptr<const org::clod::CLodFrame> MakeBrCLodFrame(const std::shared_ptr<const UpdateContext>& owned) {
 		if (!owned) return nullptr;
 		const UpdateContext& update = *owned;
-		auto frame = std::make_shared<clod::CLodFrame>();
+		auto frame = std::make_shared<org::clod::CLodFrame>();
 
 		auto& scalars = frame->scalars;
 		scalars.frameNumber = update.frameNumber;
@@ -52,22 +52,22 @@ namespace br::render {
 
 		frame->rasterBucketCount = update.preparedRasterBucketCount;
 		// The flags stay in the update, which the frame keeps.
-		frame->rasterBucketFlags = std::span<const MaterialRasterFlags>(update.preparedRasterBucketFlags);
+		frame->rasterBucketFlags = update.preparedRasterBucketFlags;
 		frame->hostOwner = owned;
 
 		frame->hostPipelineFlags = update.globalPSOFlags;
 		// A blended program's forward bucket goes live once AVBOIT shading's pipeline for these flags is built (stage 6).
 		SetBrMaterialForwardShadingFlags(static_cast<uint32_t>(update.globalPSOFlags));
 		frame->debugMode = update.outputType;
-		frame->shadowingMode = static_cast<clod::CLodShadowingMode>(update.lighting.shadowingMode);
+		frame->shadowingMode = static_cast<org::clod::CLodShadowingMode>(update.lighting.shadowingMode);
 		frame->punctualLights = update.lighting.punctualLightingEnabled;
 		frame->deformationShadowRadius = update.proceduralWind.outerRadius;
 
 		if (const auto& tables = update.lightTables) {
-			auto lights = std::make_shared<clod::CLodShadowLights>();
+			auto lights = std::make_shared<org::clod::CLodShadowLights>();
 			lights->directional.reserve(tables->directionalShadows.size());
 			for (const auto& light : tables->directionalShadows) {
-				clod::CLodDirectionalShadowLight& out = lights->directional.emplace_back();
+				org::clod::CLodDirectionalShadowLight& out = lights->directional.emplace_back();
 				out.direction[0] = light.direction.x;
 				out.direction[1] = light.direction.y;
 				out.direction[2] = light.direction.z;
@@ -93,16 +93,16 @@ namespace br::render {
 		return frame;
 	}
 
-	std::shared_ptr<const clod::CLodFrame> BrCLodFrameSource::ReadBuildSeed() const {
+	std::shared_ptr<const org::clod::CLodFrame> BrCLodFrameSource::ReadBuildSeed() const {
 		const auto* build = CurrentFrameBuild();
-		return build ? build->inputs.lastFrames.Get<clod::CLodFrame>() : nullptr;
+		return build ? build->inputs.lastFrames.Get<org::clod::CLodFrame>() : nullptr;
 	}
 
 	// The render size the graph is built for. CLod variants are made and gathered inside a frame build, whose input holds the size
 	// its settings snapshot also holds as renderResolution (the renderer overrides the snapshot's copy with it), so this is the value
 	// the setting read returned. Outside a build, or before the build set its size, the setting as before.
 	// (Moved from CLodAlphaVariant.cpp's BuildRenderResolution, which still has its own copy until it reads this.)
-	clod::CLodRenderSize BrCLodFrameSource::BuildRenderSize() const {
+	org::clod::CLodRenderSize BrCLodFrameSource::BuildRenderSize() const {
 		if (const auto* build = CurrentFrameBuild()) {
 			const auto& resolution = build->inputs.renderResolution;
 			if (resolution.x != 0u || resolution.y != 0u) {

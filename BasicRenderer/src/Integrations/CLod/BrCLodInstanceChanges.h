@@ -24,7 +24,7 @@
 // transform, the caster's new pages were never invalidated and the static layer kept them without its shadow.
 namespace br::render {
 
-	class BrCLodInstanceChanges final : public clod::ICLodInstanceChanges {
+	class BrCLodInstanceChanges final : public org::clod::ICLodInstanceChanges {
 	public:
 		using Query = flecs::query<const Components::ObjectDrawInfo>;
 
@@ -44,7 +44,7 @@ namespace br::render {
 		// every write counts as seen). Fixes what ForEachMovedShadowCaster reports this frame.
 		void BeginFrame(std::optional<std::uint64_t> publishedWriteSequence);
 
-		void ForEachMovedShadowCaster(const std::function<void(const clod::CLodInstanceChange&)>& visit) const override;
+		void ForEachMovedShadowCaster(const std::function<void(const org::clod::CLodInstanceChange&)>& visit) const override;
 
 	private:
 		struct Report {

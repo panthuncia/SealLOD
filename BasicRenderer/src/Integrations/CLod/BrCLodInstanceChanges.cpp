@@ -10,13 +10,13 @@ namespace br::render {
 
 	namespace {
 		uint32_t CasterFlags(flecs::entity entity) {
-			return clod::CLodInstanceShadowCaster | (entity.has<Components::Skinned>() ? clod::CLodInstanceSkinned : 0u);
+			return org::clod::CLodInstanceShadowCaster | (entity.has<Components::Skinned>() ? org::clod::CLodInstanceSkinned : 0u);
 		}
 
 		void Visit(flecs::entity entity, const Components::ObjectDrawInfo& drawInfo, uint32_t flags,
-			const std::function<void(const clod::CLodInstanceChange&)>& visit) {
-			clod::CLodInstanceChange change;
-			change.instances = std::span<const clod::CLodInstanceHandle>(drawInfo.instanceDrawRecordIndices);
+			const std::function<void(const org::clod::CLodInstanceChange&)>& visit) {
+			org::clod::CLodInstanceChange change;
+			change.instances = std::span<const org::clod::CLodInstanceHandle>(drawInfo.instanceDrawRecordIndices);
 			change.flags = flags;
 			visit(change);
 		}
@@ -61,7 +61,7 @@ namespace br::render {
 			if (seen && !changedNow) {
 				// The GPU's transform is the last one written and its previous transform is the same: rerender the caster's
 				// static pages with it.
-				m_reports.push_back({it->first, CasterFlags(entity) | clod::CLodInstanceSettled});
+				m_reports.push_back({it->first, CasterFlags(entity) | org::clod::CLodInstanceSettled});
 				it = m_pending.erase(it);
 				continue;
 			}
@@ -73,7 +73,7 @@ namespace br::render {
 		std::sort(m_reports.begin(), m_reports.end(), [](const Report& a, const Report& b) { return a.entity < b.entity; });
 	}
 
-	void BrCLodInstanceChanges::ForEachMovedShadowCaster(const std::function<void(const clod::CLodInstanceChange&)>& visit) const {
+	void BrCLodInstanceChanges::ForEachMovedShadowCaster(const std::function<void(const org::clod::CLodInstanceChange&)>& visit) const {
 		if (!m_query) return;
 		if (!m_writeSequence) {
 			// The query already leaves out entities with SkipShadowPass, so every change it yields casts shadows.
@@ -81,7 +81,7 @@ namespace br::render {
 				// The convergence frame (RendererFrameUpdate's cleanup of RenderTransformUpdated): the transform did not change
 				// this frame, it changed last frame. CLod rerenders the caster's static shadow pages with it.
 				const bool settled = entity.has<Components::RenderTransformNeedsConvergence>();
-				Visit(entity, drawInfo, CasterFlags(entity) | (settled ? clod::CLodInstanceSettled : 0u), visit);
+				Visit(entity, drawInfo, CasterFlags(entity) | (settled ? org::clod::CLodInstanceSettled : 0u), visit);
 			});
 			return;
 		}

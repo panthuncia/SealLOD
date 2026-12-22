@@ -6,29 +6,29 @@
 
 #include "BasicRenderer/Streaming/TaskScheduler.h"
 
-namespace clod {
+namespace br::render {
 
 	namespace {
 
-		br::TaskLane ToBr(CLodTaskLane lane) {
+		br::TaskLane ToBr(org::clod::CLodTaskLane lane) {
 			switch (lane) {
-			case CLodTaskLane::FrameCritical: return br::TaskLane::FrameCritical;
-			case CLodTaskLane::Background: return br::TaskLane::Background;
-			case CLodTaskLane::Streaming: break;
+			case org::clod::CLodTaskLane::FrameCritical: return br::TaskLane::FrameCritical;
+			case org::clod::CLodTaskLane::Background: return br::TaskLane::Background;
+			case org::clod::CLodTaskLane::Streaming: break;
 			}
 			return br::TaskLane::Streaming;
 		}
 
-		br::TaskDomain ToBr(CLodTaskKind kind) {
+		br::TaskDomain ToBr(org::clod::CLodTaskKind kind) {
 			switch (kind) {
-			case CLodTaskKind::GeometryStreaming: return br::TaskDomain::GeometryStreaming;
-			case CLodTaskKind::GpuBufferBuild: return br::TaskDomain::GpuBufferBuild;
-			case CLodTaskKind::General: break;
+			case org::clod::CLodTaskKind::GeometryStreaming: return br::TaskDomain::GeometryStreaming;
+			case org::clod::CLodTaskKind::GpuBufferBuild: return br::TaskDomain::GpuBufferBuild;
+			case org::clod::CLodTaskKind::General: break;
 			}
 			return br::TaskDomain::General;
 		}
 
-		class BrTaskContext final : public CLodTaskContext {
+		class BrTaskContext final : public org::clod::CLodTaskContext {
 		public:
 			explicit BrTaskContext(const br::TaskContext* context) : m_context(context) {}
 			bool StopRequested() const noexcept override { return m_context && m_context->StopRequested(); }
@@ -37,7 +37,7 @@ namespace clod {
 			const br::TaskContext* m_context;
 		};
 
-		class BrTaskScope final : public ICLodTaskScope {
+		class BrTaskScope final : public org::clod::ICLodTaskScope {
 		public:
 			explicit BrTaskScope(br::TaskScope scope) : m_scope(std::move(scope)) {}
 			void Cancel() noexcept override { m_scope.Cancel(); }
@@ -49,14 +49,14 @@ namespace clod {
 			br::TaskScope m_scope;
 		};
 
-		br::TaskScope ScopeOf(const std::shared_ptr<ICLodTaskScope>& scope) {
+		br::TaskScope ScopeOf(const std::shared_ptr<org::clod::ICLodTaskScope>& scope) {
 			const auto* own = dynamic_cast<const BrTaskScope*>(scope.get());
 			return own ? own->Scope() : br::TaskScope{};
 		}
 
-		class BrTaskRunner final : public ICLodTaskRunner {
+		class BrTaskRunner final : public org::clod::ICLodTaskRunner {
 		public:
-			std::shared_ptr<ICLodTaskScope> CreateScope(std::string_view name) override {
+			std::shared_ptr<org::clod::ICLodTaskScope> CreateScope(std::string_view name) override {
 				auto& scheduler = br::TaskSchedulerManager::GetInstance();
 				if (!scheduler.IsInitialized()) return {};
 				auto scope = scheduler.CreateScope(name);
@@ -64,8 +64,8 @@ namespace clod {
 				return std::make_shared<BrTaskScope>(std::move(scope));
 			}
 
-			bool Submit(const std::shared_ptr<ICLodTaskScope>& scope, CLodTaskLane lane, CLodTaskKind kind, std::string_view name,
-				CLodTask task) override {
+			bool Submit(const std::shared_ptr<org::clod::ICLodTaskScope>& scope, org::clod::CLodTaskLane lane, org::clod::CLodTaskKind kind, std::string_view name,
+				org::clod::CLodTask task) override {
 				auto& scheduler = br::TaskSchedulerManager::GetInstance();
 				if (!scope) {
 					// The process's scope: the scheduler's scopeless submission, as CLod's process-wide work always used.
@@ -82,8 +82,8 @@ namespace clod {
 				});
 			}
 
-			bool SubmitBlockingIo(const std::shared_ptr<ICLodTaskScope>& scope, CLodTaskKind kind, std::string_view name,
-				CLodTask blockingOperation, CLodTaskLane continuationLane, CLodTask continuation) override {
+			bool SubmitBlockingIo(const std::shared_ptr<org::clod::ICLodTaskScope>& scope, org::clod::CLodTaskKind kind, std::string_view name,
+				org::clod::CLodTask blockingOperation, org::clod::CLodTaskLane continuationLane, org::clod::CLodTask continuation) override {
 				const auto brScope = ScopeOf(scope);
 				if (!brScope.Valid()) return false;
 				return br::TaskSchedulerManager::GetInstance().SubmitBlockingIo(brScope, ToBr(kind), name,
@@ -109,12 +109,8 @@ namespace clod {
 
 	} // namespace
 
-} // namespace clod
-
-namespace br::render {
-
-	std::shared_ptr<clod::ICLodTaskRunner> MakeBrCLodTaskRunner() {
-		return std::make_shared<clod::BrTaskRunner>();
+	std::shared_ptr<org::clod::ICLodTaskRunner> MakeBrCLodTaskRunner() {
+		return std::make_shared<BrTaskRunner>();
 	}
 
 } // namespace br::render

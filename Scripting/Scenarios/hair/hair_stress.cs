@@ -84,7 +84,7 @@
 //   HAIR_STRESS_SUBSTEPS - hair.sim substeps (2, the default since step S19e; was 4).
 //   HAIR_STRESS_TUNNELS  - 0 turns off hair.sim count_tunnels (on by default: points a collider passed through, by case).
 //   HAIR_STRESS_FAST_PULL - the fast solver's shape pull, hair.sim shape_compliance (0.01; a large value is none; step S17e).
-//   HAIR_STRESS_SAG_FREE - 0: hair.sim rod_sag_free and fast_sag_free false (the rod's plain rest state; with BR_HAIR_ROD_SHAPE_COMPLIANCE=0
+//   HAIR_STRESS_SAG_FREE - 0: hair.sim rod_sag_free and fast_sag_free false (the rod's plain rest state; with ORGHAIR_ROD_SHAPE_COMPLIANCE=0
 //                          what holds the hair is its stiffness and what it lies on).
 //   HAIR_STRESS_STICK    - 0: hair.sim rod_stick false (step S1's friction, after the solve only).
 //   HAIR_STRESS_DRAPE    - 1: checks of the drape over the shoulders for the body grooms (docs/hair.md, "The stress
@@ -100,8 +100,8 @@
 //   HAIR_STRESS_INVERSE  - step S4b: 1 (or a JSON object of hair.load rod_inverse fields) runs the rest-state inverse at
 //                          load with this scenario's colliders (head, neck and, with the body, shoulders and torso, in the
 //                          groom's space at the home pose); HAIR_STRESS_STABILITY=1 (or a JSON object of its fields) adds the
-//                          stability check and local stiffening, at the run's substep, BR_HAIR_ROD_STICK and
-//                          BR_HAIR_ROD_EXACT_BEND. The load reply (rod_inverse) is kept in the results.
+//                          stability check and local stiffening, at the run's substep, ORGHAIR_ROD_STICK and
+//                          ORGHAIR_ROD_EXACT_BEND. The load reply (rod_inverse) is kept in the results.
 //   HAIR_STRESS_BUILD    - step S4f: a JSON object of hair.load builder fields (guide_segments_per_turn, guide_min_segments,
 //                          guide_smoothing, guide_select_shape, guide_bind_shape, max_guides, ...) for every groom, or an
 //                          object of such objects by groom name (a groom without an entry takes the defaults).
@@ -1147,7 +1147,7 @@ public sealed class HairStress : Scenario
                 }
                 uint substepsAsked = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var sub) && sub > 0 ? sub : 2u;
                 if (!stability.ContainsKey("substep_seconds")) stability["substep_seconds"] = FrameSeconds / substepsAsked;
-                if (!stability.ContainsKey("stick")) stability["stick"] = Environment.GetEnvironmentVariable("BR_HAIR_ROD_STICK") == "1";
+                if (!stability.ContainsKey("stick")) stability["stick"] = Environment.GetEnvironmentVariable("ORGHAIR_ROD_STICK") == "1";
                 inverse["stability"] = stability;
             }
             load["rod_inverse"] = inverse;
@@ -1316,7 +1316,7 @@ public sealed class HairStress : Scenario
         });
         ctx.Require(controls.TryGetProperty("follow_publication", out var followReply) && followReply.GetBoolean() == follow,
             $"hair.sim takes follow_publication ({follow})");
-        // Static friction in the rod's solve: as the runtime has it (BR_HAIR_ROD_STICK) unless HAIR_STRESS_STICK says.
+        // Static friction in the rod's solve: as the runtime has it (ORGHAIR_ROD_STICK) unless HAIR_STRESS_STICK says.
         if (stickAsked != null) commands.Invoke("hair.sim", new { rod_stick = stickAsked != "0" });
         if (solver != null) {
             var reply = commands.Invoke("hair.sim", new { solver });
@@ -1821,9 +1821,9 @@ public sealed class HairStress : Scenario
         // round drags the hair on the shoulders with its roots, so it is reported, not checked.)
         if (drapeChecks) {
             foreach (var drapeGroom in grooms) {
-                // With the shape pull off (BR_HAIR_ROD_SHAPE_COMPLIANCE 0) hair resting somewhere new after a motion is
+                // With the shape pull off (ORGHAIR_ROD_SHAPE_COMPLIANCE 0) hair resting somewhere new after a motion is
                 // intended (the pull-off gate's criteria, docs/hair.md "The stress suite"): reported, not checked.
-                bool pullOff = Environment.GetEnvironmentVariable("BR_HAIR_ROD_SHAPE_COMPLIANCE") is string pull &&
+                bool pullOff = Environment.GetEnvironmentVariable("ORGHAIR_ROD_SHAPE_COMPLIANCE") is string pull &&
                     double.TryParse(pull, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var compliance) && compliance == 0.0;
                 foreach (string name in new[] { "walk", "shrug" }) {
                     if (!_drape.TryGetValue(drapeGroom.Name + "/" + name, out var kept)) continue;

@@ -42,7 +42,7 @@ void print(Args... args) {
 	(std::cout << ... << args) << std::endl;
 }
 
-std::shared_ptr<Mesh> MeshFromData(MeshData&& meshData, std::wstring name, std::optional<ClusterLODPrebuiltData>&& prebuiltClusterLOD = std::nullopt);
+std::shared_ptr<Mesh> MeshFromData(MeshData&& meshData, std::wstring name, std::optional<org::clod::ClusterLODPrebuiltData>&& prebuiltClusterLOD = std::nullopt);
 
 DirectX::XMMATRIX RemoveScalingFromMatrix(const DirectX::XMMATRIX& initialMatrix);
 

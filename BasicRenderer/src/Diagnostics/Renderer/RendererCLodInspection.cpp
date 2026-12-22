@@ -18,8 +18,8 @@
 #include "Render/Runtime/IStatisticsService.h"
 #include <BasicRenderer/Extensions/BuiltinResources.h>
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h>
-#include <CLod/Runtime/CLodRayTracing.h>
-#include <CLod/Runtime/CLodResourceNames.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodResourceNames.h>
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include "Scene/Objects/ObjectManager.h"
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
@@ -131,7 +131,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 				hit.primitive, hit.materialSlot, hit.paletteBase, hit.hostWord }); // hostWord: the material row pathTrace.lib.hlsl records
 		}
 	}
-	pending->frame.reyesPatchIndexBase = CLodReyesPatchVisibilityIndexBase(m_materialEvaluationInputs.visibleClusterCapacity);
+	pending->frame.reyesPatchIndexBase = org::clod::CLodReyesPatchVisibilityIndexBase(m_materialEvaluationInputs.visibleClusterCapacity);
 	pending->done = std::move(done);
 
 	const auto published = m_context.publishedRendererState;
@@ -261,12 +261,12 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 				pending->Arrived(name);
 			});
 	};
-	readGraphBuffer(CLod::PrimaryVisibleClusters, &CLodInspectionFrame::visibleClusters, "visible clusters");
+	readGraphBuffer(org::clod::res::PrimaryVisibleClusters, &CLodInspectionFrame::visibleClusters, "visible clusters");
 	if (sideBand) {
-		readGraphBuffer(CLod::PrimaryVisibleClusterSideBand, &CLodInspectionFrame::visibleClusterSideBand, "side band");
+		readGraphBuffer(org::clod::res::PrimaryVisibleClusterSideBand, &CLodInspectionFrame::visibleClusterSideBand, "side band");
 	}
 	if (diceQueue) {
-		readGraphBuffer(CLod::PrimaryReyesDiceQueue, &CLodInspectionFrame::reyesDiceQueue, "reyes dice queue");
+		readGraphBuffer(org::clod::res::PrimaryReyesDiceQueue, &CLodInspectionFrame::reyesDiceQueue, "reyes dice queue");
 	}
 	if (records) {
 		readBuffer(records.get(), &CLodInspectionFrame::surfaceRecords, "surface records");

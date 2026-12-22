@@ -23,37 +23,37 @@
 #include <span>
 #include <utility>
 
-namespace br::hair {
+namespace br::render {
 
 namespace {
 
-static_assert(sizeof(HairMatrix4) == sizeof(DirectX::XMMATRIX), "HairMatrix4 is XMMATRIX's layout");
+static_assert(sizeof(org::hair::HairMatrix4) == sizeof(DirectX::XMMATRIX), "HairMatrix4 is XMMATRIX's layout");
 
-std::span<const HairMatrix4> AsHairMatrices(std::span<const DirectX::XMMATRIX> matrices)
+std::span<const org::hair::HairMatrix4> AsHairMatrices(std::span<const DirectX::XMMATRIX> matrices)
 {
-    return { reinterpret_cast<const HairMatrix4*>(matrices.data()), matrices.size() };
+    return { reinterpret_cast<const org::hair::HairMatrix4*>(matrices.data()), matrices.size() };
 }
 
 // A mesh instance's skeleton (its pose instance), held for as long as hair holds the wrapper.
-class BrHairSkeleton final : public IHairSkeleton {
+class BrHairSkeleton final : public org::hair::IHairSkeleton {
 public:
     explicit BrHairSkeleton(std::shared_ptr<Skeleton> skeleton) : m_skeleton(std::move(skeleton)) {}
-    std::span<const HairMatrix4> BoneMatrices() const override { return AsHairMatrices(m_skeleton->GetBoneMatrices()); }
-    std::span<const HairMatrix4> InverseBindMatrices() const override { return AsHairMatrices(m_skeleton->GetInverseBindMatrices()); }
+    std::span<const org::hair::HairMatrix4> BoneMatrices() const override { return AsHairMatrices(m_skeleton->GetBoneMatrices()); }
+    std::span<const org::hair::HairMatrix4> InverseBindMatrices() const override { return AsHairMatrices(m_skeleton->GetInverseBindMatrices()); }
     std::span<const std::string> BoneNames() const override { return m_skeleton->GetBoneNames(); }
 
 private:
     std::shared_ptr<Skeleton> m_skeleton;
 };
 
-std::shared_ptr<const IHairSkeleton> WrapSkeleton(std::shared_ptr<Skeleton> skeleton)
+std::shared_ptr<const org::hair::IHairSkeleton> WrapSkeleton(std::shared_ptr<Skeleton> skeleton)
 {
     return skeleton ? std::make_shared<BrHairSkeleton>(std::move(skeleton)) : nullptr;
 }
 
-HairMeshProxy ToHairProxy(std::shared_ptr<const br::extensions::MeshCollisionProxy> proxy)
+org::hair::HairMeshProxy ToHairProxy(std::shared_ptr<const br::extensions::MeshCollisionProxy> proxy)
 {
-    HairMeshProxy view;
+    org::hair::HairMeshProxy view;
     view.positions = proxy->positions;
     view.indices = proxy->indices;
     view.joints = proxy->joints;
@@ -64,22 +64,22 @@ HairMeshProxy ToHairProxy(std::shared_ptr<const br::extensions::MeshCollisionPro
 }
 
 // The scene during one scene mutation hook call.
-class BrHairSceneQuery final : public IHairSceneQuery {
+class BrHairSceneQuery final : public org::hair::IHairSceneQuery {
 public:
     explicit BrHairSceneQuery(Scene& scene) : m_scene(scene) {}
 
     // The first entity with this Components::Name; the entity itself when it has Components::MeshInstances, otherwise its first
     // child that has them; its Components::StableSceneID is the handle.
-    HairSceneTarget FindTarget(std::string_view entityName, bool withMeshProxies) override
+    org::hair::HairSceneTarget FindTarget(std::string_view entityName, bool withMeshProxies) override
     {
-        HairSceneTarget result;
+        org::hair::HairSceneTarget result;
         flecs::world world = m_scene.GetRoot().world();
         flecs::entity named;
         world.each([&](flecs::entity entity, const Components::Name& name) {
             if (!named.is_valid() && name.name == entityName) named = entity;
         });
         if (!named.is_valid()) return result;
-        result.status = HairTargetStatus::NoRenderablePart;
+        result.status = org::hair::HairTargetStatus::NoRenderablePart;
         flecs::entity target = named.has<Components::MeshInstances>() ? named : flecs::entity();
         if (!target.is_valid()) {
             named.children([&](flecs::entity child) {
@@ -88,7 +88,7 @@ public:
         }
         const auto* stableID = target.is_valid() ? target.try_get<Components::StableSceneID>() : nullptr;
         if (!stableID) return result;
-        result.status = HairTargetStatus::Found;
+        result.status = org::hair::HairTargetStatus::Found;
         result.handle = stableID->value;
         // The pose of the first mesh instance that has a skin.
         for (const auto& meshInstance : target.get<Components::MeshInstances>().meshInstances) {
@@ -102,7 +102,7 @@ public:
                 if (!meshInstance) continue;
                 auto proxy = br::extensions::FindMeshCollisionProxy(meshInstance->GetMesh());
                 if (!proxy) continue;
-                HairTargetMeshProxy mesh;
+                org::hair::HairTargetMeshProxy mesh;
                 mesh.proxy = ToHairProxy(std::move(proxy));
                 if (meshInstance->HasSkin()) mesh.skeleton = WrapSkeleton(meshInstance->GetSkin());
                 result.meshProxies.push_back(std::move(mesh));
@@ -140,14 +140,14 @@ bool ReadImage(const org::services::BufferImage& image, std::size_t offset, void
 }
 
 // The CPU image of a published per-object buffer version. A PerObjectCB row begins with the model and previous model matrix.
-class BrPublishedTransforms final : public IHairFrameTransforms {
+class BrPublishedTransforms final : public org::hair::IHairFrameTransforms {
 public:
     BrPublishedTransforms(std::shared_ptr<const org::services::BufferImage> image, std::uint32_t rowStride)
         : m_image(std::move(image)), m_rowStride(rowStride) {}
 
-    bool Read(std::uint32_t row, HairObjectMatrices& out) const override
+    bool Read(std::uint32_t row, org::hair::HairObjectMatrices& out) const override
     {
-        return m_rowStride >= sizeof(HairObjectMatrices) &&
+        return m_rowStride >= sizeof(org::hair::HairObjectMatrices) &&
             ReadImage(*m_image, static_cast<std::size_t>(row) * m_rowStride, &out, sizeof(out));
     }
 
@@ -158,21 +158,21 @@ private:
 
 } // namespace
 
-HairSceneSubscription BrHairSceneSource::SubscribeSceneUpdates(std::function<void(IHairSceneQuery&)> callback)
+org::hair::HairSceneSubscription BrHairSceneSource::SubscribeSceneUpdates(std::function<void(org::hair::IHairSceneQuery&)> callback)
 {
     auto hook = std::make_shared<br::render::SceneMutationSubscription>(
         m_renderer.AddSceneMutationHook([callback = std::move(callback)](Scene& scene) {
             BrHairSceneQuery query(scene);
             callback(query);
         }));
-    return HairSceneSubscription([hook] { hook->Reset(); });
+    return org::hair::HairSceneSubscription([hook] { hook->Reset(); });
 }
 
-std::optional<HairTargetRenderState> BrHairSceneSource::FindRenderState(HairSceneHandle target) const
+std::optional<org::hair::HairTargetRenderState> BrHairSceneSource::FindRenderState(org::hair::HairSceneHandle target) const
 {
     const auto state = br::extensions::FindSceneEntityRenderState(target);
     if (!state) return std::nullopt;
-    HairTargetRenderState result;
+    org::hair::HairTargetRenderState result;
     result.transformRow = state->perObjectBufferIndex;
     result.skinningInstanceSlot = state->skinningInstanceSlot;
     return result;
@@ -183,16 +183,16 @@ void BrHairSceneSource::RequestMeshProxies(std::string sourcePathPart, std::uint
     br::extensions::RequestMeshCollisionProxies(std::move(sourcePathPart), maxTriangles);
 }
 
-std::vector<HairMeshProxy> BrHairSceneSource::FindSourceMeshProxies(std::string_view sourcePathPart) const
+std::vector<org::hair::HairMeshProxy> BrHairSceneSource::FindSourceMeshProxies(std::string_view sourcePathPart) const
 {
-    std::vector<HairMeshProxy> proxies;
+    std::vector<org::hair::HairMeshProxy> proxies;
     for (auto& proxy : br::extensions::FindMeshCollisionProxies(sourcePathPart)) proxies.push_back(ToHairProxy(std::move(proxy)));
     return proxies;
 }
 
-HairFrameObjects BrFrameObjects(const UpdateContext& context)
+org::hair::HairFrameObjects BrFrameObjects(const UpdateContext& context)
 {
-    HairFrameObjects objects;
+    org::hair::HairFrameObjects objects;
     const auto publishedObjects = context.publishedRendererState
         ? context.publishedRendererState->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()
         : nullptr;
@@ -203,4 +203,4 @@ HairFrameObjects BrFrameObjects(const UpdateContext& context)
     return objects;
 }
 
-} // namespace br::hair
+} // namespace br::render

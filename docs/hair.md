@@ -2,7 +2,7 @@
 
 `Plugins/Hair/` is a proof of concept for strand hair: grooms made of individual curves, a level of detail that removes
 strands and vertices continuously, and a guide set sized for simulation that follows the view. It is a plugin beside
-`Plugins/ProceduralWind/` and is expected to be reworked. Everything is in namespace `br::hair`.
+`Plugins/ProceduralWind/` and is expected to be reworked. Everything is in namespace `org::hair`.
 
 The full development record (step-by-step measurements) is in git history before this rewrite: `git show 234ca86b:docs/hair.md`.
 
@@ -54,7 +54,7 @@ Cem Yuksel .hair ─────┼─> GroomSource ──BuildGroom──> Buil
 Alembic groom ────────┘        (+ optional ScalpMesh)            <──LoadGroomFile──
 ```
 
-`GroomSource` ([`GroomSource.h`](../Plugins/Hair/include/Hair/GroomSource.h)): polylines root to tip
+`GroomSource` ([`GroomSource.h`](../Plugins/Hair/include/ORGHair/GroomSource.h)): polylines root to tip
 (`strandPointOffsets`, `positions`, `widths` = diameters), optional per-point `colors`, optional per-strand `guideFlags`,
 `groupIds`, `rootUVs`, `closestGuides`, `closestGuideWeights` (empty or one per strand), and an optional rig
 ([Ties, bundles and braids](#ties-bundles-and-braids-s7)). `ValidateGroomSource` checks sizes, at least 2 points per
@@ -82,7 +82,7 @@ Ogawa archive (built without HDF5), no curves, malformed attributes. Alembic/Ima
 
 ### Builder
 
-`BuildGroom(GroomSource, optional ScalpMesh, GroomBuildSettings) -> BuiltGroom` ([`GroomBuilder.h`](../Plugins/Hair/include/Hair/GroomBuilder.h),
+`BuildGroom(GroomSource, optional ScalpMesh, GroomBuildSettings) -> BuiltGroom` ([`GroomBuilder.h`](../Plugins/Hair/include/ORGHair/GroomBuilder.h),
 [`GroomBuilder.cpp`](../Plugins/Hair/src/GroomBuilder.cpp)); deterministic. Stages:
 
 1. **Check inputs** (`ValidateGroomSource`, >= 1 strand, finite values, settings in range, well-formed scalp).
@@ -105,12 +105,12 @@ Source colours, group ids and root UVs are not carried into the built groom.
 | `RegisterHairCommands` | `HairCommands.h` | Control commands for the control pipe and C# scenarios. |
 
 ```cpp
-const auto hairRuntime = std::make_shared<br::hair::HairRuntime>();
-recipe.AddExtension("Hair", [hairRuntime] { return std::make_unique<br::hair::HairExtension>(hairRuntime); },
+const auto hairRuntime = std::make_shared<org::hair::HairRuntime>();
+recipe.AddExtension("Hair", [hairRuntime] { return std::make_unique<org::hair::HairExtension>(hairRuntime); },
     br::render::kVisibilityEpoch);
 renderer.Initialize(hwnd, width, height, std::move(recipe));
 hairRuntime->Initialize(renderer);                      // the scene hook
-br::hair::RegisterHairCommands(commands, hairRuntime);
+org::hair::RegisterHairCommands(commands, hairRuntime);
 // ... hairRuntime->Shutdown() before renderer.Cleanup().
 ```
 
@@ -237,7 +237,7 @@ Registration order in `HairExtension.cpp`, all before culling: `Hair::Select`, `
 Ordering rationale (load-bearing):
 
 - Select through Evaluate need only transforms and the main camera, so they run before culling; Evaluate is last, drawing from the guide state the two sim passes leave.
-- **Queues (S14a).** Every hair pass is an `ExternalPassDesc::Compute` pass: it runs on the renderer's compute queue, in line with the frame's other compute passes, so the culling waits behind Select..Voxelize. `hair.sim {async}` (`BR_HAIR_ASYNC=1`; takes effect at the next graph build) pins Select..Voxelize to the extension's own compute queue `Hair.Async` (made in `HairExtension::Initialize`, ManualOnly; `ExternalPassDesc::OnQueue`) and replaces their hard `Before(culling)` anchor with `After("CLod::StreamingBeginFramePass")` + `Before("Hair::Classify")`: the graph's cross-queue wait sits before the rasterizer's first pass (and the shadow passes that read guide state). Off by default: with three grooms the sim's groups still fill the register file ([S14a results](#s14a-results), [S14b results](#s14b-results)).
+- **Queues (S14a).** Every hair pass is an `ExternalPassDesc::Compute` pass: it runs on the renderer's compute queue, in line with the frame's other compute passes, so the culling waits behind Select..Voxelize. `hair.sim {async}` (`ORGHAIR_ASYNC=1`; takes effect at the next graph build) pins Select..Voxelize to the extension's own compute queue `Hair.Async` (made in `HairExtension::Initialize`, ManualOnly; `ExternalPassDesc::OnQueue`) and replaces their hard `Before(culling)` anchor with `After("CLod::StreamingBeginFramePass")` + `Before("Hair::Classify")`: the graph's cross-queue wait sits before the rasterizer's first pass (and the shadow passes that read guide state). Off by default: with three grooms the sim's groups still fill the register file ([S14a results](#s14a-results), [S14b results](#s14b-results)).
 - The rasterizer depth-tests against the opaque visibility buffer: it is placed after `MaterialHistogramPass` (the first pass that reads the finished buffer), which is after every pass that writes it whatever the CLod configuration. It runs before `EvaluateMaterialGroupsPass` because the resolve follows that and reads the target.
 - The resolve overwrites what material evaluation and `CLodOpaque::LinearDepthCopyPass2` wrote at hair pixels, so it follows both and runs before the renderer's `DepthPyramid::Phase2` (Plugins/DepthPyramid) builds the depth mips, therefore before everything that reads depth (VSM page marking, AO, light culling, deferred shading, upscaler). A CLod configuration without the second depth copy has no such anchor.
 - The layered passes need the lit frame (deferred pass also draws the sky) with reflections, the light buffers and VSM pages, and must run before the Post epoch's motion-vector dilation and upscaler. Their order against the renderer's other transparents is not pinned.
@@ -263,7 +263,7 @@ the stamped buffer it replaced. The simulation's passes take the previous model 
 
 ### Data model
 
-A `BuiltGroom` is the arrays of [`HairGPUTypes.h`](../Plugins/Hair/include/Hair/HairGPUTypes.h), in groom rest space; indices are groom-relative.
+A `BuiltGroom` is the arrays of [`HairGPUTypes.h`](../Plugins/Hair/include/ORGHair/HairGPUTypes.h), in groom rest space; indices are groom-relative.
 
 | Array | Element | Indexed by |
 |---|---|---|
@@ -291,7 +291,7 @@ A generated 50,000-strand curly groom builds to 1,024 clusters and 4,096 guides 
 
 ### The `.groom` file
 
-[`GroomFile.h`](../Plugins/Hair/include/Hair/GroomFile.h): little-endian, 320-byte `GroomFileHeader` then the raw arrays, uncompressed.
+[`GroomFile.h`](../Plugins/Hair/include/ORGHair/GroomFile.h): little-endian, 320-byte `GroomFileHeader` then the raw arrays, uncompressed.
 
 | Header field | Meaning |
 |---|---|
@@ -313,10 +313,10 @@ save is byte identical.
 
 ### LOD invariants
 
-`HairLodStrandCount` ([`HairLod.h`](../Plugins/Hair/include/Hair/HairLod.h)): at detail level `l` in (0,1] a cluster of `N`
+`HairLodStrandCount` ([`HairLod.h`](../Plugins/Hair/include/ORGHair/HairLod.h)): at detail level `l` in (0,1] a cluster of `N`
 strands with offset `d` draws `ceil(l*(N+d))` clamped to `[1,N]`, the first that many of the cluster. Rules a view needs
 (detail from strand spacing, boundary strand weight, width scale, vertex level and geomorph) are in
-[`HairLodShared.h`](../Plugins/Hair/include/Hair/HairLodShared.h), compiled as C++ and HLSL (the select shader includes the
+[`HairLodShared.h`](../Plugins/Hair/include/ORGHair/HairLodShared.h), compiled as C++ and HLSL (the select shader includes the
 same file). Tests: `GroomBuilderTests.cpp` (`CheckBuiltGroom` on every built groom), `AlembicGroomTests.cpp`.
 
 Invariants that other code relies on:
@@ -587,7 +587,7 @@ pixel on a close `wStraight`.)
 
 | `hair.render` field | Default | Meaning |
 |---|---|---|
-| `raster` | `auto` | `direct`, `culled` or `auto` (lets go a tenth below the threshold). `BR_HAIR_RASTER` sets the start value. |
+| `raster` | `auto` | `direct`, `culled` or `auto` (lets go a tenth below the threshold). `ORGHAIR_RASTER` sets the start value. |
 | `auto_width_pixels` | 0.75 | Widest strand on screen (at the middle of the groom bounds) from which `auto` culls. |
 | `first_pass` | `previous` | `previous`, `prefix`, `both`, `all`. |
 | `opaque_coverage` | true | Whole-pixel strand saturates coverage (both rasterizers); off: adds 1 and disables `occlude_opaque`. |
@@ -715,7 +715,7 @@ marches it from every lit vertex toward each light and four environment directio
 
 **Scalp**: a strand's first segment marks the voxels under its root (`scalp_depth` 3 voxels, starting 2 voxels along the strand direction into the head) as scalp; a march reading it ends with nothing arriving. Where no hair grows there is no shell.
 
-**Marching** (`HairMarchVolume` in [`hairVolume.hlsli`](../Plugins/Hair/shaders/hairVolume.hlsli)): from `bias` (1) voxels along the ray to where it leaves the box (or reaches a spot/point light), `steps` (8) samples toward a light, `environment_steps` (4) toward an environment direction; sample `i` of `n` at fraction `((i+offset)/n)^2` (short steps near the vertex); the first two samples trilinear, the rest one voxel; `offset` is the vertex's own number (`jitter vertex`) or per frame (`jitter frame`). The bias skips the voxel(s) where deposits spread beside the vertex. A layer thinner than a voxel is one density to every vertex in it. Arithmetic is [`HairVolumeShared.h`](../Plugins/Hair/include/Hair/HairVolumeShared.h), shared with `HairCoreTests`.
+**Marching** (`HairMarchVolume` in [`hairVolume.hlsli`](../Plugins/Hair/shaders/hairVolume.hlsli)): from `bias` (1) voxels along the ray to where it leaves the box (or reaches a spot/point light), `steps` (8) samples toward a light, `environment_steps` (4) toward an environment direction; sample `i` of `n` at fraction `((i+offset)/n)^2` (short steps near the vertex); the first two samples trilinear, the rest one voxel; `offset` is the vertex's own number (`jitter vertex`) or per frame (`jitter frame`). The bias skips the voxel(s) where deposits spread beside the vertex. A layer thinner than a voxel is one density to every vertex in it. Arithmetic is [`HairVolumeShared.h`](../Plugins/Hair/include/ORGHair/HairVolumeShared.h), shared with `HairCoreTests`.
 
 | `hair.volume` field | Default | Meaning |
 |---|---|---|
@@ -780,7 +780,7 @@ colour (a shadow is grey).
 
 Layered-path fibre response: the real-time form of Marschner et al.: **R** (white primary highlight), **TT** (coloured,
 forward, glows against the light) and **TRT** (strongly coloured secondary highlight), each M (longitudinal) x D (azimuthal) x
-A (Fresnel and absorption). One text for shader and CPU: [`HairBsdfShared.h`](../Plugins/Hair/include/Hair/HairBsdfShared.h)
+A (Fresnel and absorption). One text for shader and CPU: [`HairBsdfShared.h`](../Plugins/Hair/include/ORGHair/HairBsdfShared.h)
 compiles as HLSL and C++; `hairBsdf.hlsli` includes it and adds material and entry point; `HairBsdfTests.cpp` checks the same
 file (no GPU self-check). `HairSampleBsdf`/`HairPdfBsdf` are declared with no bodies (for a path tracer).
 
@@ -830,7 +830,7 @@ the same way. `sigma_a` is given directly or by (last given wins): `preset` (`bl
 
 #### Multiple scattering
 
-[`HairScatterShared.h`](../Plugins/Hair/include/Hair/HairScatterShared.h): Zinke et al. dual scattering, shared with tests.
+[`HairScatterShared.h`](../Plugins/Hair/include/ORGHair/HairScatterShared.h): Zinke et al. dual scattering, shared with tests.
 With expected fibre count `n` from the march: direct share `exp(-n)` lights the fibre through its own lobes; `T_f - exp(-n)`
 with `T_f = exp(-n(1-a_f))` arrives forward scattered (widened lobes, azimuth averaged over the half circle facing the light,
 times `density_factor`); the **local** backscatter lobe (`f_back`, `A_b`, shift `Delta_b`, variance `sigma_b^2`) is lit by
@@ -986,7 +986,7 @@ previous root frame. A guide starts on its rigid pose at rest when its instance 
 turned on, and when its root moved > `teleport_distance` in a frame. An instance simulated before but not in the frame before
 resumes from the shape its rows hold, at rest.
 
-**Time.** Fixed step `step_seconds` (1/60) of `substeps` (2 since S19e, 4 before; `HairSimSettings`, `BR_HAIR_SUBSTEPS`); an accumulator yields whole steps; at most
+**Time.** Fixed step `step_seconds` (1/60) of `substeps` (2 since S19e, 4 before; `HairSimSettings`, `ORGHAIR_SUBSTEPS`); an accumulator yields whole steps; at most
 `max_steps` (4) a frame, the excess is dropped and counted (`dropped_seconds`, `capped_frames`). Deterministic with the
 scenario fixed time step. A guide takes extra substeps (up to 64, `HAIR_SIM_MAX_SUBSTEPS`) when its root, fastest point or an end
 of one of its colliders (S11b: those its broad phase keeps) would cover > 8 mm in one (`HAIR_SIM_SUBSTEP_TRAVEL`). A frame with no step still moves root and colliders
@@ -1003,7 +1003,7 @@ own length (a guide raised to 4 or more substeps by travel runs plain backward E
 into 32 ticks and gives a frame `HAIR_ROD_GUARD_HALVING_BUDGET` (32) halvings a base substep, so at 2 its shortest part is 1/3,840 s and
 its budget 64 halvings a frame (128 at 4); `guard_capped` was 0 in every Tier R stress case ([S19e results](#s19e-results-stage-12-summary)).
 
-**Solvers** (`hair.sim {solver}`; changing it restarts every guide; `BR_HAIR_SOLVER` sets the start value):
+**Solvers** (`hair.sim {solver}`; changing it restarts every guide; `ORGHAIR_SOLVER` sets the start value):
 
 - `rod` (default): Kirchhoff rod, material frame per segment, bend/stretch/twist in one banded direct solve with unilateral contact, [The rod solver](#the-rod-solver).
 - `fast` (`current` before S17c, still accepted): XPBD, a direct bend solve (S17d2), anchored shape pull, exact stretch solve, the groom's material; the cheap tier (0.2-0.5x rod's `Hair::Simulate` in motion; curls stretch under hard motion, hair sags off its groomed shape). Also per groom (S17b, `hair.load`/`hair.attach`/`hair.material {solver}`). [The fast solver](#the-fast-solver).
@@ -1047,7 +1047,7 @@ colliders' travel and retested (an own collider's box grown by the root shift). 
 admission, friction, tunnel count, guard futility and squeeze, covered guides, field faces) iterates only the mask, in slot order; the
 substep count, the guard's part travel and sleep take only the kept colliders' travel, a kept collider's turn or placement wakes the
 guide, and a collider elsewhere costs one box test a frame. The mask is taken once, for a guide that may be awake or whose colliders
-moved (S11d: one call site). The clearance metric still measures every collider. `hair.sim {broad_check}` (`BR_HAIR_BROAD_CHECK`,
+moved (S11d: one call site). The clearance metric still measures every collider. `hair.sim {broad_check}` (`ORGHAIR_BROAD_CHECK`,
 measurement) also tests the left-out colliders wherever contacts are tested and counts what they would have touched (`broad_misses`,
 must be 0, logged as an error; `broad_closest`); metrics `broad_colliders_mean`, `substep_histogram` (guides by substeps asked: 4, 8,
 16, 32, 64). S12b: inside a guide's loops a point outside a kept collider's swept box (grown by the margin, the contact band and the
@@ -1066,22 +1066,22 @@ slack) skips that collider's gap in the collision passes, contact normals, admis
 | `damping`, `bend_compliance`, `friction` | 3, 1e-5, 0.3 | Retired in S17c (accepted, no effect): the fast solver takes its groom's material. |
 | `shape_compliance` | 0.01 | s^2 at the tip, `fast`; 0 = hold rigid pose. |
 | `stretch_compliance` | 0 | `fast`, per unit mass and constraint. |
-| `step_seconds`, `substeps`, `max_steps` | 1/60, 2, 4 | S19e: `substeps` 2 (was 4) for both solvers; 4 is the higher-quality setting: the reference S19a's criteria are measured against (2 meets them all: S19b, S19b2), at 1.5-1.8x 2's cost in gusts. `BR_HAIR_SUBSTEPS`. ([S19e results](#s19e-results-stage-12-summary)) |
-| `fast_substeps` | 0 | S18a: the fast solver's base substeps a step (0: `substeps`, 2 since S19e). Measured before S19e as an option: 2 cuts fast's wind-only cost 30-35% and passes the stress suite, but its release drift p95 is 4x (0.34-0.38 mm against 0.08-0.09, limit 0.5); 1 fails it (1.3-1.5 mm). S18c, with the stretch fold: drift 0.32-0.36 mm, gusts -27-32% (-34-41% with `fast_stretch_passes` 1). S19b: with the large-step fixes, drift p95 2 um and damping and wind as at 4 substeps, gusts -31-33%. `BR_HAIR_FAST_SUBSTEPS`. ([S18a results](#s18a-results), [S18c results](#s18c-results), [S19b results](#s19b-results)) |
-| `fast_stretch_passes` | 3 | S18c: the fast solver's collide + stretch passes after its direct solve (at most 3; an instance on the fallback sweep keeps 3). 1 is an option: gusts 13-15% cheaper, the stress suite within launch noise, but on the CPU a strand resting over a capsule never settles (20-35 mm/s at rest against 0.01); 0 is 20% cheaper and leaves curls awake at rest. `BR_HAIR_FAST_STRETCH_PASSES`. S19c: with `fast_contact_solve` one pass settles the CPU drape (0.02 mm/s), but costs about what 3 passes do and fails the GPU wind and artefact criteria. ([S18c results](#s18c-results), [S19c results](#s19c-results)) |
-| `fast_contact_solve` | false | S19c, option: contacts held along their normal in the fast solver's direct solve, released and solved again when pulled off ([The fast solver](#the-fast-solver)). CPU drape settles at 1 stretch pass and at 2 substeps; GPU: gust fastest-point spikes (wavy 2.73 -> 5.9-6.3 m/s), curly hard-shake frame stretch 2-3%; Simulate +5-17% in gusts at 3 passes. `BR_HAIR_FAST_CONTACT_SOLVE`. ([S19c results](#s19c-results)) |
-| `fast_inertial`, `fast_pull_in_solve`, `fast_theta` | true, true, true | S19b: the fast solver's large-step corrections ([The fast solver](#the-fast-solver)). `BR_HAIR_FAST_INERTIAL`, `BR_HAIR_FAST_PULL_SOLVE`, `BR_HAIR_FAST_THETA`. |
-| `relative_substeps` | true | S18a: substeps from the less of world travel and travel relative to the instance's rigid pose path (above); false: world travel alone. Turns 23-30% and drops 7-31% fewer substeps, quality within launch noise, shakes and wind unchanged. `BR_HAIR_RELATIVE_SUBSTEPS`. |
+| `step_seconds`, `substeps`, `max_steps` | 1/60, 2, 4 | S19e: `substeps` 2 (was 4) for both solvers; 4 is the higher-quality setting: the reference S19a's criteria are measured against (2 meets them all: S19b, S19b2), at 1.5-1.8x 2's cost in gusts. `ORGHAIR_SUBSTEPS`. ([S19e results](#s19e-results-stage-12-summary)) |
+| `fast_substeps` | 0 | S18a: the fast solver's base substeps a step (0: `substeps`, 2 since S19e). Measured before S19e as an option: 2 cuts fast's wind-only cost 30-35% and passes the stress suite, but its release drift p95 is 4x (0.34-0.38 mm against 0.08-0.09, limit 0.5); 1 fails it (1.3-1.5 mm). S18c, with the stretch fold: drift 0.32-0.36 mm, gusts -27-32% (-34-41% with `fast_stretch_passes` 1). S19b: with the large-step fixes, drift p95 2 um and damping and wind as at 4 substeps, gusts -31-33%. `ORGHAIR_FAST_SUBSTEPS`. ([S18a results](#s18a-results), [S18c results](#s18c-results), [S19b results](#s19b-results)) |
+| `fast_stretch_passes` | 3 | S18c: the fast solver's collide + stretch passes after its direct solve (at most 3; an instance on the fallback sweep keeps 3). 1 is an option: gusts 13-15% cheaper, the stress suite within launch noise, but on the CPU a strand resting over a capsule never settles (20-35 mm/s at rest against 0.01); 0 is 20% cheaper and leaves curls awake at rest. `ORGHAIR_FAST_STRETCH_PASSES`. S19c: with `fast_contact_solve` one pass settles the CPU drape (0.02 mm/s), but costs about what 3 passes do and fails the GPU wind and artefact criteria. ([S18c results](#s18c-results), [S19c results](#s19c-results)) |
+| `fast_contact_solve` | false | S19c, option: contacts held along their normal in the fast solver's direct solve, released and solved again when pulled off ([The fast solver](#the-fast-solver)). CPU drape settles at 1 stretch pass and at 2 substeps; GPU: gust fastest-point spikes (wavy 2.73 -> 5.9-6.3 m/s), curly hard-shake frame stretch 2-3%; Simulate +5-17% in gusts at 3 passes. `ORGHAIR_FAST_CONTACT_SOLVE`. ([S19c results](#s19c-results)) |
+| `fast_inertial`, `fast_pull_in_solve`, `fast_theta` | true, true, true | S19b: the fast solver's large-step corrections ([The fast solver](#the-fast-solver)). `ORGHAIR_FAST_INERTIAL`, `ORGHAIR_FAST_PULL_SOLVE`, `ORGHAIR_FAST_THETA`. |
+| `relative_substeps` | true | S18a: substeps from the less of world travel and travel relative to the instance's rigid pose path (above); false: world travel alone. Turns 23-30% and drops 7-31% fewer substeps, quality within launch noise, shakes and wind unchanged. `ORGHAIR_RELATIVE_SUBSTEPS`. |
 | `wind`, `gust_amplitude`, `gust_frequency` | `[0,0,0]`, 0.5, 0.7 | m/s; share of speed the wind varies by; Hz. |
 | `wind_source`, `procedural_wind_speed` | `procedural`, 10 | `procedural`: ProceduralWind's field where in graph and blowing, else `wind`; `hair`: `wind` always. m/s at field strength 1. |
 | `collision_margin` | 0.002 | Metres. |
 | `teleport_distance` | 1 | Metres a root may move in a frame before its guide restarts. |
-| `dispatch` | `team` | S12d: `team` ([The team kernel](#the-team-kernel-s12d)); S15a: `split` ([The split kernels](#the-split-kernels-s15a)); S11c: `inline` (one thread a guide, rest test first) or `ranks` (every guide through the solver's frame, as before S11c; comparisons). `BR_HAIR_DISPATCH`. |
-| `split_rounds`, `split_adaptive` | 32, true | S15a: the most rounds of part kernels the CPU records, and whether it records one more than the most parts a guide took in the last 8 frames read back instead. `BR_HAIR_SPLIT_ROUNDS`, `BR_HAIR_SPLIT_ADAPTIVE`. |
-| `async` | false | S14a: the passes before culling on the plugin's own compute queue ([Passes](#passes)); applied at the next graph build. `BR_HAIR_ASYNC`. |
+| `dispatch` | `team` | S12d: `team` ([The team kernel](#the-team-kernel-s12d)); S15a: `split` ([The split kernels](#the-split-kernels-s15a)); S11c: `inline` (one thread a guide, rest test first) or `ranks` (every guide through the solver's frame, as before S11c; comparisons). `ORGHAIR_DISPATCH`. |
+| `split_rounds`, `split_adaptive` | 32, true | S15a: the most rounds of part kernels the CPU records, and whether it records one more than the most parts a guide took in the last 8 frames read back instead. `ORGHAIR_SPLIT_ROUNDS`, `ORGHAIR_SPLIT_ADAPTIVE`. |
+| `async` | false | S14a: the passes before culling on the plugin's own compute queue ([Passes](#passes)); applied at the next graph build. `ORGHAIR_ASYNC`. |
 | `team_cooperative` | 16 | S12d, the team kernel's option (its section; S18e removed `team_sort` and `team_costly`). |
-| `team_order` | `auto` | S16c: each instance's guides sorted into the team (and split) kernel's groups by last frame's work ([The team kernel](#the-team-kernel-s12d)); `on`/true, `off`/false, or S16d's `auto`: sorted in a frame whose simulate dispatch has more groups than `team_resident_groups`. `BR_HAIR_TEAM_ORDER` (0, 1, auto). |
-| `team_resident_groups` | 0 | S16d: the team kernel's groups the GPU holds at once, for `auto`; 0 = from the device (2 an SM; SMs = D3D12 `TotalLaneCount` / 128; 64 if unknown). `hair.sim` reports `team_ordered`, `simulate_groups`, `team_resident_groups_used`. `BR_HAIR_TEAM_RESIDENT_GROUPS`. |
+| `team_order` | `auto` | S16c: each instance's guides sorted into the team (and split) kernel's groups by last frame's work ([The team kernel](#the-team-kernel-s12d)); `on`/true, `off`/false, or S16d's `auto`: sorted in a frame whose simulate dispatch has more groups than `team_resident_groups`. `ORGHAIR_TEAM_ORDER` (0, 1, auto). |
+| `team_resident_groups` | 0 | S16d: the team kernel's groups the GPU holds at once, for `auto`; 0 = from the device (2 an SM; SMs = D3D12 `TotalLaneCount` / 128; 64 if unknown). `hair.sim` reports `team_ordered`, `simulate_groups`, `team_resident_groups_used`. `ORGHAIR_TEAM_RESIDENT_GROUPS`. |
 | `frame_seconds` | 0 | > 0: every frame simulates this much time (needed for the statistical profiler, whose frames have dt 0). |
 | `follow_publication` | false | Simulate the scene's updates' time, not frames' ([below](#frames-that-do-not-follow-one-another)). |
 | `lod_full_coverage`, `lod_level0_coverage`, `lod_off_coverage` | 1, 0.125, 0.03 | Coverages at which every guide / level 0 alone / nothing is simulated. |
@@ -1112,7 +1112,7 @@ counted); rod: `contact_releases`, `contact_resolves`, `contact_admissions`, `so
 
 #### The team kernel (S12d)
 
-`hair.sim {dispatch: "team"}` (the default since S12d; `BR_HAIR_DISPATCH`) runs the rod solver's frame with the lanes of a thread
+`hair.sim {dispatch: "team"}` (the default since S12d; `ORGHAIR_DISPATCH`) runs the rod solver's frame with the lanes of a thread
 group working together on the points of the group's guides: entry `HairSimulateRodTeamCS`
 ([`hairSimulateTeam.hlsli`](../Plugins/Hair/shaders/hairSimulateTeam.hlsli)), 128 threads (`HAIR_TEAM_THREADS`) a `HairSimGroup` row
 (64 guides). Thread k < 64 is guide k's: it takes the frame's start and end exactly as `HairSimulate` (the same text,
@@ -1201,13 +1201,13 @@ rest test included) and keeps its guide's state between them in thread statics.
   bitwise.
 - **Options.** `team_cooperative` (0-64; 0 = never cooperative, 64 = always), `team_parallel` (S13b, a mask, 0: 1
   the in-wave stretch passes, 2 the in-wave frames step; slower with many guides, [S13b results](#s13b-results)).
-  `BR_HAIR_TEAM_COOPERATIVE`, `BR_HAIR_TEAM_PARALLEL`. S12d's `team_sort` (a part's collision work sorted into costly and cheap
+  `ORGHAIR_TEAM_COOPERATIVE`, `ORGHAIR_TEAM_PARALLEL`. S12d's `team_sort` (a part's collision work sorted into costly and cheap
   points; neutral) and `team_costly` (mixed) were removed in S18e: the sort's 8 KiB of group memory (`gsT_Order`) cost the default
   2-6% in gusts ([S18e results](#s18e-results-stage-11-summary)).
 
 #### The split kernels (S15a)
 
-`hair.sim {dispatch: "split"}` (`BR_HAIR_DISPATCH=split`) runs the team kernel's frame as a chain of kernels, so that each phase has its own
+`hair.sim {dispatch: "split"}` (`ORGHAIR_DISPATCH=split`) runs the team kernel's frame as a chain of kernels, so that each phase has its own
 register allocation and the GPU drains between them. It covers what the team kernel covers (the CPU falls back to it, or to the inline
 kernel, as `team` does), takes the same groups (128 threads, 64 guides) and the same text: the part loop's phases are generated from
 `HairSimulateTeam`'s loop ([`hairSimulateSplit.hlsli`](../Plugins/Hair/shaders/hairSimulateSplit.hlsli), `hair_tools/hairS15a/gen_split.py`;
@@ -1255,13 +1255,13 @@ through 24 repeats and 12 skips. Run-to-run variation of publication-driven case
 
 ### The rod solver
 
-`hair.sim {solver: "rod"}` is the default (`BR_HAIR_SOLVER`, `BR_HAIR_ROD_BEND_COMPLIANCE`, `BR_HAIR_ROD_SHAPE_COMPLIANCE` set
+`hair.sim {solver: "rod"}` is the default (`ORGHAIR_SOLVER`, `ORGHAIR_ROD_BEND_COMPLIANCE`, `ORGHAIR_ROD_SHAPE_COMPLIANCE` set
 start values); `fast` stays as the cheap tier, `cosserat` as an option. A guide is a Kirchhoff rod (inextensible,
 unshearable Cosserat): points plus a unit quaternion per segment (`Hair.GuideFrames`: two `float4` per row, this and the
 previous frame's, groom rest space to world; the segment starting at the row's point; last row none). Rest frames are the
 groomed strand's Bishop frames. Entry `HairSimulateRodCS` ([`hairRod.hlsli`](../Plugins/Hair/shaders/hairRod.hlsli)); row,
 frame, contact and block arithmetic is one text for the shader and CPU tests
-([`HairRodShared.h`](../Plugins/Hair/include/Hair/HairRodShared.h), [`HairBendRowShared.h`](../Plugins/Hair/include/Hair/HairBendRowShared.h),
+([`HairRodShared.h`](../Plugins/Hair/include/ORGHair/HairRodShared.h), [`HairBendRowShared.h`](../Plugins/Hair/include/ORGHair/HairBendRowShared.h),
 CPU substep `tests/HairRodCpu.h`).
 
 #### Model
@@ -1276,7 +1276,7 @@ CPU substep `tests/HairRodCpu.h`).
     rest shift `s = alpha mu` was applied as a straight move, so the rows asked a smaller turn than the rest state needs. The shift is now
     `l tan(t)` for `t = |s| / l` (series to `t^7`), the quarter-segment cap applied to `t`. Before, the rod rested 0.5-0.7 mm (CPU, curly)
     below its groom at any h; the pull's lift (next) cancelled it at 4 substeps by coincidence.
-  - *Pull in the solve* (`rod_pull_in_solve`, default true, `BR_HAIR_ROD_PULL_SOLVE`). The shape pull projects before the solve (operator
+  - *Pull in the solve* (`rod_pull_in_solve`, default true, `ORGHAIR_ROD_PULL_SOLVE`). The shape pull projects before the solve (operator
     splitting) and took a share `h^2 / (kappa u^2)` of gravity off it: the hair rested higher by an amount growing as h^2 (S19a's upward
     drift). The projection stays, and each point's inverse mass in the solve becomes `c / (1 + c)`, `c = kappa u^2 / (theta h)^2` (times the
     drag weight with `drag_in_solve`), so the solve sees the pull's stiffness. Written in the AIR scratch row's `.w` high half
@@ -1286,7 +1286,7 @@ CPU substep `tests/HairRodCpu.h`).
     (`g_HairWeightRow`): their solves take the rows the AIR row shares (the guide thread's diagonal factor rows 6-8, only `xy` of 8; the
     cooperative solve's far block rows 6-8 whole). A weight kept in a scratch row there was overwritten between sweeps: 110 ms frames,
     then NaN in motion.
-  - *Theta step* (`rod_theta`, default true since S19b2, `BR_HAIR_ROD_THETA`): the fast solver's (below; shared `HairThetaOf`,
+  - *Theta step* (`rod_theta`, default true since S19b2, `ORGHAIR_ROD_THETA`): the fast solver's (below; shared `HairThetaOf`,
     the third block of `Hair.GuideFrames`; its `x + h v` in a fourth block, `HAIR_THETA_INERTIAL_ROW`, as the guarded part's start holds
     scratch rows 9-11). Acts only above 1/240 s substeps (`HairFramePlan::rodTheta`), so 4 substeps a 1/60 s step are unchanged. S19b ran
     it in the inline kernel only; S19b2 runs it in the inline, team and split kernels (`HairRodThetaStart` / `HairRodThetaEnd` in
@@ -1326,7 +1326,7 @@ CPU substep `tests/HairRodCpu.h`).
   the GPU), in the drop 0.03 / 1.0 / 3.4% on curls; rest, release drift and settling the same. They cost about 6% of the CPU substep (857
   / 825 / 803 ns a point), the solve the rest: cutting them saves little and takes away what the guard builds on
   ([S18c results](#s18c-results)).
-- **Segment contact (`rod_segment_contact`, S12c, option, off; `BR_HAIR_ROD_SEGMENT_CONTACT`).** Before the solve, a segment that passes into a capsule while both its points are outside it (`HairRodSegmentContacts`) is pushed out to the radius and margin along the side it was on at the substep's start, by its points' least-squares shares ((1 - s) and s; point 1 and pins take none, and a contact within a quarter of a kinematic end is left); each moved point takes that side as a contact plane in the solve (the field faces' `HAIR_ROD_FACE_ADMITTED` slot), so the solve does not move it back in and lets it go where it pulls. Capsules only (fields: S8b's position-level version on the ear was worse). `rod_segment_contact_post` (off) pushes again after the last stretch pass: nothing ends a frame inside, but peaks rise (7-16 m/s, 1.1%). Metric `segment_contacts`. [S12c results](#s12c-results).
+- **Segment contact (`rod_segment_contact`, S12c, option, off; `ORGHAIR_ROD_SEGMENT_CONTACT`).** Before the solve, a segment that passes into a capsule while both its points are outside it (`HairRodSegmentContacts`) is pushed out to the radius and margin along the side it was on at the substep's start, by its points' least-squares shares ((1 - s) and s; point 1 and pins take none, and a contact within a quarter of a kinematic end is left); each moved point takes that side as a contact plane in the solve (the field faces' `HAIR_ROD_FACE_ADMITTED` slot), so the solve does not move it back in and lets it go where it pulls. Capsules only (fields: S8b's position-level version on the ear was worse). `rod_segment_contact_post` (off) pushes again after the last stretch pass: nothing ends a frame inside, but peaks rise (7-16 m/s, 1.1%). Metric `segment_contacts`. [S12c results](#s12c-results).
 - **Collide and stretch** three times (exact stretch solve, bounded correction), then collide once more.
 - **Friction.**
   - **Default:** Coulomb friction in positions (Macklin 2014), bounded by the substep's accumulated normal reaction, relative to the collider's material point (`HairColliderSurfaceStep`), applied after the solve and before the stretch passes (after them it stretched guides 55%). A point takes friction only with a normal reaction (no 0.5 mm band; the old band was an energy source).
@@ -1385,17 +1385,17 @@ self-supporting upright length `(7.84 EI / q)^(1/3)` = 9.5, 14, 20, 30, 44 cm.
 | `rod_bend_compliance` | 0 | > 0: every groom's bend compliance at 1 cm (s^2) replaces its material's, for sweeps. |
 | `rod_shape_compliance` | 0.005 | s^2 at tip; 0 = no pull (a larger value is weaker). |
 | `inertia_scale`, `max_speed` | 1, 20 | Share of root acceleration felt; m/s clamp relative to root motion (0 = none). |
-| `rod_stick` | false | Static friction inside the solve. `BR_HAIR_ROD_STICK`. With the pull on it can keep draped hair moving. |
+| `rod_stick` | false | Static friction inside the solve. `ORGHAIR_ROD_STICK`. With the pull on it can keep draped hair moving. |
 | `rod_sag_free` | true | false (tests): rod without its sag-free rest state. |
-| `rod_friction_solve` | false | With `rod_stick`: friction through the solve and stretch passes. `BR_HAIR_ROD_FRICTION_SOLVE`. With the pull on, `rod_stick` + `rod_friction_solve` was the best configuration measured, and it stays an option. |
+| `rod_friction_solve` | false | With `rod_stick`: friction through the solve and stretch passes. `ORGHAIR_ROD_FRICTION_SOLVE`. With the pull on, `rod_stick` + `rod_friction_solve` was the best configuration measured, and it stays an option. |
 | `count_tunnels` | false | Count points a collider passes through (metric `tunnels`; costs a point x collider test per substep). |
-| `rod_guarded` | true | The guarded substep (above). `BR_HAIR_ROD_GUARDED`. Default since S10b (orchestrator's decision after S10a). |
-| `rod_field_faces` | true | S10e: a mesh field valley's second face as a second contact normal ([Mesh collision](#mesh-collision-s8a)). `BR_HAIR_ROD_FIELD_FACES`. |
-| `rod_frame_velocity` | true | S12a: a guide nearly still over the frame (largest point move under 5 sleep speeds) whose last substep is 4x faster and above the sleep speed ends the frame with its motion over the frame as its velocity (`HAIR_ROD_FRAME_VELOCITY_*`, metric `frame_velocity_guides`): substep-scale contact cycles stop keeping guides awake ([S12a results](#s12a-results)). `BR_HAIR_ROD_FRAME_VELOCITY`. |
-| `rod_goal_outside` | false | S12a: the shape pull's goal put out of the guide's colliders it lies in (`HAIR_ROD_GOAL_SWEEPS`; CPU `RodSettings::pullGoalOutside`). Mixed on the GPU, an option. `BR_HAIR_ROD_GOAL_OUTSIDE`. |
-| `rod_pull_in_solve` | true | S19b: the shape pull's stiffness in the solve's inverse masses (above). `BR_HAIR_ROD_PULL_SOLVE`. |
-| `rod_theta` | true | S19b: the theta step above 1/240 s substeps (no change at 4 substeps a 1/60 s step). S19b2: in every rod kernel, with the frames' twist predictor; default. `BR_HAIR_ROD_THETA`. ([S19b2 results](#s19b2-results)) |
-| `rod_frames_settle`, `rod_stretch_skip` | true, true | S16b-S16d, team and split kernels, in frames with sorted guides only (`team_order`; S16d): end the frames' update after a step that turned no frame more than 3e-3 rad (`HAIR_ROD_TWIST_SETTLE`); leave out a stretch pass after the first while the guide's largest strain after its last pass is at most 2e-5 (`HAIR_ROD_STRETCH_SKIP`) and no collision pass moved it since. Result-changing at that level ([S16c results](#s16c-results)). `BR_HAIR_ROD_FRAMES_SETTLE`, `BR_HAIR_ROD_STRETCH_SKIP`. |
+| `rod_guarded` | true | The guarded substep (above). `ORGHAIR_ROD_GUARDED`. Default since S10b (orchestrator's decision after S10a). |
+| `rod_field_faces` | true | S10e: a mesh field valley's second face as a second contact normal ([Mesh collision](#mesh-collision-s8a)). `ORGHAIR_ROD_FIELD_FACES`. |
+| `rod_frame_velocity` | true | S12a: a guide nearly still over the frame (largest point move under 5 sleep speeds) whose last substep is 4x faster and above the sleep speed ends the frame with its motion over the frame as its velocity (`HAIR_ROD_FRAME_VELOCITY_*`, metric `frame_velocity_guides`): substep-scale contact cycles stop keeping guides awake ([S12a results](#s12a-results)). `ORGHAIR_ROD_FRAME_VELOCITY`. |
+| `rod_goal_outside` | false | S12a: the shape pull's goal put out of the guide's colliders it lies in (`HAIR_ROD_GOAL_SWEEPS`; CPU `RodSettings::pullGoalOutside`). Mixed on the GPU, an option. `ORGHAIR_ROD_GOAL_OUTSIDE`. |
+| `rod_pull_in_solve` | true | S19b: the shape pull's stiffness in the solve's inverse masses (above). `ORGHAIR_ROD_PULL_SOLVE`. |
+| `rod_theta` | true | S19b: the theta step above 1/240 s substeps (no change at 4 substeps a 1/60 s step). S19b2: in every rod kernel, with the frames' twist predictor; default. `ORGHAIR_ROD_THETA`. ([S19b2 results](#s19b2-results)) |
+| `rod_frames_settle`, `rod_stretch_skip` | true, true | S16b-S16d, team and split kernels, in frames with sorted guides only (`team_order`; S16d): end the frames' update after a step that turned no frame more than 3e-3 rad (`HAIR_ROD_TWIST_SETTLE`); leave out a stretch pass after the first while the guide's largest strain after its last pass is at most 2e-5 (`HAIR_ROD_STRETCH_SKIP`) and no collision pass moved it since. Result-changing at that level ([S16c results](#s16c-results)). `ORGHAIR_ROD_FRAMES_SETTLE`, `ORGHAIR_ROD_STRETCH_SKIP`. |
 
 `hair.sim` refuses the old `rod_twist_ratio`.
 
@@ -1431,12 +1431,12 @@ Tests: `HairRodTests.cpp` (rest state, CPU substep; `HAIR_ROD_SHAKE`, `HAIR_ROD_
 ### The fast solver
 
 `hair.sim {solver:"fast"}` (every instance) or per groom (S17b, below); `current`, its name before S17c, is still accepted (also by
-`BR_HAIR_SOLVER`; `tier_far_current` for `tier_far_fast`). One substep for a guide of `n` points (S17d, S17d2): points 0 and 1 and pinned
+`ORGHAIR_SOLVER`; `tier_far_current` for `tier_far_fast`). One substep for a guide of `n` points (S17d, S17d2): points 0 and 1 and pinned
 points kinematic on the pose path; the rod's integration (S17f, below); shape pull toward
 the rigid pose with compliance `shape_compliance*u^2`; the bend constraints, and since S18c each segment's length, solved exactly (below); `fast_stretch_passes` (3) times
 collide then exact stretch (Thomas algorithm over the chain, pins as anchors); the length pass; collide once more, with Coulomb friction;
 the length clamp. XPBD small-step form: no stored multipliers, one thread a guide (`HairSimulateCS`). The bend rows' rest offsets carry a
-sag-free rest state fitted at load (S17e, below), so the groomed shape is the substep's fixed point under gravity. CPU reference: `include/Hair/HairFastCpu.h` (`fastcpu::Substep`, capsule colliders, the shared
+sag-free rest state fitted at load (S17e, below), so the groomed shape is the substep's fixed point under gravity. CPU reference: `include/ORGHair/HairFastCpu.h` (`fastcpu::Substep`, capsule colliders, the shared
 arithmetic of `HairRodShared.h`'s `HairFast*`); tests `tests/HairFastTests.cpp`.
 
 - **Substep count (S18a).** The rod's base count (`substeps`, 2 since S19e) unless `fast_substeps` (0) gives fast its own; travel adds
@@ -1445,14 +1445,14 @@ arithmetic of `HairRodShared.h`'s `HairFast*`); tests `tests/HairFastTests.cpp`.
   ([S19e results](#s19e-results-stage-12-summary)).
 - **Large-step accuracy (S19b, defaults).** Three changes that keep 2 substeps at 4's rest shape and damping ([S19b results](#s19b-results));
   at 4 substeps and more the theta step is the backward Euler step as before:
-  - *Inertial rows* (`fast_inertial`, `BR_HAIR_FAST_INERTIAL`). The bend rows' Jacobian was taken at the integrated positions. At rest
+  - *Inertial rows* (`fast_inertial`, `ORGHAIR_FAST_INERTIAL`). The bend rows' Jacobian was taken at the integrated positions. At rest
     those have moved by `h^2 g` from the kinematic and pinned points, so the rows next to them (which carry the sag-free prestress) were
     turned wrongly, an error growing as h^2: S18a's release drift. The rows are built at the inertial prediction `lin = x + h v` (before
     gravity, drag and the speed clamp; kept in scratch row `HAIR_SIM_SCRATCH_INERTIAL`, 9), and the constraint
     expanded `C(lin) + J (x - lin)` (`HairFastLinear`; CPU `FastBendDirect` with `lin`).
-  - *Pull in the solve* (`fast_pull_in_solve`, `BR_HAIR_FAST_PULL_SOLVE`): as the rod's (above); each point's inverse mass `c / (1 + c)`
+  - *Pull in the solve* (`fast_pull_in_solve`, `ORGHAIR_FAST_PULL_SOLVE`): as the rod's (above); each point's inverse mass `c / (1 + c)`
     (`HairFastPullWeight`), fractional weights in both sweeps.
-  - *Theta step* (`fast_theta`, `BR_HAIR_FAST_THETA`). Backward Euler's numerical damping grows with h (S19a: after-motion e-folding 10-25%
+  - *Theta step* (`fast_theta`, `ORGHAIR_FAST_THETA`). Backward Euler's numerical damping grows with h (S19a: after-motion e-folding 10-25%
     shorter at 2 substeps). Above 1/240 s the step mixes in the trapezoidal rule: `theta = 0.5 + 0.5 (1/240) / h` (`HairThetaOf`; 0.75 at
     2 substeps, 1 at 4). The prediction is `x_pred = lin + h^2 theta ((1 - theta) f + a)`: `a` the point's external acceleration this
     substep, everything the integration added to `lin` (gravity, drag, the speed clamp); `f` the constraint acceleration carried from
@@ -1486,10 +1486,10 @@ arithmetic of `HairRodShared.h`'s `HairFast*`); tests `tests/HairFastTests.cpp`.
   offset alike (1e3 moved the Yuksel models' rest 5.6 mm; 1e6 still failed). The sag-free fit folds the same way (`FastRestSettings::folded`:
   the walk takes `M^T (I - t t^T) mu`, a row's stored bend is `(I - t t^T) mu` with `t` the groomed direction), so the groomed shape stays the
   fixed point. The back sweep carries each point's direction from the point above it before moving it (`farAxis`, `nextUnmoved`). The
-  collide + stretch passes after the solve are `hair.sim fast_stretch_passes` (default 3, `BR_HAIR_FAST_STRETCH_PASSES`; at most 3; an
+  collide + stretch passes after the solve are `hair.sim fast_stretch_passes` (default 3, `ORGHAIR_FAST_STRETCH_PASSES`; at most 3; an
   instance on the fallback sweep keeps 3). Fewer is an option, not the default: a contact resting on a collider then sits in a limit
   cycle ([S18c results](#s18c-results)); the contacts in the solve below remove that cycle on the CPU but add GPU artefacts.
-- **Contacts in the solve (S19c, option, off).** `hair.sim fast_contact_solve` (`BR_HAIR_FAST_CONTACT_SOLVE`,
+- **Contacts in the solve (S19c, option, off).** `hair.sim fast_contact_solve` (`ORGHAIR_FAST_CONTACT_SOLVE`,
   `HAIR_SIM_TEST_FAST_CONTACT_SOLVE`). A point within `HAIR_ROD_CONTACT_BAND` of a collider's margin after the pull (the first such
   collider, as the collision takes it; `HairFastContactNormal`) takes no move along that contact's normal in the direct solve: its inverse
   mass is `w (I - n n^T)`. The blocks gain rank-one terms (`HairFastFactorContact` in `HairRodShared.h`; with `a = (I + M) n_p`,
@@ -1566,7 +1566,7 @@ arithmetic of `HairRodShared.h`'s `HairFast*`); tests `tests/HairFastTests.cpp`.
 - **Rest test (S17c).** The fast kernel's threads take S11c's inline rest test (`hair.sim dispatch` other than `ranks`), in its own
   dispatch and the far tier's; it needs no scratch rows and carries frames only for an instance whose rows keep them.
 - **Lanes a guide (S17h).** The kernel gives each guide `fast_lanes` consecutive lanes of a wave (1, 2, 4, 8 or 16; `hair.sim
-  {fast_lanes}`, `BR_HAIR_FAST_LANES`; 0 = auto, the default): the dispatch has that many groups a `HairSimGroup` row (root constant 34's
+  {fast_lanes}`, `ORGHAIR_FAST_LANES`; 0 = auto, the default): the dispatch has that many groups a `HairSimGroup` row (root constant 34's
   bits 8-11), each group `64 / lanes` of the row's guides. A guide's lanes run its serial work alike (bend solve, stretch passes, length
   pass and clamp, free ties, frame start and end: the same values, their writes agree) and share its per-point loops: the grid gather,
   the integration (each lane a run of consecutive points from the tip, the run's lowest parent read before any lane moves a point), the
@@ -1640,7 +1640,7 @@ selectable; the comparison grid was not finished.
 | `cosserat_shape_compliance` | 0.005 | |
 | `cosserat_fused` | false | one fused sweep |
 
-Environment: `BR_HAIR_COSSERAT_ITERATIONS`, `_STRETCH_RATIO`, `_STRETCH_PASSES`, `_SAG_FREE`, `_SHAPE_COMPLIANCE`, `_FUSED`. The
+Environment: `ORGHAIR_COSSERAT_ITERATIONS`, `_STRETCH_RATIO`, `_STRETCH_PASSES`, `_SAG_FREE`, `_SHAPE_COMPLIANCE`, `_FUSED`. The
 rod's contact and twist metrics stay 0 under it.
 
 ### Simulation LOD
@@ -1729,7 +1729,7 @@ lanes, `HairTeamPreGather`; S18d: its own dispatch, `HairSimulateGatherCS`, belo
   its guides. A guide waking, promoted or reset, or of an instance without scratch rows, gathers on its thread as before; the split kernels
   keep their in-kernel pre-gather (no dispatch then). The same integer amounts and float terms: fast bitwise, rod within its launch-to-launch
   noise ([S18d results](#s18d-results)).
-  `hair.sim {grid_gather_dispatch: false}` (`BR_HAIR_GRID_GATHER_DISPATCH=0`) is the old path, for A/B. On a guide's thread the gather was
+  `hair.sim {grid_gather_dispatch: false}` (`ORGHAIR_GRID_GATHER_DISPATCH=0`) is the old path, for A/B. On a guide's thread the gather was
   O(n^2) a guide in kernels that hold about a wave a scheduler (S17h: 19-32% of the fast kernel); spread over the points it is a short,
   well-occupied dispatch.
 - **Rest skip (S19e, `grid_rest_skip`, default).** The grid pass (clear, splat, measure) leaves out an instance none of whose guides was
@@ -1740,7 +1740,7 @@ lanes, `HairTeamPreGather`; S18d: its own dispatch, `HairSimulateGatherCS`, belo
   state keeps an older frame and the simulate pass finds no grid for it this frame. Kept: reset and rest-measuring frames, and an instance
   whose air reads the grid (shielding, a local air field). A guide that wakes in a skipped frame gathers nothing for that one frame: the
   grid it would have read holds the sleeping guides' rows (velocities under the sleep speed), so the PIC term toward them is about 0, and
-  the next frame splats again. Its grid metrics read 0 in skipped frames. `BR_HAIR_GRID_REST_SKIP=0` turns it off. Rest cost and checks in
+  the next frame splats again. Its grid metrics read 0 in skipped frames. `ORGHAIR_GRID_REST_SKIP=0` turns it off. Rest cost and checks in
   [S19e results](#s19e-results-stage-12-summary).
 - **What it does (S19d, both solvers):** damping of the motion after a shake or gust (without it the speed's e-folding time is 15-43%
   longer and settling 0.15-0.5 s later), guides kept together (neighbour spacing in a hard shake 1.27-2.12x the groomed one with the
@@ -1755,8 +1755,8 @@ lanes, `HairTeamPreGather`; S18d: its own dispatch, `HairSimulateGatherCS`, belo
 | `grid_pressure` | 0 | Compression-only pressure, m/s^2. Option only. |
 | `grid_threshold` | 1.25 | Pressure threshold over the rest frame's densest cell. |
 | `grid_voxel`, `grid_max_resolution` | 0.02 m, 32 | Cell size and side cap. |
-| `grid_rest_skip` | true | S19e: no grid pass for an instance none of whose guides was awake in the frame before (above). `BR_HAIR_GRID_REST_SKIP`. |
-| `grid_gather_dispatch` | true | S18d: the frame start's gather in its own dispatch, one thread a point (`BR_HAIR_GRID_GATHER_DISPATCH`); false: on the guides' threads. Same result (fast bitwise). |
+| `grid_rest_skip` | true | S19e: no grid pass for an instance none of whose guides was awake in the frame before (above). `ORGHAIR_GRID_REST_SKIP`. |
+| `grid_gather_dispatch` | true | S18d: the frame start's gather in its own dispatch, one thread a point (`ORGHAIR_GRID_GATHER_DISPATCH`); false: on the guides' threads. Same result (fast bitwise). |
 | `grid_pic_skip_held` | false | S10d: points a collider pushed on in the last substep (normal reaction in `guideBlend`) take no PIC change. Option; S10e's repeats do not support it as a default ([S10e results](#s10e-results)). |
 
 ### Variation (S6)
@@ -1873,14 +1873,14 @@ with a penalty keeping them out of colliders.
 
 | `hair.sim` field | Default | Meaning |
 |---|---|---|
-| `pgi` | true (acts only near tier with mesh collider) | Guided interpolation. `BR_HAIR_PGI` sets at start. |
+| `pgi` | true (acts only near tier with mesh collider) | Guided interpolation. `ORGHAIR_PGI` sets at start. |
 | `pgi_drift` | 0.05 | Share toward the frame-skinned strand. |
 | `pgi_penalty` | 1 | Penalty gain (0: none). |
 | `pgi_margin` | 0.0005 m | Offset from collider surfaces. |
 | `pgi_near_levels` | 1 | Vertex levels counted near. |
 | `pgi_transfer` | `joints` | `frames`: turn of interpolated frames instead. |
 | `pgi_alternate` | false | Measurement: guided in odd frames only. |
-| `pgi_fast` | true | One sweep plus sampled skinned base (`BR_HAIR_PGI_FAST`). |
+| `pgi_fast` | true | One sweep plus sampled skinned base (`ORGHAIR_PGI_FAST`). |
 | `pgi_tier_seconds` | 0.25 | Fade in and out of the near tier. |
 
 Metrics: `strand_inside_depth_mean`, `pgi_strands`, `pgi_penalties`, `pgi_offset_mean`/`_max`, `vertex_motion_mean`/`_max`,
@@ -1901,13 +1901,13 @@ in `hairSimulate.hlsl` and `hairGuideLevels.hlsl`.
 
 | `hair.sim` field | Default | Meaning |
 |---|---|---|
-| `tiers` | true | Crowd tiers (`BR_HAIR_TIERS=0`: all near). |
+| `tiers` | true | Crowd tiers (`ORGHAIR_TIERS=0`: all near). |
 | `tier_near_coverage`, `tier_far_coverage` | 0.25, 0.125 | Boundaries. |
 | `tier_far_distance` | 0 | Above 0: far beyond this many metres too. |
 | `tier_hysteresis`, `tier_min_seconds` | 0.15, 0.5 | Share past boundary and dwell time. |
 | `tier_mid_grid_resolution` | 16 | Mid tier grid side cap. |
 | `tier_far_fast` | false | Far tier on the fast solver (kicks hair on leaving). |
-| `sleep_speed`, `sleep_seconds` | 0.002 m/s, 0.5 | Quiet threshold and duration; 0 off (`BR_HAIR_SLEEP=0`). |
+| `sleep_speed`, `sleep_seconds` | 0.002 m/s, 0.5 | Quiet threshold and duration; 0 off (`ORGHAIR_SLEEP=0`). |
 
 Reported: `tier_instances`, `tier_changes`, `scratch_rows`, `scratch_starved`, per instance `tier`, `scratch_rows`,
 `sleeping_guides`, `woken_guides`, `sleeping_evaluated`. Scenario `hair_tiers.cs` (`HAIR_TIERS_OUT`, `_TIERS`, `_SLEEP`,
@@ -1917,7 +1917,7 @@ Reported: `tier_instances`, `tier_changes`, `scratch_rows`, `scratch_starved`, p
 
 ### Guide contacts (S10b)
 
-Opt-in (`hair.sim {guide_contacts}`, `BR_HAIR_GUIDE_CONTACTS`), near-tier instances of the rod solver only. Sparse
+Opt-in (`hair.sim {guide_contacts}`, `ORGHAIR_GUIDE_CONTACTS`), near-tier instances of the rod solver only. Sparse
 frictional contacts between the segments of different guides, meant to let hair rest on hair. Code: `HairContactShared.h`
 (arithmetic for C++ and HLSL), `hairContact.hlsl` (pass `Hair::Contacts`, `HairContactPass` in `HairExtension.cpp`, between
 `Hair::Grid` and `Hair::Simulate`), the loads' use in `hairSimulate.hlsl`, the CPU reference `HairContactCpu.h`
@@ -2206,7 +2206,7 @@ the speed view, a removal), with `hair.capture` images (which include the menus)
 - **Image comparisons**: mean absolute difference of 8-bit luma of presented frames after the upscaler, over a square around the groom (floor and sky included, so hair-only differences are larger); always take "same image twice" as the noise floor. Metrics: temporal noise (per-pixel std of luma over 8 captures 3 frames apart), fine contrast (std of a Laplacian, still and with the head swaying), a camera slide (0.6 m a second past the groom then a stop; two frames after the stop against converged), and the dolly (a capture every second step, four frames after the camera moves, pairs over 1.25x the median of six neighbours; bounds whole-image flicker, not a strand). Leave the demo menu panels out of near-view squares (their numbers change every frame). Captures: wait four to eight frames after a camera move; hold the head and simulation still while a simulated groom is written out.
 - **Lighting for shading captures**: the demo's sun (`light1`, intensity 10, 29 degrees up) is the only light a scenario cannot turn off, and exposure is fixed for it: a stronger light blows the white floor out and black hair reads mid grey. Move the camera round the head and keep a white floor in every capture.
 - **Fixtures**: `hair_crowd.cs`'s crowd (100 grooms of four assets, 1,004,000 strands, 1,024 guides each; cameras: near 2 m in front looking down the grid, far 52 m, facing away behind the last row; fly-through stops z = 2.0 to -25.5; the middle z = -11.25 for turning); `hair_lod_sweep.cs`'s groom and dolly path; Cem Yuksel's `wStraight` and `wCurly` on an 18 cm head; the distance series' procedural groom (30,000 strands of 88 to 44 um, 4,096 guides, 11 cm head); the fine dense groom (120,000 strands of 88 to 66 um) for real-hair width. Give the crowd strands four times wider so it reads as hair with coverage on.
-- **Scenario runs**: `hair_single.cs`, `hair_lod_sweep.cs` (rigid and simulated), `hair_sim.cs`, `hair_sim_lod.cs`, `hair_crowd.cs` (simulated and not): seven runs, all must pass on the surface path, with `HAIR_COVERAGE=off`, and with `HAIR_PATH=layered`. `auto` picks the direct rasterizer for every scenario groom, so `BR_HAIR_RASTER=culled` forces the culled one for a run; then five `hair_lod_sweep.cs` checks and one `hair_sim.cs` check fail by design (culling changes strand counts).
+- **Scenario runs**: `hair_single.cs`, `hair_lod_sweep.cs` (rigid and simulated), `hair_sim.cs`, `hair_sim_lod.cs`, `hair_crowd.cs` (simulated and not): seven runs, all must pass on the surface path, with `HAIR_COVERAGE=off`, and with `HAIR_PATH=layered`. `auto` picks the direct rasterizer for every scenario groom, so `ORGHAIR_RASTER=culled` forces the culled one for a run; then five `hair_lod_sweep.cs` checks and one `hair_sim.cs` check fail by design (culling changes strand counts).
 - **Invariant counters** that must be 0 every frame: `stale_guides_drawn`, `stale_guides`, `unseen_strands_drawn`, `shadow_stale_guides_drawn`, `overflow_clusters`, `raster_items_overflow`, `volume_outside`, `shadow_overflow_clusters`. There is no counter for hair that should have been drawn and was not; the reveal check (culled against reference, hair alpha summed over 320 frames under cuts, orbits, turns, pans, simulated swing) is the measure, and the two runs' poses differ, so run the reference against itself too.
 - **Debug layer**: a control-pipe session with the D3D12 debug layer driving every control and debug view; its messages are the same fourteen ids as a session with no hair (575, 579, 989, 1477, 1508, 1047, 580, 576, 572, 274, 1281, 577, 570, 32); none may name a hair resource. Error 1047 (packed buffers) stops a scenario that moves the camera within a few frames: change the field of view with `camera.set` instead. The drive has not been run since the guide-view and rest-point buffers (`Hair.GuideRestPoints`, `Hair.GuideDebug`, `Hair.GuideMetric`) and the select pass's `Hair.Strands` binding were added: do it before shipping.
 
@@ -2245,7 +2245,7 @@ the rest window after each case; (2) no energy gain on fixed, undriven guides (`
 reported; (4) slip consistent with friction: slope onset at `atan(mu_s)` = 21.80 degrees (`HairRodContactTests.cpp`), GPU walk
 slip against the fine-resolution CPU drape; (5) release drift after load; (6) sharp turns take drapes off when hard enough.
 Walk retention and perturbation displacement are reported with end-state classes, not pass/fail; `hair_stress.cs`'s walk/shrug
-drape checks are log lines when the pull is off (`BR_HAIR_ROD_SHAPE_COMPLIANCE` 0) and checks with it on.
+drape checks are log lines when the pull is off (`ORGHAIR_ROD_SHAPE_COMPLIANCE` 0) and checks with it on.
 
 ### Reproducibility
 
@@ -3855,7 +3855,7 @@ could not show `relative_substeps` (S18a); run_loop does.
   session: rod gusts combed 1.209 / 1.215 -> 1.188 / 1.188 / 1.196, curly 3.134 / 3.052 -> 2.888 / 2.899 / 2.887, wcurly 1.656 / 1.656 ->
   1.593 / 1.601 / 1.570 ms (-2 / -6 / -5%, every repeat); run_loop within its launch noise (+-10%). The kernel's group memory is now
   22.6 KiB. Same result by construction (the sort only reordered work, and was off). Removed: `team_sort`, `team_costly`,
-  `BR_HAIR_TEAM_SORT`, `BR_HAIR_TEAM_COSTLY`, `HairTeamSortedTask` and the sort block (team and split kernels).
+  `ORGHAIR_TEAM_SORT`, `ORGHAIR_TEAM_COSTLY`, `HairTeamSortedTask` and the sort block (team and split kernels).
 
 **What Stage 11 gave the rod**: `relative_substeps` (S18a; run_loop below: -40 to -45%), the gather dispatch (S18d; gusts -4 to -10%)
 and the freed group memory (above; gusts -2 to -6%). S18b's chain and S18c's fold did not carry over (team kernel full; its stretch
@@ -4100,7 +4100,7 @@ Notes:
   - 2 substeps (`st_n2_*`, `st_n2t_*`), 0 failed checks
 - CPU `HairCoreTests` 23/23.
 
-**Cost** (`Hair::Simulate` ms, statistical profiler, solo, 4,096 guides; two launches a 4-substep cell; "off" = `BR_HAIR_FAST_INERTIAL`,
+**Cost** (`Hair::Simulate` ms, statistical profiler, solo, 4,096 guides; two launches a 4-substep cell; "off" = `ORGHAIR_FAST_INERTIAL`,
 `_FAST_PULL_SOLVE`, `_FAST_THETA`, `_ROD_PULL_SOLVE` = 0):
 
 | groom, state | fast, 4: options off -> on | fast, 2: S18e `ofs2` -> on | rod, 4: options off -> on | rod, 2: S18e `ors2` -> on | rod, 2 + `rod_theta` |
@@ -4203,8 +4203,8 @@ against S19b's `st_n4`:
 Notes:
 - Curly's penetration peak is 29.1 mm against 25.0 in the single reference launch. Its inside vertices are 5,994 against 12,430, which
   vary 8x between launches (S19b).
-- **Split kernel** (`BR_HAIR_DISPATCH=split`, curly, three pairs): wind identical to team, motion within launch noise, 0 checks failed.
-- The default's wiring was checked with `BR_HAIR_ROD_THETA` unset (curly wind, matches `n2p`).
+- **Split kernel** (`ORGHAIR_DISPATCH=split`, curly, three pairs): wind identical to team, motion within launch noise, 0 checks failed.
+- The default's wiring was checked with `ORGHAIR_ROD_THETA` unset (curly wind, matches `n2p`).
 
 **Cost** (`Hair::Simulate` ms, statistical profiler, solo, 4,096 guides; 4 and the S19b 2-substep cells are S19b's, not re-run):
 
@@ -4430,7 +4430,7 @@ and the summary. Tools and raw results: `hair_tools\hairS19e` (`q_cost.sh` the f
 `s9_crowd.py` the crowd run, `tierr.sh` Tier R in one slot, `cmpkey.py` stress cases against an earlier 2-substep run, `q_noskip.sh`).
 
 **Defaults flipped.**
-- `substeps` 2 (was 4) for both solvers (`HairSimSettings::substeps`, `BR_HAIR_SUBSTEPS`); `fast_substeps` stays 0 (follows `substeps`).
+- `substeps` 2 (was 4) for both solvers (`HairSimSettings::substeps`, `ORGHAIR_SUBSTEPS`); `fast_substeps` stays 0 (follows `substeps`).
   Fast at 2 met criteria 1-7 in S19b, the rod at 2 with the theta step and the frames' twist predictor in S19b2. `substeps: 4` is the
   higher-quality setting.
 - The scenarios that pinned 4 now pin 2: `hair_stress.cs` (`HAIR_STRESS_SUBSTEPS` default), `hair_sim.cs`, `hair_sim_lod.cs`,

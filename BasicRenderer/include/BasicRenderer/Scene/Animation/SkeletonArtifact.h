@@ -9,14 +9,14 @@
 
 #include <DirectXMath.h>
 
-#include <CLod/CLodSourceTypes.h>
+#include <ORGClusterLOD/CLodSourceTypes.h>
 
 #include "BasicRenderer/Scene/Animation/DynamicWindMetadata.h"
 
 // A skeleton artifact's identity and the reference a cached CLod assembly keeps to it are CLod's types
-// (CLod/CLodSourceTypes.h), which the CLod cache stores as they are.
-using SkeletonArtifactId = clod::SkeletonReferenceId;
-using SkeletonArtifactReference = clod::SkeletonReference;
+// (ORGClusterLOD/CLodSourceTypes.h), which the CLod cache stores as they are.
+using SkeletonArtifactId = org::clod::SkeletonReferenceId;
+using SkeletonArtifactReference = org::clod::SkeletonReference;
 
 struct PackedSkeletonTransform
 {

@@ -14,19 +14,19 @@
 #include <cstddef>
 #include <utility>
 
-namespace br::hair {
+namespace br::render {
 
-std::shared_ptr<const HairFrame> MakeBrHairFrame(const UpdateContext& context)
+std::shared_ptr<const org::hair::HairFrame> MakeBrHairFrame(const UpdateContext& context)
 {
-    auto frame = std::make_shared<HairFrame>();
-    HairHostFrame& host = frame->host;
+    auto frame = std::make_shared<org::hair::HairFrame>();
+    org::hair::HairHostFrame& host = frame->host;
     host.frameNumber = context.frameNumber;
     host.outputWidth = context.outputResolution.x;
     host.outputHeight = context.outputResolution.y;
     host.imageBasedLighting = (context.globalPSOFlags & PSOFlags::PSO_IMAGE_BASED_LIGHTING) != 0u;
     host.punctualLights = context.lighting.punctualLightingEnabled;
 
-    HairFrameInputs& inputs = frame->inputs;
+    org::hair::HairFrameInputs& inputs = frame->inputs;
     inputs.frameNumber = context.frameNumber;
     inputs.renderWidth = context.renderResolution.x;
     inputs.renderHeight = context.renderResolution.y;
@@ -47,43 +47,43 @@ std::shared_ptr<const HairFrame> MakeBrHairFrame(const UpdateContext& context)
     return frame;
 }
 
-BrHairExtension::BrHairExtension(std::shared_ptr<HairRuntime> runtime, org::modules::IModuleHost* host, HairExtensionDesc desc)
-    : HairExtension(runtime, host, std::move(desc))
+BrHairExtension::BrHairExtension(std::shared_ptr<org::hair::HairRuntime> runtime, org::modules::IModuleHost* host, org::hair::HairExtensionDesc desc)
+    : org::hair::HairExtension(runtime, host, std::move(desc))
     , m_runtime(std::move(runtime))
     , m_frames(br::RegisterModuleFrameMaker([](const UpdateContext& context, org::modules::HostFrames& frames) {
-        frames.Put<HairFrame>(MakeBrHairFrame(context));
+        frames.Put<org::hair::HairFrame>(MakeBrHairFrame(context));
     }))
 {}
 
-void BrHairExtension::OnRegistered(const vsm::Registration& registration)
+void BrHairExtension::OnRegistered(const org::vsm::Registration& registration)
 {
     // hair.shadows reports the shadow map's clipmap counts, from the VSM's state.
     if (m_runtime && registration.state) {
         m_runtime->SetShadowMapInfoSource([state = registration.state] {
-            const vsm::FrameSnapshot frame = state->Frame();
-            HairShadowMapInfo info;
+            const org::vsm::FrameSnapshot frame = state->Frame();
+            org::hair::HairShadowMapInfo info;
             info.sunClipmaps = frame.activeClipmapCount;
             info.dynamicClipmaps = frame.effectiveDynamicClipmapCount;
             return info;
         });
     }
-    const std::shared_ptr<vsm::InvalidationQueue>& queue = registration.invalidationQueue;
+    const std::shared_ptr<org::vsm::InvalidationQueue>& queue = registration.invalidationQueue;
     if (!queue) {
         SetShadowInvalidationSink(nullptr);
         return;
     }
-    SetShadowInvalidationSink([queue](const HairShadowInvalidation& invalidation) {
-        vsm::InvalidationBounds bounds;
+    SetShadowInvalidationSink([queue](const org::hair::HairShadowInvalidation& invalidation) {
+        org::vsm::InvalidationBounds bounds;
         bounds.center = invalidation.center;
         bounds.radius = invalidation.radius;
-        bounds.mobility = vsm::CasterMobility::SkinnedOrDeformable;
+        bounds.mobility = org::vsm::CasterMobility::SkinnedOrDeformable;
         return queue->Enqueue(bounds);
     });
 }
 
-void BrHairExtension::GatherRaster(const vsm::WriterContext& context, vsm::PassBuilder& builder)
+void BrHairExtension::GatherRaster(const org::vsm::WriterContext& context, org::vsm::PassBuilder& builder)
 {
-    HairShadowTargets targets;
+    org::hair::HairShadowTargets targets;
     targets.pageTable = context.pageTable;
     targets.staticPhysicalPages = context.staticPhysicalPages;
     targets.dynamicPhysicalPages = context.dynamicPhysicalPages;
@@ -95,4 +95,4 @@ void BrHairExtension::GatherRaster(const vsm::WriterContext& context, vsm::PassB
     GatherShadowRasterPasses(targets, [&builder](org::ExternalPassDesc pass) { builder.Add(std::move(pass)); });
 }
 
-} // namespace br::hair
+} // namespace br::render

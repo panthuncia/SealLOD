@@ -6,8 +6,8 @@
 
 #include "Render/RenderGraph/ModuleBindings.h"
 
-namespace br::hair {
+namespace br::render {
 
 org::ModuleBindings MakeBrHairBindings();
 
-} // namespace br::hair
+} // namespace br::render

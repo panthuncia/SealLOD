@@ -5,9 +5,9 @@
 #define MS_THREAD_GROUP_SIZE 32
 
 // The meshlet sizes (MS_MESHLET_SIZE, MS_MESHLET_MIN_SIZE) and the CLOD_* page-tile constants are CLod's cache format
-// (Plugins/ClusterLOD: include/CLod/clodPageFormat.h), through the module's include directory in C++ and its staged shaders in HLSL.
+// (Plugins/ClusterLOD: include/ORGClusterLOD/clodPageFormat.h), through the module's include directory in C++ and its staged shaders in HLSL.
 #ifdef __cplusplus
-#include <CLod/clodPageFormat.h>
+#include <ORGClusterLOD/clodPageFormat.h>
 #else
 #include "CLodShaders/CLod/clodPageFormat.h"
 #endif

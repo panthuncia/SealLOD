@@ -4,7 +4,7 @@
 #include <BasicRenderer/Pipeline/DrawWorkload.h>
 #include <BasicRenderer/Pipeline/MaterialBinKeys.h>
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
-#include <CLod/Runtime/CLodRasterBucketTraits.h>
+#include <ORGClusterLOD/Runtime/CLodRasterBucketTraits.h>
 #include "Integrations/CLod/BrCLodRasterBuckets.h"
 #include "Integrations/Materials/Evaluation/MaterialBinRegistry.h"
 
@@ -100,15 +100,15 @@ void TestDrawWorkloadKey()
 void TestRasterBucketTraits()
 {
     using br::render::BrCLodRasterBucketTraits;
-    Require(BrCLodRasterBucketTraits(MaterialRasterFlagsNone) == CLodRasterBucketTraitNoTransparentSurface,
+    Require(BrCLodRasterBucketTraits(MaterialRasterFlagsNone) == org::clod::CLodRasterBucketTraitNoTransparentSurface,
         "a material's own bucket has no traits but its missing transparent surface");
     const MaterialRasterFlags all = MaterialRasterFlagsAlphaTest | MaterialRasterFlagsDoubleSided |
         MaterialRasterFlagsGeometricDisplacement | MaterialRasterFlagsSkinned;
-    Require(BrCLodRasterBucketTraits(all) == (CLodRasterBucketTraitAlphaTest | CLodRasterBucketTraitDoubleSided |
-        CLodRasterBucketTraitDisplaced | CLodRasterBucketTraitSkinned | CLodRasterBucketTraitNoTransparentSurface),
+    Require(BrCLodRasterBucketTraits(all) == (org::clod::CLodRasterBucketTraitAlphaTest | org::clod::CLodRasterBucketTraitDoubleSided |
+        org::clod::CLodRasterBucketTraitDisplaced | org::clod::CLodRasterBucketTraitSkinned | org::clod::CLodRasterBucketTraitNoTransparentSurface),
         "each raster flag maps to its trait");
     const MaterialRasterFlags forward = WithForwardProgram(MaterialRasterFlagsDoubleSided, 3u);
-    Require(BrCLodRasterBucketTraits(forward) == (CLodRasterBucketTraitDoubleSided | CLodRasterBucketTraitShadingVariant),
+    Require(BrCLodRasterBucketTraits(forward) == (org::clod::CLodRasterBucketTraitDoubleSided | org::clod::CLodRasterBucketTraitShadingVariant),
         "a blended program's forward bucket shades in the transparent rasters");
 }
 }

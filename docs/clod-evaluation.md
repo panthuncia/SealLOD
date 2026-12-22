@@ -72,7 +72,7 @@ A suite names assets, build variants and budgets. See `config/clod_eval/smoke.js
   "name": "smoke",
   "assets": [ { "name": "dragon", "path": "../../models/dragon.glb" } ],
   "variants": [
-    { "name": "voxel", "settings": { "BASICRENDERER_CLOD_COVERAGE_PRESERVATION_MODE": "voxel" } }
+    { "name": "voxel", "settings": { "ORGCLOD_COVERAGE_PRESERVATION_MODE": "voxel" } }
   ],
   "analyzers": [ "memory.pages" ],
   "budgets": [ { "metric": "validity.bad_pages", "value": 0 } ]
@@ -80,8 +80,8 @@ A suite names assets, build variants and budgets. See `config/clod_eval/smoke.js
 ```
 
 - **Paths** are relative to the suite file.
-- **Settings** must start with `BASICRENDERER_CLOD_`, so a misspelt name fails instead of quietly
-  building the wrong thing. Inherited `BASICRENDERER_CLOD_*` variables are cleared first. A variant with no
+- **Settings** must start with `ORGCLOD_`, so a misspelt name fails instead of quietly
+  building the wrong thing. Inherited `ORGCLOD_*` variables are cleared first. A variant with no
   settings builds the builder defaults, which are the recommended build
   ([Defaults](clod-appearance-stage6.md#defaults-and-the-single-cache-format)); to measure against the build without a
   default feature, set its variable to `0` (older suites list as settings what are now defaults, which builds the same).
@@ -151,8 +151,8 @@ Reference lookups are capped at 400,000 triangles per mesh, and sampled at a str
 To look at one mesh, set `CLOD_EVAL_NORMALS_DUMP=<dir>` and run `analyze-cache` on its `.clodmeta`. That writes the
 groups with problems as CSV, an OBJ of the flagged triangles, and a CSV of every triangle with its status. `normals.json`
 is the suite for this, over Bistro, with variants for the builder settings that matter:
-`BASICRENDERER_CLOD_DISABLE_SLOPPY_FALLBACK`, `BASICRENDERER_CLOD_SIMPLIFY_PERMISSIVE` and
-`BASICRENDERER_CLOD_NORMAL_WEIGHT`. A suite's `"textures": false` builds with `--no-textures`.
+`ORGCLOD_DISABLE_SLOPPY_FALLBACK`, `ORGCLOD_SIMPLIFY_PERMISSIVE` and
+`ORGCLOD_NORMAL_WEIGHT`. A suite's `"textures": false` builds with `--no-textures`.
 
 ### Texcoord drift
 
@@ -192,10 +192,10 @@ which names the file only, so another name leaves the meshes without a source an
 `alpha_mismatch_area_fraction`, per-mesh `mesh_delta_e_mean`), cut rules and the simulated colour and remap bakes are described in
 [clod-appearance-stage6.md](clod-appearance-stage6.md#qualitytexture). `texture.cut.triangles` counts textured meshes only; to compare
 builds at equal cost, interpolate against `appearance.cut.triangles` at the same rule and cut. Builds with the colour-weighted texture
-term (`BASICRENDERER_CLOD_ERROR_CHANNELS_TEXTURE_COLOR`, suite `config/clod_eval/stage6b.json`) key each mesh with an
+term (`ORGCLOD_ERROR_CHANNELS_TEXTURE_COLOR`, suite `config/clod_eval/stage6b.json`) key each mesh with an
 `|appearance=<hash>` subset suffix; `CachedMesh::Name` drops it, so such builds compare mesh by mesh with builds without it.
 
-Stage 6 step 2's UV remap blocks (`BASICRENDERER_CLOD_ERROR_CHANNELS_TEXTURE_REMAP`, suite `config/clod_eval/stage6c.json`) are read
+Stage 6 step 2's UV remap blocks (`ORGCLOD_ERROR_CHANNELS_TEXTURE_REMAP`, suite `config/clod_eval/stage6c.json`) are read
 as material evaluation reads them: a remapped triangle's samples take the block's UV (`clod_uv_remap::Evaluate`, the reference the
 shaders follow), filtered with the remap's own UV scale there. A mesh with blocks emits `texture.remap.meshes`,
 `texture.remap.area_fraction` (sampled simplified area that reads through a block), `nearest_area_fraction` (of that, the part in
@@ -426,7 +426,7 @@ misses the cache:
 ```powershell
 $env:SARP_CACHE_ROOT = "<workspace>\builds\voxel\cache"
 $env:SARP_ASSET_SETTINGS_CONFIG = "<workspace>\builds\voxel\no_asset_settings.json"
-$env:BASICRENDERER_CLOD_COVERAGE_PRESERVATION_MODE = "voxel"
+$env:ORGCLOD_COVERAGE_PRESERVATION_MODE = "voxel"
 .\CLodCapture.exe --job job.json
 ```
 
@@ -484,7 +484,7 @@ assembly loaded without opening the source, and report no violations:
 ```powershell
 $env:SARP_CACHE_ROOT = "<workspace>\builds\voxel\cache"
 $env:SARP_ASSET_SETTINGS_CONFIG = "<workspace>\builds\voxel\no_asset_settings.json"
-$env:BASICRENDERER_CLOD_COVERAGE_PRESERVATION_MODE = "voxel"
+$env:ORGCLOD_COVERAGE_PRESERVATION_MODE = "voxel"
 ```
 
 ## The viewer

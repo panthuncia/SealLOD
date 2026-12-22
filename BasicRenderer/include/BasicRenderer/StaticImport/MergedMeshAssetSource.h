@@ -18,7 +18,7 @@
 
 #include <BasicRenderer/StaticImport/StaticAssetSource.h>
 
-struct ClusterLODPrebuiltData;
+namespace org::clod { struct ClusterLODPrebuiltData; }
 
 namespace br::staticimport
 {
@@ -59,7 +59,7 @@ namespace br::staticimport
 		};
 		struct MergedMesh
 		{
-			std::shared_ptr<const ::ClusterLODPrebuiltData> data; // from its cache, until it is built
+			std::shared_ptr<const org::clod::ClusterLODPrebuiltData> data; // from its cache, until it is built
 			std::vector<ResolvedPart> parts;
 			std::vector<br::import::RenderableAssetPart> renderable;
 			bool ready = false;

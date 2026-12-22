@@ -23,7 +23,7 @@ namespace br::staticimport
 	// its palette their materials.
 	StaticAssetStatus MergedMeshAssetSource::PollMergedMesh(std::string_view assetKey)
 	{
-		std::shared_ptr<const ClusterLODPrebuiltData> data;
+		std::shared_ptr<const org::clod::ClusterLODPrebuiltData> data;
 		std::vector<ResolvedPart> resolved;
 		{
 			std::lock_guard lock(_mutex);
@@ -35,12 +35,12 @@ namespace br::staticimport
 		}
 		if (!data) {
 			// Read outside the lock: every scene preparation polls merged meshes, and a cold read costs milliseconds.
-			auto cached = CLodCache::TryLoadMergedMesh(assetKey);
+			auto cached = org::clod::CLodCache::TryLoadMergedMesh(assetKey);
 			std::vector<ResolvedPart> parts;
 			bool valid = cached.has_value() && !cached->prebuiltData.externalParts.empty();
 			if (valid) {
 				parts.reserve(cached->prebuiltData.externalParts.size());
-				for (const ClusterLODExternalPart& part : cached->prebuiltData.externalParts) {
+				for (const org::clod::ClusterLODExternalPart& part : cached->prebuiltData.externalParts) {
 					std::vector<recipe::MaterialOverride> overrides;
 					if (!recipe::DecodeMaterialOverrides(part.variant, overrides)) {
 						valid = false;
@@ -58,7 +58,7 @@ namespace br::staticimport
 					mesh.failed = true;
 					return StaticAssetStatus::Failed;
 				}
-				mesh.data = std::make_shared<const ClusterLODPrebuiltData>(std::move(cached->prebuiltData));
+				mesh.data = std::make_shared<const org::clod::ClusterLODPrebuiltData>(std::move(cached->prebuiltData));
 				mesh.parts = std::move(parts);
 			}
 			data = mesh.data;
@@ -68,7 +68,7 @@ namespace br::staticimport
 		bool allReady = true;
 		std::vector<std::shared_ptr<Mesh>> partMeshes(data->externalParts.size());
 		for (std::size_t i = 0; i < data->externalParts.size(); ++i) {
-			const ClusterLODExternalPart& part = data->externalParts[i];
+			const org::clod::ClusterLODExternalPart& part = data->externalParts[i];
 			const StaticAssetStatus status = _inner->QueueOrPollRenderableAsset(part.assetKey);
 			if (status == StaticAssetStatus::Failed || status == StaticAssetStatus::Unsupported || status == StaticAssetStatus::Invalid) {
 				spdlog::warn("Merged mesh '{}': part asset '{}' failed", assetKey, part.assetKey);

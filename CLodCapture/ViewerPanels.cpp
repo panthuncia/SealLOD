@@ -131,7 +131,7 @@ namespace clodcapture {
 		ImGui::TextColored(idle ? ImVec4(0.4f, 0.9f, 0.4f, 1.0f) : ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "%s", idle ? "Settled" : "Streaming");
 		ImGui::SameLine();
 		ImGui::Text("%u groups, %.0f MB resident", readiness.residentClodGroups, static_cast<double>(readiness.residentClodAllocationBytes) / 1.0e6);
-		if (CLodCache::GetCacheOnlyViolationCount() != 0u) {
+		if (org::clod::CLodCache::GetCacheOnlyViolationCount() != 0u) {
 			ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "The cache is missing a mesh this scene needs.");
 		}
 		if (!m_hierarchy.Ready()) {
@@ -202,17 +202,17 @@ namespace clodcapture {
 			Help("A negative threshold. Pages may run past the pool, in which case parents draw instead: watch the resident count.");
 			ImGui::SameLine();
 			if (ImGui::Checkbox("Voxels only", &m_voxelOnly)) {
-				br::extensions::MakeSettingSetter<bool>(CLodDisableNonVoxelVisibilitySettingName)(m_voxelOnly);
+				br::extensions::MakeSettingSetter<bool>(org::clod::CLodDisableNonVoxelVisibilitySettingName)(m_voxelOnly);
 			}
 			if (ImGui::Checkbox("Force depth", &m_forceDepth)) {
-				br::extensions::MakeSettingSetter<uint32_t>(CLodForceTraversalDepthRootSettingName)(m_forceDepth ? static_cast<uint32_t>(m_forcedDepth) : CLodForceTraversalDepthRootDisabled);
+				br::extensions::MakeSettingSetter<uint32_t>(org::clod::CLodForceTraversalDepthRootSettingName)(m_forceDepth ? static_cast<uint32_t>(m_forcedDepth) : org::clod::CLodForceTraversalDepthRootDisabled);
 			}
 			Help("Starts traversal at one depth of the hierarchy, whatever the error says.");
 			if (m_forceDepth) {
 				ImGui::SameLine();
 				ImGui::SetNextItemWidth(120.0f);
 				if (ImGui::SliderInt("##depth", &m_forcedDepth, 0, std::max(m_hierarchy.Ready() ? m_hierarchy.MaxDepth() : 32, 1))) {
-					br::extensions::MakeSettingSetter<uint32_t>(CLodForceTraversalDepthRootSettingName)(static_cast<uint32_t>(m_forcedDepth));
+					br::extensions::MakeSettingSetter<uint32_t>(org::clod::CLodForceTraversalDepthRootSettingName)(static_cast<uint32_t>(m_forcedDepth));
 				}
 			}
 			ImGui::Separator();
@@ -560,7 +560,7 @@ namespace clodcapture {
 			ImGui::TextWrapped("A part, drawn through %s.", mesh.portalUse.c_str());
 		}
 		if (mesh.merge && group.mergeNode >= 0) {
-			const clodeval::MergeNode& node = mesh.merge->nodes[static_cast<uint32_t>(group.mergeNode)];
+			const org::clod::eval::MergeNode& node = mesh.merge->nodes[static_cast<uint32_t>(group.mergeNode)];
 			ImGui::Text("Merge node %d: level %u, %u nodes above, %zu child nodes, %zu portals", group.mergeNode, node.level, node.depth,
 				node.childNodes.size(), node.childPortals.size());
 			ImGui::Text("Opens its children below a cut of %s; radius %s", FormatWorld(node.error * m_worldScale).c_str(), FormatWorld(node.sphere.w * m_worldScale).c_str());

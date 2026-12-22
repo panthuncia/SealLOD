@@ -7,8 +7,8 @@
 #include <DirectXMath.h>
 #include "ThirdParty/meshoptimizer/clusterlod.h"
 #include "BasicRenderer/Assets/ClusterLODShaderTypes.h"
-#include <CLod/Runtime/CLodGpuTypes.h>
-#include <CLod/Runtime/CLodSceneLayouts.h>
+#include <ORGClusterLOD/Runtime/CLodGpuTypes.h>
+#include <ORGClusterLOD/Runtime/CLodSceneLayouts.h>
 
 struct ClippingPlane {
 	DirectX::XMFLOAT4 plane;
@@ -44,7 +44,7 @@ struct CameraInfo {
 	DirectX::XMFLOAT2 uvScaleToNextPowerOfTwo = { 1.0f, 1.0f }; // Scale to next power of two, for linear depth buffer
     unsigned int lodResY = 0; // Final-presentation height used for screen-space LOD error.
 };
-static_assert(sizeof(CameraInfo) == sizeof(clod::CLodCamera), "CLod reads CameraInfo rows as its cameras.");
+static_assert(sizeof(CameraInfo) == sizeof(org::clod::CLodCamera), "CLod reads CameraInfo rows as its cameras.");
 
 struct PerFrameCB {
     DirectX::XMVECTOR ambientLighting;
@@ -78,7 +78,7 @@ struct PerFrameCB {
 
     unsigned int frameIndex; // total frames rendered (the materials' `frame` input)
     // The frame's elapsed seconds (M6 step 4: kept recordings bake no per-frame root constants; was a padding word). The VSM's
-    // receiver settings that followed frameIndex moved to Vsm::Frame.
+    // receiver settings that followed frameIndex moved to org::vsm::res::Frame.
     float deltaTime = 0.0f;
     unsigned int terrainStochasticSamplingEnabled = 1u;
     unsigned int terrainStochasticDiffuseEnabled = 1u;
@@ -174,19 +174,19 @@ struct PerMeshCB {
     unsigned int rasterBucketIndex;
 };
 // A hierarchy root's palette row is a material record: CLod carries its two words (CLodMaterialPaletteEntry::hostWords).
-static_assert(sizeof(CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
-inline CLodMaterialPaletteEntry MakeMaterialPaletteEntry(const PerMeshCB& record) {
-    CLodMaterialPaletteEntry entry;
+static_assert(sizeof(org::clod::CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
+inline org::clod::CLodMaterialPaletteEntry MakeMaterialPaletteEntry(const PerMeshCB& record) {
+    org::clod::CLodMaterialPaletteEntry entry;
     entry.hostWords[0] = record.materialDataIndex;
     entry.hostWords[1] = record.rasterBucketIndex;
     return entry;
 }
-inline PerMeshCB MaterialPaletteRecord(const CLodMaterialPaletteEntry& entry) {
+inline PerMeshCB MaterialPaletteRecord(const org::clod::CLodMaterialPaletteEntry& entry) {
     return { entry.hostWords[0], entry.hostWords[1] };
 }
 
-// CLod's mesh template row (CLod/Runtime/CLodSceneLayouts.h).
-using PerMeshInstanceCB = clod::CLodMeshTemplate;
+// CLod's mesh template row (ORGClusterLOD/Runtime/CLodSceneLayouts.h).
+using PerMeshInstanceCB = org::clod::CLodMeshTemplate;
 
 using PerInstanceTransformCB = PerObjectCB;
 
@@ -391,7 +391,7 @@ struct LightInfo {
     DirectX::XMVECTOR dirWorldSpace; // Direction light travels: the spot axis, or toward the ground for the sun.
     DirectX::XMVECTOR color; // rgb color, w intensity.
 
-	BoundingSphere boundingSphere; // Point/spot culling bounds (the spot's is its cone's).
+	org::clod::BoundingSphere boundingSphere; // Point/spot culling bounds (the spot's is its cone's).
 
     float range = 0.0f; // Point/spot: the distance falloff reaches zero at.
     float sourceRadius = 0.0f; // Point/spot: emitter radius. Bounds the falloff near the light; area for soft shadows.

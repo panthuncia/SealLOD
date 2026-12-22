@@ -1,6 +1,6 @@
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
 
-#include "Hair/HairExtension.h"
+#include "ORGHair/HairExtension.h"
 #include <ORGMaterials/Materials.h>
 #include <ORGMaterials/SurfaceContract.h>
 
@@ -22,7 +22,7 @@
 #include <string_view>
 #include <utility>
 
-namespace br::hair {
+namespace br::render {
 
 namespace {
 
@@ -154,7 +154,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
     if (!interfaces || !pipelines) return;
     auto& service = *interfaces;
     // The renderer's HLSL for the interfaces (shaders/host/hair/).
-    org::modules::RegisterModuleShaderRoot(*pipelines, kHairHostShaderPrefix, hostShaderDir);
+    org::modules::RegisterModuleShaderRoot(*pipelines, org::hair::kHairHostShaderPrefix, hostShaderDir);
     // The module ABI headers the hair shaders and those files include. A host that ships them (the renderer does) has the
     // prefix registered already, and keeps its own.
     if (!HasIncludePrefix("ORGModuleServices/")) {
@@ -169,15 +169,15 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         shaderInterface.include = std::move(include);
         service.RegisterInterface(std::move(shaderInterface));
     };
-    registerFile(kHairViewInterface, "HairHost/hairView.hlsli");
-    registerFile(kHairSceneInterface, "HairHost/hairScene.hlsli");
-    registerFile(kHairSurfaceReadInterface, "HairHost/hairSurfaceRead.hlsli");
+    registerFile(org::hair::kHairViewInterface, "HairHost/hairView.hlsli");
+    registerFile(org::hair::kHairSceneInterface, "HairHost/hairScene.hlsli");
+    registerFile(org::hair::kHairSurfaceReadInterface, "HairHost/hairSurfaceRead.hlsli");
     {
         // The light lists, grid and environment, and the CLod virtual shadow map's resources, which exist only while that
         // shadow path is active (lighting.hlsli reads them when LIGHTING_NO_VIRTUAL_SHADOW_MAPS is not defined). The camera
         // and the per-frame constants it also reads are hair's view imports, which every hair pass declares.
         ShaderInterface lighting;
-        lighting.id = std::string(kHairLightingInterface);
+        lighting.id = std::string(org::hair::kHairLightingInterface);
         lighting.include = "HairHost/hairLighting.hlsli";
         lighting.resources = {
             Srv(Builtin::Light::BufferGroup),
@@ -201,7 +201,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
     }
     {
         ShaderInterface surfaceWrite;
-        surfaceWrite.id = std::string(kHairSurfaceWriteInterface);
+        surfaceWrite.id = std::string(org::hair::kHairSurfaceWriteInterface);
         surfaceWrite.include = "HairHost/hairSurfaceWrite.hlsli";
         // The surface through materials.surface.write (MaterialsShaders/include/materialSurfaceWrite.hlsli) under BasicRenderer's
         // surface names (W13), and the depth hair writes itself.
@@ -228,7 +228,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
     {
         // The VSM writer's descriptors reach hair through root constants; nothing is named.
         ShaderInterface shadowCaster;
-        shadowCaster.id = std::string(kHairShadowCasterInterface);
+        shadowCaster.id = std::string(org::hair::kHairShadowCasterInterface);
         shadowCaster.include = "HairHost/hairShadowCaster.hlsli";
         service.RegisterInterface(std::move(shadowCaster));
     }
@@ -236,11 +236,11 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         // The frame state's descriptor reaches hair through a root constant. The define turns the procedural wind term on
         // in hairDrag.hlsli; without it hair leaves the term out.
         ShaderInterface wind;
-        wind.id = std::string(kHairWindInterface);
+        wind.id = std::string(org::hair::kHairWindInterface);
         wind.include = "HairHost/hairWind.hlsli";
         wind.defines = { { "HAIR_HOST_HAS_WIND", "1" } };
         service.RegisterInterface(std::move(wind));
     }
 }
 
-} // namespace br::hair
+} // namespace br::render

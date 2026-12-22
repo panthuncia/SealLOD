@@ -1,7 +1,7 @@
 #ifndef PATH_TRACING_WATCH_HLSLI
 #define PATH_TRACING_WATCH_HLSLI
 
-// The pixel watch (BR_RT_PIXEL_WATCH): see the CLOD_RT_WATCH_* layout in clodRayTracingSetupRootConstants.h, and
+// The pixel watch (ORGCLOD_RT_PIXEL_WATCH): see the CLOD_RT_WATCH_* layout in clodRayTracingSetupRootConstants.h, and
 // CLodRayTracingSystem::LogPixelWatch for what the CPU makes of it. Off when CLOD_RT_PT_WATCH_UAV is CLOD_RT_PT_NO_DESCRIPTOR.
 //
 // A record is 16 words:
@@ -13,7 +13,7 @@
 
 #include "CLodShaders/CLod/RootConstants/clodRayTracingSetupRootConstants.h"
 
-// Compiled in only when PathTracePass asks (BR_RT_PIXEL_WATCH): left in, its state costs registers in ray generation, and
+// Compiled in only when PathTracePass asks (ORGCLOD_RT_PIXEL_WATCH): left in, its state costs registers in ray generation, and
 // every ray shader runs at the occupancy the largest of them allows.
 #ifndef PATH_TRACE_WATCH
 #define PATH_TRACE_WATCH 0

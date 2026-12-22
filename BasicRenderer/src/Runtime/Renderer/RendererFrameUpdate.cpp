@@ -94,7 +94,7 @@
 #include "Resources/ResourceIdentifier.h"
 #include "Runtime/GraphIntegration/RenderGraphBuildHelper.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
-#include <CLod/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
 #include "Runtime/IO/DirectStorageManager.h"
@@ -627,9 +627,9 @@ void Renderer::Update(float elapsedSeconds) {
             debugLightIndices.push_back(light.lightIndex);
             debugLightLabels.push_back(light.label);
         }
-        if (settings.getSettingGetter<std::vector<std::string>>(VsmDebugLightLabelsSettingName)() != debugLightLabels) {
-            settings.getSettingSetter<std::vector<uint32_t>>(VsmDebugLightIndicesSettingName)(debugLightIndices);
-            settings.getSettingSetter<std::vector<std::string>>(VsmDebugLightLabelsSettingName)(debugLightLabels);
+        if (settings.getSettingGetter<std::vector<std::string>>(org::vsm::VsmDebugLightLabelsSettingName)() != debugLightLabels) {
+            settings.getSettingSetter<std::vector<uint32_t>>(org::vsm::VsmDebugLightIndicesSettingName)(debugLightIndices);
+            settings.getSettingSetter<std::vector<std::string>>(org::vsm::VsmDebugLightLabelsSettingName)(debugLightLabels);
             for (const auto& label : debugLightLabels) {
                 spdlog::info("VSM debug light choice: {}", label);
             }
@@ -639,7 +639,7 @@ void Renderer::Update(float elapsedSeconds) {
             resourceManager.SetTextureImageTableDescriptorIndex(
                 textureStreaming->PublishedImageTableDescriptorIndex(m_context.publishedRendererState));
         resourceManager.SetSubsurfaceRayTraced(m_rayTracedSubsurfaceBuilt.load(std::memory_order_acquire));
-        const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(VsmDebugLightSettingName)();
+        const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(org::vsm::VsmDebugLightSettingName)();
         const uint32_t vsmDebugLightIndex =
             std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;
         resourceManager.UpdatePerFrameBuffer(cameraIndex, m_pLightManager->GetNumLights(), sun.lightIndex, sun.activeSlot,
@@ -721,7 +721,8 @@ void Renderer::Update(float elapsedSeconds) {
             .Get<br::render::PublishedMaterialState>()
         : nullptr;
     if (publishedMaterialState) {
-        updateData.preparedRasterBucketFlags = publishedMaterialState->rasterBucketFlags;
+        updateData.preparedRasterBucketFlags.assign(
+            publishedMaterialState->rasterBucketFlags.begin(), publishedMaterialState->rasterBucketFlags.end());
         updateData.preparedRasterBucketCount =
             static_cast<uint32_t>(updateData.preparedRasterBucketFlags.size());
         basic_telemetry::AddCounter("SARP.FrameInputs.PublishedRasterBuckets");

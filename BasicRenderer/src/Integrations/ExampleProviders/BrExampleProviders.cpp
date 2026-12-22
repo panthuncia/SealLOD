@@ -8,7 +8,7 @@
 #include <BasicRenderer/Extensions/FrameEpochs.h>
 #include <BasicRenderer/Extensions/ShaderCompilationTypes.h>
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
-#include <CLod/Runtime/CLodAnchors.h>
+#include <ORGClusterLOD/Runtime/CLodAnchors.h>
 #include <ExampleMaterialProviders/ExampleProviders.h>
 #include <ORGMaterials/ProviderLibrary.h>
 
@@ -69,7 +69,7 @@ namespace br::example_providers {
 		options.shaderDirectory = shaderDirectory;
 		// Before CLod streaming's frame head, the first CLod pass of the visibility epoch in every build (raster and path traced:
 		// the path traced build culls through CLodRayTracing, and has no opaque culling pass to go before).
-		options.where = org::ExternalInsertPoint::Before(std::string(clod::CLodAnchorPassName(clod::kAnchorStreamingBegin)));
+		options.where = org::ExternalInsertPoint::Before(std::string(org::clod::CLodAnchorPassName(org::clod::kAnchorStreamingBegin)));
 		auto pass = options;
 		pass.exports = false;
 		recipe.AddExtension(std::string(kPassExtensionId), [pass] { return ::example_providers::MakeExtension(pass); }, br::render::kVisibilityEpoch);

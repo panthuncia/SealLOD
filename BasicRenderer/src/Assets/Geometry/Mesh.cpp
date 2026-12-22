@@ -131,11 +131,11 @@ namespace
 		return std::max(sx, std::max(sy, sz));
 	}
 
-	BoundingSphere TransformBoundingSphere(const BoundingSphere& sphere, const DirectX::XMMATRIX& matrix)
+	org::clod::BoundingSphere TransformBoundingSphere(const org::clod::BoundingSphere& sphere, const DirectX::XMMATRIX& matrix)
 	{
 		using namespace DirectX;
 
-		BoundingSphere transformed = sphere;
+		org::clod::BoundingSphere transformed = sphere;
 		const XMVECTOR center = XMVectorSet(sphere.sphere.x, sphere.sphere.y, sphere.sphere.z, 1.0f);
 		const XMVECTOR transformedCenter = XMVector3TransformCoord(center, matrix);
 		XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(&transformed.sphere), transformedCenter);
@@ -143,7 +143,7 @@ namespace
 		return transformed;
 	}
 
-	BoundingSphere MergeBoundingSpheres(const BoundingSphere& lhs, const BoundingSphere& rhs)
+	org::clod::BoundingSphere MergeBoundingSpheres(const org::clod::BoundingSphere& lhs, const org::clod::BoundingSphere& rhs)
 	{
 		using namespace DirectX;
 
@@ -162,7 +162,7 @@ namespace
 			return rhs;
 		}
 
-		BoundingSphere merged{};
+		org::clod::BoundingSphere merged{};
 		const float newRadius = 0.5f * (dist + lhsRadius + rhsRadius);
 		const float t = (dist > 1e-12f) ? ((newRadius - lhsRadius) / dist) : 0.0f;
 		const XMVECTOR mergedCenter = XMVectorAdd(lhsCenter, XMVectorScale(delta, t));
@@ -229,7 +229,7 @@ namespace
 
 	bool HasRenderableImportedMeshPayload(
 		unsigned int vertexSize,
-		const std::optional<ClusterLODPrebuiltData>& prebuiltClusterLOD,
+		const std::optional<org::clod::ClusterLODPrebuiltData>& prebuiltClusterLOD,
 		const Material* material,
 		const char*& outReason)
 	{
@@ -262,7 +262,7 @@ namespace
 
 std::shared_ptr<Mesh> MeshIngestBuilder::Build(
 	const std::shared_ptr<Material>& material,
-	std::optional<ClusterLODPrebuiltData>&& prebuiltClusterLOD,
+	std::optional<org::clod::ClusterLODPrebuiltData>&& prebuiltClusterLOD,
 	MeshCpuDataPolicy cpuDataPolicy) {
 	const char* discardReason = nullptr;
 	if (!HasRenderableImportedMeshPayload(m_vertexSize, prebuiltClusterLOD, material.get(), discardReason)) {
@@ -309,8 +309,8 @@ std::shared_ptr<Mesh> MeshIngestBuilder::Build(
 	return mesh;
 }
 
-Mesh::Mesh(std::unique_ptr<std::vector<std::byte>> vertices, unsigned int vertexSize, std::optional<std::unique_ptr<std::vector<std::byte>>> skinningVertices, unsigned int skinningVertexSize, const std::vector<UINT32>& indices, std::vector<MeshUvSetData>&& uvSets, const std::shared_ptr<Material> material, unsigned int flags, std::optional<ClusterLODPrebuiltData>&& prebuiltClusterLOD, MeshCpuDataPolicy cpuDataPolicy, bool deferResourceCreation) {
-	m_clod = std::make_shared<clod::CLodMeshAsset>(std::move(prebuiltClusterLOD));
+Mesh::Mesh(std::unique_ptr<std::vector<std::byte>> vertices, unsigned int vertexSize, std::optional<std::unique_ptr<std::vector<std::byte>>> skinningVertices, unsigned int skinningVertexSize, const std::vector<UINT32>& indices, std::vector<MeshUvSetData>&& uvSets, const std::shared_ptr<Material> material, unsigned int flags, std::optional<org::clod::ClusterLODPrebuiltData>&& prebuiltClusterLOD, MeshCpuDataPolicy cpuDataPolicy, bool deferResourceCreation) {
+	m_clod = std::make_shared<org::clod::CLodMeshAsset>(std::move(prebuiltClusterLOD));
 	m_uvSets = std::move(uvSets);
 	const uint32_t cachedUvSetCount = static_cast<uint32_t>(
 		std::min<size_t>(std::size(m_reyesUvDensityBySet), m_uvSets.size()));
@@ -375,7 +375,7 @@ void Mesh::SetBaseSkin(std::shared_ptr<Skeleton> skeleton) {
 	EnsureAnimatedBoundingSpheresBuilt_();
 }
 
-BoundingSphere Mesh::GetAnimatedBoundingSphere(size_t animationIndex) const
+org::clod::BoundingSphere Mesh::GetAnimatedBoundingSphere(size_t animationIndex) const
 {
 	EnsureAnimatedBoundingSpheresBuilt_();
 	if (animationIndex >= m_animationBoundingSpheres.size()) {
@@ -404,7 +404,7 @@ void Mesh::EnsureAnimatedBoundingSpheresBuilt_() const
 		return;
 	}
 
-	const BoundingSphere staticSphere = m_geometry.boundingSphere;
+	const org::clod::BoundingSphere staticSphere = m_geometry.boundingSphere;
 	if (staticSphere.sphere.w <= 0.0f) {
 		m_animationBoundingSpheres.assign(animationCount, staticSphere);
 		return;
@@ -432,7 +432,7 @@ void Mesh::EnsureAnimatedBoundingSpheresBuilt_() const
 
 		samplingSkeleton->SetAnimation(animationIndex);
 		const std::vector<float> sampleTimes = BuildAnimationSampleTimes(*animation);
-		BoundingSphere animationSphere = staticSphere;
+		org::clod::BoundingSphere animationSphere = staticSphere;
 		float previousSampleTime = 0.0f;
 		bool initialized = false;
 
@@ -446,10 +446,10 @@ void Mesh::EnsureAnimatedBoundingSpheresBuilt_() const
 				continue;
 			}
 
-			BoundingSphere sampledSphere{};
+			org::clod::BoundingSphere sampledSphere{};
 			for (size_t boneIndex = 0; boneIndex < boneCount; ++boneIndex) {
 				const DirectX::XMMATRIX skinMatrix = DirectX::XMMatrixMultiply(inverseBindMatrices[boneIndex], boneMatrices[boneIndex]);
-				const BoundingSphere transformedSphere = TransformBoundingSphere(staticSphere, skinMatrix);
+				const org::clod::BoundingSphere transformedSphere = TransformBoundingSphere(staticSphere, skinMatrix);
 				if (!initialized && boneIndex == 0) {
 					sampledSphere = transformedSphere;
 				}

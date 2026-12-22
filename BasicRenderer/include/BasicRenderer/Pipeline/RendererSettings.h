@@ -5,7 +5,7 @@
 
 #include <DirectXMath.h>
 
-#include <VSM/VsmSettingNames.h>
+#include <ORGVirtualShadowMaps/VsmSettingNames.h>
 
 inline constexpr const char* WindowResolutionPresetSettingName = "windowResolutionPreset";
 inline constexpr const char* ProceduralWindDisplacementScaleSettingName = "proceduralWindDisplacementScale";

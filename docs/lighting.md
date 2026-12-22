@@ -212,10 +212,10 @@ refined group (`VsmPackCandidateSlice`); expansion re-renders only pages at that
 coarser pages already have the detail they need.
 
 Upgrades are paced for the sun and local faces alike. A page rendered within the last
-`clodVirtualShadowUpgradeCooldownFrames` frames (default 8, `SARP_CLOD_VSM_UPGRADE_COOLDOWN_FRAMES`) keeps its pending
+`clodVirtualShadowUpgradeCooldownFrames` frames (default 8, `ORGCLOD_VSM_UPGRADE_COOLDOWN_FRAMES`) keeps its pending
 upgrade but waits, so refinements that stream in meanwhile share one re-render; none are dropped. At most
 `clodDirectionalVirtualShadowUpgradePageRenderBudget` upgraded pages render per frame (default 500,
-`SARP_CLOD_VSM_UPGRADE_PAGE_BUDGET`). Both are in the menu with the page render budget. The menu caps the cooldown at
+`ORGCLOD_VSM_UPGRADE_PAGE_BUDGET`). Both are in the menu with the page render budget. The menu caps the cooldown at
 16: much longer, and pages wait long enough for their refined groups to be streamed out again, so they are re-requested
 and re-rendered indefinitely.
 
@@ -342,7 +342,7 @@ lands inside its cube face's guard band.
 The demo takes `BASICRENDERER_DEMO_SHADOW_LIGHT=point|spot|point-unshadowed|spot-unshadowed`, which adds a light
 beside the camera. `BASICRENDERER_DEMO_SHADOW_LIGHT_POSE="x,y,z,dx,dy,dz"` places it instead.
 The VSM debug outputs (`OUTPUT_VSM_*`) show one light's virtual shadow map, chosen with the menu's **VSM Debug
-Light** (`clodVirtualShadowDebugLight`, a light buffer index; `SARP_CLOD_VSM_DEBUG_LIGHT`). The default is the sun.
+Light** (`clodVirtualShadowDebugLight`, a light buffer index; `ORGCLOD_VSM_DEBUG_LIGHT`). The default is the sun.
 For a spot or point light the views describe its lookup at each pixel it reaches: the clipmap views show the face's mips
 (preferred is the mip the receiver selects, sampled the one it read), and the page views show the receiver's own page
 at that mip. The renderer publishes the lights that have a virtual shadow map (`clodVirtualShadowDebugLightLabels`) and

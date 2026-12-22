@@ -1,11 +1,12 @@
-// MeshIngestBuilder's CLod side. The ingest and its builds are clod::MeshIngest's (CLod/CLodMeshIngest.h); Build() is in
+// MeshIngestBuilder's CLod side. The ingest and its builds are org::clod::MeshIngest's (ORGClusterLOD/CLodMeshIngest.h); Build() is in
 // Mesh.cpp. What is left here is what BasicRenderer gives CLod: its task runner and its skeleton artifact check
-// (CLod/CLodBuildHost.h), installed by br::InstallCLodHostServices from every translation unit that includes ClusterLODTypes.h.
+// (ORGClusterLOD/CLodBuildHost.h), installed by br::InstallCLodHostServices from every translation unit that includes ClusterLODTypes.h.
 
+#include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
-#include <CLod/CLodBuildHost.h>
+#include <ORGClusterLOD/CLodBuildHost.h>
 
 #include "Assets/Cache/Skeleton/SkeletonArtifactValidation.h"
 
@@ -20,29 +21,29 @@ namespace {
 // BasicRenderer's vertex layout and CLod's build-input layout are one layout.
 constexpr bool VertexLayoutsMatch() {
 	for (uint32_t flags = 0u; flags < 32u; ++flags) {
-		if (MeshVertexLayout::VertexSize(flags) != clod::VertexLayout::VertexSize(flags) ||
-			MeshVertexLayout::TangentOffset(flags) != clod::VertexLayout::TangentOffset(flags) ||
-			MeshVertexLayout::TexcoordOffset(flags) != clod::VertexLayout::TexcoordOffset(flags) ||
-			MeshVertexLayout::ColorOffset(flags) != clod::VertexLayout::ColorOffset(flags)) {
+		if (MeshVertexLayout::VertexSize(flags) != org::clod::VertexLayout::VertexSize(flags) ||
+			MeshVertexLayout::TangentOffset(flags) != org::clod::VertexLayout::TangentOffset(flags) ||
+			MeshVertexLayout::TexcoordOffset(flags) != org::clod::VertexLayout::TexcoordOffset(flags) ||
+			MeshVertexLayout::ColorOffset(flags) != org::clod::VertexLayout::ColorOffset(flags)) {
 			return false;
 		}
 	}
-	return MeshVertexLayout::PositionOffset == clod::VertexLayout::PositionOffset &&
-		MeshVertexLayout::NormalOffset == clod::VertexLayout::NormalOffset &&
-		MeshVertexLayout::MaxVertexSize == clod::VertexLayout::MaxVertexSize;
+	return MeshVertexLayout::PositionOffset == org::clod::VertexLayout::PositionOffset &&
+		MeshVertexLayout::NormalOffset == org::clod::VertexLayout::NormalOffset &&
+		MeshVertexLayout::MaxVertexSize == org::clod::VertexLayout::MaxVertexSize;
 }
-static_assert(VertexLayoutsMatch(), "MeshVertexLayout and clod::VertexLayout must describe the same vertex");
+static_assert(VertexLayoutsMatch(), "MeshVertexLayout and org::clod::VertexLayout must describe the same vertex");
 
 // CLod's loops run on TaskSchedulerManager exactly as when CLod called TaskSchedulerManager::ParallelFor itself: in the frame
 // arena, nested inside scheduler tasks, and on the calling thread while the scheduler is not initialized.
-class BrCLodTaskRunner final : public clod::ITaskRunner {
+class BrCLodTaskRunner final : public org::clod::ITaskRunner {
 public:
 	void ParallelFor(std::string_view name, std::size_t count, const std::function<void(std::size_t)>& body) override {
 		TaskSchedulerManager::GetInstance().ParallelFor(name, count, [&body](std::size_t index) { body(index); });
 	}
 };
 
-bool ValidateSkeletonReference(const clod::SkeletonReference& reference, std::string* error) {
+bool ValidateSkeletonReference(const org::clod::SkeletonReference& reference, std::string* error) {
 	return SkeletonArtifactValidation::Validate(reference, error);
 }
 
@@ -52,9 +53,9 @@ namespace br {
 
 bool InstallCLodHostServices() noexcept {
 	static BrCLodTaskRunner runner;
-	clod::SetTaskRunner(&runner);
-	clod::SetSkeletonReferenceValidator(&ValidateSkeletonReference);
-	return true;
+	org::clod::SetTaskRunner(&runner);
+	org::clod::SetSkeletonReferenceValidator(&ValidateSkeletonReference);
+	return InstallCLodHostPaths();
 }
 
 } // namespace br

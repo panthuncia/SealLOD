@@ -1,6 +1,6 @@
 #pragma once
 
-#include <CORTAO/Cortao.h>
+#include <ORGCORTAO/Cortao.h>
 #include <functional>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
@@ -55,7 +55,7 @@ public:
         if (m_screenSpaceAOMode == ScreenSpaceAOMode::XeGTAO) {
             builder.ShaderResource(Builtin::GTAO::OutputAOTerm);
         } else if (m_screenSpaceAOMode == ScreenSpaceAOMode::CORTAO) {
-            builder.ShaderResource(cortao::res::OutputAO);
+            builder.ShaderResource(org::cortao::res::OutputAO);
         }
         m_simplePipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.PSO", L"2"));
         m_complexPipeline = br::render::DeclarePipeline(PipelineDesc("SpecularIBL.Complex.PSO", L"4"));

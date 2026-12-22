@@ -1,5 +1,5 @@
 // BasicRenderer's services for CLod (CLodHost.h): its module host, frame source, task scheduler, device, lighting defines and
-// moved shadow caster query, installed with clod::InstallCLodHostServices.
+// moved shadow caster query, installed with org::clod::InstallCLodHostServices.
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 
 #include <algorithm>
@@ -14,7 +14,7 @@
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
-#include <CLod/Runtime/CLodDisplacementVariants.h>
+#include <ORGClusterLOD/Runtime/CLodDisplacementVariants.h>
 #include <Render/Runtime/IDescriptorService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
@@ -62,9 +62,9 @@ namespace br::render {
 
 		// CLod's host displacement variant (CLodDisplacementVariants.h): the program table's displacement dispatch (stage 4c2), one
 		// variant per dispatch, kept so the variant a pass holds stays the same object.
-		std::shared_ptr<const clod::CLodDisplacementVariant> BrDisplacementVariant() {
+		std::shared_ptr<const org::clod::CLodDisplacementVariant> BrDisplacementVariant() {
 			static std::mutex mutex;
-			static std::shared_ptr<const clod::CLodDisplacementVariant> last;
+			static std::shared_ptr<const org::clod::CLodDisplacementVariant> last;
 			const auto dispatch = BrMaterialDisplacementDispatchTarget();
 			if (!dispatch) return nullptr;
 			std::scoped_lock lock(mutex);
@@ -72,7 +72,7 @@ namespace br::render {
 			// that graph (BrProviderResources.h, OP8.2); the passes keep the last one.
 			if (last && last->id != dispatch->id && dispatch->resourceRevision > BrProviderResourcesAttached()) return last;
 			if (!last || last->id != dispatch->id) {
-				auto variant = std::make_shared<clod::CLodDisplacementVariant>();
+				auto variant = std::make_shared<org::clod::CLodDisplacementVariant>();
 				variant->id = dispatch->id;
 				variant->defines.push_back({ kMaterialDisplacementDispatchDefine, dispatch->defineValue });
 				last = std::move(variant);
@@ -95,12 +95,12 @@ namespace br::render {
 		return host;
 	}
 
-	clod::CLodHostServices MakeBrCLodHostServices(org::modules::IModuleHost* host) {
-		clod::CLodHostServices services;
+	org::clod::CLodHostServices MakeBrCLodHostServices(org::modules::IModuleHost* host) {
+		org::clod::CLodHostServices services;
 		services.moduleHost = host ? host : &BrDefaultModuleHost();
-		services.shaderDirectory = BrModuleShaderDirectory(clod::kShaderPrefix);
+		services.shaderDirectory = BrModuleShaderDirectory(org::clod::kShaderPrefix);
 		// The renderer's frame source is process-wide and never destroyed: the pointer owns nothing.
-		services.frameSource = std::shared_ptr<const clod::ICLodFrameSource>(std::shared_ptr<const void>{}, &DefaultBrCLodFrameSource());
+		services.frameSource = std::shared_ptr<const org::clod::ICLodFrameSource>(std::shared_ptr<const void>{}, &DefaultBrCLodFrameSource());
 		services.taskRunner = MakeBrCLodTaskRunner();
 		services.device = [] { return DeviceManager::GetInstance().GetDevice(); };
 		services.publishedState = MakeBrCLodPublishedState();
@@ -113,14 +113,14 @@ namespace br::render {
 		services.pipelineDebugDefines = BrPipelineDebugDefines;
 		// An NVPerf capture holds streaming whole; deterministic sampling holds only new feedback.
 		services.streamingHold = [] {
-			if (telemetry::nvperf::CaptureActive()) return uint32_t{ clod::CLodStreamingHoldService | clod::CLodStreamingHoldReadbacks };
-			return telemetry::nvperf::StreamingSuppressed() ? uint32_t{ clod::CLodStreamingHoldReadbacks } : uint32_t{ clod::CLodStreamingHoldNone };
+			if (telemetry::nvperf::CaptureActive()) return uint32_t{ org::clod::CLodStreamingHoldService | org::clod::CLodStreamingHoldReadbacks };
+			return telemetry::nvperf::StreamingSuppressed() ? uint32_t{ org::clod::CLodStreamingHoldReadbacks } : uint32_t{ org::clod::CLodStreamingHoldNone };
 		};
 		// Built on the ECS world, so it needs the render thread.
 		services.movedShadowCasters = [] { return std::make_shared<BrCLodInstanceChanges>(nullptr); };
 		// Reyes dicing through material programs: CLod builds the program table's dispatch, and the table reads which one runs.
 		services.displacementVariant = BrDisplacementVariant;
-		SetBrMaterialDisplacementDispatchActive([] { return clod::CLodActiveDisplacementVariantId(); });
+		SetBrMaterialDisplacementDispatchActive([] { return org::clod::CLodActiveDisplacementVariantId(); });
 		// Ray hits through programmable coverage (OP6.3c; include/materials/clodHostRayMaterial.hlsli): the program table's
 		// coverage dispatch, and the program host's reads (not its footprint feedback), which every tracing pass declares, so
 		// a pass declared before the dispatch changes still binds what a pipeline compiled with it reads.
@@ -139,7 +139,7 @@ namespace br::render {
 
 	std::vector<br::PipelineShaderDefine> CLodRtHitDefines() {
 		std::vector<br::PipelineShaderDefine> out;
-		for (auto& define : clod::CLodHostRayHitDefines()) out.push_back({ std::move(define.name), std::move(define.value) });
+		for (auto& define : org::clod::CLodHostRayHitDefines()) out.push_back({ std::move(define.name), std::move(define.value) });
 		return out;
 	}
 
@@ -152,14 +152,14 @@ namespace br::render {
 
 	void SetCLodModuleHost(org::modules::IModuleHost* host) {
 		std::lock_guard lock(g_installMutex);
-		clod::InstallCLodHostServices(MakeBrCLodHostServices(host));
+		org::clod::InstallCLodHostServices(MakeBrCLodHostServices(host));
 		EnsureCLodDebugPanelsRegistered();
 	}
 
 	void EnsureBrCLodHostServices() {
 		std::lock_guard lock(g_installMutex);
-		if (!clod::CLodHostServicesInstalled()) {
-			clod::InstallCLodHostServices(MakeBrCLodHostServices(nullptr));
+		if (!org::clod::CLodHostServicesInstalled()) {
+			org::clod::InstallCLodHostServices(MakeBrCLodHostServices(nullptr));
 			EnsureCLodDebugPanelsRegistered();
 		}
 	}

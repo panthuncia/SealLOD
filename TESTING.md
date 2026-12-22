@@ -224,7 +224,7 @@ task are published under one lock and generate one streaming-owner wake.
 The renderer uses 32 I/O workers by default. Late-allocation mapped-view
 requests warm cache ranges on those workers, so the retained large-scene
 configuration benefits from the additional concurrency.
-`SARP_CLOD_IO_WORKER_COUNT` and `SARP_CLOD_IO_TASK_BATCH_SIZE` expose the same
+`SARP_CLOD_IO_WORKER_COUNT` and `ORGCLOD_IO_TASK_BATCH_SIZE` expose the same
 controls for normal launches.
 
 Ordinary CLOD requests use late physical-page allocation by default. Their
@@ -234,13 +234,13 @@ page blobs. Each shared mesh acquires its mapped-container lease once during
 registration. I/O workers lock-free deduplicate warming by exact mesh page
 and submit all newly cold ranges in one OS prefetch call per request batch.
 `SARP_CLOD_LATE_CPU_PAGE_ALLOCATION`,
-`SARP_CLOD_STAGED_PAYLOAD_GROUP_LIMIT`, and
-`SARP_CLOD_PAGE_CREDIT_RETRY_BUDGET` control this path. Pinned groups and GPU
+`ORGCLOD_STAGED_PAYLOAD_GROUP_LIMIT`, and
+`ORGCLOD_PAGE_CREDIT_RETRY_BUDGET` control this path. Pinned groups and GPU
 DirectStorage destinations continue to reserve their required physical pages
 before submission.
 
 The same mode can be enabled for a normal demo launch by setting
-`SARP_CLOD_REQUEST_TRACE_OUTPUT` to the desired JSON path. Tracing is disabled
+`ORGCLOD_REQUEST_TRACE_OUTPUT` to the desired JSON path. Tracing is disabled
 when the variable is unset. Completed traces are capped at 100,000 records;
 the report includes a dropped-record count if that bound is reached.
 

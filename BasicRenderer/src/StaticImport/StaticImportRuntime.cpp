@@ -870,7 +870,7 @@ namespace br::staticimport
 						continue;
 					}
 					const auto& cacheSource = mesh->GetCLodCacheSource();
-					RecordCLodMeshSource(key.meshID, group.ModelPath(), part.name, static_cast<std::uint32_t>(key.rasterFlags),
+					org::clod::RecordCLodMeshSource(key.meshID, group.ModelPath(), part.name, static_cast<std::uint32_t>(key.rasterFlags),
 						cacheSource.sourceIdentifier, cacheSource.primPath, cacheSource.subsetName, mesh);
 					// A hierarchy root's parts have no template of their own, but their clusters are what a root draws up close.
 					for (const auto& portalPart : mesh->GetPortalParts()) {
@@ -878,7 +878,7 @@ namespace br::staticimport
 							continue;
 						}
 						const auto& partSource = portalPart->GetCLodCacheSource();
-						RecordCLodMeshSource(portalPart->GetGlobalID(), group.ModelPath(), "portal part", static_cast<std::uint32_t>(key.rasterFlags),
+						org::clod::RecordCLodMeshSource(portalPart->GetGlobalID(), group.ModelPath(), "portal part", static_cast<std::uint32_t>(key.rasterFlags),
 							partSource.sourceIdentifier, partSource.primPath, partSource.subsetName, portalPart);
 					}
 					outRequests.push_back(StaticTemplateRequest{

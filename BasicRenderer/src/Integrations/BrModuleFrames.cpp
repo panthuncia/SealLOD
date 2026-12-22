@@ -1,9 +1,9 @@
 #include "Integrations/BrModuleFrames.h"
 
-#include <OIT/OitFrame.h>
-#include <StochasticLighting/StochasticLighting.h>
-#include <Terrain/Terrain.h>
-#include <VSM/VsmFrame.h>
+#include <ORGTransparency/OitFrame.h>
+#include <ORGStochasticDI/StochasticLighting.h>
+#include <ORGTerrainRVT/Terrain.h>
+#include <ORGVirtualShadowMaps/VsmFrame.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Integrations/CLod/BrCLodFrameSource.h"
@@ -42,11 +42,11 @@ namespace br::render {
 		org::modules::HostFrames frames;
 		if (!update) return frames;
 		const auto clodFrame = MakeBrCLodFrame(update);
-		frames.Put<clod::CLodFrame>(clodFrame);
-		frames.Put<vsm::Frame>(MakeBrVsmFrame(*clodFrame));
-		frames.Put<oit::Frame>(MakeBrOitFrame(*clodFrame));
-		frames.Put<stochastic::Frame>(MakeBrStochasticFrame(*update));
-		frames.Put<terrain::Frame>(MakeBrTerrainFrame(*update));
+		frames.Put<org::clod::CLodFrame>(clodFrame);
+		frames.Put<org::vsm::Frame>(MakeBrVsmFrame(*clodFrame));
+		frames.Put<org::oit::Frame>(MakeBrOitFrame(*clodFrame));
+		frames.Put<org::stochasticdi::Frame>(MakeBrStochasticFrame(*update));
+		frames.Put<org::terrain::Frame>(MakeBrTerrainFrame(*update));
 		std::vector<std::shared_ptr<const br::ModuleFrameMaker>> makers;
 		{
 			auto& registry = Makers();

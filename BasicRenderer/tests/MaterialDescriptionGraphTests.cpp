@@ -1166,7 +1166,7 @@ def Xform "W"
 		std::string canonical = id;
 		std::replace(canonical.begin(), canonical.end(), '/', '\\');
 		std::transform(canonical.begin(), canonical.end(), canonical.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		const std::filesystem::path file = CLodCache::GetCacheFilePathForSource(L"usd_assembly_materials_v1.bin", canonical);
+		const std::filesystem::path file = org::clod::CLodCache::GetCacheFilePathForSource(L"usd_assembly_materials_v1.bin", canonical);
 		{
 			std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
 			Require(f.good(), "the manifest file is where the cache puts it");

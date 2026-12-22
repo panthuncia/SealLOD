@@ -38,7 +38,7 @@ inline br::ComputePipelineDesc TextureBlockCompressionPipeline(bool bc6h) {
 	            : ComputePipeline(L"shaders/Utilities/bc7_compress_mode6.hlsl", L"BC7CompressMode6CS", "BC7Compression[Mode6]");
 }
 
-// The host's ray hit defines every pipeline that traces CLod's BVH compiles with (clod::CLodHostRayHitDefines: the material
+// The host's ray hit defines every pipeline that traces CLod's BVH compiles with (org::clod::CLodHostRayHitDefines: the material
 // program table's coverage dispatch, OP6.3c). Read at each declaration; BrCLodHost.cpp.
 std::vector<br::PipelineShaderDefine> CLodRtHitDefines();
 // Whether a compute shader is one of the pipelines that compile with them (the preprocess compiles those again with a content

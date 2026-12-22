@@ -3,7 +3,7 @@
 #
 # CLod's implementation is every file under the module's src/Runtime/ (CLOD_MODULE_RUNTIME_DIR, default
 # ../Plugins/ClusterLOD/src/Runtime: VirtualGeometry/, VirtualShadows/, Transparency/GraphIntegration/CLodAlphaVariant.*), and its
-# public headers are CLod/Runtime/ (BasicRenderer forwards them from include/BasicRenderer/Extensions/VirtualGeometry/).
+# public headers are ORGClusterLOD/Runtime/ (BasicRenderer forwards them from include/BasicRenderer/Extensions/VirtualGeometry/).
 # Each #include line of BasicRenderer's C++ files is resolved the way the compiler finds it (beside the including file, then
 # include/, src/, generated/, the root, shaders/ and the module's src/Runtime/), and a line that lands in CLod's implementation is
 # an internal include:
@@ -105,7 +105,7 @@ endforeach()
 if(_violations)
     string(REPLACE ";" "\n  " _list "${_violations}")
     message(FATAL_ERROR "${_report}BasicRenderer includes CLod's implementation outside ${_integrationPrefix}; use CLod's public headers "
-        "(CLod/Runtime/; add what is missing there):\n  ${_list}")
+        "(ORGClusterLOD/Runtime/; add what is missing there):\n  ${_list}")
 endif()
 if(_integrationCount GREATER CLOD_INTEGRATION_INTERNAL_INCLUDE_CEILING)
     message(FATAL_ERROR "${_report}The CLod integration includes CLod's implementation more than the ceiling allows: use the public "

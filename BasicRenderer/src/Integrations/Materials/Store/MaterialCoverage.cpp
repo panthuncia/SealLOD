@@ -8,7 +8,7 @@
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 
-#include <CLod/CLodOpacityMicromapCache.h>
+#include <ORGClusterLOD/CLodOpacityMicromapCache.h>
 #include <ORGMaterials/Graph/MaterialCompiler.h>
 
 #include <algorithm>
@@ -20,7 +20,7 @@ namespace br::render {
 		if (!coverage.alphaTest) return 0u;
 		// Programmable coverage (class 3): its row is a projection the any-hit replaces with the program (OP6.3c).
 		if (coverage.program && coverage.coverageClass == static_cast<uint32_t>(org::materials::graph::CoverageClass::Programmable)) return 0u;
-		CLodCache::OpacityMicromapCoverageKey key{};
+		org::clod::CLodCache::OpacityMicromapCoverageKey key{};
 		if (coverage.reads.size() > key.reads.size()) return 0u;
 		for (size_t i = 0; i < coverage.reads.size(); ++i) {
 			const MaterialCoverageRead& read = coverage.reads[i];
@@ -34,7 +34,7 @@ namespace br::render {
 		key.transform = coverage.transform;
 		key.cutoff = coverage.cutoff;
 		key.factor = coverage.factor;
-		return CLodCache::OpacityMicromapIdentity(key);
+		return org::clod::CLodCache::OpacityMicromapIdentity(key);
 	}
 
 	MaterialCoverage DescriptionMaterialCoverage(const Material& material) {

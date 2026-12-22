@@ -6,26 +6,26 @@
 #include <unordered_map>
 #include <vector>
 
-#include <VSM/VsmAtlas.h>
+#include <ORGVirtualShadowMaps/VsmAtlas.h>
 
 namespace org { class Resource; }
-class CLodStreamingSystem;
-namespace vsm { class InvalidationQueue; }
-namespace terrain { struct Persistent; }
+namespace org::clod { class CLodStreamingSystem; }
+namespace org::vsm { class InvalidationQueue; }
+namespace org::terrain { struct Persistent; }
 
 // GPU-persistent producer ownership separated from RenderGraph topology and
 // Renderer instances. A future SARP DLL can retain this object while swapping
 // hosts or recipes; standalone BasicRenderer creates one by default.
 struct ProducerPersistentState {
-    // The directional virtual shadow map's persistent atlas (VSM/VsmAtlas.h): every graph binds the same objects.
-    using DirectionalVsmResources = vsm::DirectionalAtlas;
+    // The directional virtual shadow map's persistent atlas (ORGVirtualShadowMaps/VsmAtlas.h): every graph binds the same objects.
+    using DirectionalVsmResources = org::vsm::DirectionalAtlas;
 
-    std::shared_ptr<CLodStreamingSystem> clodStreaming;
+    std::shared_ptr<org::clod::CLodStreamingSystem> clodStreaming;
     // Where virtual shadow casters (SARP grass) queue invalidations. Each graph build has its own caster set over it.
-    std::shared_ptr<vsm::InvalidationQueue> virtualShadowInvalidations;
-    // The terrain module's frame buffer and RVT pages (Terrain/Terrain.h): made before each build (EnsureBrTerrainPersistent),
+    std::shared_ptr<org::vsm::InvalidationQueue> virtualShadowInvalidations;
+    // The terrain module's frame buffer and RVT pages (ORGTerrainRVT/Terrain.h): made before each build (EnsureBrTerrainPersistent),
     // bound by every graph that samples the terrain.
-    std::shared_ptr<terrain::Persistent> terrain;
+    std::shared_ptr<org::terrain::Persistent> terrain;
     DirectionalVsmResources directionalVsm;
 
     // Drops the terrain's GPU objects, the RVT's pages with them: the next build makes them again, empty. Inline, because SARP's

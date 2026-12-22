@@ -11,37 +11,37 @@ namespace
 	constexpr unsigned int kMergedMeshVertexFlags = VertexFlags::VERTEX_NORMALS | VertexFlags::VERTEX_TEXCOORDS | VertexFlags::VERTEX_COLORS;
 }
 
-ClusterLODMergePartGeometry ExtractClusterLODMergePartGeometry(const Mesh& mesh, const ClusterLODPartGeometryResolver& resolvePart)
+org::clod::ClusterLODMergePartGeometry ExtractClusterLODMergePartGeometry(const Mesh& mesh, const ClusterLODPartGeometryResolver& resolvePart)
 {
 	const auto& parts = mesh.GetPortalParts();
-	const ClusterLODPortalPartGeometry portalPart = [&](uint32_t portal) -> std::shared_ptr<const ClusterLODMergePartGeometry> {
+	const org::clod::ClusterLODPortalPartGeometry portalPart = [&](uint32_t portal) -> std::shared_ptr<const org::clod::ClusterLODMergePartGeometry> {
 		const Mesh* part = portal < parts.size() ? parts[portal].get() : nullptr;
 		if (!part) return nullptr;
-		return resolvePart ? resolvePart(*part) : std::make_shared<const ClusterLODMergePartGeometry>(ExtractClusterLODMergePartGeometry(*part));
+		return resolvePart ? resolvePart(*part) : std::make_shared<const org::clod::ClusterLODMergePartGeometry>(ExtractClusterLODMergePartGeometry(*part));
 	};
-	return ExtractClusterLODMergePartGeometry(*mesh.GetCLodAsset(), mesh.HasBaseSkin(), portalPart);
+	return org::clod::ExtractClusterLODMergePartGeometry(*mesh.GetCLodAsset(), mesh.HasBaseSkin(), portalPart);
 }
 
-ClusterLODExternalPart DescribeClusterLODExternalPart(const Mesh& part)
+org::clod::ClusterLODExternalPart DescribeClusterLODExternalPart(const Mesh& part)
 {
-	return DescribeClusterLODExternalPart(*part.GetCLodAsset());
+	return org::clod::DescribeClusterLODExternalPart(*part.GetCLodAsset());
 }
 
-std::string ClusterLODExternalPartMismatch(const ClusterLODExternalPart& expected, const Mesh& part)
+std::string ClusterLODExternalPartMismatch(const org::clod::ClusterLODExternalPart& expected, const Mesh& part)
 {
-	return ClusterLODExternalPartMismatch(expected, *part.GetCLodAsset());
+	return org::clod::ClusterLODExternalPartMismatch(expected, *part.GetCLodAsset());
 }
 
 std::shared_ptr<Mesh> CreateClusterLODMergedMesh(
-	ClusterLODPrebuiltData prebuiltData,
+	org::clod::ClusterLODPrebuiltData prebuiltData,
 	std::span<const std::shared_ptr<Mesh>> parts,
 	std::string* outReason)
 {
-	std::vector<const clod::CLodMeshAsset*> assets;
+	std::vector<const org::clod::CLodMeshAsset*> assets;
 	assets.reserve(parts.size());
 	for (const auto& part : parts) assets.push_back(part ? part->GetCLodAsset().get() : nullptr);
 	const auto hasMaterial = [&](std::size_t part) { return part < parts.size() && parts[part] && parts[part]->material != nullptr; };
-	if (std::string reason = ValidateClusterLODMergedMeshParts(prebuiltData, assets, hasMaterial); !reason.empty()) {
+	if (std::string reason = org::clod::ValidateClusterLODMergedMeshParts(prebuiltData, assets, hasMaterial); !reason.empty()) {
 		if (outReason) *outReason = std::move(reason);
 		return nullptr;
 	}

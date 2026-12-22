@@ -24,11 +24,11 @@
 #include "VirtualGeometry/Rasterization/RenderPasses/ClusterSoftwareRasterizationPass.h"
 #include "Integrations/CLod/PreparedCullingWorkloads.h"
 #include "Resources/Buffers/Buffer.h"
-#include <CLod/RootConstants/clodPureComputeCullingRootConstants.h>
-#include <CLod/RootConstants/clodWorkGraphRootConstants.h>
-#include <CLod/RootConstants/clodClearUintBufferRootConstants.h>
-#include <CLod/RootConstants/clodCreateCommandRootConstants.h>
-#include <CLod/RootConstants/clodRasterizationRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodPureComputeCullingRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodWorkGraphRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodClearUintBufferRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodCreateCommandRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodRasterizationRootConstants.h>
 #include <BasicRenderer/Pipeline/PipelineDesc.h>
 #include "ModuleHandleTestSupport.h"
 
@@ -243,7 +243,7 @@ template<class Exception, class F> bool Rejects(F&& record)
 // order, the dispatch signature 40.
 struct CullingFixture {
     DeclaredFrame declared;
-    ComputeCullingBindings bindings;
+    org::clod::ComputeCullingBindings bindings;
 
     CullingFixture(bool firstPass, bool windCache)
     {
@@ -278,7 +278,7 @@ struct CullingFixture {
 
 void TestComputeCullingRecording()
 {
-    ComputeCullingFrame frame;
+    org::clod::ComputeCullingFrame frame;
     frame.active = true;
     frame.cullingFlags = 0x5u;
     frame.traversalDepth = 1u;
@@ -299,7 +299,7 @@ void TestComputeCullingRecording()
         const auto& b = fixture.bindings;
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
-        ComputeCullingPass::Record(b, frame, context);
+        org::clod::ComputeCullingPass::Record(b, frame, context);
         Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 7, 6, 4, 10, 11, 3, 12, 2},
             "phase-1 culling stages changed order");
         Require(trace.Handles(Trace::Kind::Layout) == std::vector<uint32_t>{51, 51, 51, 51, 51, 57, 56, 54, 60, 61, 53, 62, 52},
@@ -376,7 +376,7 @@ void TestComputeCullingRecording()
         next.workloads.pop_back();
         Trace nextTrace;
         auto nextContext = fixture.declared.Context(TraceList(nextTrace));
-        ComputeCullingPass::Record(b, next, nextContext);
+        org::clod::ComputeCullingPass::Record(b, next, nextContext);
         Require(nextTrace.MiscPushes(7).size() == 1
             && nextTrace.MiscPushes(7)[0][CLOD_WG_DYNAMIC_WIND_BOUNDS_CACHE_GENERATION] == 78u,
             "culling recorded stale frame values");
@@ -388,7 +388,7 @@ void TestComputeCullingRecording()
         CullingFixture fixture(false, false);
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
-        ComputeCullingPass::Record(fixture.bindings, frame, context);
+        org::clod::ComputeCullingPass::Record(fixture.bindings, frame, context);
         Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 4, 10, 11, 3, 12, 2},
             "phase-2 culling stages changed order");
         Require(trace.Of(Trace::Kind::Indirect).size() == 6, "phase-2 culling lost an indirect dispatch");
@@ -408,7 +408,7 @@ void TestComputeCullingRecording()
         inactive.active = false;
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
-        ComputeCullingPass::Record(fixture.bindings, inactive, context);
+        org::clod::ComputeCullingPass::Record(fixture.bindings, inactive, context);
         Require(trace.events.empty(), "inactive culling recorded commands");
     }
 }
@@ -519,8 +519,8 @@ void TestPublishedCullingInvocationPreparation()
     std::array<PreparedViewFrameData,1> views{};
     views[0].id = 13; views[0].primary = true; views[0].cameraBufferIndex = 3;
     auto prepare = [&](const std::shared_ptr<const br::render::PublishedRendererState>& selected) {
-        return br::render::PrepareCullingWorkloads(views,selected,clod::CLodPhase("Opaque"),true,false,
-            CLodRasterOutputKind::VisibilityBuffer,256,"HeadlessCullingTest");
+        return br::render::PrepareCullingWorkloads(views,selected,org::clod::CLodPhase("Opaque"),true,false,
+            org::clod::CLodRasterOutputKind::VisibilityBuffer,256,"HeadlessCullingTest");
     };
     const auto first = prepare(publication);
     Require(first.size() == 1 && first[0].activeDrawCount == 513 && first[0].dispatchGridX == 3,
@@ -879,8 +879,8 @@ void TestMaterialEvaluationRecording()
 void TestSoftwareRasterRecording()
 {
     using Kind = DeclaredFrame::Kind;
-    constexpr uint64_t stride = sizeof(RasterizeClustersCommand);
-    const auto declareCommon = [](DeclaredFrame& declared, ClusterSoftwareRasterBindings& bindings) {
+    constexpr uint64_t stride = sizeof(org::clod::RasterizeClustersCommand);
+    const auto declareCommon = [](DeclaredFrame& declared, org::clod::ClusterSoftwareRasterBindings& bindings) {
         bindings.rasterSignature = br::tests::ModuleSignatureOf(Signature(20));
         bindings.cacheDispatchSignature = br::tests::ModuleSignatureOf(Signature(21));
         bindings.histogram = declared.Declare(Kind::ShaderResource);
@@ -895,16 +895,16 @@ void TestSoftwareRasterRecording()
     // Visibility output: one indirect dispatch per bucket with a pipeline.
     {
         DeclaredFrame declared;
-        ClusterSoftwareRasterBindings bindings{};
+        org::clod::ClusterSoftwareRasterBindings bindings{};
         const auto arguments = declareCommon(declared, bindings);
-        ClusterSoftwareRasterFrame frame;
+        org::clod::ClusterSoftwareRasterFrame frame;
         frame.enabled = true;
         frame.bucketCount = 3;
         frame.viewRasterInfoTable = 66;
         frame.steps = {{br::tests::ModulePipelineOf(Pipeline(30)), 0}, {br::tests::ModulePipelineOf(Pipeline(32)), 2 * stride}};
         Trace trace;
         auto context = declared.Context(TraceList(trace));
-        ClusterSoftwareRasterizationPass::Record(bindings, frame, context);
+        org::clod::ClusterSoftwareRasterizationPass::Record(bindings, frame, context);
         Require(trace.Pipelines() == std::vector<uint32_t>{30, 32}, "software raster changed bucket programs");
         const auto indirect = trace.Of(Trace::Kind::Indirect);
         Require(indirect.size() == 2 && indirect[0].offset == 0 && indirect[1].offset == 2 * stride
@@ -926,7 +926,7 @@ void TestSoftwareRasterRecording()
             idle.bucketCount = enabled ? 0u : 3u;
             Trace idleTrace;
             auto idleContext = declared.Context(TraceList(idleTrace));
-            ClusterSoftwareRasterizationPass::Record(bindings, idle, idleContext);
+            org::clod::ClusterSoftwareRasterizationPass::Record(bindings, idle, idleContext);
             Require(idleTrace.events.empty(), "inactive software raster recorded commands");
         }
     }
@@ -935,7 +935,7 @@ void TestSoftwareRasterRecording()
     // bucket, finalize, skin, resolve over every bucket, then rasterize.
     {
         DeclaredFrame declared;
-        ClusterSoftwareRasterBindings bindings{};
+        org::clod::ClusterSoftwareRasterBindings bindings{};
         declareCommon(declared, bindings);
         bindings.cacheClear = br::tests::ModulePipelineOf(Pipeline(11));
         bindings.cacheBuild = br::tests::ModulePipelineOf(Pipeline(12));
@@ -956,7 +956,7 @@ void TestSoftwareRasterRecording()
         bindings.skinCacheHashEntries = 10;
         bindings.skinCachePositionCapacity = 1024;
         bindings.virtualShadow = bindings.hasTelemetry = bindings.hasSkinCache = true;
-        ClusterSoftwareRasterFrame frame;
+        org::clod::ClusterSoftwareRasterFrame frame;
         frame.enabled = frame.hasSkinCache = true;
         frame.bucketCount = 2;
         frame.skinCacheGeneration = 42;
@@ -965,7 +965,7 @@ void TestSoftwareRasterRecording()
         frame.steps = {{br::tests::ModulePipelineOf(Pipeline(30)), 0}, {br::tests::ModulePipelineOf(Pipeline(31)), stride}};
         Trace trace;
         auto context = declared.Context(TraceList(trace));
-        ClusterSoftwareRasterizationPass::Record(bindings, frame, context);
+        org::clod::ClusterSoftwareRasterizationPass::Record(bindings, frame, context);
         Require(trace.Pipelines() == std::vector<uint32_t>{11, 12, 13, 14, 15, 30, 31},
             "software skin cache lost a phase or changed order");
         const auto indirect = trace.Of(Trace::Kind::Indirect);
@@ -1006,7 +1006,7 @@ void TestSoftwareRasterRecording()
             Trace rejected;
             auto rejectedContext = declared.Context(TraceList(rejected));
             Require(Rejects<std::invalid_argument>([&] {
-                ClusterSoftwareRasterizationPass::Record(bindings, invalid, rejectedContext); })
+                org::clod::ClusterSoftwareRasterizationPass::Record(bindings, invalid, rejectedContext); })
                 && rejected.events.empty(), "invalid skin-cache invocation partially recorded commands");
         }
     }

@@ -45,31 +45,31 @@ See [renderer boundaries](docs/renderer-architecture.md) for the ownership contr
 | `Diagnostics/` | Telemetry, debug rendering, and menu implementation. |
 
 Beside `BasicRenderer/`, `Plugins/ClusterLOD/` (the ORG-ClusterLOD submodule) holds CLod's GPU-free code: the
-generator and cache format (`CLodBuildCore`, `CLodCacheFormat`, public headers `CLod/`) and `CLodEval`. `CLodCore/`
+generator and cache format (`CLodBuildCore`, `CLodCacheFormat`, public headers `ORGClusterLOD/`) and `CLodEval`. `CLodCore/`
 builds BasicRenderer's side of them (`CLodBrSupport`: CLod host services, the cache source identity) and `CLodEvalTests`.
-BasicRenderer's caches share CLod's cache root (`CLod/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
+BasicRenderer's caches share CLod's cache root (`ORGClusterLOD/CachePaths.h`, named by `SARP_CACHE_ROOT`). `Plugins/VirtualShadows/` (the
 ORG-VirtualShadowMaps submodule) holds the virtual shadow map library (`VsmCore`): its writer contract (
-`VSM/VsmWriter.h`, `VSM/VsmTypes.h`), which CLod, grass and hair draw through, and its shaders (`Plugins/VirtualShadows/shaders/`:
+`ORGVirtualShadowMaps/VsmWriter.h`, `ORGVirtualShadowMaps/VsmTypes.h`), which CLod, grass and hair draw through, and its shaders (`Plugins/VirtualShadows/shaders/`:
 page management, the writer contract `vsmWriter.hlsli` and the receiver lookup `vsmReceiver.hlsli`, which
-`shadows.hlsli` only includes; receivers declare its reads with `vsm::DeclareReceiverReads`). They are staged into `VsmShaders/` beside `shaders/` in the
+`shadows.hlsli` only includes; receivers declare its reads with `org::vsm::DeclareReceiverReads`). They are staged into `VsmShaders/` beside `shaders/` in the
 runtime folder and reached through the `VsmShaders/` include prefix (registered by `PSOManager`); CLod and the renderer
 include them directly, under their `Vsm*` names. The page management passes
-(`src/PageManagement/`) run in the `VirtualShadows` graph extension (`VSM/VsmExtension.h`), which BasicRenderer registers after `CLodShadow`. `VsmModuleBoundaryAudit` keeps host and writer
+(`src/PageManagement/`) run in the `VirtualShadows` graph extension (`ORGVirtualShadowMaps/VsmExtension.h`), which BasicRenderer registers after `CLodShadow`. `VsmModuleBoundaryAudit` keeps host and writer
 headers out of the library. `Plugins/Transparency/` (the ORG-Transparency submodule) holds the transparency module's
 contract (`ORGTransparency::Contract`: the anchors, resource names, shader interface ids and AVBOIT layouts under `OIT/`),
-the AVBOIT extension and its passes (`ORGTransparency::Avboit`, `OIT/OitAvboitExtension.h`), a sample provider
+the AVBOIT extension and its passes (`ORGTransparency::Avboit`, `ORGTransparency/OitAvboitExtension.h`), a sample provider
 (`ORGTransparency::Samples`) and all of their shaders, staged into `OitShaders/` and reached through the `OitShaders/` prefix.
 BasicRenderer's side (bindings, shader interfaces, module host, view depth range) is `src/Integrations/Transparency/`;
 `OitModuleBoundaryAudit` keeps host and provider headers out of the module. `Plugins/CORTAO/` (the ORG-CORTAO submodule) is
-CORTAO screen-space AO (`ORGCORTAO::CORTAO`, `cortao::AddPasses` in `CORTAO/Cortao.h`). Its shaders are staged into
+CORTAO screen-space AO (`ORGCORTAO::CORTAO`, `org::cortao::AddPasses` in `ORGCORTAO/Cortao.h`). Its shaders are staged into
 `CortaoShaders/`, and BasicRenderer's side is `src/Integrations/CORTAO/`. `Plugins/DepthPyramid/` (the ORG-DepthPyramid
-submodule) is the Hi-Z depth pyramid (`ORGDepthPyramid::DepthPyramid`, `DepthPyramid/DepthPyramid.h`), staged into
+submodule) is the Hi-Z depth pyramid (`ORGDepthPyramid::DepthPyramid`, `ORGDepthPyramid/DepthPyramid.h`), staged into
 `DepthPyramidShaders/`, with BasicRenderer's side in `src/Integrations/DepthPyramid/`. `Plugins/StochasticLighting/` (the
 ORG-StochasticDI submodule) is stochastic direct lighting (`ORGStochasticLighting::StochasticLighting`,
-`stochastic::MakeExtension` in `StochasticLighting/StochasticLighting.h`), staged into `StochasticShaders/`. It reads the host's
+`org::stochasticdi::MakeExtension` in `ORGStochasticDI/StochasticLighting.h`), staged into `StochasticShaders/`. It reads the host's
 lights, surface and visibility through three HLSL interfaces that BasicRenderer implements in `shaders/host/stochastic/stochastic_*.hlsli`;
 BasicRenderer's C++ side is `src/Integrations/Stochastic/`. `Plugins/Terrain/` (the ORG-TerrainRVT submodule) is the layered
-terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `terrain::MakeExtension` in `Terrain/Terrain.h`), staged
+terrain material and its runtime virtual texture (`ORGTerrain::Terrain`, `org::terrain::MakeExtension` in `ORGTerrainRVT/Terrain.h`), staged
 into `TerrainShaders/`. BasicRenderer keeps the material rows (`src/Terrain/Residency/TerrainManager`), implements
 `shaders/host/terrain/terrain_textures.hlsli` over its texture streaming, adapts samples in `shaders/Include/materials/terrainMaterial.hlsli`,
 and its C++ side is `src/Integrations/Terrain/`. `Plugins/Materials/` (the ORG-Materials submodule, split out with its history on 2026-12-20) is the materials module

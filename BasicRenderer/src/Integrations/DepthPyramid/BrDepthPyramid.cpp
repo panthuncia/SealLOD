@@ -4,8 +4,8 @@
 #include <utility>
 #include <vector>
 
-#include <CLod/Runtime/CLodAnchors.h>
-#include <DepthPyramid/DepthPyramid.h>
+#include <ORGClusterLOD/Runtime/CLodAnchors.h>
+#include <ORGDepthPyramid/DepthPyramid.h>
 
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
@@ -27,19 +27,19 @@ namespace br::render {
 	}
 
 	std::unique_ptr<org::IRenderGraphExtension> MakeBrDepthPyramidExtension() {
-		depthpyramid::Options options;
-		if (auto* host = clod::CLodModuleHost()) options.host = host;
+		org::depthpyramid::Options options;
+		if (auto* host = org::clod::CLodModuleHost()) options.host = host;
 		else options.host = &BrDefaultModuleHost();
-		options.shaderDirectory = BrModuleShaderDirectory(depthpyramid::kShaderPrefix);
+		options.shaderDirectory = BrModuleShaderDirectory(org::depthpyramid::kShaderPrefix);
 		options.textures = CollectLinearDepthMaps;
 
-		std::vector<depthpyramid::Placement> placements;
+		std::vector<org::depthpyramid::Placement> placements;
 		// Shading's passes read the pyramid's views' linear depth: they run in a later epoch's graph, or after it in a shared one.
 		placements.push_back({ std::string(kDepthPyramidPhase1PassName),
-			clod::CLodDepthPyramidInsertPoint(1u).AlsoBeforeIfPresent("DeferredShadingPass"), "Depth::Pyramid" });
+			org::clod::CLodDepthPyramidInsertPoint(1u).AlsoBeforeIfPresent("DeferredShadingPass"), "Depth::Pyramid" });
 		placements.push_back({ std::string(kDepthPyramidPhase2PassName),
-			clod::CLodDepthPyramidInsertPoint(2u).AlsoBeforeIfPresent("DeferredShadingPass"), "Depth::Pyramid" });
-		return depthpyramid::MakeExtension(std::move(options), std::move(placements));
+			org::clod::CLodDepthPyramidInsertPoint(2u).AlsoBeforeIfPresent("DeferredShadingPass"), "Depth::Pyramid" });
+		return org::depthpyramid::MakeExtension(std::move(options), std::move(placements));
 	}
 
 } // namespace br::render

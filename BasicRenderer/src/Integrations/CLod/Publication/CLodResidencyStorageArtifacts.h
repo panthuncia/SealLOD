@@ -8,7 +8,7 @@
 #include <mutex>
 #include <vector>
 
-#include <CLod/Runtime/CLodPublishedState.h>
+#include <ORGClusterLOD/Runtime/CLodPublishedState.h>
 
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 
@@ -44,7 +44,7 @@ struct CLodResidencyStorageInput {
 
 // Hand-off between the CLod streaming worker, which builds storages, and
 // geometry publication, which requires capacity for the groups it references.
-class CLodResidencyStorageDirectory final : public clod::ICLodResidencyPublisher {
+class CLodResidencyStorageDirectory final : public org::clod::ICLodResidencyPublisher {
 public:
     explicit CLodResidencyStorageDirectory(RendererStateRequestService& requests);
 

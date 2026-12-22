@@ -1424,17 +1424,17 @@ namespace br::render {
 					buckets.acquireBucket(forward.flags);
 					forward.acquired = true;
 				}
-				if (!forward.occupancy) forward.occupancy = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITOccupancy, forward.flags, false, false);
-				if (!forward.capture) forward.capture = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOIT, forward.flags, false, false);
+				if (!forward.occupancy) forward.occupancy = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::AVBOITOccupancy, forward.flags, false, false);
+				if (!forward.capture) forward.capture = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::AVBOIT, forward.flags, false, false);
 				// Every flag set's shading pipeline at once (the preprocess compiled them all), so a settings change finds its pipeline
 				// built and the bucket stays on the program.
 				size_t current = sets.size();
 				for (size_t set = 0; set < sets.size(); ++set) {
 					if (!forward.shading[set]) {
-						forward.shading[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, sets[set]);
+						forward.shading[set] = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::AVBOITShading, forward.flags, false, false, sets[set]);
 					}
 					if (!forward.deepVisibility[set]) {
-						forward.deepVisibility[set] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::DeepVisibility, forward.flags, false, false, sets[set]);
+						forward.deepVisibility[set] = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::DeepVisibility, forward.flags, false, false, sets[set]);
 					}
 					if (sets[set] == shadingFlags) current = set;
 				}
@@ -1474,13 +1474,13 @@ namespace br::render {
 				}
 				for (uint32_t singleView = 0; singleView < 2u; ++singleView) {
 					if (!coverage.visibility[singleView]) {
-						coverage.visibility[singleView] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VisibilityBuffer,
+						coverage.visibility[singleView] = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::VisibilityBuffer,
 							coverage.flags, false, singleView != 0u);
 					}
 				}
-				if (!coverage.shadow) coverage.shadow = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VirtualShadow, coverage.flags, false, false);
-				if (!coverage.software) coverage.software = clod::CLodRequestSoftwareRasterPipeline(coverage.flags, CLodRasterOutputKind::VisibilityBuffer);
-				if (!coverage.softwareShadow) coverage.softwareShadow = clod::CLodRequestSoftwareRasterPipeline(coverage.flags, CLodRasterOutputKind::VirtualShadow);
+				if (!coverage.shadow) coverage.shadow = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::VirtualShadow, coverage.flags, false, false);
+				if (!coverage.software) coverage.software = org::clod::CLodRequestSoftwareRasterPipeline(coverage.flags, org::clod::CLodRasterOutputKind::VisibilityBuffer);
+				if (!coverage.softwareShadow) coverage.softwareShadow = org::clod::CLodRequestSoftwareRasterPipeline(coverage.flags, org::clod::CLodRasterOutputKind::VirtualShadow);
 				uint32_t published = UINT32_MAX;
 				if (const auto found = std::ranges::find(m_publishedBucketFlags, coverage.flags); found != m_publishedBucketFlags.end())
 					published = static_cast<uint32_t>(found - m_publishedBucketFlags.begin());
@@ -1529,11 +1529,11 @@ namespace br::render {
 			}
 			for (uint32_t singleView = 0; singleView < 2u; ++singleView) {
 				if (!key.visibility[singleView])
-					key.visibility[singleView] = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VisibilityBuffer, flags, false, singleView != 0u);
+					key.visibility[singleView] = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::VisibilityBuffer, flags, false, singleView != 0u);
 			}
-			if (!key.shadow) key.shadow = clod::CLodRequestHardwareRasterPipeline(CLodRasterOutputKind::VirtualShadow, flags, false, false);
-			if (!key.software) key.software = clod::CLodRequestSoftwareRasterPipeline(flags, CLodRasterOutputKind::VisibilityBuffer);
-			if (!key.softwareShadow) key.softwareShadow = clod::CLodRequestSoftwareRasterPipeline(flags, CLodRasterOutputKind::VirtualShadow);
+			if (!key.shadow) key.shadow = org::clod::CLodRequestHardwareRasterPipeline(org::clod::CLodRasterOutputKind::VirtualShadow, flags, false, false);
+			if (!key.software) key.software = org::clod::CLodRequestSoftwareRasterPipeline(flags, org::clod::CLodRasterOutputKind::VisibilityBuffer);
+			if (!key.softwareShadow) key.softwareShadow = org::clod::CLodRequestSoftwareRasterPipeline(flags, org::clod::CLodRasterOutputKind::VirtualShadow);
 			uint32_t bucket = UINT32_MAX;
 			if (key.Ready()) {
 				if (const auto found = std::ranges::find(m_publishedBucketFlags, flags); found != m_publishedBucketFlags.end())

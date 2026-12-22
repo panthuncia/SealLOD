@@ -1,4 +1,4 @@
-#include <CLod/Util/BoundedSpscQueue.h>
+#include <ORGClusterLOD/Util/BoundedSpscQueue.h>
 
 #include <atomic>
 #include <cassert>
@@ -9,7 +9,7 @@
 
 int main() {
     {
-        BoundedSpscQueue<uint32_t, 4> queue;
+        org::clod::BoundedSpscQueue<uint32_t, 4> queue;
         assert(queue.Depth() == 0);
         for (uint32_t i = 0; i < 4; ++i) {
             assert(queue.TryPush(i));
@@ -34,7 +34,7 @@ int main() {
     }
 
     {
-        BoundedSpscQueue<std::unique_ptr<uint32_t>, 2> queue;
+        org::clod::BoundedSpscQueue<std::unique_ptr<uint32_t>, 2> queue;
         assert(queue.TryPush(std::make_unique<uint32_t>(42)));
         std::unique_ptr<uint32_t> value;
         assert(queue.TryPop(value));
@@ -43,7 +43,7 @@ int main() {
 
     {
         constexpr uint32_t kCount = 500'000;
-        BoundedSpscQueue<uint32_t, 1024> queue;
+        org::clod::BoundedSpscQueue<uint32_t, 1024> queue;
         std::atomic<bool> start{false};
         std::thread producer([&] {
             while (!start.load(std::memory_order_acquire)) {

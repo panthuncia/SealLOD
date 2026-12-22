@@ -492,7 +492,7 @@ HWND CreateHiddenWindow(uint32_t width, uint32_t height)
 
 int RunJob(const Job& job)
 {
-	CLodCache::SetCacheOnlyMode(job.cacheOnly);
+	org::clod::CLodCache::SetCacheOnlyMode(job.cacheOnly);
 	SetDllDirectoryA(".\\D3D\\");
 	fs::create_directories(job.output);
 
@@ -572,7 +572,7 @@ int RunJob(const Job& job)
 				throw std::runtime_error(std::format("{} was not ready after {:.0f}s: {} {}",
 					what, seconds, scene->DescribePlacement(), DescribeReadiness(snapshot)));
 			}
-			if (job.cacheOnly && CLodCache::GetCacheOnlyViolationCount() != 0u) {
+			if (job.cacheOnly && org::clod::CLodCache::GetCacheOnlyViolationCount() != 0u) {
 				throw std::runtime_error("the cache is missing a mesh this scene needs: see the critical message in the log");
 			}
 		}
@@ -586,7 +586,7 @@ int RunJob(const Job& job)
 		MoveCamera(renderer, view);
 		nlohmann::json bundleProbes = nlohmann::json::array();
 		for (const JobProbe& probe : job.probes) {
-			br::extensions::MakeSettingSetter<float>(CLodLodErrorPixelsSettingName)(probe.lodErrorPixels);
+			br::extensions::MakeSettingSetter<float>(org::clod::CLodLodErrorPixelsSettingName)(probe.lodErrorPixels);
 			ApplySettings(probe.settings);
 			renderer.SetDeterministicSamplingMode(false);
 			waitForReady(view.name + "/" + probe.name);
@@ -649,7 +649,7 @@ int RunJob(const Job& job)
 		{ "bundle_version", kBundleVersion },
 		{ "resolution", { job.width, job.height } },
 		{ "cache_only", job.cacheOnly },
-		{ "cache_only_violations", CLodCache::GetCacheOnlyViolationCount() },
+		{ "cache_only_violations", org::clod::CLodCache::GetCacheOnlyViolationCount() },
 		{ "seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count() },
 		{ "residency", {
 			{ "resident_clod_groups", readiness.residentClodGroups },

@@ -35,9 +35,9 @@ int g_failures = 0;
 	} while (false)
 
 // A unit sphere-ish blob: a subdivided cube, so simplification has something to do.
-ClusterLODMergeGeometry MakeBlob(uint32_t subdivisions, float error, uint16_t slot)
+org::clod::ClusterLODMergeGeometry MakeBlob(uint32_t subdivisions, float error, uint16_t slot)
 {
-	ClusterLODMergeGeometry g;
+	org::clod::ClusterLODMergeGeometry g;
 	const int n = static_cast<int>(subdivisions);
 	for (int face = 0; face < 6; ++face) {
 		const uint32_t base = static_cast<uint32_t>(g.positions.size());
@@ -72,7 +72,7 @@ ClusterLODMergeGeometry MakeBlob(uint32_t subdivisions, float error, uint16_t sl
 	return g;
 }
 
-float ProjectedError(const clodBounds& b, DirectX::XMFLOAT3 camera)
+float ProjectedError(const org::clod::clodBounds& b, DirectX::XMFLOAT3 camera)
 {
 	if (b.error >= (std::numeric_limits<float>::max)()) return (std::numeric_limits<float>::max)();
 	const float dx = b.center[0] - camera.x, dy = b.center[1] - camera.y, dz = b.center[2] - camera.z;
@@ -88,21 +88,21 @@ struct Case {
 	bool voxelItems = false; // part 1 forks: its items have a voxel branch
 };
 
-uint32_t Branches(const ClusterLODGroup& group) { return ClusterLODGroupBranches(group.flags); }
+uint32_t Branches(const org::clod::ClusterLODGroup& group) { return org::clod::ClusterLODGroupBranches(group.flags); }
 
 void TestHierarchy(const Case& test)
 {
 	std::fprintf(stdout, "case %s\n", test.name);
 	const bool capped = std::isfinite(test.cap);
 	const bool exact = test.error0 <= 0.0f && test.error1 <= 0.0f;
-	std::vector<ClusterLODMergeGeometry> geometries;
+	std::vector<org::clod::ClusterLODMergeGeometry> geometries;
 	geometries.push_back(MakeBlob(test.subdivisions0, test.error0, 0));
 	geometries.push_back(MakeBlob(test.subdivisions1, test.error1, 1));
-	std::vector<ClusterLODMergeItem> items;
+	std::vector<org::clod::ClusterLODMergeItem> items;
 	constexpr int kSide = 12;
 	for (int z = 0; z < kSide; ++z) {
 		for (int x = 0; x < kSide; ++x) {
-			ClusterLODMergeItem item;
+			org::clod::ClusterLODMergeItem item;
 			item.geometry = static_cast<uint32_t>((x + z) & 1);
 			item.part = item.geometry;
 			item.partNode = 7;
@@ -119,14 +119,14 @@ void TestHierarchy(const Case& test)
 			items.push_back(item);
 		}
 	}
-	ClusterLODMergeSettings settings;
+	org::clod::ClusterLODMergeSettings settings;
 	settings.fanout = 4;
 	settings.nodeTriangleBudget = 256;
 	settings.materialSlotCount = 3;
 	settings.maxNodeError = test.cap;
-	ClusterLODMergeStats stats{};
-	const ClusterLODPrebuildArtifacts built = BuildClusterLODMergeHierarchy(geometries, items, settings, &stats);
-	const ClusterLODPrebuiltData& data = built.prebuiltData;
+	org::clod::ClusterLODMergeStats stats{};
+	const org::clod::ClusterLODPrebuildArtifacts built = org::clod::BuildClusterLODMergeHierarchy(geometries, items, settings, &stats);
+	const org::clod::ClusterLODPrebuiltData& data = built.prebuiltData;
 	std::fprintf(stdout, "  top nodes=%u top portals=%u folded nodes=%u folded items=%u rejected=%u\n", stats.topNodes, stats.topPortals, stats.foldedNodes, stats.foldedItems, stats.rejectedNodes);
 	std::fprintf(stdout, "merge hierarchy: items=%u nodes=%u levels=%u input=%llu node=%llu root=%u rootError=%g sloppy=%u groups=%zu nodes=%zu pages=%zu\n",
 		stats.items, stats.nodes, stats.levels, static_cast<unsigned long long>(stats.inputTriangles),
@@ -148,26 +148,26 @@ void TestHierarchy(const Case& test)
 		// Half the items are voxels there, so the voxel branch merges fewer triangles.
 		CHECK(stats.voxelBranchNodeTriangles < stats.nodeTriangles);
 		uint32_t voxelGroups = 0;
-		for (const ClusterLODGroup& group : data.groups) {
-			CHECK((group.flags & (CLOD_GROUP_FLAG_BRANCH_TRIANGLE | CLOD_GROUP_FLAG_BRANCH_VOXEL)) != 0u);
-			if ((group.flags & CLOD_GROUP_FLAG_IS_VOXEL) == 0u) continue;
+		for (const org::clod::ClusterLODGroup& group : data.groups) {
+			CHECK((group.flags & (org::clod::CLOD_GROUP_FLAG_BRANCH_TRIANGLE | org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL)) != 0u);
+			if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) == 0u) continue;
 			++voxelGroups;
-			CHECK((group.flags & CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u);
-			CHECK((group.flags >> CLOD_GROUP_VOXEL_MATERIAL_SLOT_SHIFT) == 2u); // part 1's slot 1 at its palette base 1
+			CHECK((group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u);
+			CHECK((group.flags >> org::clod::CLOD_GROUP_VOXEL_MATERIAL_SLOT_SHIFT) == 2u); // part 1's slot 1 at its palette base 1
 			CHECK(group.representationError > 0.0f && group.pageCount != 0u);
 		}
 		CHECK(voxelGroups >= stats.voxelNodes);
 		CHECK(built.prebuiltData.voxelPageCount != 0u);
 	}
 	for (uint32_t branch = 1u; branch <= (test.voxelItems ? 2u : 1u); ++branch) {
-	const uint32_t branchBit = test.voxelItems ? branch : CLOD_BRANCH_ALL;
+	const uint32_t branchBit = test.voxelItems ? branch : org::clod::CLOD_BRANCH_ALL;
 	CHECK(data.materialSlotCount == 3u);
 	if (!capped) CHECK(data.maxTraversalDepth >= 3u + 2u);
 	if (exact) CHECK(stats.foldedNodes != 0u && stats.foldedItems != 0u);
 	else CHECK(stats.foldedItems == 0u);
 	if (capped) CHECK(stats.topNodes + stats.topPortals > 1u);
-	for (const ClusterLODAssemblyInstance& instance : data.assemblyInstances) {
-		CHECK((instance.flags & CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u);
+	for (const org::clod::ClusterLODAssemblyInstance& instance : data.assemblyInstances) {
+		CHECK((instance.flags & org::clod::CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u);
 		CHECK(instance.targetRootNode == 7u);
 		CHECK(instance.stackDepth <= 1u);
 	}
@@ -178,9 +178,9 @@ void TestHierarchy(const Case& test)
 	std::vector<uint32_t> proxies;
 	uint32_t rootGroups = 0;
 	for (uint32_t g = 0; g < data.groups.size(); ++g) {
-		const ClusterLODGroup& group = data.groups[g];
+		const org::clod::ClusterLODGroup& group = data.groups[g];
 		if ((Branches(group) & branchBit) == 0u) continue;
-		if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u) {
+		if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u) {
 			proxies.push_back(g);
 			// A proxy without a parent always opens: only the top of a capped hierarchy has them.
 			CHECK(group.parentGroupId >= 0 || (capped && group.bounds.error >= (std::numeric_limits<float>::max)()));
@@ -197,7 +197,7 @@ void TestHierarchy(const Case& test)
 			continue;
 		}
 		for (uint32_t s = 0; s < group.segmentCount; ++s) CHECK(data.segments[group.firstSegment + s].refinedGroup == refined);
-		const ClusterLODGroup& children = data.groups[static_cast<uint32_t>(refined)];
+		const org::clod::ClusterLODGroup& children = data.groups[static_cast<uint32_t>(refined)];
 		CHECK(children.segmentCount == 0u && children.pageCount == 0u);
 		CHECK(group.bounds.error >= children.bounds.error);
 		CHECK(children.bounds.error <= test.cap);
@@ -211,22 +211,22 @@ void TestHierarchy(const Case& test)
 	CHECK(proxies.size() == portals);
 
 	// Every child carries its parent's children-group bounds.
-	auto parentChildren = [&](uint32_t childGroup) -> const ClusterLODGroup* {
+	auto parentChildren = [&](uint32_t childGroup) -> const org::clod::ClusterLODGroup* {
 		const int32_t parentOwn = data.groups[childGroup].parentGroupId;
 		for (const NodeInfo& n : nodes) if (static_cast<int32_t>(n.own) == parentOwn && n.children != UINT32_MAX) return &data.groups[n.children];
 		return nullptr;
 	};
 	for (const uint32_t p : proxies) {
 		if (data.groups[p].parentGroupId < 0) continue;
-		const ClusterLODGroup* pc = parentChildren(p);
+		const org::clod::ClusterLODGroup* pc = parentChildren(p);
 		CHECK(pc != nullptr);
-		if (pc) CHECK(std::memcmp(&pc->bounds, &data.groups[p].bounds, sizeof(clodBounds)) == 0);
+		if (pc) CHECK(std::memcmp(&pc->bounds, &data.groups[p].bounds, sizeof(org::clod::clodBounds)) == 0);
 	}
 	for (const NodeInfo& n : nodes) {
 		if (data.groups[n.own].parentGroupId < 0) continue;
-		const ClusterLODGroup* pc = parentChildren(n.own);
+		const org::clod::ClusterLODGroup* pc = parentChildren(n.own);
 		CHECK(pc != nullptr);
-		if (pc) CHECK(std::memcmp(&pc->bounds, &data.groups[n.own].bounds, sizeof(clodBounds)) == 0);
+		if (pc) CHECK(std::memcmp(&pc->bounds, &data.groups[n.own].bounds, sizeof(org::clod::clodBounds)) == 0);
 	}
 
 	// Exactly-once coverage: walk each item's ancestor chain under the renderer's cut rules.
@@ -267,15 +267,15 @@ void TestHierarchy(const Case& test)
 	// Node clusters name palette slots.
 	uint32_t slotsSeen = 0;
 	for (const auto& blob : built.cacheBuildData.meshPageBlobs) {
-		CLodPageHeader header{};
+		org::clod::CLodPageHeader header{};
 		if (blob.size() < sizeof(header)) continue;
 		std::memcpy(&header, blob.data(), sizeof(header));
-		if (header.formatAndKind != CLOD_TRIANGLE_PAGE_MAGIC) continue;
-		CHECK((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u); // merge builds take no host hook
+		if (header.formatAndKind != org::clod::CLOD_TRIANGLE_PAGE_MAGIC) continue;
+		CHECK((header.attributeMask & org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u); // merge builds take no host hook
 		for (uint32_t m = 0; m < header.meshletCount; ++m) {
-			CLodMeshletDescriptor desc{};
+			org::clod::CLodMeshletDescriptor desc{};
 			std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
-			const uint32_t slot = CLodDescriptorMaterialSlot(desc);
+			const uint32_t slot = org::clod::CLodDescriptorMaterialSlot(desc);
 			CHECK(slot < 3u);
 			slotsSeen |= 1u << slot;
 		}
@@ -288,10 +288,10 @@ void TestHierarchy(const Case& test)
 void TestMergedMeshCache()
 {
 	std::fprintf(stdout, "case merged mesh cache\n");
-	std::vector<ClusterLODMergeGeometry> geometries{ MakeBlob(4, 0.02f, 0), MakeBlob(3, 0.03f, 1) };
-	std::vector<ClusterLODMergeItem> items;
+	std::vector<org::clod::ClusterLODMergeGeometry> geometries{ MakeBlob(4, 0.02f, 0), MakeBlob(3, 0.03f, 1) };
+	std::vector<org::clod::ClusterLODMergeItem> items;
 	for (int i = 0; i < 6; ++i) {
-		ClusterLODMergeItem item;
+		org::clod::ClusterLODMergeItem item;
 		item.geometry = static_cast<uint32_t>(i & 1);
 		item.part = item.geometry;
 		item.partNode = 0;
@@ -300,12 +300,12 @@ void TestMergedMeshCache()
 		item.materialBase = item.geometry;
 		items.push_back(item);
 	}
-	ClusterLODMergeSettings settings;
+	org::clod::ClusterLODMergeSettings settings;
 	settings.fanout = 4;
 	settings.nodeTriangleBudget = 128;
 	settings.materialSlotCount = 3;
 	for (uint32_t p = 0; p < 2; ++p) {
-		ClusterLODExternalPart part;
+		org::clod::ClusterLODExternalPart part;
 		part.sourceIdentifier = "part_source_" + std::to_string(p);
 		part.primPath = "/mesh";
 		part.buildConfigHash = 0x1234u + p;
@@ -319,22 +319,22 @@ void TestMergedMeshCache()
 	}
 	settings.paletteParts = { 0u, 1u, 1u };
 
-	ClusterLODMergeSettings badPalette = settings;
+	org::clod::ClusterLODMergeSettings badPalette = settings;
 	badPalette.paletteParts = { 0u, 1u };
 	bool threw = false;
 	try {
-		(void)BuildClusterLODMergeHierarchy(geometries, items, badPalette);
+		(void)org::clod::BuildClusterLODMergeHierarchy(geometries, items, badPalette);
 	} catch (const std::exception&) {
 		threw = true;
 	}
 	CHECK(threw);
 
-	const ClusterLODPrebuildArtifacts built = BuildClusterLODMergeHierarchy(geometries, items, settings);
+	const org::clod::ClusterLODPrebuildArtifacts built = org::clod::BuildClusterLODMergeHierarchy(geometries, items, settings);
 	CHECK(built.prebuiltData.externalParts == settings.externalParts);
 	const std::string key = "test-merged:world_r00001";
-	CHECK(CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload()));
-	CHECK(CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload())); // replaces
-	const auto loaded = CLodCache::TryLoadMergedMesh(key);
+	CHECK(org::clod::CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	CHECK(org::clod::CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload())); // replaces
+	const auto loaded = org::clod::CLodCache::TryLoadMergedMesh(key);
 	CHECK(loaded.has_value());
 	if (loaded) {
 		CHECK(loaded->prebuiltData.externalParts == settings.externalParts);
@@ -342,17 +342,17 @@ void TestMergedMeshCache()
 		CHECK(loaded->prebuiltData.materialSlotCount == 3u);
 		CHECK(loaded->prebuiltData.assemblyInstances.size() == built.prebuiltData.assemblyInstances.size());
 	}
-	const auto listed = CLodCache::ListMergedMeshes("test-merged:");
+	const auto listed = org::clod::CLodCache::ListMergedMeshes("test-merged:");
 	CHECK(listed.size() == 1u && listed.front() == key);
-	CHECK(CLodCache::ListMergedMeshes("other-prefix:").empty());
-	CLodCache::RemoveMergedMesh(key);
-	CHECK(!CLodCache::TryLoadMergedMesh(key).has_value());
-	CHECK(CLodCache::ListMergedMeshes("test-merged:").empty());
+	CHECK(org::clod::CLodCache::ListMergedMeshes("other-prefix:").empty());
+	org::clod::CLodCache::RemoveMergedMesh(key);
+	CHECK(!org::clod::CLodCache::TryLoadMergedMesh(key).has_value());
+	CHECK(org::clod::CLodCache::ListMergedMeshes("test-merged:").empty());
 }
 
-ClusterLODExternalPart TestPart(uint32_t p)
+org::clod::ClusterLODExternalPart TestPart(uint32_t p)
 {
-	ClusterLODExternalPart part;
+	org::clod::ClusterLODExternalPart part;
 	part.sourceIdentifier = "part_source_" + std::to_string(p);
 	part.primPath = "/mesh";
 	part.buildConfigHash = 0x1234u + p;
@@ -363,12 +363,12 @@ ClusterLODExternalPart TestPart(uint32_t p)
 }
 
 // A capped, forked field of the two test parts, as a merged mesh: it has top portals and voxel-branch groups.
-ClusterLODPrebuildArtifacts BuildFieldMesh(const std::vector<ClusterLODMergeGeometry>& geometries, float offset)
+org::clod::ClusterLODPrebuildArtifacts BuildFieldMesh(const std::vector<org::clod::ClusterLODMergeGeometry>& geometries, float offset)
 {
-	std::vector<ClusterLODMergeItem> items;
+	std::vector<org::clod::ClusterLODMergeItem> items;
 	for (int z = 0; z < 5; ++z) {
 		for (int x = 0; x < 5; ++x) {
-			ClusterLODMergeItem item;
+			org::clod::ClusterLODMergeItem item;
 			item.geometry = static_cast<uint32_t>((x + z) & 1);
 			item.part = item.geometry;
 			item.partNode = 7;
@@ -385,14 +385,14 @@ ClusterLODPrebuildArtifacts BuildFieldMesh(const std::vector<ClusterLODMergeGeom
 			items.push_back(item);
 		}
 	}
-	ClusterLODMergeSettings settings;
+	org::clod::ClusterLODMergeSettings settings;
 	settings.fanout = 4;
 	settings.nodeTriangleBudget = 256;
 	settings.materialSlotCount = 3;
 	settings.maxNodeError = 1.0f;
 	settings.externalParts = { TestPart(0), TestPart(1) };
 	settings.paletteParts = { 0u, 1u, 1u };
-	return BuildClusterLODMergeHierarchy(geometries, items, settings);
+	return org::clod::BuildClusterLODMergeHierarchy(geometries, items, settings);
 }
 
 bool Near(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b)
@@ -401,25 +401,25 @@ bool Near(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b)
 }
 
 // Every group a page's clusters refine into is one of the mesh's.
-void CheckPagesRefineInside(const ClusterLODPrebuildArtifacts& built)
+void CheckPagesRefineInside(const org::clod::ClusterLODPrebuildArtifacts& built)
 {
 	const auto groupCount = static_cast<int32_t>(built.prebuiltData.groups.size());
 	for (const auto& blob : built.cacheBuildData.meshPageBlobs) {
 		uint32_t magic = 0;
 		std::memcpy(&magic, blob.data(), sizeof(magic));
-		if (magic == CLOD_TRIANGLE_PAGE_MAGIC) {
-			CLodPageHeader header{};
+		if (magic == org::clod::CLOD_TRIANGLE_PAGE_MAGIC) {
+			org::clod::CLodPageHeader header{};
 			std::memcpy(&header, blob.data(), sizeof(header));
 			for (uint32_t m = 0; m < header.meshletCount; ++m) {
-				CLodMeshletDescriptor desc{};
+				org::clod::CLodMeshletDescriptor desc{};
 				std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
 				CHECK(static_cast<int32_t>(desc.triangleCountAndRefinedGroup >> 16u) - 1 < groupCount);
 			}
-		} else if (magic == CLOD_VOXEL_PAGE_MAGIC) {
-			CLodVoxelPageHeader header{};
+		} else if (magic == org::clod::CLOD_VOXEL_PAGE_MAGIC) {
+			org::clod::CLodVoxelPageHeader header{};
 			std::memcpy(&header, blob.data(), sizeof(header));
 			for (uint32_t c = 0; c < header.clusterCount; ++c) {
-				CLodVoxelClusterRecord record{};
+				org::clod::CLodVoxelClusterRecord record{};
 				std::memcpy(&record, blob.data() + header.descriptorOffset + c * header.clusterRecordStride, sizeof(record));
 				CHECK(record.refinedGroup < groupCount);
 			}
@@ -429,7 +429,7 @@ void CheckPagesRefineInside(const ClusterLODPrebuildArtifacts& built)
 
 // The host word AddHostWords gives a cluster: a function of its descriptor, which embedding and repacking keep apart from
 // its offsets and refined group.
-uint32_t TestHostWord(const CLodMeshletDescriptor& desc)
+uint32_t TestHostWord(const org::clod::CLodMeshletDescriptor& desc)
 {
 	return std::bit_cast<uint32_t>(desc.bounds.w) ^ 0xA5A5A5A5u;
 }
@@ -440,15 +440,15 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 {
 	uint32_t magic = 0;
 	std::memcpy(&magic, page.data(), sizeof(magic));
-	if (magic != CLOD_TRIANGLE_PAGE_MAGIC) return page;
-	CLodPageHeader header{};
+	if (magic != org::clod::CLOD_TRIANGLE_PAGE_MAGIC) return page;
+	org::clod::CLodPageHeader header{};
 	std::memcpy(&header, page.data(), sizeof(header));
-	CHECK((header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u);
-	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(CLodMeshletDescriptor));
+	CHECK((header.attributeMask & org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u);
+	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(org::clod::CLodMeshletDescriptor));
 	const uint32_t shift = (header.meshletCount * 4u + 3u) & ~3u;
 	std::vector<uint32_t> words(header.meshletCount);
 	for (uint32_t m = 0; m < header.meshletCount; ++m) {
-		CLodMeshletDescriptor desc{};
+		org::clod::CLodMeshletDescriptor desc{};
 		std::memcpy(&desc, page.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
 		words[m] = TestHostWord(desc);
 	}
@@ -457,7 +457,7 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
 		if (*offset != 0u) *offset += shift;
 	}
-	header.attributeMask |= CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
+	header.attributeMask |= org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS;
 	std::vector<std::byte> out = page;
 	out.insert(out.begin() + static_cast<std::ptrdiff_t>(at), shift, std::byte{ 0 });
 	std::memcpy(out.data(), &header, sizeof(header));
@@ -470,7 +470,7 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 		std::memcpy(out.data() + header.uvBitstreamDirectoryOffset + set * 4u, &entry, sizeof(entry));
 	}
 	for (uint32_t d = 0; header.uvDescriptorOffset != 0u && d < header.meshletCount * header.uvSetCount; ++d) {
-		CLodMeshletUvDescriptor uv{};
+		org::clod::CLodMeshletUvDescriptor uv{};
 		std::memcpy(&uv, out.data() + header.uvDescriptorOffset + d * sizeof(uv), sizeof(uv));
 		if (uv.reserved0 != 0u) uv.reserved0 += shift;
 		if (uv.reserved1 != 0u) uv.reserved1 += shift;
@@ -494,20 +494,20 @@ PageWordCounts CountPageWords(const std::vector<std::vector<std::byte>>& pages)
 	for (const auto& blob : pages) {
 		uint32_t magic = 0;
 		std::memcpy(&magic, blob.data(), sizeof(magic));
-		if (magic != CLOD_TRIANGLE_PAGE_MAGIC) continue;
-		CLodPageHeader header{};
+		if (magic != org::clod::CLOD_TRIANGLE_PAGE_MAGIC) continue;
+		org::clod::CLodPageHeader header{};
 		std::memcpy(&header, blob.data(), sizeof(header));
-		const bool hostWords = (header.attributeMask & CLOD_PAGE_ATTRIBUTE_HOST_WORDS) != 0u;
+		const bool hostWords = (header.attributeMask & org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS) != 0u;
 		counts.pagesWithHostWords += hostWords ? 1u : 0u;
 		for (uint32_t m = 0; m < header.meshletCount; ++m) {
-			CLodMeshletDescriptor desc{};
+			org::clod::CLodMeshletDescriptor desc{};
 			std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
 			++counts.clusters;
-			counts.slotSum += CLodDescriptorMaterialSlot(desc);
+			counts.slotSum += org::clod::CLodDescriptorMaterialSlot(desc);
 			if (!hostWords) continue;
 			++counts.clustersInHostWordPages;
 			uint32_t word = 0;
-			std::memcpy(&word, blob.data() + CLodPageHostWordOffset(header.descriptorOffset, header.meshletCount, m), sizeof(word));
+			std::memcpy(&word, blob.data() + org::clod::CLodPageHostWordOffset(header.descriptorOffset, header.meshletCount, m), sizeof(word));
 			counts.matchingHostWords += word == TestHostWord(desc) ? 1u : 0u;
 			counts.zeroHostWords += word == 0u ? 1u : 0u;
 		}
@@ -521,26 +521,26 @@ PageWordCounts CountPageWords(const std::vector<std::vector<std::byte>>& pages)
 void TestEmbedding()
 {
 	std::fprintf(stdout, "case embedding\n");
-	std::vector<ClusterLODMergeGeometry> partGeometries{ MakeBlob(8, 0.02f, 0), MakeBlob(6, 0.03f, 1) };
-	const ClusterLODPrebuildArtifacts m1 = BuildFieldMesh(partGeometries, 0.0f);
-	const ClusterLODPrebuildArtifacts m2 = BuildFieldMesh(partGeometries, 40.0f);
-	std::vector<ClusterLODMergeEmbeddedMesh> embedded(2);
+	std::vector<org::clod::ClusterLODMergeGeometry> partGeometries{ MakeBlob(8, 0.02f, 0), MakeBlob(6, 0.03f, 1) };
+	const org::clod::ClusterLODPrebuildArtifacts m1 = BuildFieldMesh(partGeometries, 0.0f);
+	const org::clod::ClusterLODPrebuildArtifacts m2 = BuildFieldMesh(partGeometries, 40.0f);
+	std::vector<org::clod::ClusterLODMergeEmbeddedMesh> embedded(2);
 	embedded[0] = { m1.prebuiltData, m1.cacheBuildData.meshPageBlobs };
 	embedded[1] = { m2.prebuiltData, m2.cacheBuildData.meshPageBlobs };
-	const auto voxelGroups = [](const ClusterLODPrebuiltData& d) {
-		return std::count_if(d.groups.begin(), d.groups.end(), [](const ClusterLODGroup& g) { return (g.flags & CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u; });
+	const auto voxelGroups = [](const org::clod::ClusterLODPrebuiltData& d) {
+		return std::count_if(d.groups.begin(), d.groups.end(), [](const org::clod::ClusterLODGroup& g) { return (g.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u; });
 	};
 	CHECK(voxelGroups(m1.prebuiltData) != 0);
 
 	// The embedded meshes' coarsest stand-ins (a merge only needs triangles in their space, and their error), and a leaf.
-	std::vector<ClusterLODMergeGeometry> geometries{ MakeBlob(6, 1.5f, 1), MakeBlob(8, 0.02f, 0) };
+	std::vector<org::clod::ClusterLODMergeGeometry> geometries{ MakeBlob(6, 1.5f, 1), MakeBlob(8, 0.02f, 0) };
 	DirectX::XMMATRIX placement[3] = {
 		DirectX::XMMatrixTranslation(0.0f, 0.0f, 0.0f),
 		DirectX::XMMatrixScaling(2.0f, 2.0f, 2.0f) * DirectX::XMMatrixRotationY(0.5f) * DirectX::XMMatrixTranslation(100.0f, 0.0f, 10.0f),
 		DirectX::XMMatrixTranslation(60.0f, 0.0f, -20.0f) };
-	std::vector<ClusterLODMergeItem> items(3);
+	std::vector<org::clod::ClusterLODMergeItem> items(3);
 	for (uint32_t i = 0; i < 3; ++i) {
-		ClusterLODMergeItem& item = items[i];
+		org::clod::ClusterLODMergeItem& item = items[i];
 		DirectX::XMStoreFloat4x4(&item.partToHierarchy, placement[i]);
 		item.partLodSphere = { 0, 0, 0, 1.0f };
 		if (i < 2) {
@@ -554,16 +554,16 @@ void TestEmbedding()
 			item.materialBase = 0;
 		}
 	}
-	ClusterLODMergeSettings settings;
+	org::clod::ClusterLODMergeSettings settings;
 	settings.fanout = 4;
 	settings.nodeTriangleBudget = 256;
 	settings.materialSlotCount = 1;
 	settings.externalParts = { TestPart(0) };
 	settings.paletteParts = { 0u };
 	settings.embeddedMeshes = embedded;
-	ClusterLODMergeStats stats{};
-	const ClusterLODPrebuildArtifacts built = BuildClusterLODMergeHierarchy(geometries, items, settings, &stats);
-	const ClusterLODPrebuiltData& data = built.prebuiltData;
+	org::clod::ClusterLODMergeStats stats{};
+	const org::clod::ClusterLODPrebuildArtifacts built = org::clod::BuildClusterLODMergeHierarchy(geometries, items, settings, &stats);
+	const org::clod::ClusterLODPrebuiltData& data = built.prebuiltData;
 	std::fprintf(stdout, "  embedded items=%u groups=%u, root groups=%zu nodes=%zu instances=%zu parts=%zu slots=%u\n", stats.embeddedItems,
 		stats.embeddedGroups, data.groups.size(), data.nodes.size(), data.assemblyInstances.size(), data.externalParts.size(), data.materialSlotCount);
 
@@ -581,17 +581,17 @@ void TestEmbedding()
 	CHECK(data.assemblyTransforms.size() > copied);
 	const size_t own = data.assemblyTransforms.size() - copied;
 	for (uint32_t k = 0; k < 2; ++k) {
-		const ClusterLODPrebuiltData& source = (k == 0 ? m1 : m2).prebuiltData;
+		const org::clod::ClusterLODPrebuiltData& source = (k == 0 ? m1 : m2).prebuiltData;
 		const size_t base = own + (k == 0 ? 0u : m1.prebuiltData.assemblyTransforms.size());
 		const uint32_t paletteBase = k == 0 ? 1u : 4u;
 		for (size_t t = 0; t < source.assemblyTransforms.size(); ++t) {
 			// Row-vector: part -> embedded mesh -> root.
-			const ClusterLODAssemblyTransform& s = source.assemblyTransforms[t];
+			const org::clod::ClusterLODAssemblyTransform& s = source.assemblyTransforms[t];
 			const DirectX::XMMATRIX sm = DirectX::XMMatrixSet(s.row0.x, s.row1.x, s.row2.x, 0, s.row0.y, s.row1.y, s.row2.y, 0,
 				s.row0.z, s.row1.z, s.row2.z, 0, s.row0.w, s.row1.w, s.row2.w, 1);
 			DirectX::XMFLOAT4X4 expected;
 			DirectX::XMStoreFloat4x4(&expected, sm * placement[k]);
-			const ClusterLODAssemblyTransform& c = data.assemblyTransforms[base + t];
+			const org::clod::ClusterLODAssemblyTransform& c = data.assemblyTransforms[base + t];
 			CHECK(Near(c.row0, { expected._11, expected._21, expected._31, expected._41 }));
 			CHECK(Near(c.row1, { expected._12, expected._22, expected._32, expected._42 }));
 			CHECK(Near(c.row2, { expected._13, expected._23, expected._33, expected._43 }));
@@ -601,8 +601,8 @@ void TestEmbedding()
 
 	// Instances: portals open leaf parts; the two into the copies target their roots, inside the root.
 	uint32_t intoCopies = 0;
-	for (const ClusterLODAssemblyInstance& instance : data.assemblyInstances) {
-		if ((instance.flags & CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u) {
+	for (const org::clod::ClusterLODAssemblyInstance& instance : data.assemblyInstances) {
+		if ((instance.flags & org::clod::CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u) {
 			CHECK(instance.stackDepth < data.externalParts.size());
 			CHECK(instance.targetRootNode == 7u);
 		} else {
@@ -611,16 +611,16 @@ void TestEmbedding()
 		}
 	}
 	CHECK(intoCopies == 2u);
-	for (const ClusterLODNode& node : data.nodes) {
-		if (node.range.isGroup == CLOD_NODE_INTERNAL) {
+	for (const org::clod::ClusterLODNode& node : data.nodes) {
+		if (node.range.isGroup == org::clod::CLOD_NODE_INTERNAL) {
 			CHECK(node.range.indexOrOffset + node.range.countMinusOne < data.nodes.size());
 			continue;
 		}
 		CHECK(node.range.ownerGroupId < data.groups.size());
-		if (node.range.isGroup == CLOD_NODE_INSTANCE_ROOT) CHECK(node.range.indexOrOffset < data.assemblyInstances.size());
-		if (node.range.isGroup == CLOD_NODE_SEGMENT_LEAF) CHECK(node.range.indexOrOffset < data.segments.size());
+		if (node.range.isGroup == org::clod::CLOD_NODE_INSTANCE_ROOT) CHECK(node.range.indexOrOffset < data.assemblyInstances.size());
+		if (node.range.isGroup == org::clod::CLOD_NODE_SEGMENT_LEAF) CHECK(node.range.indexOrOffset < data.segments.size());
 	}
-	for (const ClusterLODGroup& group : data.groups) {
+	for (const org::clod::ClusterLODGroup& group : data.groups) {
 		CHECK(group.parentGroupId < static_cast<int32_t>(data.groups.size()));
 		CHECK(group.branchGroupId < static_cast<int32_t>(data.groups.size()));
 		for (uint32_t s = 0; s < group.segmentCount; ++s) {
@@ -635,13 +635,13 @@ void TestEmbedding()
 	{
 		const PageWordCounts plain = CountPageWords(built.cacheBuildData.meshPageBlobs);
 		CHECK(plain.pagesWithHostWords == 0u && plain.clusters != 0u);
-		std::vector<ClusterLODMergeEmbeddedMesh> hooked = embedded;
+		std::vector<org::clod::ClusterLODMergeEmbeddedMesh> hooked = embedded;
 		for (auto& page : hooked[0].meshPageBlobs) page = AddHostWords(page);
 		const PageWordCounts source = CountPageWords(hooked[0].meshPageBlobs);
 		CHECK(source.clusters != 0u && source.matchingHostWords == source.clusters);
-		ClusterLODMergeSettings hookedSettings = settings;
+		org::clod::ClusterLODMergeSettings hookedSettings = settings;
 		hookedSettings.embeddedMeshes = hooked;
-		const ClusterLODPrebuildArtifacts withWords = BuildClusterLODMergeHierarchy(geometries, items, hookedSettings);
+		const org::clod::ClusterLODPrebuildArtifacts withWords = org::clod::BuildClusterLODMergeHierarchy(geometries, items, hookedSettings);
 		const PageWordCounts words = CountPageWords(withWords.cacheBuildData.meshPageBlobs);
 		CHECK(words.clusters == plain.clusters && words.slotSum == plain.slotSum);
 		CHECK(words.pagesWithHostWords != 0u);
@@ -652,39 +652,39 @@ void TestEmbedding()
 
 	// The root's cache round-trips with the merged tables.
 	const std::string key = "test-merged:world_nested";
-	CHECK(CLodCache::SaveMergedMesh(key, data, built.cacheBuildData.AsPayload()));
-	const auto loaded = CLodCache::TryLoadMergedMesh(key);
+	CHECK(org::clod::CLodCache::SaveMergedMesh(key, data, built.cacheBuildData.AsPayload()));
+	const auto loaded = org::clod::CLodCache::TryLoadMergedMesh(key);
 	CHECK(loaded.has_value());
 	if (loaded) {
 		CHECK(loaded->prebuiltData.externalParts == data.externalParts);
 		CHECK(loaded->prebuiltData.paletteParts == data.paletteParts);
 		CHECK(loaded->prebuiltData.groups.size() == data.groups.size());
 	}
-	CLodCache::RemoveMergedMesh(key);
+	org::clod::CLodCache::RemoveMergedMesh(key);
 
 	// One more level: the nested root, embedded beside one of the meshes it embeds.
-	std::vector<ClusterLODMergeEmbeddedMesh> outer(2);
+	std::vector<org::clod::ClusterLODMergeEmbeddedMesh> outer(2);
 	outer[0] = { data, built.cacheBuildData.meshPageBlobs };
 	outer[1] = { m1.prebuiltData, m1.cacheBuildData.meshPageBlobs };
-	std::vector<ClusterLODMergeItem> outerItems(2);
+	std::vector<org::clod::ClusterLODMergeItem> outerItems(2);
 	for (uint32_t i = 0; i < 2; ++i) {
 		outerItems[i].geometry = 0;
 		outerItems[i].embeddedMesh = i;
 		outerItems[i].partLodSphere = { 0, 0, 0, 1.0f };
 		DirectX::XMStoreFloat4x4(&outerItems[i].partToHierarchy, DirectX::XMMatrixTranslation(i * 300.0f, 0.0f, 0.0f));
 	}
-	ClusterLODMergeSettings outerSettings;
+	org::clod::ClusterLODMergeSettings outerSettings;
 	outerSettings.fanout = 4;
 	outerSettings.nodeTriangleBudget = 256;
 	outerSettings.embeddedMeshes = outer;
-	ClusterLODMergeStats outerStats{};
-	const ClusterLODPrebuildArtifacts top = BuildClusterLODMergeHierarchy(geometries, outerItems, outerSettings, &outerStats);
+	org::clod::ClusterLODMergeStats outerStats{};
+	const org::clod::ClusterLODPrebuildArtifacts top = org::clod::BuildClusterLODMergeHierarchy(geometries, outerItems, outerSettings, &outerStats);
 	CHECK(outerStats.embeddedItems == 2u);
 	CHECK(top.prebuiltData.externalParts.size() == 2u);
 	CHECK(top.prebuiltData.materialSlotCount == 10u); // 7 + 3
 	uint32_t outerIntoCopies = 0;
-	for (const ClusterLODAssemblyInstance& instance : top.prebuiltData.assemblyInstances) {
-		if ((instance.flags & CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u) {
+	for (const org::clod::ClusterLODAssemblyInstance& instance : top.prebuiltData.assemblyInstances) {
+		if ((instance.flags & org::clod::CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u) {
 			CHECK(instance.stackDepth < 2u);
 		} else {
 			++outerIntoCopies;
@@ -703,7 +703,7 @@ int main()
 	std::error_code ec;
 	std::filesystem::remove_all(cacheRoot, ec);
 	_putenv_s("SARP_CACHE_ROOT", cacheRoot.string().c_str());
-	_putenv_s("SARP_CACHE_PACK", "0");
+	_putenv_s("ORGCLOD_CACHE_PACK", "0");
 	try {
 		TestMergedMeshCache();
 		TestEmbedding();

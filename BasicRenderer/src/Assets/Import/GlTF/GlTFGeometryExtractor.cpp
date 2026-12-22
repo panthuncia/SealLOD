@@ -1030,15 +1030,15 @@ struct AppearanceImage {
 	std::once_flag hashOnce;
 	uint64_t contentHash = 0; // 0: unreadable
 	std::mutex decodeMutex;
-	std::weak_ptr<const clod_texture::Texture> decoded;
+	std::weak_ptr<const org::clod::clod_texture::Texture> decoded;
 	bool undecodable = false;
 };
 
 // The most recent decodes, kept alive up to a byte budget, so builds of meshes sharing an image one after another decode it once.
-void KeepRecentDecode(std::shared_ptr<const clod_texture::Texture> texture) {
+void KeepRecentDecode(std::shared_ptr<const org::clod::clod_texture::Texture> texture) {
 	constexpr size_t kBudgetBytes = size_t{ 1 } << 30;
 	static std::mutex mutex;
-	static std::deque<std::pair<std::shared_ptr<const clod_texture::Texture>, size_t>> recent;
+	static std::deque<std::pair<std::shared_ptr<const org::clod::clod_texture::Texture>, size_t>> recent;
 	static size_t heldBytes = 0;
 	size_t bytes = 0;
 	for (const std::vector<uint8_t>& mip : texture->mips) bytes += mip.size();
@@ -1065,11 +1065,11 @@ uint64_t AppearanceImageHash(const json& gltf, const std::filesystem::path& sour
 	AppearanceImage& image = GetAppearanceImage(sourcePath, imageIndex);
 	std::call_once(image.hashOnce, [&] {
 		const std::vector<uint8_t> bytes = ReadImageBytes(gltf, sourcePath, imageIndex);
-		image.contentHash = bytes.empty() ? 0u : clod_texture::HashBytes(bytes.data(), bytes.size());
+		image.contentHash = bytes.empty() ? 0u : org::clod::clod_texture::HashBytes(bytes.data(), bytes.size());
 		// A KTX2 the decoder reads also carries the decoder's revision: builds from before it did (or from another revision)
 		// weighed it as undecodable, and must not be reused. Other images keep their hash as it was.
-		if (const uint32_t decoder = clod_texture::Ktx2DecoderIdentity(bytes); decoder != 0u && image.contentHash != 0u) {
-			image.contentHash = clod_texture::HashBytes(&decoder, sizeof(decoder), image.contentHash);
+		if (const uint32_t decoder = org::clod::clod_texture::Ktx2DecoderIdentity(bytes); decoder != 0u && image.contentHash != 0u) {
+			image.contentHash = org::clod::clod_texture::HashBytes(&decoder, sizeof(decoder), image.contentHash);
 		}
 	});
 	return image.contentHash;
@@ -1077,7 +1077,7 @@ uint64_t AppearanceImageHash(const json& gltf, const std::filesystem::path& sour
 
 // Decodes image `documentImage` of `document` (the source's JSON, or an excerpt of it), sharing the result under the image's
 // place in the source (sourceImage).
-std::shared_ptr<const clod_texture::Texture> DecodeAppearanceImage(
+std::shared_ptr<const org::clod::clod_texture::Texture> DecodeAppearanceImage(
 	const json& document, size_t documentImage, const std::filesystem::path& sourcePath, size_t sourceImage) {
 	AppearanceImage& image = GetAppearanceImage(sourcePath, sourceImage);
 	std::lock_guard lock(image.decodeMutex);
@@ -1088,9 +1088,9 @@ std::shared_ptr<const clod_texture::Texture> DecodeAppearanceImage(
 		image.undecodable = true;
 		return nullptr;
 	}
-	if (clod_texture::IsKtx2(bytes)) {
+	if (org::clod::clod_texture::IsKtx2(bytes)) {
 		std::string error;
-		std::shared_ptr<const clod_texture::Texture> result = clod_texture::DecodeKtx2(bytes, &error);
+		std::shared_ptr<const org::clod::clod_texture::Texture> result = org::clod::clod_texture::DecodeKtx2(bytes, &error);
 		if (result == nullptr) {
 			image.undecodable = true;
 			spdlog::warn("glTF {}: image {} (KTX2: {}) does not decode for the CLod texture term; its meshes keep the binary term", sourcePath.string(),
@@ -1113,13 +1113,13 @@ std::shared_ptr<const clod_texture::Texture> DecodeAppearanceImage(
 		spdlog::warn("glTF {}: image {} does not decode for the CLod texture term; its meshes keep the binary term", sourcePath.string(), sourceImage);
 		return nullptr;
 	}
-	auto texture = std::make_shared<clod_texture::Texture>();
+	auto texture = std::make_shared<org::clod::clod_texture::Texture>();
 	texture->width = static_cast<uint32_t>(w);
 	texture->height = static_cast<uint32_t>(h);
 	texture->mips.emplace_back(pixels, pixels + static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
 	stbi_image_free(pixels);
-	clod_texture::BuildMips(*texture);
-	std::shared_ptr<const clod_texture::Texture> result = std::move(texture);
+	org::clod::clod_texture::BuildMips(*texture);
+	std::shared_ptr<const org::clod::clod_texture::Texture> result = std::move(texture);
 	image.decoded = result;
 	KeepRecentDecode(result);
 	return result;
@@ -1127,10 +1127,10 @@ std::shared_ptr<const clod_texture::Texture> DecodeAppearanceImage(
 
 // The appearance of a primitive's material (glTF's default material without one), with its content hash. The decode callback
 // keeps only an excerpt of the document: the image, its bufferView and buffer.
-std::shared_ptr<ClusterLODMaterialAppearance> DescribePrimitiveAppearance(
+std::shared_ptr<org::clod::ClusterLODMaterialAppearance> DescribePrimitiveAppearance(
 	const json& gltf, const std::filesystem::path& sourcePath, size_t meshIndex, size_t primitiveIndex) {
 	const json& primitive = gltf.at("meshes").at(meshIndex).at("primitives").at(primitiveIndex);
-	auto appearance = std::make_shared<ClusterLODMaterialAppearance>();
+	auto appearance = std::make_shared<org::clod::ClusterLODMaterialAppearance>();
 	appearance->hasVertexColors = primitive.contains("attributes") && primitive["attributes"].contains("COLOR_0");
 	int64_t imageIndex = -1;
 	if (primitive.contains("material") && gltf.contains("materials") && primitive["material"].get<size_t>() < gltf["materials"].size()) {
@@ -1171,19 +1171,19 @@ std::shared_ptr<ClusterLODMaterialAppearance> DescribePrimitiveAppearance(
 		appearance->alphaCutoff = material.value("alphaCutoff", 0.5f);
 	}
 	appearance->hasBaseColorTexture = imageIndex >= 0;
-	uint64_t hash = clod_texture::HashBytes(appearance->baseColorFactor.data(), sizeof(float) * 4u);
+	uint64_t hash = org::clod::clod_texture::HashBytes(appearance->baseColorFactor.data(), sizeof(float) * 4u);
 	const uint32_t flags = (appearance->hasBaseColorTexture ? 1u : 0u) | (appearance->hasVertexColors ? 2u : 0u) | (appearance->alphaMasked ? 4u : 0u);
-	hash = clod_texture::HashBytes(&flags, sizeof(flags), hash);
-	hash = clod_texture::HashBytes(&appearance->baseColorTexCoord, sizeof(uint32_t), hash);
-	hash = clod_texture::HashBytes(&appearance->alphaCutoff, sizeof(float), hash);
+	hash = org::clod::clod_texture::HashBytes(&flags, sizeof(flags), hash);
+	hash = org::clod::clod_texture::HashBytes(&appearance->baseColorTexCoord, sizeof(uint32_t), hash);
+	hash = org::clod::clod_texture::HashBytes(&appearance->alphaCutoff, sizeof(float), hash);
 	if (appearance->hasBaseColorUvTransform) {
 		// Only with a transform, so the hashes of untransformed materials stay as they were.
-		hash = clod_texture::HashBytes(appearance->baseColorUvTransform.data(), sizeof(float) * 6u, hash);
+		hash = org::clod::clod_texture::HashBytes(appearance->baseColorUvTransform.data(), sizeof(float) * 6u, hash);
 	}
 	if (appearance->hasBaseColorTexture) {
 		const size_t sourceImage = static_cast<size_t>(imageIndex);
 		const uint64_t imageHash = AppearanceImageHash(gltf, sourcePath, sourceImage);
-		hash = clod_texture::HashBytes(&imageHash, sizeof(imageHash), hash);
+		hash = org::clod::clod_texture::HashBytes(&imageHash, sizeof(imageHash), hash);
 		json excerpt = json::object();
 		json imageJson = gltf["images"][sourceImage];
 		if (imageJson.contains("bufferView") && gltf.contains("bufferViews") && imageJson["bufferView"].get<size_t>() < gltf["bufferViews"].size()) {
@@ -1211,7 +1211,7 @@ bool TextureColorActiveFor(const std::string& sourceIdentifier) {
 	static std::unordered_map<std::string, bool> active;
 	std::lock_guard lock(mutex);
 	if (const auto it = active.find(sourceIdentifier); it != active.end()) return it->second;
-	return active[sourceIdentifier] = ClusterLODMaterialAppearanceWanted(GetDefaultBuilderSettings(sourceIdentifier));
+	return active[sourceIdentifier] = org::clod::ClusterLODMaterialAppearanceWanted(org::clod::GetDefaultBuilderSettings(sourceIdentifier));
 }
 
 std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
@@ -1351,14 +1351,14 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	const unsigned int meshFlags = format.vertexFlags;
 	const unsigned int vertexSize = format.vertexSize;
 	const unsigned int skinningVertexSize = format.skinningVertexSize;
-	CLodCacheLoader::MeshCacheIdentity cacheIdentity = format.identity;
+	org::clod::CLodCacheLoader::MeshCacheIdentity cacheIdentity = format.identity;
 	const bool doubleSidedVoxelSourceNormals = cacheIdentity.doubleSidedVoxelSourceNormals;
 
-	auto prebuiltData = CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
+	auto prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
 	if (outCacheHit) *outCacheHit = prebuiltData.has_value();
 	if (!prebuiltData.has_value() && cacheOnly) return std::nullopt;
 
-	ClusterLODBuilderSettings builderSettings = GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier);
+	org::clod::ClusterLODBuilderSettings builderSettings = org::clod::GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier);
 	builderSettings.doubleSidedVoxelSourceNormals = doubleSidedVoxelSourceNormals;
 	MeshIngestBuilder ingest(vertexSize, skinningVertexSize, meshFlags, builderSettings);
 	if (cacheIdentity.appearanceHash != 0u && !prebuiltData.has_value()) {
@@ -1666,16 +1666,16 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	}
 
 	if (!prebuiltData.has_value()) {
-		ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
-		ClusterLODPrebuiltData savedPrebuiltData;
+		org::clod::ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
+		org::clod::ClusterLODPrebuiltData savedPrebuiltData;
 
-		const bool cacheSaved = CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData);
+		const bool cacheSaved = org::clod::CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData);
 		if (!cacheSaved) {
 			spdlog::warn("Failed to save CLOD cache for {} (mesh {}, primitive {})", doc.sourceIdentifier, meshIndex, primitiveIndex);
 			prebuiltData = std::move(artifacts.prebuiltData);
 		}
 		else {
-			auto diskBackedPrebuilt = CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
+			auto diskBackedPrebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
 			if (diskBackedPrebuilt.has_value()) {
 				prebuiltData = std::move(diskBackedPrebuilt);
 			}

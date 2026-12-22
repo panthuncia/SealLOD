@@ -4,8 +4,8 @@
 // CLod's fetch constants (Plugins/ClusterLOD): through the module's include directory in C++, its staged shaders in HLSL,
 // and the material resolve options CLod passes to the host's resolve. Then the program host's own constants.
 #ifdef __cplusplus
-#include <CLod/RootConstants/clodFetchRootConstants.h>
-#include <CLod/RootConstants/clodMaterialResolveRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodFetchRootConstants.h>
+#include <ORGClusterLOD/RootConstants/clodMaterialResolveRootConstants.h>
 #else
 #include "CLodShaders/CLod/RootConstants/clodFetchRootConstants.h"
 #include "CLodShaders/CLod/RootConstants/clodMaterialResolveRootConstants.h"

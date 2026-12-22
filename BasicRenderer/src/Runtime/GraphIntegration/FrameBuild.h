@@ -26,10 +26,10 @@
 #include "BasicRenderer/Scene/RendererComponents.h"
 
 class SettingsSnapshot;
-struct CLodStreamingGraphBinding;
+namespace org::clod { struct CLodStreamingGraphBinding; }
 struct PathTraceState;
-namespace vsm { class WriterRegistry; }
-namespace terrain { struct Persistent; }
+namespace org::vsm { class WriterRegistry; }
+namespace org::terrain { struct Persistent; }
 namespace org::materials { class Module; }
 struct UpdateContext;
 
@@ -105,7 +105,7 @@ struct FrameInterface {
     // The attached graph's CLod streaming binding, which its Visibility epoch made (the opaque variant owns streaming). The
     // CLod variants of other epochs write their streaming feedback into it, so a build that does not declare Visibility
     // takes this one (BuildCLodStreamingBinding). Set when a build is published.
-    std::shared_ptr<CLodStreamingGraphBinding> clodStreaming;
+    std::shared_ptr<org::clod::CLodStreamingGraphBinding> clodStreaming;
 
     // The resource objects above, for the epoch interface check.
     std::vector<const org::Resource*> Objects() const;
@@ -196,7 +196,7 @@ struct FrameBuildInputs {
     std::shared_ptr<const ProducerPersistentState::DirectionalVsmResources> directionalVsm;
     // The terrain module's persistent resources as made for this build (EnsureBrTerrainPersistent): every epoch's graph registers
     // them (DeclareFrameProviders). terrainRvt: the recipe has the RVT, and terrain holds its pages.
-    std::shared_ptr<const terrain::Persistent> terrain;
+    std::shared_ptr<const org::terrain::Persistent> terrain;
     bool terrainRvt = false;
 
     UpscalingMode upscalingMode = UpscalingMode::None;
@@ -249,7 +249,7 @@ struct ResourceEntityWrite {
 };
 
 // The opaque (visibility buffer) CLod variant's buffers that material evaluation reads (FrameBuild::clod, CLodBuildContext::primary).
-using CLodPrimaryBuffers = clod::CLodPrimaryBuffers;
+using CLodPrimaryBuffers = org::clod::CLodPrimaryBuffers;
 
 // What one frame epoch's declarations produced for the renderer, published on the render thread after the build
 // (Renderer::PublishFrameBuild). A build keeps one per frame epoch (FrameBuild::outputs). Each field belongs to the epoch
@@ -264,7 +264,7 @@ struct FrameBuildOutputs {
     // Visibility: the virtual shadow casters of this build's graph (SARP grass), registered as their extensions are made. The shadow
     // CLod variant and its setup pass read it. It points at extension instances of this build's graph, so only that graph
     // may use it. Made by MakeFrameBuild, over the renderer's persistent invalidation queue.
-    std::shared_ptr<vsm::WriterRegistry> virtualShadowCasters;
+    std::shared_ptr<org::vsm::WriterRegistry> virtualShadowCasters;
     // Every epoch: the ECS writes of the epoch's declarations and extensions (WriteResourceEntity), in the order they were
     // made. PublishFrameBuild makes them and clears the lists; a failed build's are dropped.
     std::vector<ResourceEntityWrite> resourceEntityWrites;
@@ -319,7 +319,7 @@ struct FrameBuild {
     // buffers material evaluation reads, the core's exports, the streaming binding the renderer attaches after the build and
     // the diagnostics records it commits. Made with the build's makers (Renderer::MakeFrameExtensions), which hand it to every
     // CLod extension; its inputs are set when the build runs (Renderer::RunFrameBuild).
-    std::shared_ptr<clod::CLodBuildContext> clod;
+    std::shared_ptr<org::clod::CLodBuildContext> clod;
 
     FrameBuildOutputs& Outputs(uint32_t epoch) { return outputs.at(FrameEpochIndex(epoch)); }
     const FrameBuildOutputs& Outputs(uint32_t epoch) const { return outputs.at(FrameEpochIndex(epoch)); }

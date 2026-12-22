@@ -18,11 +18,11 @@
 #include <BasicRenderer/Extensions/VirtualGeometry/CLodGeometryTypes.h>
 #include <BasicRenderer/Streaming/GeometryRequests.h>
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
-#include <CLod/Runtime/CLodGeometryStore.h>
+#include <ORGClusterLOD/Runtime/CLodGeometryStore.h>
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
-#include <CLod/Runtime/CLodRuntime.h>
+#include <ORGClusterLOD/Runtime/CLodRuntime.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include "Interfaces/IResourceProvider.h"
 
@@ -35,7 +35,7 @@ namespace org { class DynamicBuffer; }
 namespace org { class ResourceGroup; }
 namespace org { class BufferView; }
 class ViewManager;
-class ICLodGeometryStorage;
+namespace org::clod { class ICLodGeometryStorage; }
 class MeshManagerCLodGeometryStorage;
 namespace br::render { class RendererStateRequestService; class CLodResidencyStorageDirectory; struct GeometryResidencyDelta; struct GeometryResidencyPublication; }
 namespace org::services { class BackingPool; struct PublishedBufferVersion; }
@@ -77,9 +77,9 @@ public:
 	[[nodiscard]] std::uint64_t GeometryMutationSequence() const;
 	void AcknowledgePublishedBufferState(
 		const std::shared_ptr<const br::render::PublishedRendererState>& published);
-	ICLodGeometryStorage& GetCLodGeometryStorage() noexcept;
-	clod::CLodGeometryStore& GetCLodGeometryStore() noexcept { return *m_store; }
-	const clod::CLodGeometryStore& GetCLodGeometryStore() const noexcept { return *m_store; }
+	org::clod::ICLodGeometryStorage& GetCLodGeometryStorage() noexcept;
+	org::clod::CLodGeometryStore& GetCLodGeometryStore() noexcept { return *m_store; }
+	const org::clod::CLodGeometryStore& GetCLodGeometryStore() const noexcept { return *m_store; }
 	[[nodiscard]] std::optional<br::render::ArtifactVersionHandle>
 		GeometryResidencyVersion() const;
 	std::vector<br::render::StaticMeshTemplateRegistration> AddStaticMeshTemplatesBulk(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
@@ -89,12 +89,12 @@ public:
 
 	// CLod streaming: the store's (CLodGeometryStore.h has their contracts).
 	uint32_t GetCLodMaxTraversalDepth() const { return m_store->GetCLodMaxTraversalDepth(); }
-	void GetCLodActiveUniqueAssetGroupRanges(std::vector<clod::CLodActiveGroupRange>& outRanges, uint32_t& outMaxGroupIndex) const { m_store->GetCLodActiveUniqueAssetGroupRanges(outRanges, outMaxGroupIndex); }
-	void GetCLodCoarsestUniqueAssetGroupRanges(std::vector<clod::CLodActiveGroupRange>& outRanges) const { m_store->GetCLodCoarsestUniqueAssetGroupRanges(outRanges); }
+	void GetCLodActiveUniqueAssetGroupRanges(std::vector<org::clod::CLodActiveGroupRange>& outRanges, uint32_t& outMaxGroupIndex) const { m_store->GetCLodActiveUniqueAssetGroupRanges(outRanges, outMaxGroupIndex); }
+	void GetCLodCoarsestUniqueAssetGroupRanges(std::vector<org::clod::CLodActiveGroupRange>& outRanges) const { m_store->GetCLodCoarsestUniqueAssetGroupRanges(outRanges); }
 	// Slow fallback snapshot for registry/device reset recovery. Normal CLod
 	// streaming consumes incremental domain events instead.
-	void GetCLodStreamingDomainSnapshot(clod::CLodStreamingDomainSnapshot& outSnapshot) const { m_store->GetCLodStreamingDomainSnapshot(outSnapshot); }
-	void DrainCLodStreamingDomainEvents(std::vector<clod::CLodStreamingDomainEvent>& outEvents, uint64_t& outGeneration) { m_store->DrainCLodStreamingDomainEvents(outEvents, outGeneration); }
+	void GetCLodStreamingDomainSnapshot(org::clod::CLodStreamingDomainSnapshot& outSnapshot) const { m_store->GetCLodStreamingDomainSnapshot(outSnapshot); }
+	void DrainCLodStreamingDomainEvents(std::vector<org::clod::CLodStreamingDomainEvent>& outEvents, uint64_t& outGeneration) { m_store->DrainCLodStreamingDomainEvents(outEvents, outGeneration); }
 	bool TryGetCLodParentGroup(uint32_t groupGlobalIndex, uint32_t& outParentGlobalIndex) const { return m_store->TryGetCLodParentGroup(groupGlobalIndex, outParentGlobalIndex); }
 	void GetCLodChildGroups(uint32_t parentGroupGlobalIndex, std::vector<uint32_t>& outChildGroups) const { m_store->GetCLodChildGroups(parentGroupGlobalIndex, outChildGroups); }
 	// The CLOD_BRANCH_* the frame's views take (forked DAGs). With the voxel branch active, parents and children follow
@@ -104,29 +104,29 @@ public:
 	// Patch a single group's error field in the GPU groups buffer.
 	// Used by the streaming system to override error for residency transitions.
 	void PatchCLodGroupError(uint32_t groupGlobalIndex, float error) { m_store->PatchCLodGroupError(groupGlobalIndex, error); }
-	clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const { return m_store->GetCLodStreamingDebugStats(); }
+	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const { return m_store->GetCLodStreamingDebugStats(); }
 	// False when the group isn't resident right now. Takes no lock that publication holds.
-	bool GetCLodRayTracingGroup(uint32_t groupGlobalIndex, clod::CLodRayTracingGroupLookup& out) const { return m_store->GetCLodRayTracingGroup(groupGlobalIndex, out); }
+	bool GetCLodRayTracingGroup(uint32_t groupGlobalIndex, org::clod::CLodRayTracingGroupLookup& out) const { return m_store->GetCLodRayTracingGroup(groupGlobalIndex, out); }
 	void ProcessCLodDiskStreamingIO() { m_store->ProcessCLodDiskStreamingIO(); }
 	// Drains groups that completed disk streaming since the last call.
-	void DrainCompletedCLodDiskStreamingGroups(std::vector<clod::CLodDiskStreamingCompletion>& outCompletions) { m_store->DrainCompletedCLodDiskStreamingGroups(outCompletions); }
+	void DrainCompletedCLodDiskStreamingGroups(std::vector<org::clod::CLodDiskStreamingCompletion>& outCompletions) { m_store->DrainCompletedCLodDiskStreamingGroups(outCompletions); }
 	// Focused eviction: frees a resident group's page-pool pages, marks it
 	// non-resident, and uploads the chunk table.  Returns true on success.
 	bool FreeCLodGroupEviction(uint32_t groupGlobalIndex) { return m_store->FreeCLodGroupEviction(groupGlobalIndex); }
 	bool EvictCLodGroupResidency(uint32_t groupGlobalIndex, bool clearPageMapEntries) { return m_store->EvictCLodGroupResidency(groupGlobalIndex, clearPageMapEntries); }
 	bool CommitCLodGroupResidency(
 		uint32_t groupGlobalIndex,
-		const ClusterLODGroupChunk& chunk,
+		const org::clod::ClusterLODGroupChunk& chunk,
 		std::span<const uint32_t> meshPageIndices,
-		std::span<const GroupPageMapEntry> pageMapEntries,
-		std::span<const PagePool::PageAllocation> pageAllocations,
+		std::span<const org::clod::GroupPageMapEntry> pageMapEntries,
+		std::span<const org::clod::PagePool::PageAllocation> pageAllocations,
 		uint64_t streamedBytes = 0u) {
 		return m_store->CommitCLodGroupResidency(groupGlobalIndex, chunk, meshPageIndices, pageMapEntries, pageAllocations, streamedBytes);
 	}
 	// Queues disk I/O for a group without any residency side-effects.
-	uint32_t QueueCLodGroupDiskIOBatch(const std::vector<clod::CLodGroupDiskIOBatchRequest>& requests, std::vector<bool>* outQueuedByRequest = nullptr) { return m_store->QueueCLodGroupDiskIOBatch(requests, outQueuedByRequest); }
-	bool QueueCLodGroupDiskIO(uint32_t groupGlobalIndex, const std::vector<bool>& segmentNeedsFetch = {}, const std::vector<uint32_t>& preAllocatedPages = {}, uint32_t priority = 0u, const CLodCache::GroupPayloadLayoutMetadata* prefetchedLayout = nullptr) { return m_store->QueueCLodGroupDiskIO(groupGlobalIndex, segmentNeedsFetch, preAllocatedPages, priority, prefetchedLayout); }
-	bool TryGetCLodGroupPayloadLayout(uint32_t groupGlobalIndex, CLodCache::GroupPayloadLayoutMetadata& outLayout, std::string* outMessage = nullptr) { return m_store->TryGetCLodGroupPayloadLayout(groupGlobalIndex, outLayout, outMessage); }
+	uint32_t QueueCLodGroupDiskIOBatch(const std::vector<org::clod::CLodGroupDiskIOBatchRequest>& requests, std::vector<bool>* outQueuedByRequest = nullptr) { return m_store->QueueCLodGroupDiskIOBatch(requests, outQueuedByRequest); }
+	bool QueueCLodGroupDiskIO(uint32_t groupGlobalIndex, const std::vector<bool>& segmentNeedsFetch = {}, const std::vector<uint32_t>& preAllocatedPages = {}, uint32_t priority = 0u, const org::clod::CLodCache::GroupPayloadLayoutMetadata* prefetchedLayout = nullptr) { return m_store->QueueCLodGroupDiskIO(groupGlobalIndex, segmentNeedsFetch, preAllocatedPages, priority, prefetchedLayout); }
+	bool TryGetCLodGroupPayloadLayout(uint32_t groupGlobalIndex, org::clod::CLodCache::GroupPayloadLayoutMetadata& outLayout, std::string* outMessage = nullptr) { return m_store->TryGetCLodGroupPayloadLayout(groupGlobalIndex, outLayout, outMessage); }
 	bool IsCLodStreamingDirectStorageEnabled() const { return m_store->IsCLodStreamingDirectStorageEnabled(); }
 	bool HasPendingCLodDirectStorageLaunches() const { return m_store->HasPendingCLodDirectStorageLaunches(); }
 	bool HasPendingCLodDirectStorageUploads() const { return m_store->HasPendingCLodDirectStorageUploads(); }
@@ -136,11 +136,11 @@ public:
 	bool IsCLodGroupDiskIOQueued(uint32_t groupGlobalIndex) const { return m_store->IsCLodGroupDiskIOQueued(groupGlobalIndex); }
 	// Invalidates all in-flight and queued disk streaming IO (e.g. render graph rebuild).
 	void InvalidateCLodDiskStreamingPipeline() { m_store->InvalidateCLodDiskStreamingPipeline(); }
-	clod::CLodGroupStreamingInfo GetCLodGroupStreamingInfo(uint32_t groupGlobalIndex) const { return m_store->GetCLodGroupStreamingInfo(groupGlobalIndex); }
+	org::clod::CLodGroupStreamingInfo GetCLodGroupStreamingInfo(uint32_t groupGlobalIndex) const { return m_store->GetCLodGroupStreamingInfo(groupGlobalIndex); }
 	// Access the CLod page pool (may be null if no CLod meshes loaded).
-	PagePool* GetCLodPagePool() const { return m_store->GetCLodPagePool(); }
+	org::clod::PagePool* GetCLodPagePool() const { return m_store->GetCLodPagePool(); }
 	std::shared_ptr<org::ResourceGroup> GetCLodSlabResourceGroup() const { return m_store->GetCLodSlabResourceGroup(); }
-	void SetCLodStreamingUploadFunction(PagePool::UploadFn fn) { m_store->SetCLodStreamingUploadFunction(std::move(fn)); }
+	void SetCLodStreamingUploadFunction(org::clod::PagePool::UploadFn fn) { m_store->SetCLodStreamingUploadFunction(std::move(fn)); }
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) { m_store->SetCLodStreamingWakeFunction(std::move(fn)); }
 	uint64_t GetActiveMeshletCount() const { return m_store->GetActiveMeshletCount(); }
 
@@ -174,12 +174,12 @@ private:
 	// Base meshes
 	std::shared_ptr<org::DynamicBuffer> m_perMeshBuffers; // PerMeshCB material records: meshes', material overrides' and palette rows
 	// CLod's tables, templates and streaming.
-	std::unique_ptr<clod::CLodGeometryStore> m_store;
+	std::unique_ptr<org::clod::CLodGeometryStore> m_store;
 
 	std::mutex m_materialPaletteMutex;
 	std::unordered_map<std::string, uint32_t> m_materialPaletteRows; // palette bytes -> first row
 	std::vector<std::unique_ptr<org::BufferView>> m_materialPaletteViews;
-	uint32_t AcquireMaterialPaletteRows(const std::vector<CLodMaterialPaletteEntry>& palette);
+	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette);
 
 	// A dynamic instance's template row, by instance (the store streams its mesh for it).
 	std::unordered_map<const MeshInstance*, uint32_t> m_clodStreamingInstanceIndexByPtr;
@@ -188,7 +188,7 @@ private:
 	void PrepareStaticMeshTemplateResources(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
 	tbb::concurrent_queue<br::render::StaticMeshTemplateRequest> m_pendingTemplatePrepares;
 	std::atomic_bool m_templatePrepareScheduled{ false };
-	std::shared_ptr<clod::ICLodTaskScope> m_templatePrepareScope;
+	std::shared_ptr<org::clod::ICLodTaskScope> m_templatePrepareScope;
 	struct GraphBufferBinding {
 		org::ResourceIdentifier identifier;
 		std::shared_ptr<org::DynamicBuffer> buffer;
@@ -223,7 +223,7 @@ private:
 
 	void EnqueueGeometryResidencyDelta(br::render::GeometryResidencyDelta delta);
 	// The store's domain-event observer: residency deltas for the published residency.
-	void PublishGeometryResidencyDelta(const clod::CLodStreamingDomainEvent& event);
+	void PublishGeometryResidencyDelta(const org::clod::CLodStreamingDomainEvent& event);
 
 	ViewManager* m_pViewManager;
 	std::unique_ptr<MeshManagerCLodGeometryStorage> m_clodGeometryStorage;

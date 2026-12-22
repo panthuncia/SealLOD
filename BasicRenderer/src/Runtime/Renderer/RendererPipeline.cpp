@@ -56,7 +56,7 @@ void Renderer::SyncPipelineTopologySettings() {
     auto& settings = SettingsManager::GetInstance();
     settings.getSettingSetter<bool>("enableTerrainRvt")(
         m_pipelineRecipe.Contains<br::pipeline::TerrainRvtTechnique>());
-    settings.getSettingSetter<bool>(CLodDisableReyesRasterizationSettingName)(
+    settings.getSettingSetter<bool>(org::clod::CLodDisableReyesRasterizationSettingName)(
         m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled);
     settings.getSettingSetter<bool>("enableGTAO")(
         m_pipelineRecipe.Contains<br::pipeline::GtaoTechnique>());

@@ -61,19 +61,19 @@ ShaderInfo ToShaderInfo(const org::modules::PipelineShaderSource& source)
 void br::assets::RegisterHeadlessStaticImportSettings()
 {
 	auto& settings = SettingsManager::GetInstance();
-	const auto clipmapCount = static_cast<std::uint8_t>(VsmDefaultClipmapCount);
+	const auto clipmapCount = static_cast<std::uint8_t>(org::vsm::VsmDefaultClipmapCount);
 	settings.registerSetting<std::uint8_t>("numDirectionalLightCascades", clipmapCount);
 	settings.registerSetting<std::vector<float>>(
 		"directionalLightCascadeSplits",
 		std::vector<float>(clipmapCount, 1.0f));
 	settings.registerSetting<float>("directionalShadowSceneExtent", 0.0f);
-	settings.registerSetting<CLodSoftwareRasterMode>(
-		CLodSoftwareRasterModeSettingName, CLodSoftwareRasterMode::Compute);
-	settings.registerSetting<CLodVSMRasterMode>(
-		CLodVSMRasterModeSettingName, CLodVSMRasterMode::Standard);
-	settings.registerSetting<CLodTransparencyMode>(
-		CLodTransparencyModeSettingName, CLodTransparencyMode::Disabled);
-	settings.registerSetting<bool>(CLodDisableReyesRasterizationSettingName, false);
+	settings.registerSetting<org::clod::CLodSoftwareRasterMode>(
+		org::clod::CLodSoftwareRasterModeSettingName, org::clod::CLodSoftwareRasterMode::Compute);
+	settings.registerSetting<org::clod::CLodVSMRasterMode>(
+		org::clod::CLodVSMRasterModeSettingName, org::clod::CLodVSMRasterMode::Standard);
+	settings.registerSetting<org::clod::CLodTransparencyMode>(
+		org::clod::CLodTransparencyModeSettingName, org::clod::CLodTransparencyMode::Disabled);
+	settings.registerSetting<bool>(org::clod::CLodDisableReyesRasterizationSettingName, false);
 }
 
 void br::assets::InitializeShaderArtifactCompiler()
@@ -99,14 +99,14 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 	// CLod's variants, from the descriptions its passes request (AVBOIT shading for host flags 0).
 	ShaderInfoBundle info;
 	if (normalized.kind == ShaderVariantKind::ClusterLODSoftwareRaster) {
-		const auto desc = clod::CLodSoftwareRasterPipelineDesc(normalized.materialRasterFlags, normalized.rasterOutputKind);
+		const auto desc = org::clod::CLodSoftwareRasterPipelineDesc(normalized.materialRasterFlags, normalized.rasterOutputKind);
 		info.computeShader = ToShaderInfo(desc.shader);
 		PrecompileDescription(desc, info);
 		return;
 	}
 	const auto outputKind = ShaderVariantRasterOutputKind(normalized.kind);
 	if (!outputKind) return;
-	const auto desc = clod::CLodHardwareRasterPipelineDesc(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
+	const auto desc = org::clod::CLodHardwareRasterPipelineDesc(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
 		normalized.singleView);
 	if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
 	if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);
@@ -172,7 +172,7 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 		}
 	}
 	for (const UINT flags : flagSets) {
-		const auto desc = clod::CLodDeepVisibilityResolvePipelineDesc(flags);
+		const auto desc = org::clod::CLodDeepVisibilityResolvePipelineDesc(flags);
 		Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
 		for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
 		list.push_back(std::move(entry));
@@ -579,15 +579,15 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 	// (the same list as the switchable variants above), as the program table requests them for the bucket (stage 6b: all at
 	// the first commit).
 	const auto& forwardFlags = written.forwardFlags;
-	std::vector<std::pair<uint32_t, std::pair<CLodRasterOutputKind, uint32_t>>> forwardWork;
+	std::vector<std::pair<uint32_t, std::pair<org::clod::CLodRasterOutputKind, uint32_t>>> forwardWork;
 	std::atomic<std::size_t> forwardFailed{ 0 };
 	if (!forwardFlags.empty()) {
-		std::vector<std::pair<CLodRasterOutputKind, uint32_t>> kinds{ { CLodRasterOutputKind::AVBOITOccupancy, 0u },
-			{ CLodRasterOutputKind::AVBOIT, 0u } };
+		std::vector<std::pair<org::clod::CLodRasterOutputKind, uint32_t>> kinds{ { org::clod::CLodRasterOutputKind::AVBOITOccupancy, 0u },
+			{ org::clod::CLodRasterOutputKind::AVBOIT, 0u } };
 		for (const uint32_t flags : BrSwitchableHostPipelineFlagSets()) {
-			kinds.emplace_back(CLodRasterOutputKind::AVBOITShading, flags);
+			kinds.emplace_back(org::clod::CLodRasterOutputKind::AVBOITShading, flags);
 			// Deep visibility's capture shades with the same kernel (stage 14b, DeepVisibilityOutput.hlsl).
-			kinds.emplace_back(CLodRasterOutputKind::DeepVisibility, flags);
+			kinds.emplace_back(org::clod::CLodRasterOutputKind::DeepVisibility, flags);
 		}
 		for (const auto& [rasterFlags, name] : forwardFlags) {
 			for (const auto& kind : kinds) forwardWork.emplace_back(rasterFlags, kind);
@@ -596,7 +596,7 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 	for (std::size_t index = 0; index < forwardWork.size(); ++index) {
 		work.push_back({ averageEvaluation, [&, index] {
 			const auto& [rasterFlags, kind] = forwardWork[index];
-			const auto desc = clod::CLodHardwareRasterPipelineDesc(kind.first, rasterFlags, false, false, kind.second);
+			const auto desc = org::clod::CLodHardwareRasterPipelineDesc(kind.first, rasterFlags, false, false, kind.second);
 			ShaderInfoBundle info;
 			if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
 			if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);
@@ -641,14 +641,14 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 			ShaderInfoBundle info;
 			try {
 				if (kind < 3u) {
-					const auto desc = kind == 2u ? clod::CLodHardwareRasterPipelineDesc(CLodRasterOutputKind::VirtualShadow, rasterFlags, false)
-						: clod::CLodHardwareRasterPipelineDesc(CLodRasterOutputKind::VisibilityBuffer, rasterFlags, false, kind == 1u);
+					const auto desc = kind == 2u ? org::clod::CLodHardwareRasterPipelineDesc(org::clod::CLodRasterOutputKind::VirtualShadow, rasterFlags, false)
+						: org::clod::CLodHardwareRasterPipelineDesc(org::clod::CLodRasterOutputKind::VisibilityBuffer, rasterFlags, false, kind == 1u);
 					if (desc.mesh) info.meshShader = ToShaderInfo(*desc.mesh);
 					if (desc.pixel) info.pixelShader = ToShaderInfo(*desc.pixel);
 					PrecompileDescription(desc, info);
 				} else {
-					const auto desc = clod::CLodSoftwareRasterPipelineDesc(rasterFlags,
-						kind == 4u ? CLodRasterOutputKind::VirtualShadow : CLodRasterOutputKind::VisibilityBuffer);
+					const auto desc = org::clod::CLodSoftwareRasterPipelineDesc(rasterFlags,
+						kind == 4u ? org::clod::CLodRasterOutputKind::VirtualShadow : org::clod::CLodRasterOutputKind::VisibilityBuffer);
 					info.computeShader = ToShaderInfo(desc.shader);
 					PrecompileDescription(desc, info);
 				}

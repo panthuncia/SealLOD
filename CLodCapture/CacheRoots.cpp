@@ -21,12 +21,12 @@ namespace {
 
 	// The vertex layout the cache's pages carry. A cache has no record of the source's layout, and the pages decode
 	// themselves, so this only has to agree with what they hold.
-	unsigned int VertexFlagsOf(const clodeval::CachedMesh& mesh)
+	unsigned int VertexFlagsOf(const org::clod::eval::CachedMesh& mesh)
 	{
-		const ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
+		const org::clod::ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
 		for (uint32_t page = 0; page < prebuilt.trianglePageCount && page < mesh.PageCount(); ++page) {
-			CLodCache::TrianglePage parsed;
-			if (mesh.IsVoxelPage(page) || !CLodCache::TrianglePage::Parse(mesh.Page(page), parsed)) {
+			org::clod::CLodCache::TrianglePage parsed;
+			if (mesh.IsVoxelPage(page) || !org::clod::CLodCache::TrianglePage::Parse(mesh.Page(page), parsed)) {
 				continue;
 			}
 			unsigned int flags = 0u;
@@ -38,10 +38,10 @@ namespace {
 		return VertexFlags::VERTEX_NORMALS;
 	}
 
-	std::shared_ptr<Mesh> LoadMesh(const clodeval::CachedMesh& cache, const std::shared_ptr<Material>& material, std::string& outError)
+	std::shared_ptr<Mesh> LoadMesh(const org::clod::eval::CachedMesh& cache, const std::shared_ptr<Material>& material, std::string& outError)
 	{
-		const ClusterLODCacheSource& source = cache.Prebuilt().cacheSource;
-		auto loaded = CLodCache::TryLoad({ source.sourceIdentifier, source.primPath, source.subsetName }, cache.BuildConfigHash());
+		const org::clod::ClusterLODCacheSource& source = cache.Prebuilt().cacheSource;
+		auto loaded = org::clod::CLodCache::TryLoad({ source.sourceIdentifier, source.primPath, source.subsetName }, cache.BuildConfigHash());
 		if (!loaded) {
 			outError = std::format("the renderer's cache lookup does not find '{}' (is SARP_CACHE_ROOT the tree it is in?)", cache.MetadataPath().string());
 			return nullptr;
@@ -73,11 +73,11 @@ namespace {
 
 bool CacheRootSource::Load(const std::filesystem::path& rootMetadata, std::string& outError)
 {
-	std::unique_ptr<clodeval::CachedMesh> rootCache = clodeval::CachedMesh::Open(rootMetadata, outError);
+	std::unique_ptr<org::clod::eval::CachedMesh> rootCache = org::clod::eval::CachedMesh::Open(rootMetadata, outError);
 	if (!rootCache) {
 		return false;
 	}
-	const std::unique_ptr<clodeval::MergeHierarchy> hierarchy = clodeval::ReadMergeHierarchy(*rootCache, true);
+	const std::unique_ptr<org::clod::eval::MergeHierarchy> hierarchy = org::clod::eval::ReadMergeHierarchy(*rootCache, true);
 	if (!hierarchy) {
 		outError = std::format("'{}' is not a merge-hierarchy root", rootMetadata.string());
 		return false;
@@ -100,14 +100,14 @@ bool CacheRootSource::Load(const std::filesystem::path& rootMetadata, std::strin
 
 	std::vector<std::shared_ptr<Mesh>> parts;
 	for (uint32_t i = 0; i < hierarchy->parts.size(); ++i) {
-		const clodeval::MergePart& part = hierarchy->parts[i];
+		const org::clod::eval::MergePart& part = hierarchy->parts[i];
 		auto mesh = LoadMesh(*part.cache, partMaterial[i] ? partMaterial[i] : palette.front(), outError);
 		if (!mesh) {
 			outError = std::format("part {} ({}): {}", i, part.label, outError);
 			return false;
 		}
-		const ClusterLODCacheSource& source = part.cache->Prebuilt().cacheSource;
-		RecordCLodMeshSource(mesh->GetGlobalID(), part.label, "portal part", 0u, source.sourceIdentifier, source.primPath, source.subsetName);
+		const org::clod::ClusterLODCacheSource& source = part.cache->Prebuilt().cacheSource;
+		org::clod::RecordCLodMeshSource(mesh->GetGlobalID(), part.label, "portal part", 0u, source.sourceIdentifier, source.primPath, source.subsetName);
 		parts.push_back(std::move(mesh));
 	}
 	auto root = LoadMesh(*rootCache, palette.front(), outError);

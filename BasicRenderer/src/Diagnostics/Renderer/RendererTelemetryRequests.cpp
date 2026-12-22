@@ -15,8 +15,8 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
-#include <CLod/Runtime/CLodDiagnostics.h>
-#include <CLod/Runtime/CLodTelemetry.h>
+#include <ORGClusterLOD/Runtime/CLodDiagnostics.h>
+#include <ORGClusterLOD/Runtime/CLodTelemetry.h>
 #include "BasicRenderer/Diagnostics/TerrainRvtTelemetry.h"
 #include "Integrations/Terrain/BrTerrain.h"
 #include <BasicRenderer/Extensions/ResourceComponent.h>
@@ -155,8 +155,8 @@ void Renderer::MaybeRequestTerrainRvtTelemetry() {
         return;
     }
 
-    auto statsResource = currentRenderGraph->RequestResourcePtr(terrain::res::RvtStats, /*allowFailure=*/true);
-    auto countersResource = currentRenderGraph->RequestResourcePtr(terrain::res::RvtCounters, /*allowFailure=*/true);
+    auto statsResource = currentRenderGraph->RequestResourcePtr(org::terrain::res::RvtStats, /*allowFailure=*/true);
+    auto countersResource = currentRenderGraph->RequestResourcePtr(org::terrain::res::RvtCounters, /*allowFailure=*/true);
     if (!statsResource || !countersResource) {
         return;
     }
@@ -167,7 +167,7 @@ void Renderer::MaybeRequestTerrainRvtTelemetry() {
     m_terrainRvtCountersReadbackPending = true;
     spdlog::info("SARP terrain RVT telemetry: frame={} queued stats/counters readback.", requestedFrame);
 
-    const terrain::RvtConfig rvt = br::render::BrTerrainRvtConfig();
+    const org::terrain::RvtConfig rvt = br::render::BrTerrainRvtConfig();
     const auto pageSize = rvt.pageSize;
     const auto borderTexels = rvt.borderTexels;
     const auto atlasPagesWide = rvt.atlasPagesWide;

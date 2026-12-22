@@ -13,7 +13,7 @@
 #include "Scene/Views/ViewManager.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include "Scene/Objects/IndirectStateArtifacts.h"
-#include <CLod/Runtime/CLodPhase.h>
+#include <ORGClusterLOD/Runtime/CLodPhase.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodSceneInput.h"
 #include "Integrations/CLod/BrCLodSceneInputs.h"
@@ -23,22 +23,22 @@ namespace br::render {
 // Shared, owned input for both hierarchical culling encoders. Building this
 // list is preparation work: recording workers never enumerate ViewManager or
 // consult a live publication source.
-using PreparedCullingWorkload = clod::CLodCullingWorkload;
+using PreparedCullingWorkload = org::clod::CLodCullingWorkload;
 
 // BasicRenderer's entry point (SARP calls it): CLod's culling preparation over the prepared views and the published
 // renderer state's indirect workloads.
 inline std::vector<PreparedCullingWorkload> PrepareCullingWorkloads(
     std::span<const PreparedViewFrameData> views,
     const std::shared_ptr<const PublishedRendererState>& rendererState,
-    const clod::CLodPhase& renderPhase,
+    const org::clod::CLodPhase& renderPhase,
     bool clodOnlyWorkloads,
     bool useShadowCascadeViews,
-    CLodRasterOutputKind rasterOutputKind,
+    org::clod::CLodRasterOutputKind rasterOutputKind,
     uint32_t threadsPerGroup,
     std::string_view diagnosticName) {
     const auto inputs = MakeCLodViewInputs(views);
     const auto scene = rendererState ? std::make_unique<BrCLodSceneSource>(rendererState) : std::unique_ptr<BrCLodSceneSource>{};
-    return clod::PrepareCLodCullingWorkloads(inputs, scene.get(), renderPhase, clodOnlyWorkloads, useShadowCascadeViews,
+    return org::clod::PrepareCLodCullingWorkloads(inputs, scene.get(), renderPhase, clodOnlyWorkloads, useShadowCascadeViews,
         rasterOutputKind, threadsPerGroup, diagnosticName);
 }
 

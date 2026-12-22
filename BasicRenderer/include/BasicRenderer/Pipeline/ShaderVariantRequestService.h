@@ -27,7 +27,7 @@ struct ShaderVariantRequest {
 	// through the preprocess and the program table.
 	br::render::MaterialBinKey materialBinKey{ 0 };
 	MaterialRasterFlags materialRasterFlags{ MaterialRasterFlagsNone };
-	CLodRasterOutputKind rasterOutputKind{ CLodRasterOutputKind::VisibilityBuffer };
+	org::clod::CLodRasterOutputKind rasterOutputKind{ org::clod::CLodRasterOutputKind::VisibilityBuffer };
 	bool wireframe{ false };
 	bool singleView{ false };
 
@@ -38,12 +38,12 @@ inline ShaderVariantRequest NormalizeShaderVariantRequest(ShaderVariantRequest r
 {
 	if (request.kind == ShaderVariantKind::MaterialEvaluation) {
 		request.materialRasterFlags = MaterialRasterFlagsNone;
-		request.rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer;
+		request.rasterOutputKind = org::clod::CLodRasterOutputKind::VisibilityBuffer;
 		request.wireframe = false;
 		request.singleView = false;
 	} else {
 		request.materialBinKey = 0;
-		if (request.kind != ShaderVariantKind::ClusterLODSoftwareRaster) request.rasterOutputKind = CLodRasterOutputKind::VisibilityBuffer;
+		if (request.kind != ShaderVariantKind::ClusterLODSoftwareRaster) request.rasterOutputKind = org::clod::CLodRasterOutputKind::VisibilityBuffer;
 	}
 	if (request.kind != ShaderVariantKind::ClusterLODRaster) {
 		request.singleView = false;
@@ -52,15 +52,15 @@ inline ShaderVariantRequest NormalizeShaderVariantRequest(ShaderVariantRequest r
 }
 
 // The output kind of a CLod hardware raster variant; none for material evaluation and software raster.
-inline std::optional<CLodRasterOutputKind> ShaderVariantRasterOutputKind(ShaderVariantKind kind)
+inline std::optional<org::clod::CLodRasterOutputKind> ShaderVariantRasterOutputKind(ShaderVariantKind kind)
 {
 	switch (kind) {
-	case ShaderVariantKind::ClusterLODRaster: return CLodRasterOutputKind::VisibilityBuffer;
-	case ShaderVariantKind::ClusterLODVirtualShadowRaster: return CLodRasterOutputKind::VirtualShadow;
-	case ShaderVariantKind::ClusterLODDeepVisibilityRaster: return CLodRasterOutputKind::DeepVisibility;
-	case ShaderVariantKind::ClusterLODAVBOITOccupancy: return CLodRasterOutputKind::AVBOITOccupancy;
-	case ShaderVariantKind::ClusterLODAVBOITRaster: return CLodRasterOutputKind::AVBOIT;
-	case ShaderVariantKind::ClusterLODAVBOITShade: return CLodRasterOutputKind::AVBOITShading;
+	case ShaderVariantKind::ClusterLODRaster: return org::clod::CLodRasterOutputKind::VisibilityBuffer;
+	case ShaderVariantKind::ClusterLODVirtualShadowRaster: return org::clod::CLodRasterOutputKind::VirtualShadow;
+	case ShaderVariantKind::ClusterLODDeepVisibilityRaster: return org::clod::CLodRasterOutputKind::DeepVisibility;
+	case ShaderVariantKind::ClusterLODAVBOITOccupancy: return org::clod::CLodRasterOutputKind::AVBOITOccupancy;
+	case ShaderVariantKind::ClusterLODAVBOITRaster: return org::clod::CLodRasterOutputKind::AVBOIT;
+	case ShaderVariantKind::ClusterLODAVBOITShade: return org::clod::CLodRasterOutputKind::AVBOITShading;
 	default: return std::nullopt;
 	}
 }

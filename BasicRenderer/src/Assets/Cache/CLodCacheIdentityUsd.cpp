@@ -10,7 +10,7 @@
 #include <BasicRenderer/Assets/CachePaths.h>
 
 // The USD half of cache identity. Kept apart so the cache store has no USD dependency.
-namespace CLodCacheLoader {
+namespace org::clod::CLodCacheLoader {
 
 namespace {
 	struct LayerPrimIdentity {

@@ -4,8 +4,8 @@
 // state, skeletons and mesh collision proxies. Compiled into
 // BrHairIntegration (CMakeLists.txt beside it).
 
-#include "Hair/HairRuntime.h"
-#include "Hair/HairSceneSource.h"
+#include "ORGHair/HairRuntime.h"
+#include "ORGHair/HairSceneSource.h"
 
 #include <cstdint>
 #include <functional>
@@ -17,21 +17,21 @@
 class Renderer;
 struct UpdateContext;
 
-namespace br::hair {
+namespace br::render {
 
-class BrHairSceneSource final : public IHairSceneSource {
+class BrHairSceneSource final : public org::hair::IHairSceneSource {
 public:
     // The renderer must outlive the source and every subscription it hands out.
     explicit BrHairSceneSource(Renderer& renderer) : m_renderer(renderer) {}
 
     // Renderer::AddSceneMutationHook: the callback runs inside Renderer::Update, where no asynchronous scene update is
     // touching the scene.
-    HairSceneSubscription SubscribeSceneUpdates(std::function<void(IHairSceneQuery&)> callback) override;
+    org::hair::HairSceneSubscription SubscribeSceneUpdates(std::function<void(org::hair::IHairSceneQuery&)> callback) override;
     // br::extensions::FindSceneEntityRenderState, for the target's Components::StableSceneID.
-    std::optional<HairTargetRenderState> FindRenderState(HairSceneHandle target) const override;
+    std::optional<org::hair::HairTargetRenderState> FindRenderState(org::hair::HairSceneHandle target) const override;
     // br::extensions::RequestMeshCollisionProxies and FindMeshCollisionProxies.
     void RequestMeshProxies(std::string sourcePathPart, std::uint32_t maxTriangles) override;
-    std::vector<HairMeshProxy> FindSourceMeshProxies(std::string_view sourcePathPart) const override;
+    std::vector<org::hair::HairMeshProxy> FindSourceMeshProxies(std::string_view sourcePathPart) const override;
 
 private:
     Renderer& m_renderer;
@@ -39,6 +39,6 @@ private:
 
 // The transform rows the frame binds: the published version of Builtin::PerObjectBuffer (PublishedObjectBufferState,
 // kObjectPerObjectVariant), whose PerObjectCB rows begin with the model and previous model matrix, and its CPU image.
-HairFrameObjects BrFrameObjects(const UpdateContext& context);
+org::hair::HairFrameObjects BrFrameObjects(const UpdateContext& context);
 
-} // namespace br::hair
+} // namespace br::render

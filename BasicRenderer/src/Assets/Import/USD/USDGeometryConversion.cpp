@@ -1039,7 +1039,7 @@ namespace USDLoader {
 
 		RecomputeExactPositionWeldedNormals(vertices, vertexSize, vertexFlags, indices);
 
-		ClusterLODBuilderSettings builderSettings = GetDefaultBuilderSettings(first.cacheIdentity.sourceIdentifier);
+		org::clod::ClusterLODBuilderSettings builderSettings = org::clod::GetDefaultBuilderSettings(first.cacheIdentity.sourceIdentifier);
 		builderSettings.doubleSidedVoxelSourceNormals = false;
 		for (std::size_t index : group) {
 			const MeshPreprocessWorkItem& item = workItems[index];
@@ -1056,7 +1056,7 @@ namespace USDLoader {
 		ingest.ReserveIndices(indices.size());
 		ingest.AppendIndices(indices.data(), indices.size());
 
-		CLodCacheLoader::MeshCacheIdentity identity = first.cacheIdentity;
+		org::clod::CLodCacheLoader::MeshCacheIdentity identity = first.cacheIdentity;
 		identity.subsetName = "combined-same-texture-meshes";
 		identity.sourceIdentifier += "#combined_same_texture_meshes=" + std::to_string(group.size());
 		for (std::size_t index : group) {
@@ -1067,10 +1067,10 @@ namespace USDLoader {
 			"Object Reyes tri-planar preprocessing combining {} sibling mesh prim(s) under '{}' into one CLod mesh.",
 			group.size(),
 			ParentPrimPath(workItems[group.front()].mesh.GetPrim().GetPath().GetString()));
-		ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
-		ClusterLODPrebuiltData savedPrebuiltData;
-		std::optional<ClusterLODPrebuiltData> prebuiltData;
-		if (CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData)) {
+		org::clod::ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
+		org::clod::ClusterLODPrebuiltData savedPrebuiltData;
+		std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
+		if (org::clod::CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData)) {
 			prebuiltData = std::move(savedPrebuiltData);
 		}
 		else {
@@ -1202,7 +1202,7 @@ namespace USDLoader {
 		}
 
 		const std::size_t atlasVertexCount = atlasResult.vertices.size() / static_cast<std::size_t>(vertexSize);
-		ClusterLODBuilderSettings builderSettings = GetDefaultBuilderSettings(first.cacheIdentity.sourceIdentifier);
+		org::clod::ClusterLODBuilderSettings builderSettings = org::clod::GetDefaultBuilderSettings(first.cacheIdentity.sourceIdentifier);
 		builderSettings.doubleSidedVoxelSourceNormals = false;
 		for (std::size_t index : group) {
 			const MeshPreprocessWorkItem& item = workItems[index];
@@ -1393,7 +1393,7 @@ namespace USDLoader {
 
 			const std::size_t workIndex = group[groupEntry];
 			const MeshPreprocessWorkItem& item = workItems[workIndex];
-			CLodCacheLoader::MeshCacheIdentity identity = preprocessed[workIndex]->cacheIdentity;
+			org::clod::CLodCacheLoader::MeshCacheIdentity identity = preprocessed[workIndex]->cacheIdentity;
 			identity.subsetName = "object-reyes-atlas-baked-height-" + item.mesh.GetPrim().GetName().GetString();
 			identity.sourceIdentifier += "#object_reyes_atlas_baked_height_version=18";
 			identity.sourceIdentifier += "#object_reyes_atlas_parent=" + parentPath;
@@ -1408,7 +1408,7 @@ namespace USDLoader {
 				identity.sourceIdentifier += "#atlas_source_mesh=" + workItems[sourceIndex].mesh.GetPrim().GetPath().GetString();
 			}
 
-			ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
+			org::clod::ClusterLODPrebuildArtifacts artifacts = ingest.BuildClusterLODArtifacts();
 			bool atlasUvPresentInEveryPage =
 				artifacts.prebuiltData.trianglePageCount != 0u &&
 				artifacts.prebuiltData.trianglePageCount <= artifacts.cacheBuildData.meshPageBlobs.size();
@@ -1416,14 +1416,14 @@ namespace USDLoader {
 				atlasUvPresentInEveryPage && pageIndex < artifacts.prebuiltData.trianglePageCount;
 				++pageIndex) {
 				const auto& page = artifacts.cacheBuildData.meshPageBlobs[pageIndex];
-				if (page.size() < sizeof(CLodPageHeader)) {
+				if (page.size() < sizeof(org::clod::CLodPageHeader)) {
 					atlasUvPresentInEveryPage = false;
 					break;
 				}
-				CLodPageHeader header{};
+				org::clod::CLodPageHeader header{};
 				std::memcpy(std::addressof(header), page.data(), sizeof(header));
 				atlasUvPresentInEveryPage =
-					header.formatAndKind == CLOD_TRIANGLE_PAGE_MAGIC &&
+					header.formatAndKind == org::clod::CLOD_TRIANGLE_PAGE_MAGIC &&
 					atlasResult.atlasUvSetIndex < header.uvSetCount;
 			}
 			if (!atlasUvPresentInEveryPage) {
@@ -1433,9 +1433,9 @@ namespace USDLoader {
 					atlasResult.atlasUvSetIndex);
 				return std::nullopt;
 			}
-			ClusterLODPrebuiltData savedPrebuiltData;
-			std::optional<ClusterLODPrebuiltData> prebuiltData;
-			if (CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData)) {
+			org::clod::ClusterLODPrebuiltData savedPrebuiltData;
+			std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
+			if (org::clod::CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData)) {
 				prebuiltData = std::move(savedPrebuiltData);
 			}
 			else {
@@ -1492,7 +1492,7 @@ namespace USDLoader {
 		}
 	}
 
-	std::optional<CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
+	std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode);
@@ -1903,7 +1903,7 @@ namespace USDLoader {
 		TryLoadPointInstancerAssemblyMesh(stage, geomTimeCode, sourceIdentifierOverride);
 	}
 
-	std::optional<CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
+	std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode)
@@ -1955,9 +1955,9 @@ namespace USDLoader {
 			}
 		}
 
-		CLodCacheLoader::MeshCacheIdentity assemblyIdentity{};
+		org::clod::CLodCacheLoader::MeshCacheIdentity assemblyIdentity{};
 		if (firstRootMesh) {
-			assemblyIdentity = CLodCacheLoader::BuildIdentity(firstRootMesh, stage, "CLodAssembly", geomTimeCode, sourceIdentifier);
+			assemblyIdentity = org::clod::CLodCacheLoader::BuildIdentity(firstRootMesh, stage, "CLodAssembly", geomTimeCode, sourceIdentifier);
 		}
 		else {
 			assemblyIdentity.sourceIdentifier = sourceIdentifier;
@@ -1984,12 +1984,12 @@ namespace USDLoader {
 				return false;
 			}
 
-			auto prebuilt = CLodCacheLoader::TryLoadPrebuilt(*identity);
+			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
 			if (!prebuilt || prebuilt->assemblyInstances.empty()) {
 				return false;
 			}
 
-			MeshIngestBuilder ingest(0u, 0u, 0u, GetDefaultBuilderSettings());
+			MeshIngestBuilder ingest(0u, 0u, 0u, org::clod::GetDefaultBuilderSettings());
 			auto mesh = ingest.Build(Material::GetDefaultMaterial(), std::move(prebuilt), MeshCpuDataPolicy::ReleaseAfterUpload);
 			if (!mesh) {
 				return false;

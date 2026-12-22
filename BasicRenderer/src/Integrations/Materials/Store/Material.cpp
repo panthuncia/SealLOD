@@ -4,7 +4,7 @@
 #include "Runtime/Resources/ResourceManager.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Runtime/Settings/SettingsManager.h"
-#include <CLod/Runtime/CLodCommon.h>
+#include <ORGClusterLOD/Runtime/CLodCommon.h>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -712,7 +712,7 @@ void Material::SetTerrainSetIndex(uint32_t index, bool terrainParallaxCapable) {
     // The terrain's depth push (MaterialRasterFlagsDepthOffset; OP7.6b, R5's CS-1), while CLod's depth offset is set.
     float depthOffset = 0.0f;
     try {
-        depthOffset = SettingsManager::GetInstance().getSettingGetter<float>(CLodRasterDepthOffsetSettingName)();
+        depthOffset = SettingsManager::GetInstance().getSettingGetter<float>(org::clod::CLodRasterDepthOffsetSettingName)();
     } catch (const std::exception&) {
         depthOffset = 0.0f;
     }

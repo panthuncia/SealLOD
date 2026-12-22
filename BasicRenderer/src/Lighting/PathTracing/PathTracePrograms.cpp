@@ -109,7 +109,7 @@ namespace br::render {
 
 	bool PathTraceWatchRequested() {
 		static const bool requested = [] {
-			const auto watch = br::runtime::renderer_settings::ReadEnvironmentString("BR_RT_PIXEL_WATCH");
+			const auto watch = br::runtime::renderer_settings::ReadEnvironmentString("ORGCLOD_RT_PIXEL_WATCH");
 			return watch && std::strtof(watch->c_str(), nullptr) > 0.0f;
 		}();
 		return requested;

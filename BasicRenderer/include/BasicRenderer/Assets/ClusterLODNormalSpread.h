@@ -1,5 +1,5 @@
 #pragma once
 
-// Moved to CLod/ClusterLODNormalSpread.h, CLod's own header. This path stays for existing includers.
+// Moved to ORGClusterLOD/ClusterLODNormalSpread.h, CLod's own header. This path stays for existing includers.
 
-#include <CLod/ClusterLODNormalSpread.h>
+#include <ORGClusterLOD/ClusterLODNormalSpread.h>
