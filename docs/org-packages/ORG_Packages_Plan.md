@@ -57,12 +57,21 @@ callers, so it can run beside 3 or 5 in a worktree.
    B5 needs a decision first (question 5).
 2. **One base line (done 2026-12-22).** Materials and BR left the facade, and BR takes `dev` of ORG, OMS and BasicRHI. Before a base
    change is pushed, `materials_gate.py build ctest '--ctest-exclude='` in SARP builds all nine packages with every test.
-3. **Consumer basics.**
-   - Licences, `https` submodule URLs, READMEs that are true, and clear errors for missing dependencies.
-   - A shared `OrgModule.cmake` in OMS for shader staging, boundary audits, test switches and dependency lookup, instead of the
-     10-13 copies of today.
-   - Terrain's defaults and a memory estimate. MaterialX sourcing (this is part of item 3 of the materials reuse decisions).
-   - A documented list of StochasticDI's host shader functions, with a trivial implementation.
+3. **Consumer basics (done 2026-12-22).**
+   - `OrgModule.cmake` in OMS: dependencies, test switches, shader staging and one boundary audit for all packages, instead of a copy in each.
+     A package needs `ORG_MODULE_SERVICES_DIR` and finds the rest beside it; the variables are the same for all nine. A missing dependency
+     stops the configure with the package, the dependency, the variable and the repository's address.
+   - Tests, tools and samples are off inside another project. BR turns them all on.
+   - `scripts/org_package_configures.py` configures every package alone, all nine in a small host, and builds with a dependency missing.
+     Run it after a change to a package's CMake.
+   - TerrainRVT's defaults take 269 MiB instead of 1.6 GiB, and `EstimateRvtMemory` gives the size of any settings.
+   - StochasticDI's README lists its 24 host functions, and `shaders/fallback/` implements them; a test compiles every pipeline against them.
+   - `https` submodule URLs in BR. The READMEs' build sections are true again.
+   - Materials: MaterialX from a source tree, a package or the host (1.39.4 or later), the offline tool `MaterialsCompile`, fallback host hooks,
+     and `samples/PlainOrgHost`, which draws four MaterialX documents without BR.
+   - Nothing that used ORG linked against BasicRHI's default settings (Vulkan off): BasicRHI now has stubs for the missing functions.
+     The Vulkan headers are still needed to compile ORG. All nine packages were built outside BR with the default settings.
+   - Left: `org::Sampler` is declared in ORG and implemented in BR, so a plain host cannot link it (it can use `CreateIndexedSampler`).
 4. **The CLod format from one schema** (section 5).
 5. **One breaking pass for names**, as Materials had: `org::<package>`, one include prefix each, `detail/` for internals, Core
    targets without the graph where that makes sense, settings ids, environment variables moved to the host. All at once, so

@@ -3,16 +3,16 @@
 	url = https://github.com/assimp/assimp.git
 [submodule "BasicRHI"]
 	path = BasicRHI
-	url = git@github.com:panthuncia/BasicRHI.git
+	url = https://github.com/panthuncia/BasicRHI.git
 [submodule "OpenRenderGraph"]
 	path = OpenRenderGraph
-	url = git@github.com:panthuncia/OpenRenderGraph.git
+	url = https://github.com/panthuncia/OpenRenderGraph.git
 [submodule "tree-sitter-hlsl"]
 	path = tree-sitter-hlsl
-	url = git@github.com:panthuncia/tree-sitter-hlsl.git
+	url = https://github.com/panthuncia/tree-sitter-hlsl.git
 [submodule "GPU-Reshape"]
 	path = GPU-Reshape
-	url = git@github.com:panthuncia/GPU-Reshape.git
+	url = https://github.com/panthuncia/GPU-Reshape.git
 [submodule "volk"]
 	path = volk
 	url = https://github.com/zeux/volk.git
@@ -24,7 +24,7 @@
 	url = https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
 [submodule "PyNifly"]
 	path = PyNifly
-	url = git@github.com:panthuncia/PyNifly.git
+	url = https://github.com/panthuncia/PyNifly.git
 [submodule "xatlas"]
 	path = xatlas
 	url = https://github.com/jpcy/xatlas.git
@@ -33,46 +33,46 @@
 	url = https://github.com/nmwsharp/geometry-central.git
 [submodule "BasicTelemetry"]
 	path = BasicTelemetry
-	url = git@github.com:panthuncia/BasicTelemetry.git
+	url = https://github.com/panthuncia/BasicTelemetry.git
 [submodule "ORGModuleServices"]
 	path = ORGModuleServices
-	url = git@github.com:panthuncia/ORGModuleServices.git
+	url = https://github.com/panthuncia/ORGModuleServices.git
 [submodule "Plugins/Hair"]
 	path = Plugins/Hair
-	url = git@github.com:panthuncia/ORG-Hair.git
+	url = https://github.com/panthuncia/ORG-Hair.git
 	branch = main
 [submodule "Plugins/ClusterLOD"]
 	path = Plugins/ClusterLOD
-	url = git@github.com:panthuncia/ORG-ClusterLOD.git
+	url = https://github.com/panthuncia/ORG-ClusterLOD.git
 	branch = main
 [submodule "Plugins/VirtualShadows"]
 	path = Plugins/VirtualShadows
-	url = git@github.com:panthuncia/ORG-VirtualShadowMaps.git
+	url = https://github.com/panthuncia/ORG-VirtualShadowMaps.git
 	branch = main
 [submodule "Plugins/Transparency"]
 	path = Plugins/Transparency
-	url = git@github.com:panthuncia/ORG-Transparency.git
+	url = https://github.com/panthuncia/ORG-Transparency.git
 	branch = main
 [submodule "Plugins/CORTAO"]
 	path = Plugins/CORTAO
-	url = git@github.com:panthuncia/ORG-CORTAO.git
+	url = https://github.com/panthuncia/ORG-CORTAO.git
 	branch = main
 [submodule "Plugins/DepthPyramid"]
 	path = Plugins/DepthPyramid
-	url = git@github.com:panthuncia/ORG-DepthPyramid.git
+	url = https://github.com/panthuncia/ORG-DepthPyramid.git
 	branch = main
 [submodule "Plugins/StochasticLighting"]
 	path = Plugins/StochasticLighting
-	url = git@github.com:panthuncia/ORG-StochasticDI.git
+	url = https://github.com/panthuncia/ORG-StochasticDI.git
 	branch = main
 [submodule "Plugins/Terrain"]
 	path = Plugins/Terrain
-	url = git@github.com:panthuncia/ORG-TerrainRVT.git
+	url = https://github.com/panthuncia/ORG-TerrainRVT.git
 	branch = main
 [submodule "ThirdParty/MaterialX"]
 	path = ThirdParty/MaterialX
 	url = https://github.com/AcademySoftwareFoundation/MaterialX.git
 [submodule "Plugins/Materials"]
 	path = Plugins/Materials
-	url = git@github.com:panthuncia/ORG-Materials.git
+	url = https://github.com/panthuncia/ORG-Materials.git
 	branch = main

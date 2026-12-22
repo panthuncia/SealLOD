@@ -391,10 +391,11 @@ endif()
 
 add_subdirectory("ThirdParty")
 # MaterialX's document model and XML reader, import side only: the materials module's tools link it, ORGMaterials::Core and
-# ORGMaterials::Org never do (cmake/MaterialX.cmake; docs/material/Materials_Overhaul_Plan.md, OD14).
+# ORGMaterials::Org never do (docs/material/Materials_Overhaul_Plan.md, OD14). The module says how it is built; here, because
+# BasicRenderer/ is added before the module and its importers test the target.
 if(BASICRENDERER_WITH_MATERIALX)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/MaterialX.cmake")
-    basicrenderer_add_materialx("${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/MaterialX")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Materials/cmake/MaterialX.cmake")
+    org_materials_add_materialx("${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/MaterialX")
 endif()
 set(ORG_MODULE_SERVICES_ENABLE_DXC ON CACHE BOOL "" FORCE)
 set(ORG_MODULE_SERVICES_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -406,6 +407,13 @@ basicrenderer_resolve_dependencies("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURREN
 # case-insensitive filesystem.
 add_subdirectory("Scripting" "${CMAKE_CURRENT_BINARY_DIR}/_scripting")
 add_subdirectory ("BasicRenderer")
+# The modules build their tests, tools and samples only when a host asks. BasicRenderer runs them all.
+foreach(_br_module_switch
+        ORGCLUSTERLOD_BUILD_TESTS ORGCLUSTERLOD_BUILD_TOOLS ORGVSM_BUILD_TESTS ORGTRANSPARENCY_BUILD_TESTS ORGCORTAO_BUILD_TESTS
+        ORGDEPTHPYRAMID_BUILD_TESTS ORGSTOCHASTIC_BUILD_TESTS ORGTERRAIN_BUILD_TESTS
+        ORGHAIR_BUILD_TESTS ORGHAIR_BUILD_TOOLS ORGHAIR_BUILD_SAMPLES)
+    option(${_br_module_switch} "Built with BasicRenderer" ON)
+endforeach()
 # CLod's GPU-free module (the ORG-ClusterLOD repository): cache format, generator, CLodEval. BasicRenderer's caches share its
 # cache root, which SARP_CACHE_ROOT names (br::InstallCLodHostPaths). CLodEval runs BasicRenderer's tools with these variables.
 set(CLOD_EVAL_CACHE_ROOT_VARIABLE "SARP_CACHE_ROOT")
@@ -446,6 +454,10 @@ add_subdirectory("Plugins/Terrain")
 if(NOT DEFINED ORGMATERIALS_BUILD_TESTS)
     set(ORGMATERIALS_BUILD_TESTS ON)
 endif()
+option(ORGMATERIALS_BUILD_TOOLS "Built with BasicRenderer" ON)
+option(ORGMATERIALS_BUILD_SAMPLES "Built with BasicRenderer" ON)
+set(ORGMATERIALS_BUILD_MATERIALX_LOADER ${BASICRENDERER_WITH_MATERIALX})
+set(SLABCORE_OPENPBR_BSDF_DIR "${CMAKE_CURRENT_SOURCE_DIR}/openpbr-bsdf" CACHE PATH "openpbr-bsdf source tree (its impl/data/ LTC table)")
 add_subdirectory("Plugins/Materials")
 # Slab kinds defined outside the materials module and registered with it (P5b.5, OP8.1): the generic kind tests' external kinds,
 # which the demo registers at startup (example_kinds::RegisterExampleKinds).
