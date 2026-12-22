@@ -70,6 +70,14 @@ bool HasUnreportedRequests() noexcept;
 void FinishBatchWhenSettled();
 // Saves the index and logs one line: what every request so far cost, and why anything was not a plain hit. Returns it.
 std::string FinishBatch(std::string_view batch);
+// The store's protected set, which eviction leaves alone (ShaderStore::BeginProtectedSet and CommitProtectedSet). Each logs what
+// happened, a refusal as a warning. `what` names the run in the log.
+struct ProtectedSetReport {
+    bool ok = false;
+    std::string line;
+};
+ProtectedSetReport BeginProtectedSet(std::string_view what);
+ProtectedSetReport CommitProtectedSet(std::string_view what, org::services::ShaderStoreProtect mode);
 // The same line and the store's size, as JSON, for the control pipe.
 std::string DescribeJson();
 

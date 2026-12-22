@@ -97,6 +97,26 @@ void RetireOldCache()
     }).detach();
 }
 
+std::string DescribeProtectedSet(const org::services::ShaderStoreIndexInfo& info)
+{
+    std::string text = "protected " + std::to_string(info.protectedArtifacts) + " artifacts (" + std::to_string(info.protectedBytes >> 20) + " MB)";
+    if (info.protectedMissing) text += " and " + std::to_string(info.protectedMissing) + " the store lacks";
+    return text;
+}
+
+const char* ProtectResultName(org::services::ShaderStoreProtectResult result)
+{
+    using org::services::ShaderStoreProtectResult;
+    switch (result) {
+    case ShaderStoreProtectResult::Committed: return "committed";
+    case ShaderStoreProtectResult::NotCollecting: return "it was never begun";
+    case ShaderStoreProtectResult::Empty: return "no request gave a shader";
+    case ShaderStoreProtectResult::ArtifactMissing: return "the store lacks a shader it was given";
+    case ShaderStoreProtectResult::WriteFailed: return "the store's index or the set could not be written";
+    }
+    return "unknown";
+}
+
 org::services::ShaderStore& OpenStore()
 {
     // Never destroyed: static destructors may still compile (a late pipeline build). The index is saved every few seconds on
@@ -118,12 +138,12 @@ org::services::ShaderStore& OpenStore()
             spdlog::warn("Shader store: another process owns {}; this one uses it but does not save its index", StoreDirectory().string());
         }
         const auto info = created->IndexInfo();
-        spdlog::info("Shader store opened at {} (sources under {}): {} variants, {} artifacts, {} MB, {} evicted, limit {} MB",
+        spdlog::info("Shader store opened at {} (sources under {}): {} variants, {} artifacts, {} MB, {} evicted, limit {} MB, {}",
             StoreDirectory().string(), SourceRoot().string(), info.variants, info.artifactsAtStart, info.artifactBytesAtStart >> 20,
-            info.artifactsEvicted, MaxBytes() >> 20);
+            info.artifactsEvicted, MaxBytes() >> 20, DescribeProtectedSet(info));
         if (info.overCapBytes) {
-            spdlog::warn("Shader store is {} MB over its limit, because the last starts used all of it. Raise SARP_SHADER_STORE_MAX_MB "
-                "if you switch between builds or settings often.", info.overCapBytes >> 20);
+            spdlog::warn("Shader store is {} MB over its limit, not counting its protected set, because the last starts used all of it. "
+                "Raise SARP_SHADER_STORE_MAX_MB if you switch between builds or settings often.", info.overCapBytes >> 20);
         }
         RetireOldCache();
         g_openedStore = created;
@@ -292,9 +312,41 @@ std::string FinishBatch(std::string_view batch)
     const auto info = store.IndexInfo();
     std::string line = "Shader store after " + std::string(batch) + ": " + store.Summary() + " Index: " + std::to_string(info.variants) +
         " variants, " + std::to_string(info.dependencySets) + " dependency sets, " + std::to_string(info.dependencyEntries) + " entries, " +
-        std::to_string(info.files) + " files, " + std::to_string(info.savedBytes >> 10) + " KB saved.";
+        std::to_string(info.files) + " files, " + std::to_string(info.savedBytes >> 10) + " KB saved; " + DescribeProtectedSet(info) + ".";
     spdlog::info("{}", line);
     return line;
+}
+
+ProtectedSetReport BeginProtectedSet(std::string_view what)
+{
+    if (Store().BeginProtectedSet()) {
+        ProtectedSetReport report{ true, "Shader store: collecting the protected set of the " + std::string(what) };
+        spdlog::info("{}", report.line);
+        return report;
+    }
+    ProtectedSetReport report{ false, "Shader store: the " + std::string(what) + " protects nothing: another process owns the store, or it is collecting already" };
+    spdlog::warn("{}", report.line);
+    return report;
+}
+
+ProtectedSetReport CommitProtectedSet(std::string_view what, org::services::ShaderStoreProtect mode)
+{
+    auto& store = Store();
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = store.CommitProtectedSet(mode);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    ProtectedSetReport report;
+    report.ok = result == org::services::ShaderStoreProtectResult::Committed;
+    if (report.ok) {
+        report.line = "Shader store: the " + std::string(what) + (mode == org::services::ShaderStoreProtect::Add ? " joined" : " replaced") +
+            " the protected set in " + std::to_string(ms) + " ms: " + DescribeProtectedSet(store.IndexInfo());
+        spdlog::info("{}", report.line);
+    } else {
+        report.line = "Shader store: the " + std::string(what) + " did not change the protected set: " + ProtectResultName(result) + "; " +
+            DescribeProtectedSet(store.IndexInfo());
+        spdlog::warn("{}", report.line);
+    }
+    return report;
 }
 
 std::string DescribeJson()
@@ -330,6 +382,9 @@ std::string DescribeJson()
         { "artifact_bytes", usage.bytes },
         { "artifacts_evicted_at_start", info.artifactsEvicted },
         { "max_bytes", MaxBytes() },
+        { "protected_artifacts", info.protectedArtifacts },
+        { "protected_bytes", info.protectedBytes },
+        { "protected_missing", info.protectedMissing },
     };
     return json.dump();
 }

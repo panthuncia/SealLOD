@@ -928,3 +928,16 @@ std::string br::assets::FinishShaderArtifactBatch(std::string_view batch)
 {
 	return br::shaderstore::FinishBatch(batch);
 }
+
+br::assets::ProtectedShaderArtifactsReport br::assets::BeginProtectedShaderArtifacts(std::string_view run)
+{
+	auto report = br::shaderstore::BeginProtectedSet(run);
+	return { report.ok, std::move(report.line) };
+}
+
+br::assets::ProtectedShaderArtifactsReport br::assets::CommitProtectedShaderArtifacts(std::string_view run, ProtectedShaderArtifacts mode)
+{
+	auto report = br::shaderstore::CommitProtectedSet(run, mode == ProtectedShaderArtifacts::Add
+		? org::services::ShaderStoreProtect::Add : org::services::ShaderStoreProtect::Replace);
+	return { report.ok, std::move(report.line) };
+}

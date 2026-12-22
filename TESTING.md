@@ -167,7 +167,7 @@ design field, so lens tests narrow it first.
 
 `shadercache.stats` returns `shader_store`: the shader store's batch summary
 line, its folder, hit, compile and miss counts (misses by reason, and the first
-changed file), and its index and artifact sizes. See SARP's
+changed file), its index and artifact sizes, and its protected set's. See SARP's
 `docs/preprocessing.md`.
 
 ## C# scenarios

@@ -172,7 +172,23 @@ std::shared_ptr<const org::materials::graph::ProviderRegistry> ContentProgramPro
 // Ends a batch of the requests above: saves the shader store's index and logs one line, which this returns, giving what
 // every request so far cost and why anything was not a plain hit. The store evicts when it opens (over
 // SARP_SHADER_STORE_MAX_MB, default 4096: unreferenced artifacts first, then the longest unused, keeping whatever the
-// last three starts used), so there is nothing to prune afterwards.
+// last three starts used and the protected set below, which does not count towards the limit), so there is nothing to
+// prune afterwards.
 std::string FinishShaderArtifactBatch(std::string_view batch);
+
+// The shader store's protected set: what the last complete preprocess, and the launches that added to it, requested. Eviction
+// never takes it. Begin before the first request that must count, and commit after the last has returned, only when the run
+// was complete: a run that fails, is partial or dies commits nothing, and the set stays as it was. A refusal is logged as a
+// warning and is no failure of the run: its shaders are in the store, only not protected.
+enum class ProtectedShaderArtifacts {
+	Replace, // the run requested everything a launch needs: what only the old set had is evictable again
+	Add,     // the run knows of a part: nothing leaves the set
+};
+struct ProtectedShaderArtifactsReport {
+	bool ok = false;
+	std::string line; // what was logged
+};
+ProtectedShaderArtifactsReport BeginProtectedShaderArtifacts(std::string_view run);
+ProtectedShaderArtifactsReport CommitProtectedShaderArtifacts(std::string_view run, ProtectedShaderArtifacts mode);
 
 } // namespace br::assets

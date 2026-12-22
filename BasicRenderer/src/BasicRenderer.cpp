@@ -2193,6 +2193,10 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     br::assets::InitializeShaderArtifactCompiler();
     slab::SetReferenceTableCacheProvider([] { return clod::GetCacheRootPath() / L"slab_reference_tables"; });
 
+    // With the documents the run sees all of the demo's content, so what it requests becomes the store's protected set.
+    const bool completeContent = FindCommandLinePath(commandLine, "--preprocess-documents").has_value();
+    if (completeContent) br::assets::BeginProtectedShaderArtifacts("demo preprocess");
+
     const br::assets::RecordedShaderArtifacts recorded = br::assets::PrecompileRecordedShaderArtifacts();
     spdlog::info("Demo preprocess: recorded shader bundles: {}", recorded.Describe());
 
@@ -2286,14 +2290,22 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     br::example_providers::RegisterBrExampleProviders(exampleProvidersShaders);
     request.providers = { br::assets::ContentProgramProviderSnapshot(), base, splats };
     // Without the documents' directory the run has seen none of the demo's content: it ages no archived program.
-    request.completeContent = FindCommandLinePath(commandLine, "--preprocess-documents").has_value();
+    request.completeContent = completeContent;
     const br::assets::ContentMaterialPrograms programs = br::assets::PreprocessMaterialPrograms(request);
     spdlog::info("Demo preprocess: {} documents ({} with no material); material programs: {}", documents, documentErrors, programs.Describe());
     for (std::size_t i = 0; i < programs.derivedFailures.size() && i < 8u; ++i)
         spdlog::error("Demo preprocess: derived shader did not compile: {}", programs.derivedFailures[i]);
     spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess"));
-    br::TaskSchedulerManager::GetInstance().Cleanup();
     const bool failed = !programs.derivedFailures.empty() || recorded.switchableFailed != 0u;
+    if (completeContent) {
+        // Stricter than the exit code: content that did not load gave no programs, so the set would lack them.
+        if (!failed && documentErrors == 0u && usdFailures == 0u && gltfFailures == 0u && programs.failed == 0u) {
+            br::assets::CommitProtectedShaderArtifacts("demo preprocess", br::assets::ProtectedShaderArtifacts::Replace);
+        } else {
+            spdlog::warn("Demo preprocess: the shader store's protected set stays as it was: the run had failures");
+        }
+    }
+    br::TaskSchedulerManager::GetInstance().Cleanup();
     spdlog::info("Demo preprocess: {} in {:.1f} s", failed ? "FAILED" : "done",
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     return failed ? 1 : 0;

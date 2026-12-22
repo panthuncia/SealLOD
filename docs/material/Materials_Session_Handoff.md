@@ -103,7 +103,8 @@ Suggested order, one step agent each, with a build and ctest between steps and t
    - Known or noise: D198 (`contributor-coat`), D174 (`baselines`, and `hdr-noise`, which fails old against old too), D96
      (`kind-mix-pt`), `gltf-extensions` iridescence at its bound (passed on rerun 20261221_192144), D218 (two ORG tests).
    - The pre demo reads its own documents (`pre/src`, step `pre-documents`), which closed D214; W306 is what is left of it.
-   - Open for the owner: D216 (the replay compiles retired programs), D217 (the shader store can evict a preprocess's output).
+   - Open for the owner: D216 (the replay compiles retired programs). D217 (the shader store could evict a preprocess's output) is
+     fixed: the store keeps what the last complete preprocess requested (SARP `docs/preprocessing.md`, "The protected set").
 
 No version moved in AP3, and the 123 sample graphs (107 programs, gates on and off) are byte-identical.
 
