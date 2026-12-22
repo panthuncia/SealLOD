@@ -185,7 +185,6 @@ float EvaluateLightOcclusion(
         receiver.normalWS = fragmentInfo.normalWS;
         occlusion = VsmDirectionalOcclusion(
             receiver,
-            light.dirWorldSpace.xyz,
             light.sourceHalfAngleDegrees,
             blueNoise,
             VsmDebugViewNeedsClipComparison(BrVsmDebugView(perFrame.outputType)),

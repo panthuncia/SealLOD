@@ -12,6 +12,7 @@
 #include <functional>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 #include "Runtime/Device/DeviceManager.h"
@@ -667,12 +668,17 @@ void Renderer::SetSettings() {
     clod::CLodSettingHostDefaults clodHostDefaults;
     clodHostDefaults.reyesRasterizationDisabled =
         m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
-    clod::ForEachCLodSettingDefault(clod::MakeCLodSettingDeclarations(clodHostDefaults),
+    const auto clodDeclarations = clod::MakeCLodSettingDeclarations(clodHostDefaults);
+    clod::ForEachCLodSettingDefault(clodDeclarations,
         [&settingsManager](const std::string& name, const auto& value) {
             settingsManager.registerSetting<std::decay_t<decltype(value)>>(name, value);
         });
-    // The VSM's own settings (VSM/VsmSettings.h): its counts are uint32_t here.
+    // The VSM's own settings (VSM/VsmSettings.h) that CLod's table does not hold already, with its types and environment
+    // defaults: the VSM's counts are uint32_t here.
+    std::unordered_set<std::string> clodSettings;
+    for (const auto& decl : clodDeclarations) clodSettings.insert(decl.name);
     for (const auto& desc : vsm::MakeSettingDescs()) {
+        if (clodSettings.contains(desc.id)) continue;
         if (const auto* flag = std::get_if<bool>(&desc.defaultValue)) settingsManager.registerSetting<bool>(desc.id, *flag);
         else if (const auto* real = std::get_if<double>(&desc.defaultValue)) settingsManager.registerSetting<float>(desc.id, static_cast<float>(*real));
         else if (const auto* count = std::get_if<int64_t>(&desc.defaultValue)) settingsManager.registerSetting<uint32_t>(desc.id, static_cast<uint32_t>(*count));

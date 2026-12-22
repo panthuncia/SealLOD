@@ -1029,6 +1029,12 @@ add_executable(AsyncStateGraphTests "tests/AsyncStateGraphTests.cpp")
 target_link_libraries(AsyncStateGraphTests PRIVATE ${PROJECT_NAME})
 target_compile_features(AsyncStateGraphTests PRIVATE cxx_std_23)
 target_include_directories(AsyncStateGraphTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/src" "${BASICRENDERER_CLOD_RUNTIME_PRIVATE_DIR}")
+# The rendering modules with a host that offers less than BasicRenderer: no settings, late settings, frames of the wrong size.
+add_executable(RenderingModuleHostTests "tests/RenderingModuleHostTests.cpp")
+target_link_libraries(RenderingModuleHostTests PRIVATE ${PROJECT_NAME} ORGCORTAO::CORTAO ORGStochasticLighting::StochasticLighting)
+target_compile_features(RenderingModuleHostTests PRIVATE cxx_std_23)
+target_include_directories(RenderingModuleHostTests PRIVATE "${BASICRENDERER_REPO_ROOT}/Plugins/CORTAO/src"
+    "${BASICRENDERER_REPO_ROOT}/Plugins/StochasticLighting/src")
 # The module publication service's groups stay atomic over the renderer's state graph and publisher (no device).
 add_executable(ModulePublicationTests "tests/ModulePublicationTests.cpp")
 target_link_libraries(ModulePublicationTests PRIVATE ${PROJECT_NAME})
@@ -1066,6 +1072,19 @@ if(WIN32)
     target_compile_definitions(SlabSurfaceGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "SLAB_SURFACE_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_surface_test.hlsl\""
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
+    # The rendering modules' compute shaders on the GPU, without a graph: the depth pyramid's mips against a CPU reduction, the
+    # terrain RVT's frame reset.
+    add_executable(RenderingModuleGpuTests "tests/RenderingModuleGpuTests.cpp")
+    target_link_libraries(RenderingModuleGpuTests PRIVATE ORGDepthPyramid::DepthPyramid ORGTerrain::Terrain Microsoft::DirectX-Headers d3d12 dxgi)
+    target_include_directories(RenderingModuleGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/DepthPyramid/src")
+    target_compile_features(RenderingModuleGpuTests PRIVATE cxx_std_23)
+    target_compile_definitions(RenderingModuleGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+        "DEPTH_PYRAMID_SHADER=L\"${CMAKE_BINARY_DIR}/BasicRenderer/DepthPyramidShaders/DepthPyramid.hlsl\""
+        "TERRAIN_RVT_FRAME_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/terrain_rvt_frame_test.hlsl\""
+        "TERRAIN_HOST_STUB_DIR=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/terrain_host_stub\""
+        "GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\""
+        # The module ABI headers as the VSM stages them.
+        "MODULE_ABI_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer/VsmShaders\"")
     # Every slab kind's HLSL through the generated dispatch on WARP against its SlabCore model, the example kind from outside
     # the materials module registered (P5b.5).
     add_executable(SlabKindGenericGpuTests "tests/SlabKindGenericGpuTests.cpp")
@@ -2248,6 +2267,7 @@ add_test(NAME Ktx2TextureTests COMMAND Ktx2TextureTests)
 add_test(NAME CLodCacheFormatTests COMMAND CLodCacheFormatTests)
 add_test(NAME MergeHierarchyTests COMMAND MergeHierarchyTests)
 add_test(NAME AsyncStateGraphTests COMMAND AsyncStateGraphTests)
+add_test(NAME RenderingModuleHostTests COMMAND RenderingModuleHostTests)
 add_test(NAME ModulePublicationTests COMMAND ModulePublicationTests)
 if(WIN32)
     add_test(NAME GraphJobTests COMMAND GraphJobTests)
@@ -2255,6 +2275,8 @@ if(WIN32)
     add_test(NAME SlabComposeGpuTests COMMAND SlabComposeGpuTests)
     add_test(NAME SlabSurfaceGpuTests COMMAND SlabSurfaceGpuTests)
     add_test(NAME SlabKindGenericGpuTests COMMAND SlabKindGenericGpuTests)
+    add_test(NAME RenderingModuleGpuTests.depth-pyramid COMMAND RenderingModuleGpuTests depth-pyramid)
+    add_test(NAME RenderingModuleGpuTests.terrain-reset COMMAND RenderingModuleGpuTests terrain-reset)
     add_test(NAME DxcSiblingMethodTests COMMAND DxcSiblingMethodTests)
     add_test(NAME MaterialsNodeImportGpuTests COMMAND MaterialsNodeImportGpuTests)
 endif()
@@ -2275,6 +2297,8 @@ if(WIN32)
         SlabComposeGpuTests
         SlabSurfaceGpuTests
         SlabKindGenericGpuTests
+        RenderingModuleGpuTests.depth-pyramid
+        RenderingModuleGpuTests.terrain-reset
         DxcSiblingMethodTests
         MaterialsNodeImportGpuTests
         VirtualShadowBudgetTests
@@ -2284,6 +2308,7 @@ if(WIN32)
         CLodCacheFormatTests
         MergeHierarchyTests
         AsyncStateGraphTests
+        RenderingModuleHostTests
         ModulePublicationTests
         GraphJobTests
         CLodCoordinatorTests

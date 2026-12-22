@@ -15,6 +15,7 @@
 #include "Render/MemoryIntrospectionAPI.h"
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "Resources/PixelBuffer.h"
+#include <utility>
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
 #include "Lighting/Lights/LocalShadowSelection.h"
@@ -59,6 +60,8 @@ LightManager::LightManager() {
 	getDirectionalShadowSceneExtent = SettingsManager::GetInstance().getSettingGetter<float>("directionalShadowSceneExtent");
 	getDirectionalVirtualShadowSourceAngleDegrees = SettingsManager::GetInstance().getSettingGetter<float>(
 		VsmDirectionalSourceAngleDegreesSettingName);
+	getDirectionalVirtualShadowLightStepDegrees = SettingsManager::GetInstance().getSettingGetter<float>(
+		VsmDirectionalLightStepDegreesSettingName);
 
 	m_pLightBufferResourceGroup = std::make_shared<org::ResourceGroup>("LightBufferResourceGroup");
 	m_pLightBufferResourceGroup->AddResource(m_lightBuffer);
@@ -145,7 +148,7 @@ AddLightReturn LightManager::AddLight(LightInfo* lightInfo, uint64_t entityId) {
     // Directional shadow casters get their clipmap views here. Spot and point shadow casters get face views only while
     // UpdateLocalShadows selects them.
     if (lightInfo->shadowCaster && lightInfo->type == Components::LightType::Directional) {
-        std::tie(viewInfo, planes) = CreateDirectionalLightViewInfo(*lightInfo, entityId);
+        std::tie(viewInfo, planes) = CreateDirectionalLightViewInfo(*lightInfo, lightIndex, entityId);
         viewInfo.depthResX = getShadowResolution();
         viewInfo.depthResY = getShadowResolution();
     }
@@ -188,6 +191,7 @@ void LightManager::RemoveLight(flecs::entity light) {
 		std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
 		m_activeIndices.erase(viewInfo.lightBufferIndex);
 		m_directionalLights.erase(viewInfo.lightBufferIndex);
+		m_shadowDirections.erase(viewInfo.lightBufferIndex);
 	}
 
 	RemoveLightViewInfo(light);
@@ -230,6 +234,32 @@ uint32_t LightManager::GetNumDirectionalLights() {
 	return static_cast<uint32_t>(m_directionalLights.size());
 }
 
+DirectX::XMVECTOR LightManager::HoldShadowDirection(uint32_t lightBufferIndex, const LightInfo& light) {
+	DirectX::XMFLOAT3 direction;
+	DirectX::XMStoreFloat3(&direction, light.dirWorldSpace);
+	std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
+	direction = vsm::HoldShadowDirection(m_shadowDirections[lightBufferIndex], direction, getDirectionalVirtualShadowLightStepDegrees());
+	return DirectX::XMLoadFloat3(&direction);
+}
+
+DirectX::XMFLOAT3 LightManager::GetShadowDirection(uint32_t lightBufferIndex, const LightInfo& light) {
+	std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
+	if (const auto it = m_shadowDirections.find(lightBufferIndex); it != m_shadowDirections.end() && it->second.valid) {
+		return it->second.direction;
+	}
+	DirectX::XMFLOAT3 direction;
+	DirectX::XMStoreFloat3(&direction, light.dirWorldSpace);
+	return direction;
+}
+
+void LightManager::NoteFrameGraph(uint64_t buildSerial) {
+	if (std::exchange(m_shadowDirectionGraph, buildSerial) == buildSerial) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
+	m_shadowDirections.clear();
+}
+
 SunLightSelection LightManager::GetSunLight() {
 	std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
 	SunLightSelection selection;
@@ -252,7 +282,7 @@ SunLightSelection LightManager::GetSunLight() {
 }
 
 std::pair<Components::LightViewInfo, std::optional<Components::FrustumPlanes>>
-LightManager::CreateDirectionalLightViewInfo(const LightInfo& info, uint64_t entityId) {
+LightManager::CreateDirectionalLightViewInfo(const LightInfo& info, uint32_t lightBufferIndex, uint64_t entityId) {
 	Components::LightViewInfo viewInfo = {};
 	std::optional<Components::FrustumPlanes> cascadePlanes = std::nullopt;
 	auto numCascades = getNumDirectionalLightCascades();
@@ -279,7 +309,7 @@ LightManager::CreateDirectionalLightViewInfo(const LightInfo& info, uint64_t ent
 	const float directionalLodBias =
 		CLodVirtualShadowBuildRuntimeResolutionConfig().directionalLodBias;
 	const float directionalResolutionScale = std::exp2(directionalLodBias);
-	auto cascades = setupDirectionalClipmaps(numCascades, info.dirWorldSpace,
+	auto cascades = setupDirectionalClipmaps(numCascades, HoldShadowDirection(lightBufferIndex, info),
 		DirectX::XMLoadFloat3(&posFloats), 
 		GetForwardFromMatrix(matrix),
 		GetUpFromMatrix(matrix),
@@ -421,7 +451,7 @@ void LightManager::UpdateLightViewInfo(flecs::entity light) {
 		const float directionalLodBias =
 			CLodVirtualShadowBuildRuntimeResolutionConfig().directionalLodBias;
 		const float directionalResolutionScale = std::exp2(directionalLodBias);
-		auto cascades = setupDirectionalClipmaps(numCascades, lightInfo.lightInfo.dirWorldSpace, DirectX::XMLoadFloat3(&posFloats), GetForwardFromMatrix(matrix), GetUpFromMatrix(matrix), camera.zNear, camera.fov, camera.aspect, directionalClipFarPlanes, shadowDistanceLowerBound, std::max(getDirectionalShadowSceneExtent(), 0.0f), directionalResolutionScale);
+		auto cascades = setupDirectionalClipmaps(numCascades, HoldShadowDirection(viewInfo.lightBufferIndex, lightInfo.lightInfo), DirectX::XMLoadFloat3(&posFloats), GetForwardFromMatrix(matrix), GetUpFromMatrix(matrix), camera.zNear, camera.fov, camera.aspect, directionalClipFarPlanes, shadowDistanceLowerBound, std::max(getDirectionalShadowSceneExtent(), 0.0f), directionalResolutionScale);
 		PublishDirectionalShadowDebug(cascades);
 		for (int i = 0; i < numCascades; i++) {
 			CameraInfo info = {};

@@ -323,6 +323,7 @@ void Renderer::RunRenderResourceSyncStage() {
 
     {
         BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::LightSync");
+        m_pLightManager->NoteFrameGraph(m_frameBuildSerialAttached);
         m_renderSyncLightQuery.each([&](flecs::entity entity, Components::Matrix& worldMatrix, Components::Light& light) {
             const XMVECTOR worldForward = XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f);
             light.lightInfo.dirWorldSpace = XMVector3Normalize(XMVector3TransformNormal(worldForward, worldMatrix.matrix));

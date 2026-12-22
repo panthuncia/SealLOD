@@ -21,7 +21,7 @@ inline constexpr std::uint64_t LightActiveIndexTableVariant = 5;
 inline constexpr std::size_t LightTableFamilyCount = 3;
 
 struct PublishedDirectionalShadowLight {
-    DirectX::XMFLOAT3 direction{};
+    DirectX::XMFLOAT3 direction{}; // The direction its shadows are rendered from (LightManager::GetShadowDirection).
     std::vector<std::uint64_t> viewIDs;
     // Clip page offsets travel with each view (PreparedViewFrameData), never here:
     // this table publishes asynchronously and would trail the view matrices.

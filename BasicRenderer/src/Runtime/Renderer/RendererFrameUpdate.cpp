@@ -926,8 +926,7 @@ void Renderer::Update(float elapsedSeconds) {
             const Components::LightViewInfo& viewInfo) {
             if (!light.lightInfo.shadowCaster || light.type != Components::LightType::Directional) return;
             br::render::PublishedDirectionalShadowLight shadow{};
-            DirectX::XMStoreFloat3(&shadow.direction,
-                DirectX::XMVector3Normalize(light.lightInfo.dirWorldSpace));
+            shadow.direction = m_pLightManager->GetShadowDirection(viewInfo.lightBufferIndex, light.lightInfo);
             shadow.viewIDs = viewInfo.viewIDs;
             desiredLights->directionalShadows.push_back(std::move(shadow));
         });

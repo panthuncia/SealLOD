@@ -27,6 +27,7 @@
 #include "BasicRenderer/Scene/RendererComponents.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Streaming/LightStateArtifacts.h"
+#include <VSM/VsmLightDirection.h>
 
 namespace br::render { class IShadowViewService; }
 namespace org { class RenderGraph; }
@@ -79,6 +80,12 @@ public:
 	// Uploads a light's data, stamping its slot's generation over data.generation.
 	void UpdateLightBufferView(org::BufferView* view, const LightInfo& data);
     void UpdateLightViewInfo(flecs::entity light);
+	// The direction a directional light's shadow map is rendered from: held while the light turns less than
+	// VsmDirectionalLightStepDegreesSettingName from it (VSM/VsmLightDirection.h). Shading and rays use the light's own.
+	DirectX::XMFLOAT3 GetShadowDirection(uint32_t lightBufferIndex, const LightInfo& light);
+	// The attached frame graph's build. A new one has an empty page cache, so held directions start over. Once a frame,
+	// before UpdateLightViewInfo.
+	void NoteFrameGraph(uint64_t buildSerial);
 	// Chooses which shadow-casting spot and point lights have virtual shadow map faces (LocalShadowSelection.h),
 	// creating and destroying their face views. Call once a frame, before the light tables are captured.
 	// Without local shadow maps (stochastic lighting), every light's faces are released.
@@ -112,6 +119,9 @@ private:
 	// lights among them with whether each casts shadows. Guarded by m_lightUpdateMutex.
 	std::set<uint32_t> m_activeIndices;
 	std::map<uint32_t, bool> m_directionalLights;
+	// Each directional shadow caster's held shadow direction, by light buffer index. Guarded by m_lightUpdateMutex.
+	std::map<uint32_t, vsm::ShadowDirectionHold> m_shadowDirections;
+	uint64_t m_shadowDirectionGraph = 0;
 
 	// The light grid's counters (LIGHT_CULLING_STATS_*), not aliased so they can be read after the graph.
 	std::shared_ptr<org::Buffer> m_pCullingStatsBuffer;
@@ -125,6 +135,7 @@ private:
 	std::function<float()> getMaxShadowDistance;
 	std::function<float()> getDirectionalShadowSceneExtent;
 	std::function<float()> getDirectionalVirtualShadowSourceAngleDegrees;
+	std::function<float()> getDirectionalVirtualShadowLightStepDegrees;
 	std::function<uint32_t()> getLocalShadowMaxFaces;
 	br::render::IShadowViewService* m_shadowViews = nullptr;
 	// Spot and point lights with virtual shadow map faces, by light buffer index, and which faces are taken. Guarded
@@ -142,7 +153,8 @@ private:
 	std::atomic_uint64_t m_publicationRevision{1};
 
 	std::pair<Components::LightViewInfo, std::optional<Components::FrustumPlanes>>
-		CreateDirectionalLightViewInfo(const LightInfo& info, uint64_t entityId);
+		CreateDirectionalLightViewInfo(const LightInfo& info, uint32_t lightBufferIndex, uint64_t entityId);
+	DirectX::XMVECTOR HoldShadowDirection(uint32_t lightBufferIndex, const LightInfo& light);
 	void RebuildDirectionalLightViewInfoBuffer(std::optional<uint64_t> excludedLightEntityId = std::nullopt);
 
 	void RemoveLightViewInfo(flecs::entity light);

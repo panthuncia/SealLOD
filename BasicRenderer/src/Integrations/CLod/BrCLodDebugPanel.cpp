@@ -21,6 +21,7 @@
 
 #include <ORGModuleServices/Modules/DebugPanelService.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
+#include <VSM/VsmLightDirection.h>
 
 #include "BasicRenderer/Diagnostics/ReadbackCaptures.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
@@ -587,6 +588,17 @@ void CLodDebugPanel::DrawVirtualShadows() {
         uintSlider("VSM Upgrade Cooldown (frames)", VsmUpgradeCooldownFramesSettingName, 16,
             "Frames a page waits after rendering before an upgrade renders it again. Pending upgrades are kept, "
             "so refinements arriving meanwhile share one re-render. 0 disables.");
+    }
+    {
+        auto& settings = SettingsManager::GetInstance();
+        float lightStep = settings.getSettingGetter<float>(VsmDirectionalLightStepDegreesSettingName)();
+        if (ImGui::SliderFloat("Directional VSM Sun Step", &lightStep, 0.0f, 2.0f, "%.2f deg")) {
+            settings.getSettingSetter<float>(VsmDirectionalLightStepDegreesSettingName)(vsm::SanitizeLightStepDegrees(lightStep));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", "How far the sun turns before its cached shadows are rendered again from its new direction. "
+                "0 follows it exactly, rendering every page again on each frame it moves.");
+        }
     }
     if (ImGui::SliderFloat("Directional VSM Source Angle", &m_clodDirectionalVirtualShadowSourceAngleDegrees, 0.0f, 10.0f, "%.2f deg")) {
         m_clodDirectionalVirtualShadowSourceAngleDegrees = std::max(m_clodDirectionalVirtualShadowSourceAngleDegrees, 0.0f);
