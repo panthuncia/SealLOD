@@ -13,6 +13,7 @@
 #define MATERIALS_SURFACE_TEST_MERGE 8    // one-closure forms (target, source) and a weight: the pending Parameter-mode merge
 #define MATERIALS_SURFACE_TEST_SAMPLE 9   // CPU-encoded records and views: the path tracer's sampling (surfaceSampling.hlsli)
 #define MATERIALS_SURFACE_TEST_POLICY 10  // overlay weight policies (surfaceOverlayPolicy.hlsli) against OverlayWeight
+#define MATERIALS_SURFACE_TEST_COMPOSE_CLOSURE 11 // MaterialsComposeOverlayClosure against MaterialsComposeOverlay
 
 StructuredBuffer<uint> cases : register(t0);
 StructuredBuffer<uint> aux : register(t1);
@@ -53,6 +54,7 @@ static uint g_poolBase = 0u;
 #include "MaterialsShaders/include/surfaceRecord.hlsli"
 #include "MaterialsShaders/include/surfaceFit.hlsli"
 #include "MaterialsShaders/include/surfaceCompose.hlsli"
+#include "MaterialsShaders/include/surfaceComposeClosure.hlsli"
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
 #include "MaterialsShaders/include/surfaceOverlayPolicy.hlsli"
@@ -339,6 +341,27 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         ApplyOps(f, plan);
     }
     WriteForm(i * FORM_WORDS, f);
+#elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COMPOSE_CLOSURE
+    // The compose mode's inputs, each source cut to its first closure alone. Output per case: the general function's form, then the
+    // in-place one's.
+    if (i >= CaseCount())
+    {
+        return;
+    }
+    const uint at = i * 37u;
+    MaterialsForm f = ReadForm(cases, i * FORM_WORDS);
+    MaterialsForm source = MaterialsFormEmpty();
+    source.closures[0] = ReadForm(second, i * FORM_WORDS).closures[0];
+    source.weight[0] = 1.0f;
+    source.alive[0] = true;
+    source.closureCount = 1u;
+    source.nodeCount = 1u;
+    source.root = 0;
+    MaterialsForm general = MaterialsComposeOverlay(f, source, aux[at], asfloat(aux[at + 1u]), asfloat(aux[at + 2u]));
+    general.emission = f.emission; // the pass sets it after
+    WriteForm(2u * i * FORM_WORDS, general);
+    MaterialsComposeOverlayClosure(f, source.closures[0], aux[at], asfloat(aux[at + 1u]), asfloat(aux[at + 2u]));
+    WriteForm((2u * i + 1u) * FORM_WORDS, f);
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_LIGHT
     // aux: the pool; second: direction pairs (L, V) as float4 pairs, shared by every case. Output per case and pair: f cos
     // diffuse, specular (6 words).

@@ -31,7 +31,7 @@ GPU A/Bs were within 3% at every stage that changed the compiled code.
 - BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
 - SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
 
-**Next free rows:** D219, W307 (the gate took D218; AP1 took D213 and D214, AP2 D215 and W304, AP3 W305, the gate's preparation D216, D217 and W306).
+**Next free rows:** D219, W308 (D198's fix took W307 and retired W210; the gate took D218; AP1 took D213 and D214, AP2 D215 and W304, AP3 W305, the gate's preparation D216, D217 and W306).
 
 ### 00.2 State of the machine the next session inherits
 
@@ -125,7 +125,7 @@ preprocess falls at the end. Then do items 3 and 4 of the reuse decisions.
   - W303: a renderer's own generated folder is not pruned.
   - D210: the coverage dispatch leaves out blended class 3 programs.
   - D211: an empty `unbound` list for providers' defaults.
-- **Still open from OP11:** §0.0's 13 owner items, including D198's bisect, D197, D196 and ORG's
+- **Still open from OP11:** §0.0's 13 owner items, including D197, D196 and ORG's
   `materials/d159-resolver-hint` merge.
 
 ### 00.5 How the compile-time stages ran
@@ -189,8 +189,8 @@ below points to where it is recorded. Review them, confirm or change them, and r
     and CS PBR functions were judged on demo fixtures only (§11.8 "As built, OP11.1", "Actors").
 12. **ORG's D159 commit** is on branch `materials/d159-resolver-hint` of OpenRenderGraph, because ORG's remote `dev` moved on.
     It needs merging into `dev`.
-13. **The close-out's demo regressions** (Cutover D196-D198). D198 (`contributor-coat` removes the device) is a real
-    regression, to bisect first. For D197 (terrain and displacement drift), choose between a bisect and a retake. For D196
+13. **The close-out's demo regressions** (Cutover D196-D198). D198 (`contributor-coat` removes the device; **fixed 2026-12-21**, Cutover W307) was a real
+    regression. For D197 (terrain and displacement drift), choose between a bisect and a retake. For D196
     (scenarios that need a current demo archive), choose between a run-time fix and having the gate rebuild the archive when
     its key changes.
 
@@ -243,7 +243,7 @@ on code. All are accepted as recommended, except that `br_` naming is deleted, w
   - D196: the demo's program-set archive goes stale after a generator bump, and `dynamic`, `instance` and `fold-pt` need it.
     I rebuilt it with `BasicRenderer_gate.exe --preprocess --preprocess-documents Scripting/Scenarios`, which took 50 minutes.
   - D197: terrain and displacement drifted from the 03:39 references.
-  - D198: `contributor-coat` removes the device. It is the first thing to bisect.
+  - D198: `contributor-coat` removes the device. Fixed 2026-12-21 (Cutover W307).
 
   W208 retired; W297 opened (the cache-tree compare was not rerun). The cold content-program compile after generator 20 took
   about 2 hours (run 20261220_165411). Next: the owner's compile-time and shader-cache work (D193, W296), then D198 and D197.
@@ -818,7 +818,7 @@ future work: (b).
 | (b) optical follow-ups | D140, D153, D167, W166-W170, W172, W173, W177-W179, W182, W183, W189, W190, W193-W197, W199, W203-W207, W209, W211-W221, W224-W236, W238-W250 | Limits of OP10's features as built, each with its exit; none is on OP11's path (Skyrim content uses no specular transmission, subsurface or dispersion yet). W179 and W205 were re-stated at the close-out; W199's exit is unblocked (D141 fixed). |
 | (b) outside materials | D20, D60, D95, D128, D129, D148, W87, W147 | Static streaming, VirtualShadows, ORG, hair; owned elsewhere. |
 | (b) gate flakes, one-offs and rule overruns | D171, D172, D174, D17, D22-D25, D29, D31, D33, D42, D48-D51, D53, D54, D62, D65, D69, D71, D75, D86, D89, D92, D96, D99, D101, D109, D121, W20, W30, W34, W35, W42, W65, W131, W165, W184-W187, W201, W202 | Intermittent or harness-side; each passes on a retry or is judged by its own rule. |
-| (b) design debt with an exit | D21, D26, D30, D43, D138, D158, W1, W4-W6, W9, W10, W12, W14, W16, W17, W21, W24, W25, W28, W31, W33, W36, W44, W46, W47, W51, W52, W56, W57, W59-W63, W68-W71, W73, W75, W76, W89, W92-W95, W98, W99, W105-W107, W112-W115, W117-W120, W125, W159, W161-W163, W210 | Working as recorded; none blocks OP11. Watch in OP11: D21 (micromaps for retextured placements), D30 (runtime dispatch growth for unseen content), W14 (class 2 content has no mask), W89/W105 (provider unions), W163 (a shaders-only preprocess misses edited files). |
+| (b) design debt with an exit | D21, D26, D30, D43, D138, D158, W1, W4-W6, W9, W10, W12, W14, W16, W17, W21, W24, W25, W28, W31, W33, W36, W44, W46, W47, W51, W52, W56, W57, W59-W63, W68-W71, W73, W75, W76, W89, W92-W95, W98, W99, W105-W107, W112-W115, W117-W120, W125, W159, W161-W163 | Working as recorded; none blocks OP11. Watch in OP11: D21 (micromaps for retextured placements), D30 (runtime dispatch growth for unseen content), W14 (class 2 content has no mask), W89/W105 (provider unions), W163 (a shaders-only preprocess misses edited files). |
 
 ## 7. Hair onto the module API: done in CS1
 
@@ -834,7 +834,7 @@ CS1 moved hair's registration onto `materials::RegisterContributorProgram` with 
 - **Compile time and the shader cache**, which the owner asked for next (2026-12-20, with D193 (a)). Two numbers to start from: the
   CS PBR set's 384 programs take about 100 minutes cold, and the default set (547 programs, 6732 shader compiles) took about
   2 hours after generator 20 (run 20261220_165411). Done: SARP's preprocess compiles `all` by default since CT8 (2026-12-21).
-- **The close-out's regressions:** D198, D197 and D196 (§0.0 item 13).
+- **The close-out's regressions:** D197 and D196 (§0.0 item 13).
 - Open rows are carried in Materials_Cutover.md §7. OP11 left W266 (which keeps W158 and W160 open), the open rows of W276-W297, and D189, D190 and D193-D198,
   each with its exit.
 

@@ -17,6 +17,7 @@ Today's slab files stay as they are until stage 2.
 | `surfaceKinds.hlsli` | A form closure as a slab closure and as a cover | `SlabNormalForm.cpp` LeafCover |
 | `surfaceFit.hlsli` | Fit operations and pending merges (§4) | `SlabFit.cpp` ApplyFitPlan |
 | `surfaceCompose.hlsli` | MixOver and LayerOver (§5) | `SlabFit.cpp` ComposeOverlay |
+| `surfaceComposeClosure.hlsli` | The same for a source of one closure, in place (the overlay form pass; Cutover W307) | `SlabFit.cpp` ComposeOverlay |
 | `surfaceLighting.hlsli` | The N4 state sum, the N8 emission, the simple class (§6) | `SlabNormalForm.cpp` NormalFormModel |
 | `materialKernel.hlsli` | The fitted kernel (§7) | `MaterialCompiler` FitForm |
 

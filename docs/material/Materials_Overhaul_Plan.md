@@ -2755,7 +2755,8 @@ SaveLab's references are retaken only if its programs change; they are not expec
   (`ComposeFormCS`) once the `SUBSURFACE` kind was registered. Launching the pipeline was enough (an early return before any
   work still failed; skipping the dispatch passed); removing the interpreted fit-op loop passed, removing any one op kind's case
   did not, and DXIL local-array sizes did not order the variants. Fixed by capping the pass's occupancy with an unused 17 KiB
-  groupshared reservation (W210, a driver heuristic's workaround). Full gate 20261219_004614 (pre HEAD 06c51518, `--keep-exes`):
+  groupshared reservation (W210, a driver heuristic's workaround). (2026-12-21: the cause was the
+  pass's local memory a thread, not its occupancy; the reservation is gone, Cutover W307.) Full gate 20261219_004614 (pre HEAD 06c51518, `--keep-exes`):
   `contributor-coat` passes; its failures are D151 (displacement and terrain base colour, byte-identical on HEAD's pre: pre-existing,
   not bisected), D155 (SaveLab `terrain-pt` against its reference, pre and post), and flakes passing on retry (locked link outputs,
   `OpenRenderGraphRangePoolTests` under -j, `blend`, `custom-surface` and `kind-mix-pt` steps; run 20261219_012920).
@@ -3939,7 +3940,7 @@ OP11.6 runs only if OP11.4 or OP11.5 failed the 3% rule (§11.8.4). Neither did,
       rebuilt (D196).
     - `terrain`, `terrain-rays`, `terrain-displacement`, `displacement`, `displacement-rays`: differ from the references
       retaken at 03:39 (D197).
-    - `contributor-coat`: removes the device (D198).
+    - `contributor-coat`: removes the device (D198; fixed 2026-12-21, cause in Cutover W307).
 
     None of them depends on D193 (b)'s gates (run 20261220_195901, gates off). Follow-up runs: 20261220_205241 (after the
     demo archive rebuild) and 20261220_205859 (D197's capture).

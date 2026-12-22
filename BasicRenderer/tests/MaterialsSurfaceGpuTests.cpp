@@ -87,7 +87,7 @@ namespace {
 	constexpr uint32_t kRecordCap = 128; // materials_surface_test.hlsl RECORD_CAP
 	constexpr uint32_t kOpsPerCase = 16;
 
-	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9, kPolicy = 10 };
+	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9, kPolicy = 10, kComposeClosure = 11 };
 
 	std::vector<std::string> g_failures;
 	void Fail(std::string message) {
@@ -1624,6 +1624,54 @@ namespace {
 		}
 	}
 
+	// MaterialsComposeOverlayClosure (the overlay form pass's, in place; Materials_Cutover.md D198) gives MaterialsComposeOverlay's form
+	// word for word: node ids, links, weights, closures and transmission, for a source of one closure.
+	void TestComposeClosure(const std::vector<Fixture> &fixtures) {
+		std::vector<uint32_t> programs, sources, aux;
+		uint32_t n = 0;
+		size_t most = 0;
+		const auto add = [&](const NormalForm &form) {
+			if (form.closures.empty() || form.closures.size() + 1 > kMaxClosures) return;
+			most = (std::max)(most, form.closures.size());
+			for (const OverlayOperator op : {OverlayOperator::MixOver, OverlayOperator::LayerOver}) {
+				for (const double w : {0.25, 0.5, 1.0}) {
+					PutForm(programs, AsSurface(form));
+					PutForm(sources, OverlaySource(false));
+					aux.push_back(static_cast<uint32_t>(op));
+					aux.push_back(F(w));
+					aux.push_back(F(0.3));
+					PutOps(aux, FitPlan{});
+					PutOps(aux, FitPlan{});
+					++n;
+				}
+			}
+		};
+		for (const Fixture &f : fixtures) {
+			if (!f.registered) add(f.form);
+		}
+		if (n == 0) {
+			Fail("compose closure: no fixture");
+			return;
+		}
+		const std::vector<uint32_t> out = Run(Shader(kComposeClosure), programs, aux, sources, 2 * n * kFormWords, n);
+		uint32_t different = 0;
+		std::string first;
+		for (uint32_t i = 0; i < n; ++i) {
+			const uint32_t *general = out.data() + 2 * i * kFormWords;
+			const uint32_t closures = kFormHead + kFormNode * kMaxNodes; // the first closure's word
+			for (uint32_t k = 0; k < kFormWords; ++k) {
+				// The nodes and closures past the form's are what the input held there (zeros here, the empty form in the pass).
+				const bool used = k < kFormHead || (k < closures ? (k - kFormHead) / kFormNode < general[1] : (k - closures) / kFormClosure < general[0]);
+				if (!used || general[k] == general[kFormWords + k]) continue;
+				if (different++ == 0) first = std::format("case {} word {}: {:08x} vs {:08x}", i, k, general[k], general[kFormWords + k]);
+			}
+		}
+		std::printf("compose closure: %u cases (programs of up to %zu closures), %u words differ %s\n", n, most, different, first.c_str());
+		if (different != 0) {
+			Fail(std::format("compose closure: {} words differ from MaterialsComposeOverlay's ({})", different, first));
+		}
+	}
+
 	// --- Lighting ----------------------------------------------------------------------------------------------------------
 
 	void TestLighting(const std::vector<Fixture> &fixtures) {
@@ -2022,6 +2070,7 @@ int main(int argc, char **argv) {
 		}
 		if (run("compose")) TestCompose(fixtures);
 		if (run("compose")) TestComposeTransmission(fixtures);
+		if (run("compose") && !g_registered) TestComposeClosure(fixtures);
 		if (run("compose")) TestPolicy();
 		if (run("lighting")) TestLighting(fixtures);
 		if (run("sampling")) TestSampling(fixtures);
