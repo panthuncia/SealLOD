@@ -104,9 +104,11 @@ give identical caches.
 6. ~~CLod caches~~ **Decided 2026-12-21:** one full rebuild, for the schema hash, B8 and B9 together.
 7. ~~First package~~ **Decided 2026-12-21:** probably Materials. So its sample, its MaterialX sourcing and its Vulkan path come first in
    stages 3, 6 and 7.
-8. ~~`VirtualShadowMapSetupHistory.h`~~ **Decided 2026-12-21:** keep it. Find out when and how its use was lost (untracked file, 2026-12-17),
-   then integrate it if it still fits.
-9. **Decided 2026-12-21, removals:** OMS's unused depth pyramid (`HzbPass`; ORG-DepthPyramid stays), StochasticDI's nine rejected
-   experiments (their results stay in the docs), and the recompilation of retired material programs (D216).
+8. ~~`VirtualShadowMapSetupHistory.h`~~ **Decided 2026-12-21:** keep it. It is the attempt at D128 of 2026-12-17, reverted on purpose because
+   `record-list-coverage` lost shadow tiles (62 instead of 229). The whole attempt is in SARP's `build/cs5_d128_attempt`. To integrate it, on
+   top of the held sun direction (B5): start over when the atlas's memory moves (`GetBackingGeneration`), invalidate pages when a
+   material's programmable coverage becomes ready, and clear the per-graph candidate count on each graph's first frame.
+9. **Decided 2026-12-21, removals:** StochasticDI's nine rejected experiments and the recompilation of retired material programs (D216).
+   **Open again:** OMS's `HzbPass` was to go as unused, but the Community Shaders fork uses it (occlusion culling, on `org_integration`).
 
 Smaller questions are at the end of each study.
