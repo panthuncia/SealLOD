@@ -1,16 +1,24 @@
 // The renderer's use of org::services::ShaderStore (Pipeline/ShaderCompilation/RendererShaderStore.h): the bundle
 // artifact layout, and that a store keeps hits across two source folders with the same files, as the offline
-// preprocessor's build directory and an installed renderer have.
+// preprocessor's build directory and an installed renderer have. And the check of a compute shader's local arrays, which the
+// renderer's own compile runs (PSOManager::CompileShader). No device.
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <sstream>
 #include <string>
 #include <vector>
 
+#include <ORGModuleServices/ShaderReflection.h>
 #include <ORGModuleServices/ShaderStore.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+
+#include <BasicRenderer/Assets/CachePaths.h>
+#include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
 
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 
@@ -143,12 +151,59 @@ void HitsAcrossSourceFolders()
     std::filesystem::remove_all(base, ec);
 }
 
+// The renderer's real compile warns about large local arrays, by name and size, and still gives the shader. A stored one is not
+// measured again.
+void LargeLocalArraysWarnOnce()
+{
+    const auto base = std::filesystem::temp_directory_path() / "RendererShaderStoreTestsArrays";
+    std::error_code ec;
+    std::filesystem::remove_all(base, ec);
+    SetCacheRootPath(base / "cache");
+    const auto shader = base / "localArrays.hlsl";
+    WriteFile(shader, "RWByteAddressBuffer result : register(u0);\n"
+        "[numthreads(8, 8, 1)] void MainCS(uint3 id : SV_DispatchThreadID) {\n"
+        "    uint values[COUNT];\n"
+        "    for (uint i = 0; i < COUNT; ++i) values[i] = result.Load(4 * i) + id.x;\n"
+        "    values[id.y % COUNT] += 1;\n"
+        "    result.Store(4 * id.x, values[id.z % COUNT]);\n}\n");
+
+    std::ostringstream log;
+    const auto previous = spdlog::default_logger();
+    spdlog::set_default_logger(std::make_shared<spdlog::logger>("test", std::make_shared<spdlog::sinks::ostream_sink_mt>(log)));
+    const auto compile = [&](const wchar_t* count) {
+        log.str({});
+        ShaderInfoBundle bundle({ DxcDefine{ L"COUNT", count } });
+        bundle.computeShader = ShaderInfo(shader.wstring(), L"MainCS", L"cs_6_6");
+        br::assets::PrecompileShaderBundleArtifact(bundle);
+        return log.str();
+    };
+    const std::string warning = "its local arrays take";
+    try {
+        br::assets::InitializeShaderArtifactCompiler();
+        const auto over = compile(L"1025");
+        for (const std::string& part : { warning, std::string("localArrays.hlsl"), std::string("MainCS"), std::string("4100"),
+                 std::to_string(org::services::kComputeLocalArrayWarningBytes) }) {
+            Check(over.find(part) != std::string::npos, ("the warning has: " + part).c_str());
+        }
+        Check(compile(L"1025").find(warning) == std::string::npos, "a stored shader is not measured again");
+        Check(compile(L"1024").find(warning) == std::string::npos, "arrays at the limit give no warning");
+        const auto stats = br::shaderstore::Store().Stats();
+        Check(stats.compiled == 2 && stats.hits == 1 && stats.failed == 0, "the warning fails no compile and changes no key");
+    } catch (const std::exception& error) {
+        Check(false, error.what());
+    }
+    spdlog::set_default_logger(previous);
+    // The store stays open until the process ends, so its folder may not go completely.
+    std::filesystem::remove_all(base, ec);
+}
+
 } // namespace
 
 int main()
 {
     BundleRoundTrip();
     HitsAcrossSourceFolders();
+    LargeLocalArraysWarnOnce();
     if (g_failures) return EXIT_FAILURE;
     std::printf("RendererShaderStoreTests passed\n");
     return EXIT_SUCCESS;

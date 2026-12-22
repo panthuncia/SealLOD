@@ -398,6 +398,7 @@ if(BASICRENDERER_WITH_MATERIALX)
 endif()
 set(ORG_MODULE_SERVICES_ENABLE_DXC ON CACHE BOOL "" FORCE)
 set(ORG_MODULE_SERVICES_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ORG_MODULE_SERVICES_BUILD_TOOLS ON CACHE BOOL "" FORCE)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RendererDependencies.cmake")
 basicrenderer_resolve_dependencies("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 # Before BasicRenderer/: the demo links the scripting host when it is available.

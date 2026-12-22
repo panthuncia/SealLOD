@@ -24,6 +24,7 @@
 #include <ORGModuleServices/ShaderSlots/ShaderSlots.h>
 
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
+#include <ORGModuleServices/ShaderReflection.h>
 #include "Utilities/Utilities.h"
 #include "Utilities/HashMix.h"
 #include "Runtime/Device/DeviceManager.h"
@@ -2369,6 +2370,14 @@ void PSOManager::CompileShader(
     auto obj = ExtractObject(result.Get(), filename, opts.enableDebugInfo);
     ThrowIfFailed(obj.As(&outBlob));
     DumpCompiledShader(filename, entryPoint, ppBuffer, args, obj.Get(), emitSpirv);
+
+    // Only a real compile comes here: a stored shader was checked when it was built. DXIL only.
+    if (!emitSpirv && target.starts_with(L"cs_")) {
+        const std::span<const std::byte> dxil(static_cast<const std::byte*>(obj->GetBufferPointer()), obj->GetBufferSize());
+        if (const std::string warning = org::services::ComputeLocalArrayWarning(dxil, ws2s(filename), ws2s(entryPoint)); !warning.empty()) {
+            spdlog::warn("{}", warning);
+        }
+    }
 }
 
 void PSOManager::DumpCompiledShader(
