@@ -482,7 +482,6 @@ set(SOURCES
     "src/Lighting/Environment/RenderPasses/SpecularIBLPass.h"
     "src/PostProcessing/ToneMapping/RenderPasses/Tonemapping.h"
     # src/Resources
-    "src/Runtime/Resources/Sampler.cpp"
     "src/Assets/Textures/Texture.cpp"
     # src/Resources/Buffers
     "src/Runtime/Resources/Buffers/DynamicStructuredBuffer.cpp"

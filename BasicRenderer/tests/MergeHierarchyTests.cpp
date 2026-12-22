@@ -9,8 +9,10 @@
 #include <BasicRenderer/Assets/Import/ClusterLODMergeHierarchy.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/ClusterLODShaderTypes.h>
+#include <ORGClusterLOD/CachePaths.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -19,7 +21,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <thread>
 #include <limits>
 #include <vector>
 
@@ -345,7 +349,42 @@ void TestMergedMeshCache()
 	const auto listed = org::clod::CLodCache::ListMergedMeshes("test-merged:");
 	CHECK(listed.size() == 1u && listed.front() == key);
 	CHECK(org::clod::CLodCache::ListMergedMeshes("other-prefix:").empty());
-	org::clod::CLodCache::RemoveMergedMesh(key);
+
+	// While someone holds the metadata without sharing deletion, a replacement fails and leaves the old entry whole.
+	const std::filesystem::path metadata = org::clod::GetCacheRootPath() /
+		org::clod::CLodCache::RelativeMetadataPath(org::clod::CLodCache::MergedMeshCacheKey(key), org::clod::CLodCache::MergedMeshBuildConfigHash(key));
+	std::filesystem::path pages = metadata;
+	pages.replace_extension(".clodbin");
+	CHECK(std::filesystem::exists(metadata) && std::filesystem::exists(pages));
+	{
+		const std::ifstream held(metadata, std::ios::binary);
+		CHECK(held.is_open());
+#ifdef _WIN32
+		CHECK(!org::clod::CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload()));
+#endif
+		CHECK(std::filesystem::exists(metadata) && std::filesystem::exists(pages));
+	}
+	CHECK(org::clod::CLodCache::TryLoadMergedMesh(key).has_value());
+
+	// Worlds merge in parallel: listing one world's merged meshes must not stop another from replacing its own.
+	{
+		std::atomic<bool> stop{ false };
+		std::vector<std::thread> listers;
+		for (int t = 0; t < 4; ++t) {
+			listers.emplace_back([&] { while (!stop.load()) (void)org::clod::CLodCache::ListMergedMeshes("other-prefix:"); });
+		}
+		int refused = 0;
+		for (int i = 0; i < 200; ++i) {
+			if (!org::clod::CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload())) ++refused;
+		}
+		stop = true;
+		for (auto& lister : listers) lister.join();
+		CHECK(refused == 0);
+		CHECK(std::filesystem::exists(metadata) && std::filesystem::exists(pages));
+	}
+
+	CHECK(org::clod::CLodCache::RemoveMergedMesh(key));
+	CHECK(!std::filesystem::exists(metadata) && !std::filesystem::exists(pages));
 	CHECK(!org::clod::CLodCache::TryLoadMergedMesh(key).has_value());
 	CHECK(org::clod::CLodCache::ListMergedMeshes("test-merged:").empty());
 }

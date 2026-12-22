@@ -71,7 +71,7 @@ callers, so it can run beside 3 or 5 in a worktree.
      and `samples/PlainOrgHost`, which draws four MaterialX documents without BR.
    - Nothing that used ORG linked against BasicRHI's default settings (Vulkan off): BasicRHI now has stubs for the missing functions.
      The Vulkan headers are still needed to compile ORG. All nine packages were built outside BR with the default settings.
-   - Left: `org::Sampler` is declared in ORG and implemented in BR, so a plain host cannot link it (it can use `CreateIndexedSampler`).
+   - `org::Sampler` is implemented in ORG, which declared it; until then a plain host could not link it.
 4. **The CLod format from one schema** (section 5).
 5. **One breaking pass for names**, as Materials had: `org::<package>`, one include prefix each, `detail/` for internals, Core
    targets without the graph where that makes sense, settings ids, environment variables moved to the host. All at once, so
