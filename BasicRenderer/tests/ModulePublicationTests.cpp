@@ -138,13 +138,18 @@ int main() {
 
 		// A worker posts while frames commit. The group's sizes vary, so its capacities grow across posts.
 		constexpr std::uint64_t kPosts = 240;
-		std::atomic<bool> done{ false };
+		std::atomic<bool> done{ false }, groupBound{ false };
 		std::thread poster([&] {
 			for (std::uint64_t post = 1; post <= kPosts; ++post) {
 				// The service numbers posts from 1 over Post and PostGroup alike; group posts here are every other one.
 				const std::uint64_t countA = 1 + post / 4, countB = 1 + (post * 5) % 41 + post / 2;
 				service.PostGroup(group, { { familyA, Intent(post, countA, kStrideA) }, { familyB, Intent(post, countB, kStrideB) } });
 				service.Post(familyC, Intent(post, 1 + post % 3, kStrideC));
+				// A frame binds one of the first, small ones, however long the frames' thread waits for its turn: the last post's capacity
+				// is another one.
+				for (const auto start = std::chrono::steady_clock::now(); post == 4 && !groupBound.load(std::memory_order_acquire)
+					&& std::chrono::steady_clock::now() - start < std::chrono::seconds(20);)
+					std::this_thread::sleep_for(std::chrono::microseconds(300));
 				// Posts outrun frames between sleeps: frames bind some posts and skip others.
 				if (post % 4 == 0) std::this_thread::sleep_for(std::chrono::microseconds(300));
 			}
@@ -166,6 +171,7 @@ int main() {
 				const auto* entryB = state->Find(familyB);
 				if (entryA && entryB && entryA->version && entryB->version) {
 					++statesWithGroup;
+					groupBound.store(true, std::memory_order_release);
 					// The group's versions come from one post: both hold that post's contents (their first word) and the sizes it gave
 					// them.
 					const std::uint64_t post = entryA->post;
