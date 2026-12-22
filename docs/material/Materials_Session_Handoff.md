@@ -31,7 +31,7 @@ GPU A/Bs were within 3% at every stage that changed the compiled code.
 - BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
 - SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
 
-**Next free rows:** D216, W306 (AP1 took D213 and D214, AP2 D215 and W304, AP3 W305).
+**Next free rows:** D219, W307 (the gate took D218; AP1 took D213 and D214, AP2 D215 and W304, AP3 W305, the gate's preparation D216, D217 and W306).
 
 ### 00.2 State of the machine the next session inherits
 
@@ -68,12 +68,12 @@ How big it is (counted at HEAD, 2026-12-21):
 The owner's decision is: no `br_` read alias; documents, fixtures and serialized graphs are converted; NIF payload, USD manifest and SARP static schema versions bumped.
 
 Suggested order, one step agent each, with a build and ctest between steps and the gate once at the end:
-1. **The `orgm_` rename (AP1): done 2026-12-21, uncommitted.** Nodes, types, attributes and `orgmlib` are renamed in the four
+1. **The `orgm_` rename (AP1): done 2026-12-21, committed.** Nodes, types, attributes and `orgmlib` are renamed in the four
    repositories. An old name is an error (`Materials/RetiredNames.h`). Versions: NIF payload 61, USD manifest 21, SARP static
    schema 28, `kMaterialGraphSerialVersion` 2, `kProgramSetArchiveVersion` 5 (older versions no longer read) and
    `kSerializedLibraryVersion` 2; the generator (25), compiler (3) and glTF scene cache (12) stay. Program hashes and text keys
-   all moved (D213). Before the gate, read D214: the demo's pre side cannot load documents.
-2. **Namespace and include paths (AP2): done 2026-12-21, uncommitted.** The host API is `org::materials`, the graph, compiler and
+   all moved (D213).
+2. **Namespace and include paths (AP2): done 2026-12-21, committed.** The host API is `org::materials`, the graph, compiler and
    library builders `org::materials::graph` (`slab::mg` before), the Skyrim library `org::materials::skyrim`; `slab` stays the
    language's name. Includes are `<ORGMaterials/X.h>`, `<ORGMaterials/Graph/X.h>`, `<ORGMaterials/Slab/X.h>` and
    `<ORGMaterials/Skyrim/SkyrimMaterial.h>`; seven internal headers are in `detail/`, which `MaterialsModuleBoundaryAudit` keeps
@@ -81,16 +81,29 @@ Suggested order, one step agent each, with a build and ctest between steps and t
    only the NIF, USD and content-material fingerprints change (their sources did). The module README ("Headers and namespaces")
    has the rules and the list of headers that need OpenRenderGraph, for step 3. The hair file `BrHairShaderInterfaces.cpp`
    carries the mechanical edits, with the owner's permission. Rows D215 and W304.
-3. **The target split (AP3): done 2026-12-21, uncommitted.** `ORGMaterials::Core` has no OpenRenderGraph (SlabCore is part of it; the
+3. **The target split (AP3): done 2026-12-21, committed.** `ORGMaterials::Core` has no OpenRenderGraph (SlabCore is part of it; the
    `SlabCore` and `ORGMaterials::Materials` targets are gone), and `ORGMaterials::Org` has the module object, the passes, the surface
    contract, closure lighting, contributor programs and shader roots. Tests and tools link Core instead of compiling module sources.
    `MaterialsCoreBoundaryAudit` keeps OpenRenderGraph out of Core, and `ORGMATERIALS_BUILD_ORG=OFF` builds Core alone. The plane
    names and record pool sizing moved to `SurfacePlanes.h`. `slab::ParallelFor` takes a host's executor; BR sets a oneTBB one
    (`BrMaterialsExecutor.cpp`). D215 is fixed; W305 lists the loops that do not use `ParallelFor`.
-4. **The kind-id reservation table (AP3): done 2026-12-21, uncommitted.** `slab::kKindIdReservations` (`SlabKindIds.h`) reserves ids
+4. **The kind-id reservation table (AP3): done 2026-12-21, committed.** `slab::kKindIdReservations` (`SlabKindIds.h`) reserves ids
    per module. `RegisterClosureKind` and `RegisterExtensionKind` take the module's name, and their errors name both modules. No id a
    renderer uses moved.
-5. **Next: the end-of-pass gate** for AP1 to AP3 (read D214 first), with the one full preprocess.
+5. **The end-of-pass gate: done 2026-12-21** (profile `api_pass`, run 20261221_183343, 47 minutes; 141 pass, 17 fail, none
+   traced to the pass).
+   - Before it: SARP's full preprocess in 54 minutes (515 programs, 0 gaps, 6374 shader compiles, `skyrim_pbr`'s 384 included)
+     and the demo's in 6. The caches are warm: gate launches of SaveLab compiled nothing.
+   - Cost cases, old build against new: neutral. This is the pass's before/after timing.
+   - SaveLab ran post only: a host from before AP1 would overwrite the NIF payloads. `census` and `terrain` pass. `terrain-pt`
+     fails only its stale reference (16873 objects, the scene has 17049); against the old host's captures (run 20261221_152525)
+     it differs by launch noise (lit HDR 0.40-0.50% mean, two new launches 0.48%).
+   - **Not cleared:** `terrain-rays` and `terrain-grass`, which have no baseline at 17049 objects. Their timings read +3.3 to
+     +12.1% against the stale reference (`Ray Traced Reflections Pass` the most). Retake the references (owner).
+   - Known or noise: D198 (`contributor-coat`), D174 (`baselines`, and `hdr-noise`, which fails old against old too), D96
+     (`kind-mix-pt`), `gltf-extensions` iridescence at its bound (passed on rerun 20261221_192144), D218 (two ORG tests).
+   - The pre demo reads its own documents (`pre/src`, step `pre-documents`), which closed D214; W306 is what is left of it.
+   - Open for the owner: D216 (the replay compiles retired programs), D217 (the shader store can evict a preprocess's output).
 
 No version moved in AP3, and the 123 sample graphs (107 programs, gates on and off) are byte-identical.
 
