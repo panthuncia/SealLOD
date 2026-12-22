@@ -1,6 +1,6 @@
 # ORG packages: plan for outside consumers (proposal, 2026-12-21)
 
-Status: **proposed, nothing started.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
+Status: **stage 1 and the facade move are under way (2026-12-21); the rest is a proposal.** It combines six studies in [studies/](studies/), which hold the file:line evidence. The
 studies were made by reading code. Nothing was run to reproduce a bug. "Checked" below means that a second reader confirmed the
 claim in the code.
 
@@ -55,8 +55,8 @@ callers, so it can run beside 3 or 5 in a worktree.
 
 1. **Bug fixes that change no API and no stored bytes.** B1-B4, B6 (an error, or the split dispatch), B7 (a build error), B10-B12.
    B5 needs a decision first (question 5).
-2. **One base line.** Settle the facade (recommended: move Materials and BR off it, since the base dropped it on purpose), take
-   `dev`, and add a build of all nine packages that runs before a base change is pushed.
+2. **One base line (approved 2026-12-21, after stage 1 is committed).** Materials and BR leave the facade, BR takes `dev` of ORG, OMS
+   and BasicRHI, and add a build of all nine packages that runs before a base change is pushed.
 3. **Consumer basics.**
    - Licences, `https` submodule URLs, READMEs that are true, and clear errors for missing dependencies.
    - A shared `OrgModule.cmake` in OMS for shader staging, boundary audits, test switches and dependency lookup, instead of the
@@ -94,14 +94,19 @@ give identical caches.
 
 ## 6. Questions for the owner
 
-1. **Facade:** move Materials and BR off it (recommended), or restore it in OMS?
-2. **Licence** for the repositories without one (all but ORG)?
-3. **Schema syntax:** JSON with comments (recommended, the parser is already a dependency) or YAML (one more library for maintainers)?
-4. **One breaking name pass now**, without aliases (recommended)?
-5. **Sun (B5):** how far may it turn before cached shadows are rendered again? A moving sun then costs full re-renders.
-6. **One rebuild of all CLod caches** for the schema hash, B8 and B9 together: acceptable?
-7. **Which package will Community Shaders take first?** That decides stage 7's place and which sample comes first.
-8. `VirtualShadowMapSetupHistory.h` (untracked, 2026-12-17) keeps cached shadows across graph rebuilds but nothing includes it: wanted
-   or left over?
+1. ~~Facade~~ **Decided 2026-12-21:** Materials and BR move off it. Loadable module DLLs are still wanted, for a later Community
+   Shaders API, through ORG's own contributor API (`ContributorAPI.h`), not through a layer in OMS.
+2. ~~Licence~~ **Decided 2026-12-21:** MIT for all the ORG repositories, as ORG has (this replaces a short-lived choice of GPL-3.0). Added
+   the same day. BR's own code and SARP have no licence yet.
+3. ~~Schema syntax~~ **Decided 2026-12-21:** JSON with comments.
+4. ~~Names~~ **Decided 2026-12-21:** one breaking pass, without aliases.
+5. ~~Sun (B5)~~ **Decided 2026-12-21:** a setting, 0.25 degrees by default; the shadow direction moves in the same steps.
+6. ~~CLod caches~~ **Decided 2026-12-21:** one full rebuild, for the schema hash, B8 and B9 together.
+7. ~~First package~~ **Decided 2026-12-21:** probably Materials. So its sample, its MaterialX sourcing and its Vulkan path come first in
+   stages 3, 6 and 7.
+8. ~~`VirtualShadowMapSetupHistory.h`~~ **Decided 2026-12-21:** keep it. Find out when and how its use was lost (untracked file, 2026-12-17),
+   then integrate it if it still fits.
+9. **Decided 2026-12-21, removals:** OMS's unused depth pyramid (`HzbPass`; ORG-DepthPyramid stays), StochasticDI's nine rejected
+   experiments (their results stay in the docs), and the recompilation of retired material programs (D216).
 
 Smaller questions are at the end of each study.
