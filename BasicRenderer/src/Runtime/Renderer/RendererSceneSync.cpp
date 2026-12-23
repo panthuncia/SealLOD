@@ -277,6 +277,9 @@ void Renderer::RunRenderResourceSyncStage() {
             DirectX::XMMATRIX projection = camera.info.unjitteredProjection;
             camera.info.prevJitteredProjection = camera.info.jitteredProjection;
             camera.info.prevUnjitteredProjection = camera.info.unjitteredProjection;
+            // What the upscaler is told must be the jitter this frame's projection has: none unless it is applied below.
+            camera.jitterPixelSpace = {};
+            camera.jitterNDC = {};
             if (externalCamera) {
                 projection = externalCamera->info.unjitteredProjection;
                 camera.info.clippingPlanes[0] = externalCamera->info.clippingPlanes[0];

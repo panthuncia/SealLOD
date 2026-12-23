@@ -449,9 +449,19 @@ namespace USDLoader {
 		resolvedDesc.openPBRTextures.fuzzColor.uvSetIndex = ResolveUvSetIndexForBinding(resolvedDesc.openPBRTextures.fuzzColor, uvSets, materialPath, "fuzzColor");
 		resolvedDesc.openPBRTextures.fuzzWeight.uvSetIndex = ResolveUvSetIndexForBinding(resolvedDesc.openPBRTextures.fuzzWeight, uvSets, materialPath, "fuzzWeight");
 		resolvedDesc.openPBRTextures.fuzzRoughness.uvSetIndex = ResolveUvSetIndexForBinding(resolvedDesc.openPBRTextures.fuzzRoughness, uvSets, materialPath, "fuzzRoughness");
+        const auto skyrimShader = meshPrim ? ReadBrniflySkyrimShader(meshPrim) : std::nullopt;
         if (meshPrim) {
             ApplyBrniflyMaterialMetadata(resolvedDesc, meshPrim);
-            KeepCutOutCoverage(resolvedDesc, meshPrim.GetStage());
+            if (skyrimShader) {
+                // The shape's metadata names maps the material's prim does not (skin, back light, environment, PBR), so every map
+                // loads after it, as the cached load does (USDFileImport.cpp): both give the same material.
+                ForEachMaterialTextureBinding(resolvedDesc, [](TextureAndConstant& binding) {
+                    if (!binding.sourcePath.empty()) binding.texture.reset();
+                });
+                LoadSourcePathTextures(resolvedDesc, meshPrim.GetStage(), templateIt->second.loadTextures, true);
+            } else {
+                KeepCutOutCoverage(resolvedDesc, meshPrim.GetStage());
+            }
         }
 		if (!staticTextureOverrideSourceName.empty()) {
 			resolvedDesc.staticTextureOverrideSourceName = std::string(staticTextureOverrideSourceName);
@@ -508,7 +518,7 @@ namespace USDLoader {
         // A converted NIF's shape (BRNifly's metadata, OP11.2b; W139) is a Skyrim source, its shader part the shape's, before its
         // material's preview surface (which the network reader also accepts; OP11.4a, D187: the preview used to win).
         std::shared_ptr<Material> runtimeMaterial;
-        if (const auto skyrimShader = meshPrim ? ReadBrniflySkyrimShader(meshPrim) : std::nullopt) {
+        if (skyrimShader) {
             runtimeMaterial = Material::CreateSkyrimShared(resolvedDesc, MaterialSourceFamily::Usd, &*skyrimShader);
         } else if (templateIt->second.graphSource) {
             MaterialGraphSource source = *templateIt->second.graphSource;

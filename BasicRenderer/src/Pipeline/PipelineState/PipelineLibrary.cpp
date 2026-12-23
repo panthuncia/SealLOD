@@ -8,6 +8,7 @@
 #include <spdlog/spdlog.h>
 
 #include "Render/Runtime/ITaskService.h"
+#include "Runtime/Device/DescriptorHeapManager.h"
 
 namespace br {
 
@@ -386,13 +387,20 @@ void PipelineLibrary::Request(const PipelineLibraryEntryPtr& entry, DeviceInstan
 	auto expected = static_cast<uint8_t>(PipelineBuildStatus::Idle);
 	if (!status.compare_exchange_strong(expected, static_cast<uint8_t>(PipelineBuildStatus::Building), std::memory_order_acq_rel))
 		return;
-	StartBuild(entry, device, {}, false, 1, {}, [entry, device, &status](std::shared_ptr<PipelineStatePayload> payload, std::string error) {
-		if (payload) {
-			entry->m_state.ReplacePayload(device, std::move(payload));
-			status.store(static_cast<uint8_t>(PipelineBuildStatus::Ready), std::memory_order_release);
-		} else {
-			entry->m_builds[static_cast<uint8_t>(device)].error = std::move(error);
-			status.store(static_cast<uint8_t>(PipelineBuildStatus::Failed), std::memory_order_release);
+	StartBuild(entry, device, {}, false, 1, {}, [this, entry, device, &status](std::shared_ptr<PipelineStatePayload> payload, std::string error) {
+		{
+			// A rebuild asked for while this build ran may have been published before it. That one is newer, and stays.
+			std::scoped_lock lock(m_mutex);
+			const auto active = entry->m_state.GetPayload(device);
+			if (active && active->pso) {
+				status.store(static_cast<uint8_t>(PipelineBuildStatus::Ready), std::memory_order_release);
+			} else if (payload) {
+				entry->m_state.ReplacePayload(device, std::move(payload));
+				status.store(static_cast<uint8_t>(PipelineBuildStatus::Ready), std::memory_order_release);
+			} else {
+				entry->m_builds[static_cast<uint8_t>(device)].error = std::move(error);
+				status.store(static_cast<uint8_t>(PipelineBuildStatus::Failed), std::memory_order_release);
+			}
 		}
 		status.notify_all();
 	});
@@ -643,14 +651,21 @@ size_t PipelineLibrary::PublishRebuilt() {
 			entry.m_history.push_back({rebuild.generation, rebuild.payloads});
 			while (entry.m_history.size() > kRetainedGenerations) entry.m_history.pop_front();
 		}
-		for (size_t i = 0; i < kMaxPipelineDevices; ++i) {
-			if (!rebuild.payloads[i]) continue;
-			const DeviceInstanceId id{static_cast<uint8_t>(i)};
-			entry.m_state.ReplacePayload(id, std::move(rebuild.payloads[i]));
-			auto& status = entry.m_builds[i].status;
-			status.store(static_cast<uint8_t>(PipelineBuildStatus::Ready), std::memory_order_release);
-			status.notify_all();
+		std::array<std::shared_ptr<PipelineStatePayload>, kMaxPipelineDevices> replaced;
+		{
+			std::scoped_lock lock(m_mutex); // Against a first build landing (Request).
+			for (size_t i = 0; i < kMaxPipelineDevices; ++i) {
+				if (!rebuild.payloads[i]) continue;
+				const auto published = rebuild.payloads[i];
+				replaced[i] = entry.m_state.ReplacePayload(DeviceInstanceId{static_cast<uint8_t>(i)}, std::move(rebuild.payloads[i]));
+				if (replaced[i] == published) replaced[i].reset(); // The active generation, activated again.
+				auto& status = entry.m_builds[i].status;
+				status.store(static_cast<uint8_t>(PipelineBuildStatus::Ready), std::memory_order_release);
+				status.notify_all();
+			}
 		}
+		// Work in flight may still use a replaced pipeline: it goes once everything submitted so far has completed.
+		for (auto& old : replaced) org::DescriptorHeapManager::GetInstance().RetireExecutionLease(std::move(old));
 		++published;
 	}
 	return published;

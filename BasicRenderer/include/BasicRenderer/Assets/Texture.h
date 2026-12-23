@@ -61,6 +61,8 @@ struct TextureProcessingSettings {
 	// A normal map whose alpha is data too (Skyrim's specular mask): a source with an alpha that is not all opaque keeps four
 	// channels; any other keeps two.
 	bool keepNormalAlpha = false;
+	// A normal map whose third channel is data (a model-space normal's z has either sign): it keeps all its channels.
+	bool keepNormalZ = false;
 	// The alpha a cut-out's material tests this texture against, in 1/255 (AlphaCoverageReference): each generated mip keeps the
 	// first mip's coverage at it. 0: the material does not test the texture's alpha.
 	std::uint8_t alphaCoverageReference = 0;

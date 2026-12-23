@@ -367,8 +367,8 @@ AccessorInfo GetAccessorInfo(const json& gltf, size_t accessorIndex) {
 
 // A primitive's named attribute sets beyond its UV sets (OP8.3; Materials_Overhaul_Plan.md §11.4 Q2 (c)): the glTF 2.0
 // application-specific attributes (names beginning with an underscore) of one or two components. "_example.mask" becomes the
-// set "example.mask", stored after the TEXCOORD sets, in name order. Attributes of other shapes are not read. A primitive
-// without TEXCOORD sets keeps none (set 0 is the material UV set; Materials_Cutover.md W93).
+// set "example.mask", stored after the TEXCOORD sets, in name order. Attributes of other shapes are not read. Set 0 is the
+// material UV set, so a primitive without TEXCOORD sets has a zero one before them, as a missing TEXCOORD_0 below TEXCOORD_1 is.
 struct NamedAttributeSet {
 	std::string name;
 	size_t accessor = 0;
@@ -376,7 +376,7 @@ struct NamedAttributeSet {
 };
 std::vector<NamedAttributeSet> NamedAttributeSets(const json& gltf, const json& attributes) {
 	std::vector<NamedAttributeSet> sets;
-	if (!attributes.contains("TEXCOORD_0") || !gltf.contains("accessors")) return sets;
+	if (!gltf.contains("accessors")) return sets;
 	const auto& accessors = gltf["accessors"];
 	for (auto it = attributes.begin(); it != attributes.end(); ++it) {
 		const std::string& key = it.key();
@@ -1333,7 +1333,6 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 
     std::map<uint32_t, size_t> texcoordAccessorIndices;
     uint32_t maxTexcoordSetIndex = 0;
-    bool hasAnyTexcoordSet = false;
     for (auto it = attributes.begin(); it != attributes.end(); ++it) {
         const std::string& attributeName = it.key();
         if (attributeName.rfind("TEXCOORD_", 0) != 0) {
@@ -1343,7 +1342,6 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
         const uint32_t setIndex = static_cast<uint32_t>(std::stoul(attributeName.substr(strlen("TEXCOORD_"))));
         texcoordAccessorIndices.emplace(setIndex, it.value().get<size_t>());
         maxTexcoordSetIndex = std::max(maxTexcoordSetIndex, setIndex);
-        hasAnyTexcoordSet = true;
     }
 
 	const GlTFGeometryExtractor::PrimitiveFormat format =
@@ -1366,7 +1364,8 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 		ingest.SetMaterialAppearance(DescribePrimitiveAppearance(doc.gltf, doc.sourcePath, meshIndex, primitiveIndex));
 	}
     std::vector<MeshUvSetData> uvSets;
-    if (hasAnyTexcoordSet && prebuiltData.has_value()) {
+    const bool hasAttributeSets = !format.uvSetNames.empty();
+    if (hasAttributeSets && prebuiltData.has_value()) {
         // A cached mesh's UVs are in its CLod pages. The sets are named so the mesh knows how many there are, and which
         // named attribute set is which (OP8.3); their values only feed estimates made from source geometry, which a cached
         // mesh does not keep.
@@ -1375,7 +1374,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
             uvSets[setIndex].name = format.uvSetNames[setIndex];
         }
     }
-    else if (hasAnyTexcoordSet) {
+    else if (hasAttributeSets) {
         uvSets.resize(static_cast<size_t>(maxTexcoordSetIndex) + 1u);
         for (uint32_t setIndex = 0; setIndex <= maxTexcoordSetIndex; ++setIndex) {
             uvSets[setIndex].name = "TEXCOORD_" + std::to_string(setIndex);
@@ -1714,10 +1713,12 @@ PrimitiveFormat DescribePrimitiveFormat(const json& gltf, const std::string& sou
 		const auto setIndex = static_cast<uint32_t>(std::stoul(it.key().substr(strlen("TEXCOORD_"))));
 		format.uvSetCount = (std::max)(format.uvSetCount, setIndex + 1u);
 	}
+	const std::vector<NamedAttributeSet> namedSets = NamedAttributeSets(gltf, attributes);
+	if (!namedSets.empty()) format.uvSetCount = (std::max)(format.uvSetCount, 1u);
 	for (uint32_t set = 0; set < format.uvSetCount; ++set) format.uvSetNames.push_back("TEXCOORD_" + std::to_string(set));
 	// Named attribute sets follow (OP8.3). They change what the CLod pages hold, so they name the cache entry.
 	std::string attributeNames;
-	for (const NamedAttributeSet& set : NamedAttributeSets(gltf, attributes)) {
+	for (const NamedAttributeSet& set : namedSets) {
 		format.uvSetNames.push_back(set.name);
 		attributeNames += (attributeNames.empty() ? "" : ",") + set.name;
 	}

@@ -70,8 +70,8 @@ namespace br::render {
 		// The programs published for the path tracer (stage 9).
 		std::mutex g_pathTraceProgramsMutex;
 		std::shared_ptr<const BrMaterialPathTracePrograms> g_pathTracePrograms = std::make_shared<BrMaterialPathTracePrograms>();
-		// Whether a material row lists its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6).
-		std::atomic<bool> g_composeRowsPresent{ false };
+		// Whether a material row has listed its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6).
+		std::atomic<bool> g_composeRowsSeen{ false };
 		// Material table rows whose CLod geometry has voxels (NoteBrMaterialVoxelGeometryRows): every row noted, and those noted
 		// since the table last took them. A row is never forgotten: a reused row keeps the note, which costs at most a voxel
 		// variant no pixel uses.
@@ -339,9 +339,12 @@ namespace br::render {
 
 	namespace {
 		std::atomic<int64_t> g_rayTranslucentRows{ 0 };
+		std::atomic<int32_t> g_contentCompiles{ 0 };
 	}
 
 	void AddBrMaterialRayTranslucentRows(int64_t delta) { g_rayTranslucentRows.fetch_add(delta, std::memory_order_relaxed); }
+
+	void AddBrMaterialContentCompiles(int32_t delta) { g_contentCompiles.fetch_add(delta, std::memory_order_acq_rel); }
 
 	bool BrMaterialRayTranslucentRows() { return g_rayTranslucentRows.load(std::memory_order_relaxed) > 0; }
 
@@ -361,8 +364,11 @@ namespace br::render {
 namespace br::diagnostics {
 	MaterialProgramStats LastMaterialProgramStats() {
 		using namespace br::render;
+		const int32_t compiling = (std::max)(g_contentCompiles.load(std::memory_order_acquire), 0);
 		std::scoped_lock lock(g_lastStatsMutex);
-		return g_lastStats;
+		MaterialProgramStats stats = g_lastStats;
+		stats.pendingRows += static_cast<uint32_t>(compiling);
+		return stats;
 	}
 }
 
@@ -687,7 +693,7 @@ namespace br::render {
 	}
 	bool BrMaterialProgramsHaveFourClosures() { return g_fourClosures.load(std::memory_order_acquire); }
 
-	bool BrMaterialComposeRowsPresent() { return g_composeRowsPresent.load(std::memory_order_acquire); }
+	bool BrMaterialComposeRowsSeen() { return g_composeRowsSeen.load(std::memory_order_acquire); }
 
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet() {
 		std::scoped_lock lock(g_pathTraceProgramsMutex);
@@ -1873,14 +1879,14 @@ namespace br::render {
 				// carries what the dicing needs beside the case (OP6.4): the UV set the slice reads (program metadata) and the
 				// slice's bound over the instance's values and the renderer's scales (0, no Reyes candidate, for a slice
 				// with none, which the runtime's registration notes), so no displacing pass reads the material row for a program's
-				// displacement. A slice that reads no UV set names set 0: CLod's patches take a UV set whatever the slice reads
-				// (Materials_Cutover.md W33).
+				// displacement. A slice that reads no UV set names none (CLOD_NO_UV_SET, clodClusterFormat.hlsli).
 				const uint32_t caseId = m_programs[programIndex]->DisplacementCase();
 				if (caseId != 0u && variants[0].live && std::ranges::binary_search(activeCases, caseId)) {
 					const uint32_t instanceRow = entry.instance - 1u;
+					constexpr uint32_t kNoUvSet = 0xFFFFFFFEu; // CLOD_NO_UV_SET
 					const uint32_t sliceUvSet = m_programs[programIndex]->rt->source.source.displacementUvSet;
 					const float bound = m_runtime.DisplacementBound(instanceRow).value_or(0.0f);
-					displacement[row] = { caseId, instanceRow, sliceUvSet != org::materials::graph::kInvalid ? sliceUvSet : 0u, std::isfinite(bound) ? std::abs(bound) : 0.0f };
+					displacement[row] = { caseId, instanceRow, sliceUvSet != org::materials::graph::kInvalid ? sliceUvSet : kNoUvSet, std::isfinite(bound) ? std::abs(bound) : 0.0f };
 					++displacementLive;
 				}
 			}
@@ -2032,7 +2038,7 @@ namespace br::render {
 			}
 			m_objectOverlayRows[objectId] = { binding->source, std::move(rows) };
 		}
-		g_composeRowsPresent.store(!m_composeRows.empty(), std::memory_order_release);
+		if (!m_composeRows.empty()) g_composeRowsSeen.store(true, std::memory_order_release);
 		m_dirty = true;
 		return true;
 	}

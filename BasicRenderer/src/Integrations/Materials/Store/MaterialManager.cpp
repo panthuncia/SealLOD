@@ -318,6 +318,14 @@ void MaterialManager::DrainPostedMaterialMutations() {
 	// Signature resets first: a slot the registry just recycled must read as
 	// having no uploaded row before any dirty material that now owns it is
 	// flushed.
+	DrainSlotSignatureResets();
+	std::function<void()> mutation;
+	while (m_postedMaterialMutations.try_pop(mutation)) {
+		if (mutation) mutation();
+	}
+}
+
+void MaterialManager::DrainSlotSignatureResets() {
 	unsigned int slot = 0;
 	while (m_slotsNeedingSignatureReset.try_pop(slot)) {
 		if (slot >= m_materialUploadSignatures.size()) {
@@ -325,10 +333,6 @@ void MaterialManager::DrainPostedMaterialMutations() {
 		}
 		m_materialUploadSignatures[slot].valid = false;
 		if (slot < m_slotCoverage.size()) m_slotCoverage[slot] = {};
-	}
-	std::function<void()> mutation;
-	while (m_postedMaterialMutations.try_pop(mutation)) {
-		if (mutation) mutation();
 	}
 }
 
@@ -556,13 +560,30 @@ std::shared_ptr<TextureAsset> MaterialManager::CreateCoverageMaskTexture(const o
 void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgramBinding& binding, const std::shared_ptr<TextureAsset>& mask,
 	const std::function<void(std::string)>& done) {
 	std::vector<uint32_t> rows;
+	std::vector<uint32_t> maskedOpaque; // the rows of alpha-tested materials an opaque program binds, and whether each is two-sided
+	std::vector<bool> maskedTwoSided;
+	uint32_t otherPhases = 0;           // rows whose material draws in the other phases: blended or not, against the program
+	const auto alphaMode = binding.program ? binding.program->alphaMode : org::materials::graph::AlphaMode::Opaque;
 	for (const auto& [materialID, material] : m_activeMaterialsByID) {
 		if (!material || material->GetName() != binding.material) continue;
-		rows.push_back(GetMaterialSlot(materialID));
+		const uint32_t row = GetMaterialSlot(materialID);
+		rows.push_back(row);
+		const TechniqueDescriptor& technique = material->Technique();
+		if (technique.alphaBlend != (alphaMode == org::materials::graph::AlphaMode::Blend)) ++otherPhases;
+		if (technique.alphaTest && alphaMode == org::materials::graph::AlphaMode::Opaque) {
+			maskedOpaque.push_back(row);
+			maskedTwoSided.push_back((technique.rasterFlags & MaterialRasterFlagsDoubleSided) != 0u);
+		}
 	}
 	std::string error = m_programTable ? m_programTable->Bind(binding, rows) : std::string("no program table");
-	// The coverage: a baked mask's row (class 2, OP6.2b); else the description's, as scripted bindings name procedural textures
-	// the alpha tests cannot read (Materials_Cutover.md stage 10). Class 2 without a mask is an error: it runs as the projection.
+	// The phases a mesh draws in are its material's, chosen when the scene registered it: a program cannot move it between the
+	// visibility buffer and the transparent passes.
+	if (error.empty() && otherPhases != 0u)
+		spdlog::warn("Material programs: '{}' keeps its phases on {} row(s): the program is {} and the material is not. Bind it to a material "
+			"of its alpha mode to draw it as it should", binding.material, otherPhases,
+			alphaMode == org::materials::graph::AlphaMode::Blend ? "blended" : "opaque or masked");
+	// The coverage: a baked mask's row (class 2, OP6.2b); none for an opaque program; else the description's, as scripted bindings
+	// name procedural textures the alpha tests cannot read (Materials_Cutover.md stage 10). Class 2 without a mask is an error: it runs as the projection.
 	SlotCoverage coverage;
 	if (error.empty() && mask) {
 		coverage.bound = true;
@@ -585,6 +606,17 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 	coverage.programmable = error.empty() && !mask && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
 		binding.program->coverage.cls == org::materials::graph::CoverageClass::Programmable;
 	for (const uint32_t row : rows) SetSlotCoverage(row, coverage);
+	// An opaque program on an alpha-tested material: its rows test nothing, in the rasters (its raster key) and in rays, so the
+	// material's mask cuts no holes in it. The sides stay the material's.
+	if (error.empty() && binding.program) {
+		for (std::size_t i = 0; i < maskedOpaque.size(); ++i) {
+			SlotCoverage opaque;
+			opaque.bound = true;
+			opaque.twoSided = maskedTwoSided[i];
+			opaque.keyEligible = BrProgramKeyEligible(*binding.program);
+			SetSlotCoverage(maskedOpaque[i], std::move(opaque));
+		}
+	}
 	if (done) done(std::move(error));
 }
 
@@ -891,6 +923,7 @@ bool MaterialManager::ContentRowCurrent(const ContentCompileJob& job) {
 }
 
 void MaterialManager::EnqueueContentCompile(ContentCompileJob job) {
+	br::render::AddBrMaterialContentCompiles(1);
 	m_contentCompileJobs.push(std::move(job));
 	// At most a few workers; each drains the queue.
 	constexpr uint32_t kMaxWorkers = 4u;
@@ -910,7 +943,10 @@ void MaterialManager::RunContentCompileWorker(const br::TaskContext& context) {
 		ContentCompileJob job;
 		while (!context.StopRequested() && m_contentCompileJobs.try_pop(job)) {
 			auto result = std::make_shared<ContentCompileResult>(CompileContentProgram(std::move(job)));
-			PostMaterialMutation([this, result] { ApplyContentCompileResult(*result); });
+			PostMaterialMutation([this, result] {
+				ApplyContentCompileResult(*result);
+				br::render::AddBrMaterialContentCompiles(-1);
+			});
 		}
 		m_contentCompileWorkers.fetch_sub(1u, std::memory_order_acq_rel);
 		// A job pushed after the queue looked empty, while every worker was still counted, has no worker: take it.
@@ -1749,6 +1785,10 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 		NoteRowRefused(row, "NotLive");
 		return false;
 	}
+	// The slot's allocation queued its reset before this row could name the slot. A usage reservation's commit can get here before
+	// any drain: a reset taken after the row would mark the applied row absent, and the program's coverage would then never reach
+	// the GPU (SetSlotCoverage journals only a valid row), so rays would keep the description's: a blended graph material opaque.
+	DrainSlotSignatureResets();
 	if (row.materialSlot >= m_materialUploadSignatures.size())
 		m_materialUploadSignatures.resize(static_cast<std::size_t>(row.materialSlot) + 1u);
 	auto& signature = m_materialUploadSignatures[row.materialSlot];

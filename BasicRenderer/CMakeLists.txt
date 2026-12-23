@@ -2302,6 +2302,7 @@ if(WIN32)
         BoundedSpscQueueTests
         TaskSchedulerManagerTests
         CachePackTests
+        Ktx2TextureTests
         CLodCacheFormatTests
         MergeHierarchyTests
         AsyncStateGraphTests

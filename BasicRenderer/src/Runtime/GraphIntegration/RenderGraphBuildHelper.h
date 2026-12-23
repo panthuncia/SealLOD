@@ -86,9 +86,9 @@ inline void BuildVisibilityMaterialBinningPipeline(org::RenderGraph* graph, cons
 inline void BuildMaterialEvaluationPipeline(org::RenderGraph* graph, const MaterialEvaluationBuildInputs& inputs, bool terrainRvt)
 {
     const auto options = br::render::MakeBrMaterialEvaluationOptions(inputs, terrainRvt);
-    // The compose stages (OP7.6) compose the overlay sources over the pixels the classification lists, built while a source is
-    // registered (options.compose); the graph is rebuilt when the sources change (RendererFrameUpdate.cpp), so a frame without
-    // them pays nothing, and an object opting in or out changes no graph.
+    // The compose stages (OP7.6) compose the overlay sources over the pixels the classification lists, built once an
+    // object has opted into a source (options.compose); the graph is rebuilt at the first opt-in and when the sources change
+    // after it (RendererFrameUpdate.cpp), so a scene that composes nothing pays nothing.
     graph->BuildPass<org::materials::evaluation::Pass>("EvaluateMaterialGroupsPass", options, org::materials::evaluation::Stage::Evaluate);
     TagPassTechnique(graph, "EvaluateMaterialGroupsPass", "Primary Visibility::GBuffer Construction::Material Groups");
     if (options.compose) {

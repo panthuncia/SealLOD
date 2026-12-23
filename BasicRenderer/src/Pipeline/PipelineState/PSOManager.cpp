@@ -29,6 +29,7 @@
 #include "Utilities/Utilities.h"
 #include "Utilities/HashMix.h"
 #include "Runtime/Device/DeviceManager.h"
+#include "Runtime/Device/DescriptorHeapManager.h"
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/ShaderAPI.h"
@@ -987,7 +988,6 @@ void PSOManager::Cleanup() {
     m_liveJobs.clear();
     m_pendingLivePublications.clear();
     m_pendingLiveActivations.clear();
-    m_retiredLivePayloads.clear();
 
     debugPSO.Reset();
     environmentConversionPSO.Reset();
@@ -3323,7 +3323,7 @@ bool PipelineResourcesMatch(const org::PipelineResources& left, const org::Pipel
 }
 }
 
-void PSOManager::PublishPendingLivePipelines(std::vector<PipelineRetirementPoint> retirementPoints)
+void PSOManager::PublishPendingLivePipelines()
 {
     std::scoped_lock lock(m_livePipelineMutex);
     // The library published a job's result before reporting it, or does so here.
@@ -3354,10 +3354,7 @@ void PSOManager::PublishPendingLivePipelines(std::vector<PipelineRetirementPoint
             continue;
         }
 
-        auto retired = entry.state.ReplacePayload(publication.payload);
-        if (retired) {
-			m_retiredLivePayloads.push_back({ retirementPoints, std::move(retired) });
-        }
+        org::DescriptorHeapManager::GetInstance().RetireExecutionLease(entry.state.ReplacePayload(publication.payload));
         entry.generations.push_back(publication.payload);
         entry.generationDefineOverrides[publication.payload->generation] =
             std::move(publication.defineOverrides);
@@ -3403,8 +3400,8 @@ void PSOManager::PublishPendingLivePipelines(std::vector<PipelineRetirementPoint
             continue;
         }
         auto retired = entryIt->second.state.ReplacePayload(*generationIt);
-        if (retired && retired != *generationIt) {
-			m_retiredLivePayloads.push_back({ retirementPoints, std::move(retired) });
+        if (retired != *generationIt) {
+            org::DescriptorHeapManager::GetInstance().RetireExecutionLease(std::move(retired));
         }
         job.state = br::diagnostics::LiveJobState::Published;
         m_pipelineEpoch.fetch_add(1, std::memory_order_acq_rel);
@@ -3413,23 +3410,6 @@ void PSOManager::PublishPendingLivePipelines(std::vector<PipelineRetirementPoint
             activation.pipelineId,
             activation.generation);
     }
-}
-
-void PSOManager::CollectRetiredLivePipelines()
-{
-    std::scoped_lock lock(m_livePipelineMutex);
-	std::erase_if(m_retiredLivePayloads, [](RetiredPayload& retired) {
-		return std::ranges::all_of(retired.completionPoints, [](PipelineRetirementPoint& point) {
-			return point.timeline.IsValid() && point.value != UINT64_MAX &&
-				point.timeline.GetCompletedValue() >= point.value;
-		});
-    });
-}
-
-void PSOManager::DrainRetiredLivePipelinesAfterDeviceIdle()
-{
-	std::scoped_lock lock(m_livePipelineMutex);
-	m_retiredLivePayloads.clear();
 }
 
 uint64_t PSOManager::GetPipelineEpoch() const

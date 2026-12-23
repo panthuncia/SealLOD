@@ -175,13 +175,8 @@ public:
     std::optional<br::diagnostics::LiveJobInfo> GetLiveJob(uint64_t jobId) const;
     uint64_t RequestRecompile(const std::string& pipelineId, br::diagnostics::RecompileOptions options = {});
     uint64_t RequestActivation(const std::string& pipelineId, uint64_t generation);
-	struct PipelineRetirementPoint {
-		rhi::Timeline timeline;
-		uint64_t value = 0;
-	};
-    void PublishPendingLivePipelines(std::vector<PipelineRetirementPoint> retirementPoints);
-    void CollectRetiredLivePipelines();
-	void DrainRetiredLivePipelinesAfterDeviceIdle();
+    // Render thread, at a frame's start. A replaced pipeline is freed once the work submitted so far has completed.
+    void PublishPendingLivePipelines();
     uint64_t GetPipelineEpoch() const;
     br::diagnostics::PipelineGenerationSnapshot GetPipelineGenerationSnapshot() const;
     std::vector<DxcDefine> GetShaderDefines(UINT psoFlags);
@@ -262,11 +257,6 @@ private:
         uint64_t generation = 0;
     };
 
-    struct RetiredPayload {
-		std::vector<PipelineRetirementPoint> completionPoints;
-        std::shared_ptr<org::PipelineStatePayload> payload;
-    };
-
     struct ShaderCompileOptions
     {
         std::wstring entryPoint;
@@ -314,7 +304,6 @@ private:
     std::unordered_map<uint64_t, br::diagnostics::LiveJobInfo> m_liveJobs;
     std::deque<PendingPublication> m_pendingLivePublications;
     std::deque<PendingActivation> m_pendingLiveActivations;
-    std::deque<RetiredPayload> m_retiredLivePayloads;
     std::atomic<uint64_t> m_nextLiveJobId = 1;
     std::atomic<uint64_t> m_pipelineEpoch = 1;
 

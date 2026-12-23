@@ -431,9 +431,9 @@ namespace br::render {
         options.shaderDirectory = BrModuleShaderDirectory(org::materials::kShaderPrefix);
         const ClusterViews views{ inputs.visibleClusters, inputs.reyesDiceQueue, inputs.visibleClusterTransformIndices,
             org::clod::CLodReyesPatchVisibilityIndexBase(inputs.visibleClusterCapacity) };
-        // The compose stages (OP7.6): their pipelines over every registered overlay source, built while one is registered; an
-        // object opting in or out changes neither.
-        options.fieldDefines = BrMaterialComposeFieldDefines();
+        // The compose stages (OP7.6): their pipelines over every registered overlay source, built once an object has opted into
+        // one (MaterialEvaluationBuildInputs::composeOverlays).
+        if (inputs.composeOverlays) options.fieldDefines = BrMaterialComposeFieldDefines();
         options.compose = !options.fieldDefines.empty();
         options.declare = [inputs, views, terrainRvtEnabled](org::PassBuilder& builder, Stage stage) -> HostBindings {
             switch (stage) {

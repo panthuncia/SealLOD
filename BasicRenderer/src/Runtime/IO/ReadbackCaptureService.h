@@ -66,8 +66,8 @@ private:
 		uint64_t value = 0;
 		std::shared_ptr<Request> request;
 		std::shared_ptr<rhi::TimelinePtr> timelineOwner;
-		// An after-graph copy queued behind the submission thread that failed there (ExternalClient::Signal::failed): dropped
-		// when reached, since its failure callback queued the request again.
+		// Set when an after-graph copy queued behind the submission thread failed there (ExternalClient::Signal::failed). The
+		// request is then tried again.
 		std::shared_ptr<const std::atomic<bool>> failed;
 	};
 
@@ -80,6 +80,13 @@ private:
 	void AddPendingLocked(const std::string& passName, std::string key, std::string identifier, const std::shared_ptr<org::Resource>& resource,
 		std::shared_ptr<Request> request);
 	std::vector<std::shared_ptr<Request>> m_afterGraph;
+	// Requests whose copy could not be made. ProcessCompleted answers them as failed.
+	std::vector<std::shared_ptr<Request>> m_failed;
+	// An after-graph submission of the request failed: it goes out again next frame, or fails after kMaxFailures of them.
+	void RetryAfterGraphLocked(std::shared_ptr<Request> request, const char* reason);
+	// Submit the copies, and then the fills, of these requests as one submission. They throw what the client throws.
+	void SubmitCopies(org::ExternalClient& client, uint32_t queueSlot, const std::vector<std::shared_ptr<Request>>& requests, bool repeated);
+	void SubmitFills(org::ExternalClient& client, uint32_t queueSlot, const std::vector<std::shared_ptr<Request>>& requests, bool repeated);
 	// Copied by a site's recording this frame, waiting for the frame's fence value.
 	std::shared_ptr<std::vector<std::shared_ptr<Request>>> m_recordedThisFrame;
 	std::deque<Completion> m_inFlight;

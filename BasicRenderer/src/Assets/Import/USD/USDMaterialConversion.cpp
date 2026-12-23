@@ -512,7 +512,7 @@ namespace USDLoader {
 			result.skyrimTextures.innerLayer.channels = { 0, 1, 2 };
 			break;
 		case 7:
-			// A skin's specular map, or a back-lit shape's back-light mask (OP11.5a; read only by skyrim_skin, W282).
+			// A skin's specular map, or a back-lit shape's back-light mask (OP11.5a).
 			result.skyrimTextures.backlight.sourcePath = std::move(path);
 			result.skyrimTextures.backlight.channels = { 0 };
 			break;
@@ -848,8 +848,9 @@ namespace USDLoader {
 		const auto record = ReadBrniflyCommunityShadersPbr(prim);
 		if (!record) return;
 		// The texture set's slots as Community Shaders' PBR shader reads them (provisional, OP11.5b): 2 emissive, 3 displacement,
-		// 5 RMAOS, 6 feature map 0 (the coat's colour and weight), 7 feature map 1 (the fuzz's); ApplyBrniflyTextureSlot bound
-		// 5, 6 and 7 as the legacy maps, and the shader block moved slot 2 to the soft-light map.
+		// 5 RMAOS, 7 feature map 0 (the coat's or subsurface's colour and weight), 6 feature map 1 (the fuzz's, or the coat's normal
+		// and roughness); skyrim_pbr takes feature map 0 at the coat's slots and 1 at the fuzz's, whichever they hold.
+		// ApplyBrniflyTextureSlot bound 5, 6 and 7 as the legacy maps, and the shader block moved slot 2 to the soft-light map.
 		std::string text;
 		std::array<std::string, 9> slots;
 		if (TryGetCustomString(prim, TfToken("brnifly:textures"), text)) {
@@ -874,13 +875,13 @@ namespace USDLoader {
 			bind(result.metallic, slots[5], { 1 }, 1.0f);
 			bind(result.aoMap, slots[5], { 2 }, 1.0f);
 		}
-		if (!slots[6].empty()) {
-			bind(result.openPBRTextures.coatColor, slots[6], { 0, 1, 2 }, 1.0f);
-			bind(result.openPBRTextures.coatWeight, slots[6], { 3 }, 1.0f);
-		}
 		if (!slots[7].empty()) {
-			bind(result.openPBRTextures.fuzzColor, slots[7], { 0, 1, 2 }, 1.0f);
-			bind(result.openPBRTextures.fuzzWeight, slots[7], { 3 }, 1.0f);
+			bind(result.openPBRTextures.coatColor, slots[7], { 0, 1, 2 }, 1.0f);
+			bind(result.openPBRTextures.coatWeight, slots[7], { 3 }, 1.0f);
+		}
+		if (!slots[6].empty()) {
+			bind(result.openPBRTextures.fuzzColor, slots[6], { 0, 1, 2 }, 1.0f);
+			bind(result.openPBRTextures.fuzzWeight, slots[6], { 3 }, 1.0f);
 		}
 		if (!slots[2].empty() && (record->record == org::materials::skyrim::CommunityShadersRecord::TextureSet || record->emissive)) {
 			bind(result.emissive, slots[2], { 0, 1, 2 }, 1.0f);
@@ -1244,6 +1245,7 @@ namespace USDLoader {
 			materialPath);
         MaterialTemplateRecord record;
         record.desc = std::move(materialDesc);
+        record.loadTextures = loadMaterialTextures;
 		{
 			ZoneScopedN("USDLoader::ProcessMaterial::CollectReferencedUvSetNames");
 			record.referencedUvSetNames = CollectReferencedUvSetNames(record.desc);

@@ -43,7 +43,7 @@
 //   ClodHostDisplacementMaterial ClodHostLoadDisplacementMaterial(uint rasterMaterial)
 //   bool ClodHostDisplacementEnabled(ClodHostDisplacementMaterial m)
 //   float ClodHostDisplacementMagnitude(ClodHostDisplacementMaterial m)   bound on the object-space offset
-//   uint ClodHostDisplacementUvSet(ClodHostDisplacementMaterial m)        the UV set the displacement samples
+//   uint ClodHostDisplacementUvSet(ClodHostDisplacementMaterial m)        the UV set the displacement samples, or CLOD_NO_UV_SET
 //   void ClodHostDisplacePatchTriangle(m, ...)                            a patch micro-triangle's displaced corners
 //
 // The host also supplies the raster PSO defines: CLod keys its raster PSOs by the host's raster bucket flags, which the host

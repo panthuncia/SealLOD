@@ -314,7 +314,7 @@ bool TryWriteConditionedTextureCache(const std::wstring& cachePath, const Textur
 DXGI_FORMAT ChooseWorkingFormat(const TextureFileMeta& meta, DXGI_FORMAT sourceFormat) {
 	switch (meta.processing.semantic) {
 	case TextureSemantic::Normal:
-		return meta.processing.keepNormalAlpha && HasAlpha(sourceFormat) ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
+		return meta.processing.keepNormalZ || (meta.processing.keepNormalAlpha && HasAlpha(sourceFormat)) ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
 	case TextureSemantic::Height:
 	case TextureSemantic::AO:
 	case TextureSemantic::Opacity:
@@ -361,7 +361,7 @@ DXGI_FORMAT ChooseCompressedFormat(const TextureSourceData& sourceData, const Te
 	case TextureSemantic::OpenPBRColor:
 		return meta.preferSRGB ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
 	case TextureSemantic::Normal:
-		return meta.processing.keepNormalAlpha && HasTranslucentPixels(sourceData) ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_BC5_UNORM;
+		return meta.processing.keepNormalZ || (meta.processing.keepNormalAlpha && HasTranslucentPixels(sourceData)) ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_BC5_UNORM;
 	case TextureSemantic::AO:
 	case TextureSemantic::Opacity:
 	case TextureSemantic::Metallic:
@@ -1760,6 +1760,12 @@ std::string TextureProcessingManager::BuildProcessingCacheKey(
 	// Hashed only where they are set, so every other texture keeps its key.
 	if (meta.processing.alphaCoverageReference != 0u) boost::hash_combine(seed, static_cast<uint32_t>(meta.processing.alphaCoverageReference));
 	if (meta.processing.keepNormalAlpha && meta.processing.semantic == TextureSemantic::Normal) boost::hash_combine(seed, std::string("normal alpha"));
+	if (meta.processing.keepNormalZ && meta.processing.semantic == TextureSemantic::Normal) boost::hash_combine(seed, std::string("normal z"));
+	// A texture that is not a material's is kept as it was decoded, whatever its settings ask for: it must not share the entry of a
+	// material texture with the same settings, whose mips and compression it lacks.
+	if (!ShouldProcess(meta) && (meta.processing.requestMipChain || meta.processing.requestBlockCompression || meta.processing.maxMipLevels != 0u)) {
+		boost::hash_combine(seed, std::string("as decoded"));
+	}
 	// Any change that can alter processed pixels, formats, or the exported mip
 	// chain must increment this version. Version 16 invalidates artifacts built
 	// while concurrent graph compilation could race the BC7 pass job queues.

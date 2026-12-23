@@ -69,6 +69,7 @@
 #include "Lighting/Transmission/RenderPasses/TransmissionBackgroundPass.h"
 #include "Integrations/Stochastic/BrStochastic.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include <ORGMaterials/MaterialsModule.h>
 #include "Camera/Lens/RenderPasses/LensSelfTestPass.h"
 #include "Camera/Lens/RenderPasses/LensFocusPass.h"
@@ -2127,6 +2128,7 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
         materialEvaluationInputs.reyesTessTableConfigs = clodPrimary.reyesTessTableConfigs;
         materialEvaluationInputs.reyesTessTableVertices = clodPrimary.reyesTessTableVertices;
         materialEvaluationInputs.reyesTessTableTriangles = clodPrimary.reyesTessTableTriangles;
+        materialEvaluationInputs.composeOverlays = br::render::BrMaterialComposeRowsSeen();
     });
 
     // In recipe order, so the passes are declared in the order they always were: each technique's declarations by its

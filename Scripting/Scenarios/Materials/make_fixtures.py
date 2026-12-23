@@ -1375,13 +1375,13 @@ def skyrim_library_rows():
             skyrim_shape(flags1=SK_F1_SPECULAR, textures=[iris, SK_NORMAL]),
         ],
         # skyrim_pbr (OP11.5b): a Community Shaders PBR record (BRNifly's brnifly:communityShadersPbr, CS's JSON keys) over the CS
-        # texture set (2 emissive, 5 RMAOS, 6 feature map 0: coat colour and weight, 7 feature map 1: fuzz). A rough dielectric with
+        # texture set (2 emissive, 5 RMAOS, 7 feature map 0: coat colour and weight, 6 feature map 1: fuzz). A rough dielectric with
         # roughness bands; a metal; a glossy clear coat over the rough dielectric; a pink fuzz.
         "pbr": [
             pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0),
             pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos_metal], coatStrength=0.0),
-            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos, coat_map], coatStrength=1.0, coatRoughness=0.05),
-            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos, "", fuzz_map], coatStrength=0.0, fuzzWeight=1.0, fuzzColor=[0.9, 0.4, 0.6]),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos, "", coat_map], coatStrength=1.0, coatRoughness=0.05),
+            pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos, fuzz_map], coatStrength=0.0, fuzzWeight=1.0, fuzzColor=[0.9, 0.4, 0.6]),
         ],
         # A glint on the metal; red subsurface; the emissive slot (a texture set emits it); a NIF texture record (no coat).
         "pbr2": [

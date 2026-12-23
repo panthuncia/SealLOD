@@ -47,13 +47,11 @@ bool TerrainHostBakeSurface(uint terrainSet, float3 positionWS, float3 dpdxWS, f
     const float d0 = 0.04f;
     const float dl = dot(max(c.diffuseAlbedo, 0.0f.xxx), luma);
     const float fl = dot(max(c.f0, 0.0f.xxx), luma);
-    // d0 m^2 + (dl + fl - 2 d0) m - (fl - d0) = 0, its root in [0, 1].
-    float metallic = 0.0f;
-    if (fl > d0)
-    {
-        const float b = dl + fl - 2.0f * d0;
-        metallic = saturate((-b + sqrt(max(b * b + 4.0f * d0 * (fl - d0), 0.0f))) / (2.0f * d0));
-    }
+    // d0 m^2 + b m - (fl - d0) = 0 with b = dl + fl - 2 d0. Above d0 one root is in [0, 1]. At or below it (a layer darker
+    // than d0) both m and 1 - A / d0 are roots, and both give the same D and F0: the smaller is taken.
+    const float b = dl + fl - 2.0f * d0;
+    const float root = sqrt(max(b * b + 4.0f * d0 * (fl - d0), 0.0f));
+    const float metallic = saturate((-b + (fl > d0 ? root : -root)) / (2.0f * d0));
     const float3 albedo = metallic < 0.5f
         ? c.diffuseAlbedo / max(1.0f - metallic, 1.0e-4f)
         : (c.f0 - d0 * (1.0f - metallic)) / max(metallic, 1.0e-4f);

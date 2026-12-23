@@ -25,6 +25,12 @@
 
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
 
+// 1 in a pass that lights surfaces other than the camera's pixels (a reflection's hits): the ray traced subsurface pass adds the light
+// that enters the medium to the camera's pixels alone, so such a surface keeps its local fallback while that pass runs.
+#ifndef FORM_SURFACE_SUBSURFACE_LOCAL
+#define FORM_SURFACE_SUBSURFACE_LOCAL 0
+#endif
+
 #if defined(FORM_SURFACE_CLASS) && FORM_SURFACE_CLASS == 2
 #define FORM_SURFACE_COMPLEX 0
 #else
@@ -218,7 +224,7 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
         s = FormSurfaceFromTree(tree, f.viewWS);
         s.lightingClass = lightingClass;
         s.emission = emission;
-#if FORM_SURFACE_SUBSURFACE
+#if FORM_SURFACE_SUBSURFACE && !FORM_SURFACE_SUBSURFACE_LOCAL
         [branch]
         if ((header & MATERIALS_HEADER_SUBSURFACE) != 0u) {
             ConstantBuffer<PerFrameBuffer> subsurfaceFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
@@ -232,7 +238,7 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
     s.lightingClass = MATERIALS_LIGHTING_SIMPLE;
 #endif
     float3 diffuse = f.diffuseColor;
-#if FORM_SURFACE_SUBSURFACE_ANY
+#if FORM_SURFACE_SUBSURFACE_ANY && !FORM_SURFACE_SUBSURFACE_LOCAL
     // Layout 11 (OP10.8, D149): a simple SUBSURFACE pixel. While the ray traced subsurface pass runs, its local fallback's share
     // leaves the diffuse (as FormSurfaceFoldSubsurface takes it from a complex pixel's closure).
     [branch]

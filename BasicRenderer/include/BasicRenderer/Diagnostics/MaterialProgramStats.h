@@ -11,7 +11,7 @@ namespace br::diagnostics {
 		uint32_t binsHeld = 0;               // registry slots held by programs
 		uint32_t binEnd = 0;                 // one past the highest bin held; stays put when released bins are reused
 		uint32_t liveRows = 0;               // material rows evaluated by a program
-		uint32_t pendingRows = 0;            // rows waiting for their program's pipeline or bin
+		uint32_t pendingRows = 0;            // rows waiting for their program to compile, or for its pipeline or bin
 		uint32_t proxyRows = 0;              // rows rendering through the proxy program (stage 5c)
 		uint32_t coalescedPrograms = 0;      // programs whose rows run on a family parent (stage 5d)
 		uint32_t coalescedRows = 0;          // material rows live on a parent program's instance (coalesced or waiting)

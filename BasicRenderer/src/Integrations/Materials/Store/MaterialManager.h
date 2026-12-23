@@ -109,6 +109,8 @@ public:
 	// their pixels are evaluated in the program's bin once its pipeline is built. Posted to the acceptance domain, where `done`
 	// runs with an error, or empty. A binding with a baked coverage mask (class 2, OP6.2b) uploads the mask first and binds once
 	// it is shader-ready, so no frame renders the program without its coverage; its rows' alpha tests then read the mask.
+	// An opaque program drops its rows' alpha tests. The phases stay the material's: a program that blends on a material that does
+	// not, or the reverse, is bound with a warning.
 	void BindMaterialProgram(br::render::MaterialProgramBinding binding, std::function<void(std::string)> done);
 	// Any thread (diagnostics): unbinds the content programs of every material in use named `name` ("*": every material), as a
 	// retirement would, without retiring the material. Its rows render through their variant until they land again (an edit).
@@ -316,6 +318,9 @@ private:
 	tbb::concurrent_queue<std::function<void()>> m_postedMaterialMutations;
 	void PostMaterialMutation(std::function<void()> mutation);
 	void DrainPostedMaterialMutations();
+	// The queued resets of (re)allocated slots alone (m_slotsNeedingSignatureReset): takes no lock and runs no mutation, so a row
+	// can apply it under the registry lock before it writes its slot.
+	void DrainSlotSignatureResets();
 
 	unsigned int m_materialSlotsUsed = 0;
 	std::vector<unsigned int> m_freeMaterialSlots;

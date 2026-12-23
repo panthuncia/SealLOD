@@ -26,6 +26,10 @@ namespace {
 
 std::atomic<ReadbackCaptureService*> g_service{nullptr};
 
+// Failed submissions of one after-graph request before it is answered as failed. A resource may get its backing some frames after
+// the request.
+constexpr uint32_t kMaxFailures = 64;
+
 } // namespace
 
 ReadbackCaptureService* GetReadbackCaptureService() { return g_service.load(std::memory_order_acquire); }
@@ -41,6 +45,8 @@ struct FrameReadbackCaptures::Request {
 	bool afterGraph = false;
 	std::chrono::steady_clock::time_point asked = std::chrono::steady_clock::now();
 	uint32_t submissions = 0; // after-graph: the submissions it went out in (a failed queued one is retried)
+	uint32_t failures = 0; // after-graph: its submissions that failed. From the first on it goes out on its own.
+	bool unrecordable = false; // RecordCapture could not copy it.
 };
 
 struct FrameReadbackCaptures::Site {
@@ -61,7 +67,8 @@ bool IsTexture(const org::Resource& resource) {
 	return dynamic_cast<const org::PixelBuffer*>(&resource) != nullptr;
 }
 
-// Makes the readback buffer, fills the result's description and records the copy of `source` into it.
+// Makes the readback buffer, fills the result's description and records the copy of `source` into it. False, with a log line, when
+// there is nothing to copy or no buffer to copy to: the request is then answered as failed.
 bool RecordCapture(rhi::CommandList& commands, rhi::ResourceHandle source, const org::Resource& resource,
 	FrameReadbackCaptures::Request& request) {
 	auto device = DeviceManager::GetInstance().GetDevice();
@@ -90,7 +97,10 @@ bool RecordCapture(rhi::CommandList& commands, rhi::ResourceHandle source, const
 		request.totalBytes = buffer ? buffer->GetBufferSize() : 0;
 		result.desc.kind = ReadbackResourceKind::Buffer;
 	}
-	if (request.totalBytes == 0) return false;
+	if (request.totalBytes == 0) {
+		spdlog::warn("ReadbackCapture: '{}' has no bytes to copy", resource.GetName());
+		return false;
+	}
 
 	rhi::ResourceDesc desc{};
 	desc.type = rhi::ResourceType::Buffer;
@@ -178,17 +188,15 @@ public:
 	static void Record(const CaptureBindings& bindings, const CaptureFrameData& frame, org::PassRecordContext& recording) {
 		if (!frame.taken || frame.taken->requests.empty()) return;
 		auto& site = *bindings.site;
+		const auto source = recording.Resolve(bindings.source).GetHandle();
 		std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> taken;
 		taken.swap(frame.taken->requests);
-		const auto source = recording.Resolve(bindings.source).GetHandle();
-		std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> recorded;
-		for (auto& request : taken) {
-			if (RecordCapture(recording.Commands(), source, *frame.resource, *request)) recorded.push_back(std::move(request));
-		}
+		for (auto& request : taken)
+			request->unrecordable = !RecordCapture(recording.Commands(), source, *frame.resource, *request);
 		auto list = site.recorded.lock();
 		if (!list || !site.recordedMutex) return;
 		std::scoped_lock lock(*site.recordedMutex);
-		for (auto& request : recorded) list->push_back(std::move(request));
+		for (auto& request : taken) list->push_back(std::move(request));
 	}
 
 private:
@@ -282,7 +290,7 @@ void FrameReadbackCaptures::RequestReadbackCapture(const std::string& passName, 
 }
 
 void FrameReadbackCaptures::RequestReadbackAndFillAfterGraph(org::Resource* buffer, uint32_t word, ReadbackCaptureCallback callback) {
-	if (!buffer || !callback || IsTexture(*buffer)) return;
+	if (!buffer || !callback) return;
 	auto request = std::make_shared<Request>();
 	request->resource = buffer->shared_from_this();
 	request->callback = std::move(callback);
@@ -290,8 +298,10 @@ void FrameReadbackCaptures::RequestReadbackAndFillAfterGraph(org::Resource* buff
 	request->result.desc.resourceId = buffer->GetGlobalResourceID();
 	request->fillAfter = word;
 	request->afterGraph = true;
+	const bool texture = IsTexture(*buffer);
+	if (texture) spdlog::error("ReadbackCapture: '{}' is a texture, which cannot be filled with a word", buffer->GetName());
 	std::scoped_lock lock(m_mutex);
-	if (m_accepting) m_afterGraph.push_back(std::move(request));
+	if (m_accepting) (texture ? m_failed : m_afterGraph).push_back(std::move(request));
 }
 
 rhi::ResourceHandle FrameReadbackCaptures::FillSourceFor(uint32_t word, uint64_t bytes) {
@@ -358,6 +368,57 @@ bool FrameReadbackCaptures::ConsumeRebuildRequest() {
 	return std::exchange(m_rebuildRequested, false);
 }
 
+void FrameReadbackCaptures::RetryAfterGraphLocked(std::shared_ptr<Request> request, const char* reason) {
+	if (!m_accepting) return;
+	const auto name = request->resource ? request->resource->GetName() : std::string("?");
+	if (++request->failures >= kMaxFailures) {
+		spdlog::error("ReadbackCapture: the after-graph capture of '{}' failed {} times, giving up: {}", name, request->failures, reason);
+		m_failed.push_back(std::move(request));
+		return;
+	}
+	if (request->failures == 1)
+		spdlog::error("ReadbackCapture: the after-graph capture of '{}' failed, retrying from the next frame on: {}", name, reason);
+	m_afterGraph.push_back(std::move(request));
+}
+
+void FrameReadbackCaptures::SubmitCopies(org::ExternalClient& client, uint32_t queueSlot,
+	const std::vector<std::shared_ptr<Request>>& requests, bool repeated) {
+	std::vector<org::ExternalClient::Access> accesses;
+	const org::ResourceState copySource{rhi::ResourceAccessType::CopySource, rhi::ResourceLayout::CopySource,
+		rhi::ResourceSyncState::Copy};
+	for (const auto& request : requests) accesses.push_back({request->resource.get(), {}, copySource});
+	const auto signal = client.Submit(queueSlot, accesses, [&](rhi::CommandList& list) {
+		for (const auto& request : requests)
+			request->unrecordable = !RecordCapture(list, request->resource->GetAPIResource().GetHandle(), *request->resource, *request);
+	}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(requests), {}, repeated);
+	std::scoped_lock lock(m_mutex);
+	for (const auto& request : requests) {
+		if (request->unrecordable) {
+			m_failed.push_back(request);
+			continue;
+		}
+		++request->submissions;
+		m_inFlight.push_back({signal.timeline, signal.value, request, {}, signal.failed});
+	}
+}
+
+void FrameReadbackCaptures::SubmitFills(org::ExternalClient& client, uint32_t queueSlot,
+	const std::vector<std::shared_ptr<Request>>& requests, bool repeated) {
+	std::vector<org::ExternalClient::Access> accesses;
+	const org::ResourceState copyDest{rhi::ResourceAccessType::CopyDest, rhi::ResourceLayout::CopyDest, rhi::ResourceSyncState::Copy};
+	for (const auto& request : requests) accesses.push_back({request->resource.get(), {}, copyDest});
+	client.Submit(queueSlot, accesses, [&](rhi::CommandList& list) {
+		for (const auto& request : requests) {
+			const auto source = FillSourceFor(*request->fillAfter, request->totalBytes);
+			if (!source.valid()) {
+				spdlog::error("ReadbackCapture: no fill source for {} bytes; '{}' is not reset", request->totalBytes, request->resource->GetName());
+				continue;
+			}
+			list.CopyBufferRegion(request->resource->GetAPIResource().GetHandle(), 0, source, 0, request->totalBytes);
+		}
+	}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(requests), {}, repeated);
+}
+
 void FrameReadbackCaptures::SubmitAfterGraph(org::ExternalClient& client, uint32_t queueSlot) {
 	std::vector<std::shared_ptr<Request>> requests;
 	{
@@ -365,53 +426,49 @@ void FrameReadbackCaptures::SubmitAfterGraph(org::ExternalClient& client, uint32
 		if (m_afterGraph.empty()) return;
 		requests.swap(m_afterGraph);
 	}
-	std::vector<org::ExternalClient::Access> accesses;
-	const org::ResourceState copySource{rhi::ResourceAccessType::CopySource, rhi::ResourceLayout::CopySource,
-		rhi::ResourceSyncState::Copy};
-	for (const auto& request : requests) accesses.push_back({request->resource.get(), {}, copySource});
-	std::vector<std::shared_ptr<Request>> recorded;
-	org::ExternalClient::Signal signal{};
-	try {
-		signal = client.Submit(queueSlot, accesses, [&](rhi::CommandList& list) {
-			for (auto& request : requests) {
-				if (RecordCapture(list, request->resource->GetAPIResource().GetHandle(), *request->resource, *request)) recorded.push_back(request);
-			}
-		}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(requests), {}, true);
-	} catch (const std::exception& error) {
-		spdlog::error("ReadbackCapture: after-graph submission failed, retrying next frame: {}", error.what());
-		std::scoped_lock lock(m_mutex);
-		if (m_accepting) for (auto& request : requests) m_afterGraph.push_back(std::move(request));
-		return;
+	// The copies go out as one submission. When it fails, each request goes out on its own, so one that cannot be copied holds back
+	// no other. One that failed before goes on its own from the start.
+	std::vector<std::shared_ptr<Request>> together, alone, copied;
+	for (auto& request : requests) (request->failures ? alone : together).push_back(std::move(request));
+	if (!together.empty()) {
+		try {
+			SubmitCopies(client, queueSlot, together, true);
+			copied = together;
+		} catch (const std::exception&) {
+			// The reason shows again below, with the request that has it.
+			alone.insert(alone.end(), together.begin(), together.end());
+		}
+	}
+	for (auto& request : alone) {
+		try {
+			SubmitCopies(client, queueSlot, {request}, false);
+			copied.push_back(request);
+		} catch (const org::ExternalClient::ResourceMoving&) {
+			// A move is short: the next frame's submission finds the resource where it went.
+			std::scoped_lock lock(m_mutex);
+			if (m_accepting) m_afterGraph.push_back(std::move(request));
+		} catch (const std::exception& error) {
+			std::scoped_lock lock(m_mutex);
+			RetryAfterGraphLocked(std::move(request), error.what());
+		}
 	}
 	// The fills, after the copies they follow (the same queue, in order): the buffers' next frame starts from the word.
 	std::vector<std::shared_ptr<Request>> fills;
-	for (const auto& request : recorded) {
-		if (request->fillAfter) fills.push_back(request);
+	for (const auto& request : copied) {
+		if (request->fillAfter && !request->unrecordable) fills.push_back(request);
 	}
-	if (!fills.empty()) {
-		std::vector<org::ExternalClient::Access> fillAccesses;
-		const org::ResourceState copyDest{rhi::ResourceAccessType::CopyDest, rhi::ResourceLayout::CopyDest, rhi::ResourceSyncState::Copy};
-		for (const auto& request : fills) fillAccesses.push_back({request->resource.get(), {}, copyDest});
-		try {
-			client.Submit(queueSlot, fillAccesses, [&](rhi::CommandList& list) {
-				for (const auto& request : fills) {
-					const auto source = FillSourceFor(*request->fillAfter, request->totalBytes);
-					if (!source.valid()) {
-						spdlog::error("ReadbackCapture: no fill source for {} bytes; '{}' is not reset", request->totalBytes, request->resource->GetName());
-						continue;
-					}
-					list.CopyBufferRegion(request->resource->GetAPIResource().GetHandle(), 0, source, 0, request->totalBytes);
-				}
-			}, {}, std::make_shared<std::vector<std::shared_ptr<Request>>>(fills), {}, true);
-		} catch (const std::exception& error) {
-			// Not retried: the buffer keeps its words, and the next readback reads them with the new ones (a reset missed, not data).
-			spdlog::error("ReadbackCapture: after-graph fill failed: {}", error.what());
+	if (fills.empty()) return;
+	try {
+		SubmitFills(client, queueSlot, fills, true);
+	} catch (const std::exception&) {
+		for (const auto& request : fills) {
+			try {
+				SubmitFills(client, queueSlot, {request}, false);
+			} catch (const std::exception& error) {
+				// Not retried: the buffer keeps its words, and the next readback reads them with the new ones (a reset missed, not data).
+				spdlog::error("ReadbackCapture: the after-graph fill of '{}' failed: {}", request->resource->GetName(), error.what());
+			}
 		}
-	}
-	std::scoped_lock lock(m_mutex);
-	for (auto& request : recorded) {
-		++request->submissions;
-		m_inFlight.push_back({signal.timeline, signal.value, std::move(request), {}, signal.failed});
 	}
 }
 
@@ -423,11 +480,14 @@ void FrameReadbackCaptures::NoteFrameSubmitted(rhi::Timeline frameFence, uint64_
 	}
 	if (recorded.empty()) return;
 	std::scoped_lock lock(m_mutex);
-	for (auto& request : recorded) m_inFlight.push_back({frameFence, value, std::move(request)});
+	for (auto& request : recorded) {
+		if (request->unrecordable) m_failed.push_back(std::move(request));
+		else m_inFlight.push_back({frameFence, value, std::move(request)});
+	}
 }
 
 void FrameReadbackCaptures::ProcessCompleted() {
-	std::vector<std::shared_ptr<Request>> completed;
+	std::vector<std::shared_ptr<Request>> completed, failed;
 	{
 		std::scoped_lock lock(m_mutex);
 		// After-graph copies signal the graph's external client timeline, which goes with the graph. A rebuild does not wait for
@@ -439,8 +499,7 @@ void FrameReadbackCaptures::ProcessCompleted() {
 				: it->timeline.GetCompletedValue() >= it->value;
 			if (reached && it->failed && it->failed->load(std::memory_order_acquire)) {
 				// Queued behind the submission thread and failed there: retried next frame, as a throw is.
-				spdlog::error("ReadbackCapture: a queued after-graph submission failed, retrying next frame");
-				if (m_accepting) m_afterGraph.push_back(std::move(it->request));
+				RetryAfterGraphLocked(std::move(it->request), "its queued submission failed");
 				it = m_inFlight.erase(it);
 			} else if (reached) {
 				completed.push_back(std::move(it->request));
@@ -449,6 +508,7 @@ void FrameReadbackCaptures::ProcessCompleted() {
 				++it;
 			}
 		}
+		failed.swap(m_failed);
 	}
 	// A capture of large planes (a 2560x1600 RGBA32F plane is 65 MB) copied here took the render thread about 0.6 s per capture
 	// and held back every answer behind it; above this size the copy runs on a worker.
@@ -469,6 +529,13 @@ void FrameReadbackCaptures::ProcessCompleted() {
 			spdlog::error("ReadbackCapture: a callback threw: {}", error.what());
 		}
 	};
+	for (auto& request : failed) {
+		request->readback.Reset();
+		request->result.layouts.clear();
+		request->result.data.clear();
+		request->result.failed = true;
+		answer(*request);
+	}
 	std::vector<std::shared_ptr<Request>> copied;
 	{
 		std::scoped_lock lock(m_mutex);
@@ -486,12 +553,12 @@ void FrameReadbackCaptures::ProcessCompleted() {
 		answer(*request);
 	}
 	for (auto& request : completed) {
-		// A prompt answer comes a frame or three after the request. A slow one is C9 (Materials_Cutover.md: a capture asked for
-		// just before a rebuild waited seconds); the program table asks again after 16 commits for it.
+		// A prompt answer comes a frame or three after the request. A slow one was held back by the GPU, the submission thread or
+		// frames that did not run. Its contents are as old as its copy.
 		if (request->afterGraph) {
 			const double waitedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - request->asked).count();
 			if (waitedMs > 500.0)
-				spdlog::warn("ReadbackCapture: an after-graph capture of '{}' answered {:.0f} ms after its request ({} submission(s); C9)",
+				spdlog::warn("ReadbackCapture: an after-graph capture of '{}' answered {:.0f} ms after its request ({} submission(s))",
 					request->resource ? request->resource->GetName() : std::string("?"), waitedMs, request->submissions);
 		}
 		void* mapped = nullptr;
@@ -537,6 +604,7 @@ void FrameReadbackCaptures::Shutdown() {
 	std::scoped_lock lock(m_mutex);
 	m_accepting = false;
 	m_afterGraph.clear();
+	m_failed.clear();
 	m_inFlight.clear();
 	for (auto& [key, site] : m_sites) {
 		std::scoped_lock siteLock(site->mutex);

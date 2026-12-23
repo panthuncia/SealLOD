@@ -22,6 +22,9 @@ struct MaterialEvaluationBuildInputs {
     std::shared_ptr<org::GloballyIndexedResource> reyesTessTableVertices;
     std::shared_ptr<org::GloballyIndexedResource> reyesTessTableTriangles;
     std::uint32_t visibleClusterCapacity = 0;
+    // Whether the graph composes overlay sources: the compose passes, and the lists the classification writes for them. One
+    // value for the whole build (BrMaterialComposeRowsSeen when it started), so the lists' writer and readers agree.
+    bool composeOverlays = false;
 
     bool IsValid() const noexcept {
         return pipelines && commandSignatures && visibleClusters &&

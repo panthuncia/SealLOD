@@ -151,12 +151,7 @@ void Renderer::Update(float elapsedSeconds) {
     m_frameInputs.reset();
     org::BufferBase::ScopedBackingMutation frameBoundaryBackingMutation;
 
-	std::vector<PSOManager::PipelineRetirementPoint> pipelineRetirementPoints;
-	for (const auto& point : org::DescriptorHeapManager::GetInstance().GetQueueFenceSnapshot()) {
-		pipelineRetirementPoints.push_back({ point.timeline, point.value });
-	}
-	PSOManager::GetInstance().PublishPendingLivePipelines(std::move(pipelineRetirementPoints));
-	PSOManager::GetInstance().CollectRetiredLivePipelines();
+	PSOManager::GetInstance().PublishPendingLivePipelines();
 	// Upscaler configurations and SSSR contexts whose last graph retired (M5 step 3).
 	UpscalingManager::GetInstance().CollectRetired();
 	FFXManager::GetInstance().CollectRetired();
@@ -336,15 +331,22 @@ void Renderer::Update(float elapsedSeconds) {
         br::render::RefreshBrCLodRasterInterface();
         RequestGraphRebuild(std::format("material provider resources (revision {})", requested->revision));
     }
-    // An overlay source registered (OP7.6): the compose pass's Field pipelines include every registered source's dispatch
-    // (BrMaterialComposeFieldDefines). An object opting in or out changes no graph.
+    // The compose passes and the lists they read are in the graph from the first object that opts into an overlay source
+    // (OP7.6; BrMaterialComposeRowsSeen). Their pipelines include every registered source's dispatch
+    // (BrMaterialComposeFieldDefines), so with them a source that registers changes the graph too. Later opt-ins and opt-outs
+    // change no graph.
     {
         static const ::org::materials::OverlaySourceSet* overlaySources = nullptr;
+        static bool composing = false;
         const auto sources = br::render::MaterialOverlaySources();
-        if (sources.get() != overlaySources) {
-            const bool first = overlaySources == nullptr && !currentRenderGraph;
-            overlaySources = sources.get();
-            if (!first) RequestGraphRebuild("overlay source registered");
+        const bool sourcesChanged = sources.get() != overlaySources;
+        const bool now = br::render::BrMaterialComposeRowsSeen();
+        const bool started = now && !composing;
+        overlaySources = sources.get();
+        composing = now;
+        if (currentRenderGraph || FrameBuildInFlight()) {
+            if (started) RequestGraphRebuild("first object with an overlay");
+            else if (now && sourcesChanged) RequestGraphRebuild("overlay source registered");
         }
     }
     // A capture after a pass the graph has no copy for yet adds one: a structural change.

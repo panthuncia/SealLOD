@@ -27,6 +27,9 @@ namespace org { class Resource; }
 // - After the graph (kReadbackAfterGraph): the end-of-frame contents, copied after the frame's submission without
 //   touching the graph. Periodic telemetry should use this. A resource the graph aliases has no end-of-frame contents.
 //
+// A request that cannot be copied (the resource has no bytes to copy or no backing, or the readback buffer could not be made) is
+// answered with ReadbackCaptureResult::failed set and no data. An after-graph request is first retried for some frames.
+//
 // Callbacks run on the render thread, after the copy's frame completed on the GPU, and may request again.
 namespace br {
 
@@ -50,6 +53,8 @@ struct ReadbackCaptureResult {
 	uint32_t width = 0;
 	uint32_t height = 0;
 	uint32_t depth = 0;
+	// The copy could not be made: data and layouts are empty.
+	bool failed = false;
 };
 
 using ReadbackCaptureCallback = std::function<void(ReadbackCaptureResult&&)>;

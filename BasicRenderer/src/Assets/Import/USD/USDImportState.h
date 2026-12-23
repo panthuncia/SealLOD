@@ -18,6 +18,8 @@ namespace USDLoader {
     struct MaterialTemplateRecord {
         MaterialDescription desc;
         std::vector<std::string> referencedUvSetNames;
+        // Whether the import loads textures: a mesh's own metadata can name more (ResolveMaterialForMesh).
+        bool loadTextures = false;
         // A network or document source (OP9.6, USDMaterialNetwork.h; its textures loaded, its row set per mesh): the material's
         // program is built from it (Material::CreateFromGraphSource). Null for a description-path material.
         std::shared_ptr<const MaterialGraphSource> graphSource;

@@ -206,7 +206,7 @@ private:
 	std::atomic<uint32_t> m_compilesInFlight{0};
 	std::atomic<uint32_t> m_buildsPending{0};
 
-	std::mutex m_mutex; // Declarations and device registration, and the build's start. Never held across a compile.
+	std::mutex m_mutex; // Declarations and device registration, the build's start, and which payload is active. Never held across a compile.
 	std::array<DeviceInfo, kMaxPipelineDevices> m_devices;
 	std::unordered_map<uint64_t, PipelineLibraryEntryPtr> m_entries;
 	std::unordered_map<uint64_t, CommandSignatureLibraryEntryPtr> m_commandSignatures;

@@ -510,14 +510,24 @@ namespace br::staticimport
 
 	bool StaticImportCoordinator::SubmitDependencyRequest(StaticImportDependencyRequest request)
 	{
-		if (IsDependencyResolved(request) ||
-			IsDependencyFailed(request) ||
-			_state.pendingDependencyRequests.contains(request.key) ||
-			_state.delayedDependencyRequests.contains(request.key)) {
+		const auto key = request.key;
+		if (_state.pendingDependencyRequests.contains(key) || _state.delayedDependencyRequests.contains(key)) {
 			return false;
 		}
+		// The caller has registered its waiter, and only a tracked request wakes a waiter. Another thread can settle the dependency
+		// after the caller found it pending, and a worker queue can be full: PumpDueDependencyRequests then settles or resubmits it.
+		const auto trackForPump = [&](std::chrono::steady_clock::duration delay) {
+			_state.delayedDependencyRequests.insert_or_assign(key, DelayedStaticImportDependencyRequest{
+				.request = std::move(request),
+				.dueAt = std::chrono::steady_clock::now() + delay
+			});
+			return false;
+		};
+		constexpr auto retryDelay = std::chrono::milliseconds(25);
+		if (IsDependencyResolved(request) || IsDependencyFailed(request)) {
+			return trackForPump({});
+		}
 
-		const auto key = request.key;
 		switch (key.kind) {
 		case StaticImportDependencyKind::Template:
 			if (!EnqueueRequest(std::move(request.templateRequest))) {
@@ -529,7 +539,7 @@ namespace br::staticimport
 				if (!_drains->PushWorker(_bus->staticImportAssetPublishJobs, request.assetRequest,
 						StaticImportWorkSource::AssetPublish)) {
 					_state.pendingAssetPublishKeys.erase(key.stringKey);
-					return false;
+					return trackForPump(retryDelay);
 				}
 			}
 			break;
@@ -538,7 +548,7 @@ namespace br::staticimport
 				if (!_drains->PushWorker(_bus->staticImportMaterialVariantJobs, request.materialVariantRequest,
 						StaticImportWorkSource::MaterialVariant)) {
 					_state.pendingMaterialVariantKeys.erase(key.stringKey);
-					return false;
+					return trackForPump(retryDelay);
 				}
 			}
 			break;
@@ -547,13 +557,13 @@ namespace br::staticimport
 				if (!_drains->PushWorker(_bus->staticImportShaderVariantJobs, request.shaderVariantRequest,
 						StaticImportWorkSource::ShaderVariant)) {
 					_state.pendingShaderVariantKeys.erase(key.stringKey);
-					return false;
+					return trackForPump(retryDelay);
 				}
 			}
 			break;
 		case StaticImportDependencyKind::Host:
 			if (!request.hostRequest.owner->RequestHostDependency(request.hostRequest.dependency)) {
-				return false;
+				return trackForPump(retryDelay);
 			}
 			break;
 		}
@@ -1311,7 +1321,10 @@ namespace br::staticimport
 				_state.graphOwnedLastSceneDiagnostic = now;
 				const auto diagnostic = requests.Diagnose(
 					{ br::render::ArtifactKind::StaticScene, 0, 0 });
-				spdlog::error(
+				// A ready cut waits only for a frame to publish it. No frame runs while the first pipelines are built, so that is
+				// an error only once it lasts far longer than a build.
+				const bool waitsForFrame = snapshot.readiness == br::render::ArtifactReadiness::GpuReady;
+				spdlog::log(waitsForFrame && inFlightFor < std::chrono::seconds(60) ? spdlog::level::warn : spdlog::level::err,
 					"Static scene publication remains in flight: elapsedMs={} version={}:{}:{} readiness={} desiredRevision={} artifactRevision={} blockers={} chain='{}' ownedGroups={} desiredPlacements={} dirtyPages={}",
 					std::chrono::duration_cast<std::chrono::milliseconds>(inFlightFor).count(),
 					static_cast<unsigned>(_state.graphOwnedSceneInFlight.version.address.kind),

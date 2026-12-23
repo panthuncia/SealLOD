@@ -243,6 +243,8 @@ namespace br::render {
 	// MaterialManager::JournalMaterialRow counts the rows; a change rebuilds the graph (RendererFrameUpdate.cpp). Thread-safe.
 	inline constexpr const wchar_t* kMaterialRayTranslucentRowsDefine = L"BR_RAY_TRANSLUCENT_ROWS";
 	void AddBrMaterialRayTranslucentRows(int64_t delta);
+	// Content programs being compiled, before the table knows them: LastMaterialProgramStats counts their rows as pending. Thread-safe.
+	void AddBrMaterialContentCompiles(int32_t delta);
 	bool BrMaterialRayTranslucentRows();
 	// The ray hit defines (CLodRtHitDefines): the coverage dispatch's (BrMaterialCoverageDispatchDefines), then
 	// BR_RAY_TRANSLUCENT_ROWS. The preprocess compiles every ray pass for both values (ShaderArtifactCompilation.cpp).
@@ -315,9 +317,10 @@ namespace br::render {
 		bool transmits = false; // some program but the proxy transmits (PathTraceSceneTransmits, D136)
 	};
 	std::shared_ptr<const BrMaterialPathTracePrograms> BrMaterialPathTraceProgramSet();
-	// Whether a material row lists its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6): the
-	// row records carry it (the compose word). Thread-safe.
-	bool BrMaterialComposeRowsPresent();
+	// Whether a material row has listed its pixels for the compose pass (an object drawing it opted into a Field source; OP7.6;
+	// the row records' compose word). Once true it stays true: the frame graph gets the compose passes and their lists at the
+	// first opt-in (RendererFrameUpdate.cpp) and keeps them. Thread-safe.
+	bool BrMaterialComposeRowsSeen();
 	// The compose pass's Field pipelines' defines (org::materials::evaluation::FieldComposeDefines): BasicRenderer's program host, its
 	// compose hooks (MaterialsHost/materials_compose.hlsli) and the overlay dispatch over every registered source (written once
 	// per set of sources). Empty without a registered source. Thread-safe.

@@ -186,6 +186,22 @@ void TestNotKtx2() {
     Check(!provider->DescribeTexture().has_value(), "PNG does not describe as KTX2");
 }
 
+// One image as a material texture (mips, compression) and as something else (kept as decoded) must not share a cache entry; the
+// settings a texture is processed with separate entries too, and equal requests share one.
+void TestCacheKeys() {
+    br::textures::TextureRequest material;
+    material.source = br::textures::MakeFileTextureSource("no_such_folder/checker.png");
+    material.processing = MakeMaterialTextureProcessingSettings(TextureSemantic::BaseColor, true);
+    material.preferSRGB = true;
+    auto asDecoded = material;
+    asDecoded.processing.isParticipatingMaterialTexture = false;
+    auto oneMip = material;
+    oneMip.processing.requestMipChain = false;
+    Check(br::textures::TextureCacheKey(material) == br::textures::TextureCacheKey(br::textures::TextureRequest(material)), "cache key: equal requests");
+    Check(br::textures::TextureCacheKey(material) != br::textures::TextureCacheKey(asDecoded), "cache key: processed and as decoded");
+    Check(br::textures::TextureCacheKey(material) != br::textures::TextureCacheKey(oneMip), "cache key: with and without mips");
+}
+
 void TestSample(const char* path) {
     if (!br::textures::FileLooksLikeKtx2(path)) {
         Check(false, std::string("sample is not KTX2: ") + path);
@@ -210,6 +226,7 @@ int main() {
     TestRgba8Array();
     TestUastcTranscode();
     TestNotKtx2();
+    TestCacheKeys();
     if (const char* sample = std::getenv("BR_KTX2_SAMPLE")) TestSample(sample);
     if (g_failures == 0) std::printf("Ktx2TextureTests: all passed\n");
     return g_failures == 0 ? 0 : 1;
