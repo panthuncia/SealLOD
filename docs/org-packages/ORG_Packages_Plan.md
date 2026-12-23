@@ -32,9 +32,9 @@ The Community Shaders fork uses only the base (ORG, OMS, BasicRHI), none of the 
 | B5 | VSM | The sun's direction is compared with the previous frame's, so a slow sun never resets the cached shadows | Possible; depends on how the sun moves | Yes |
 | B6 | DepthPyramid | Above 4096 padded texels, coarse mips are partly unwritten; CLod's occlusion reads them | Only when rendering that wide | No |
 | B7 | ClusterLOD | The refined group is packed into 16 bits unchecked (`ClusterLODClustering.cpp:1696`) | Only meshes with 65,535+ groups | Yes |
-| B8 | ClusterLOD | The writer and the shader derive the tangent basis from different normals | A few normals | No |
-| B9 | ClusterLOD | The cache key ignores the build settings passed in | Consumers; BR to be established | No |
-| B10 | ClusterLOD | Opacity micromap freshness compares only the container's size | Rare | No |
+| B8 | ClusterLOD | The writer and the shader derive the tangent basis from different normals (fixed in stage 4: the writer now uses the decoded normal, as the shader does) | A few normals | No |
+| B9 | ClusterLOD | The cache key ignores the build settings passed in (fixed in stage 4: `CLodCache::BuilderSettingsCacheKey`) | Consumers; BR to be established | No |
+| B10 | ClusterLOD | Opacity micromap freshness compares only the container's size (fixed in stage 4: the micromap file stores the container's content hash) | Rare | No |
 | B11 | VSM, ClusterLOD | Settings are read with `.value()` although the service is documented as optional | Consumers only | Yes (VSM) |
 | B12 | CORTAO | Wrong result, with no error, when frame size and resource size differ | Consumers only | No |
 | B13 | Materials | `SharedProgramCache` ignores a second caller's defines; archive identity depends on registration order | Latent | No |
@@ -72,7 +72,8 @@ callers, so it can run beside 3 or 5 in a worktree.
    - Nothing that used ORG linked against BasicRHI's default settings (Vulkan off): BasicRHI now has stubs for the missing functions.
      The Vulkan headers are still needed to compile ORG. All nine packages were built outside BR with the default settings.
    - `org::Sampler` is implemented in ORG, which declared it; until then a plain host could not link it.
-4. **The CLod format from one schema** (section 5).
+4. **The CLod format from one schema (done 2026-12-22)** (section 5). In two commits: the conversion, which left every cached container
+   byte-identical, then the one rebuild: B8, B9, the micromap check (B10), the names (attribute sets, W92) and the layout hash as identity.
 5. **One breaking pass for names**, as Materials had: `org::<package>`, one include prefix each, `detail/` for internals, Core
    targets without the graph where that makes sense, settings ids, environment variables moved to the host. All at once, so
    that consumers break once. **Names, include prefixes and environment variables done 2026-12-22** (section 7); `detail/`, Core targets
@@ -86,8 +87,9 @@ callers, so it can run beside 3 or 5 in a worktree.
 
 ## 5. The CLod page format
 
-Today four places in C++ hold the page's section order, HLSL mirrors the structs by hand, and there are several decoders for
-the same streams. The proposal:
+**Built 2026-12-22.** The schema is `Plugins/ClusterLOD/format/clod_page.format.jsonc`, the generator `tools/CLodFormatGen`; ClusterLOD's
+README ("The page format") says how to change it. Before that, four places in C++ held the page's section order, HLSL mirrored the
+structs by hand, and there were several decoders for the same streams. The design:
 
 - **One schema file** describes the packed structs, the page's sections and its bit-packed streams.
 - **A small C++ generator** in ClusterLOD writes the structs, the layout planner, the writer, a reader that validates, and the

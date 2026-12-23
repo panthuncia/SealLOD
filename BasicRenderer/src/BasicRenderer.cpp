@@ -3601,7 +3601,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 }
                 ingest.ReserveIndices(indices.size());
                 ingest.AppendIndices(indices.data(), indices.size());
-                ingest.SetUvSets(std::move(uvSets));
+                ingest.SetAttributeSets(std::move(uvSets));
                 // Its cluster hierarchy comes from the CLod cache, as a host's landscape does (a mesh draws from disk-backed pages).
                 org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
                 identity.sourceIdentifier = std::format("demo-terrain://heightfield/v1/size/{}/height/{}/quads/{}{}", size, heightScale, kQuads, tint ? "/tint" : "");

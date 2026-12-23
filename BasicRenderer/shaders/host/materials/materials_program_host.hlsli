@@ -413,7 +413,7 @@ MaterialsHostUv MaterialsProgramUvSet(MaterialsHostSample s, uint uvSet)
 #if defined(PSO_CLOD_VOXEL)
     const ClodUvSample uv = s.geo.voxelUv;
 #else
-    const ClodUvSample uv = ClodFetchUvSet(s.geo, uvSet);
+    const ClodUvSample uv = ClodFetchAttributeSet(s.geo, uvSet);
 #endif
     result.uv = uv.uv;
     result.dUVdx = uv.dUVdx;

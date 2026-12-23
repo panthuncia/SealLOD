@@ -13,7 +13,7 @@
 class Material;
 
 // CLod's UV set type (ORGClusterLOD/CLodSourceTypes.h): the builder takes a mesh's UV sets as they are.
-using MeshUvSetData = org::clod::UvSetData;
+using MeshUvSetData = org::clod::AttributeSetData;
 
 struct MeshData {
     std::vector<float> positions;

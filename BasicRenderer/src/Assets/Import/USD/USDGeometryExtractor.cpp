@@ -1855,7 +1855,9 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	}
 
 	const bool cacheHitBeforeBuild = prebuiltData.has_value();
-	if (prebuiltData.has_value() && options.skipCachedClusterLODMeshBuilds) {
+	// Tri-planar sampling needs the source triangles for its texel density, cached or not.
+	if (prebuiltData.has_value() && options.skipCachedClusterLODMeshBuilds &&
+		options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::TriplanarStochastic) {
 		spdlog::debug("    Cache HIT for prim='{}' subset='{}'; skipping geometry extraction and CLod rebuild.",
 			cacheIdentity.primPath,
 			subsetName);
@@ -1952,7 +1954,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	MeshIngestBuilder ingest(vertexSize,
 		(skinningData && *skinningData) ? skinningVertexSize : 0,
 		vertexFlags, builderSettings);
-    ingest.SetUvSets(std::move(uvSets));
+    ingest.SetAttributeSets(std::move(uvSets));
 
 	const size_t vertexCount = rawData->size() / static_cast<size_t>(vertexSize);
 	ingest.ReserveVertices(vertexCount);

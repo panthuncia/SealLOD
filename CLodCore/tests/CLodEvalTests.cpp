@@ -624,7 +624,7 @@ void ForEachSimplifiedTriangle(const CachedMesh& mesh, Visit&& visit)
 					for (int corner = 0; corner < 3; ++corner) {
 						decoded[corner].position = page.Position(meshlet, corners[corner]);
 						decoded[corner].normal = page.Normal(meshlet, corners[corner]);
-						decoded[corner].uv = page.UvSetCount() > 0u ? page.Uv(meshletIndex, meshlet, 0u, corners[corner]) : DirectX::XMFLOAT2{};
+						decoded[corner].uv = page.AttributeSetCount() > 0u ? page.Attribute(meshletIndex, meshlet, 0u, corners[corner]) : DirectX::XMFLOAT2{};
 					}
 					visit(decoded);
 				}
@@ -2099,7 +2099,7 @@ void TestTextureRemap(const fs::path& root)
 				const auto corners = page.Triangle(meshlet, triangle);
 				float linear[2] = {};
 				for (int corner = 0; corner < 3; ++corner) {
-					const DirectX::XMFLOAT2 uv = page.Uv(meshletIndex, meshlet, 0u, corners[corner]);
+					const DirectX::XMFLOAT2 uv = page.Attribute(meshletIndex, meshlet, 0u, corners[corner]);
 					linear[0] += uv.x / 3.0f;
 					linear[1] += uv.y / 3.0f;
 				}

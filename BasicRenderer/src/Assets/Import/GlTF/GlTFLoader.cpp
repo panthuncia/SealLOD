@@ -2366,7 +2366,7 @@ std::optional<br::import::ImportedAssetPayload> LoadImportedAssetFromSceneCache(
             std::vector<MeshUvSetData> uvSets(primitive.uvSetCount);
             for (uint32_t set = 0; set < primitive.uvSetCount; ++set)
                 uvSets[set].name = set < primitive.uvSetNames.size() ? primitive.uvSetNames[set] : "TEXCOORD_" + std::to_string(set);
-            ingest.SetUvSets(std::move(uvSets));
+            ingest.SetAttributeSets(std::move(uvSets));
             meshes[index] = ingest.Build(realizer.GetMaterial(primitive.material), std::move(prebuilt[index]), MeshCpuDataPolicy::ReleaseAfterUpload);
         }
 

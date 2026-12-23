@@ -970,7 +970,7 @@ namespace USDLoader {
 					subset.inferredDoubleSided ||
 					subset.result.forceDoubleSidedPreview;
 				if (bucket.representativeUvSets.empty()) {
-					bucket.representativeUvSets = subset.result.ingest.GetUvSets();
+					bucket.representativeUvSets = subset.result.ingest.GetAttributeSets();
 				}
 				if (bucket.staticTextureOverrideSourceName.empty()) {
 					bucket.staticTextureOverrideSourceName = subset.staticTextureOverrideSourceName.empty()

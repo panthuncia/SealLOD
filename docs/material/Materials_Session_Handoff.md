@@ -31,7 +31,7 @@ GPU A/Bs were within 3% at every stage that changed the compiled code.
 - BR `meshopt_improvements`: 8 commits, up to `8d4a5a38` plus this handoff.
 - SARP `org-rebuild`: 8 commits, up to `04de8da` plus this handoff's bump.
 
-**Next free rows:** D221, W308 (the store index and gate ctest fixes took D219 and D220; D198's fix took W307 and retired W210; the gate took D218; AP1 took D213 and D214, AP2 D215 and W304, AP3 W305, the gate's preparation D216, D217 and W306).
+**Next free rows:** D227, W308 (the store index and gate ctest fixes took D219 and D220; D198's fix took W307 and retired W210; the gate took D218; AP1 took D213 and D214, AP2 D215 and W304, AP3 W305, the gate's preparation D216, D217 and W306).
 
 ### 00.2 State of the machine the next session inherits
 
@@ -124,7 +124,6 @@ preprocess falls at the end. Then do items 3 and 4 of the reuse decisions.
   - W300: the compile schedule's weights are estimated, not timed. Time them on the next cold preprocess.
   - W302: the GPU test harness's DXC isn't on tbbmalloc.
   - W303: a renderer's own generated folder is not pruned.
-  - D210: the coverage dispatch leaves out blended class 3 programs.
   - D211: an empty `unbound` list for providers' defaults.
 - **Still open from OP11:** §0.0's 13 owner items, including D197, D196 and ORG's
   `materials/d159-resolver-hint` merge.

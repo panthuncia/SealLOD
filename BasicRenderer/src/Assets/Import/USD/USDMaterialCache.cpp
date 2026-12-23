@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +32,7 @@ constexpr std::wstring_view kManifestFileName = L"usd_assembly_materials_v1.bin"
 class Writer {
 public:
 	explicit Writer(const std::filesystem::path& path) : stream(path, std::ios::binary | std::ios::trunc) {}
+	void Bytes(const void* data, std::size_t size) { stream.write(static_cast<const char*>(data), static_cast<std::streamsize>(size)); }
 	template <typename T> void Pod(const T& value) { stream.write(reinterpret_cast<const char*>(&value), sizeof(value)); }
 	void String(const std::string& value) {
 		const std::uint64_t size = value.size(); Pod(size);
@@ -49,6 +51,7 @@ private:
 class Reader {
 public:
 	explicit Reader(const std::filesystem::path& path) : stream(path, std::ios::binary) {}
+	bool Bytes(void* data, std::size_t size) { return static_cast<bool>(stream.read(static_cast<char*>(data), static_cast<std::streamsize>(size))); }
 	template <typename T> bool Pod(T& value) { return static_cast<bool>(stream.read(reinterpret_cast<char*>(&value), sizeof(value))); }
 	bool String(std::string& value) {
 		std::uint64_t size = 0; if (!Pod(size) || size > (64ull << 20)) return false;
@@ -65,13 +68,36 @@ private:
 	std::ifstream stream;
 };
 
+// Field by field: an unset factor's value and the bytes after a trailing bool are never initialized, and a manifest written
+// from raw memory would differ between two imports of the same source.
+void WriteFactor(Writer& out, const DefaultedOptional<float>& factor) {
+	out.Pod(factor.DefaultValue()); out.Pod(factor.HasValue()); out.Pod(factor.Get());
+}
+
+bool ReadFactor(Reader& in, DefaultedOptional<float>& factor) {
+	float defaultValue = 0.0f, value = 0.0f; std::uint8_t hasValue = 0;
+	if (!in.Pod(defaultValue) || !in.Pod(hasValue) || !in.Pod(value)) return false;
+	factor = hasValue != 0 ? DefaultedOptional<float>(defaultValue, value) : DefaultedOptional<float>(defaultValue);
+	return true;
+}
+
+constexpr std::size_t kOpenPBRFloatBytes = offsetof(OpenPBRMaterialParameters, geometryThinWalled);
+
+void WriteOpenPBR(Writer& out, const OpenPBRMaterialParameters& value) {
+	out.Bytes(&value, kOpenPBRFloatBytes); out.Pod(value.geometryThinWalled);
+}
+
+bool ReadOpenPBR(Reader& in, OpenPBRMaterialParameters& value) {
+	return in.Bytes(&value, kOpenPBRFloatBytes) && in.Pod(value.geometryThinWalled);
+}
+
 void WriteBinding(Writer& out, const TextureAndConstant& value) {
-	out.Pod(value.factor); out.Vector(value.channels); out.Pod(value.uvSetIndex); out.String(value.uvSetName); out.String(value.sourcePath); out.Pod(value.sourceColorSpace);
+	WriteFactor(out, value.factor); out.Vector(value.channels); out.Pod(value.uvSetIndex); out.String(value.uvSetName); out.String(value.sourcePath); out.Pod(value.sourceColorSpace);
 }
 
 bool ReadBinding(Reader& in, TextureAndConstant& value) {
 	value.texture.reset();
-	return in.Pod(value.factor) && in.Vector(value.channels) && in.Pod(value.uvSetIndex) && in.String(value.uvSetName) && in.String(value.sourcePath) && in.Pod(value.sourceColorSpace);
+	return ReadFactor(in, value.factor) && in.Vector(value.channels) && in.Pod(value.uvSetIndex) && in.String(value.uvSetName) && in.String(value.sourcePath) && in.Pod(value.sourceColorSpace);
 }
 
 template <typename Fn> void ForBindings(MaterialDescription& value, Fn&& fn) {
@@ -96,7 +122,7 @@ void WriteMaterial(Writer& out, MaterialDescription value) {
 	out.Pod(static_cast<std::uint32_t>(value.additionalTextures.size()));
 	for (const auto& additional : value.additionalTextures) { out.Pod(additional.role); out.Pod(additional.color); }
 	ForBindings(value, [&](TextureAndConstant& binding) { WriteBinding(out, binding); });
-	out.Pod(value.openPBR); out.Pod(value.glintEnabled); out.Pod(value.glint); out.Pod(value.uvTransform);
+	WriteOpenPBR(out, value.openPBR); out.Pod(value.glintEnabled); out.Pod(value.glint); out.Pod(value.uvTransform);
 	// Version 8: the source fields material lowering reads (docs/material/Slab_Implementation_Plan.md P3.6), so a manifest
 	// replay lowers to the same slab program as a fresh import.
 	out.Pod(value.sourceMaterialIdentity); out.Pod(value.semanticFamily); out.Pod(value.surfaceFlags); out.Pod(value.diagnosticReason);
@@ -121,7 +147,7 @@ bool ReadMaterial(Reader& in, MaterialDescription& value) {
 		if (!in.Pod(additional.role) || !in.Pod(additional.color)) return false;
 	}
 	bool ok = true; ForBindings(value, [&](TextureAndConstant& binding) { ok = ok && ReadBinding(in, binding); });
-	return ok && in.Pod(value.openPBR) && in.Pod(value.glintEnabled) && in.Pod(value.glint) && in.Pod(value.uvTransform) &&
+	return ok && ReadOpenPBR(in, value.openPBR) && in.Pod(value.glintEnabled) && in.Pod(value.glint) && in.Pod(value.uvTransform) &&
 		in.Pod(value.sourceMaterialIdentity) && in.Pod(value.semanticFamily) && in.Pod(value.surfaceFlags) && in.Pod(value.diagnosticReason) &&
 		in.Pod(value.resolvedSpecularF0) && in.Pod(value.legacySpecularColor) && in.Pod(value.legacySpecularStrength) && in.Pod(value.sourceGlossiness) &&
 		in.Pod(value.glossToRoughnessConvention) && in.Pod(value.sourceFamily) && in.String(value.extensionKind.name) &&

@@ -1436,7 +1436,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
             uvSets.push_back(std::move(set));
         }
     }
-    ingest.SetUvSets(std::move(uvSets));
+    ingest.SetAttributeSets(std::move(uvSets));
 	// Extensions/MeshCollisionProxy.h: a plugin asked for this source's collision proxy. On a cache hit the source is read
 	// for the proxy alone and dropped again below.
 	const std::uint32_t collisionProxyTriangles = br::extensions::MeshCollisionProxyRequest(doc.sourcePath.generic_string());

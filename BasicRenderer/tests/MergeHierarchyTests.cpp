@@ -491,8 +491,8 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 		std::memcpy(&desc, page.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
 		words[m] = TestHostWord(desc);
 	}
-	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionArrayOffset, &header.normalArrayOffset, &header.colorArrayOffset,
-			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
+	for (uint32_t* offset : { &header.attributeDescriptorOffset, &header.positionArrayOffset, &header.normalArrayOffset, &header.colorArrayOffset,
+			 &header.jointArrayOffset, &header.weightArrayOffset, &header.attributeBitstreamDirectoryOffset, &header.triangleStreamOffset,
 			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
 		if (*offset != 0u) *offset += shift;
 	}
@@ -502,18 +502,18 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 	std::memcpy(out.data(), &header, sizeof(header));
 	std::memcpy(out.data() + at, words.data(), words.size() * sizeof(uint32_t));
 	// The UV bitstream directory and the UV descriptors' appearance block offsets are page offsets too.
-	for (uint32_t set = 0; header.uvBitstreamDirectoryOffset != 0u && set < header.uvSetCount; ++set) {
+	for (uint32_t set = 0; header.attributeBitstreamDirectoryOffset != 0u && set < header.attributeSetCount; ++set) {
 		uint32_t entry = 0;
-		std::memcpy(&entry, out.data() + header.uvBitstreamDirectoryOffset + set * 4u, sizeof(entry));
+		std::memcpy(&entry, out.data() + header.attributeBitstreamDirectoryOffset + set * 4u, sizeof(entry));
 		entry += shift;
-		std::memcpy(out.data() + header.uvBitstreamDirectoryOffset + set * 4u, &entry, sizeof(entry));
+		std::memcpy(out.data() + header.attributeBitstreamDirectoryOffset + set * 4u, &entry, sizeof(entry));
 	}
-	for (uint32_t d = 0; header.uvDescriptorOffset != 0u && d < header.meshletCount * header.uvSetCount; ++d) {
-		org::clod::CLodMeshletUvDescriptor uv{};
-		std::memcpy(&uv, out.data() + header.uvDescriptorOffset + d * sizeof(uv), sizeof(uv));
+	for (uint32_t d = 0; header.attributeDescriptorOffset != 0u && d < header.meshletCount * header.attributeSetCount; ++d) {
+		org::clod::CLodMeshletAttributeDescriptor uv{};
+		std::memcpy(&uv, out.data() + header.attributeDescriptorOffset + d * sizeof(uv), sizeof(uv));
 		if (uv.uvRemapOffset != 0u) uv.uvRemapOffset += shift;
 		if (uv.normalSpreadOffset != 0u) uv.normalSpreadOffset += shift;
-		std::memcpy(out.data() + header.uvDescriptorOffset + d * sizeof(uv), &uv, sizeof(uv));
+		std::memcpy(out.data() + header.attributeDescriptorOffset + d * sizeof(uv), &uv, sizeof(uv));
 	}
 	return out;
 }

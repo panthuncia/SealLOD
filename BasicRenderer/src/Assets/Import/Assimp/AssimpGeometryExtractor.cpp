@@ -230,7 +230,7 @@ ExtractionResult ExtractAll(const aiScene* pScene, const std::string& sourceFile
 		// Populate MeshIngestBuilder
 		MeshIngestBuilder ingest(vertexSize, hasBones ? skinningVertexSize : 0, meshFlags,
 			org::clod::GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier));
-        ingest.SetUvSets(std::move(uvSets));
+        ingest.SetAttributeSets(std::move(uvSets));
 		ingest.ReserveVertices(numVertices);
 		if (hasBones) {
 			ingest.ReserveVertices(numVertices);

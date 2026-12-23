@@ -267,7 +267,7 @@ the later opt-in stages: replacement vertices, optimal placement, controlled top
 [docs/clod-appearance-stage6.md](docs/clod-appearance-stage6.md) is stage 6's design (independent appearance: remap and baked
 atlases, filtered normals) and its increments: the texture term of the appearance channel, CLodEval's `quality.texture`, its colour
 weighting, opt-in UV remap blocks in triangle pages (a material-evaluation lookup, `clodUvRemap.hlsli`), the builder defaults (the
-recommended build) and the single CLod cache format (schema 85).
+recommended build) and the single CLod cache format (schema 86).
 
 [docs/renderer-architecture.md](docs/renderer-architecture.md) covers renderer boundaries: ownership contracts,
 cross-subsystem dependencies and placement rules. [docs/unified-binding-ownership.md](docs/unified-binding-ownership.md)

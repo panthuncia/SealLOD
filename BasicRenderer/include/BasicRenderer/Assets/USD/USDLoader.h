@@ -41,6 +41,10 @@ namespace USDLoader {
 		std::vector<std::string> objectReyesTriplanarProjectionTexturePaths;
 		std::vector<std::string> objectReyesTripleTapStochasticTexturePaths;
 		std::unordered_map<std::string, float> objectReyesDisplacementScaleOverrides;
+		// Read a mesh's source geometry even when its CLod entry is cached. An importer that stores what it imported needs it: skipping
+		// the read leaves out the prototype geometry, the UV set names and the vertex format, so what it stores would depend on whether
+		// the entry was already there. The CLod entry itself is still reused.
+		bool readCachedMeshGeometry = false;
 		bool objectReyesNifMatched = false;
 		bool objectReyesSurfaceSamplingEnabled = false;
 		ObjectSurfaceSamplingMode objectReyesSurfaceSamplingMode = ObjectSurfaceSamplingMode::None;

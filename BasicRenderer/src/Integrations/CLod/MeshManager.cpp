@@ -255,6 +255,8 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	registration.meshIdentity = mesh->GetGlobalID();
 	registration.skinned = skinned;
 	registration.vertexFlags = meshData.vertexFlags;
+	// A tree in the wind sways about its rest pose, so rays keep it, at that pose.
+	if (mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups()) registration.vertexFlags |= org::clod::kVertexTracedAtRest;
 	registration.vertexByteSize = meshData.vertexByteSize;
 	registration.numVertices = meshData.numVertices;
 	registration.portalParts.reserve(mesh->GetPortalParts().size());

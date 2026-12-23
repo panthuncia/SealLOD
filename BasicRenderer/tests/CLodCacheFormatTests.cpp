@@ -189,9 +189,9 @@ void CheckPageMutationsRefused(const std::vector<std::vector<std::byte>>& pages)
 		CHECK(refused(last + offsetof(CLodMeshletDescriptor, triangleByteOffset), desc.triangleByteOffset + 3u));
 		CHECK(refused(last + offsetof(CLodMeshletDescriptor, triangleCountAndRefinedGroup), desc.triangleCountAndRefinedGroup + 2u));
 		CHECK(refused(last + offsetof(CLodMeshletDescriptor, kindFlagsAndBoneCount), desc.kindFlagsAndBoneCount + (1u << 16u)));
-		if (header.uvSetCount != 0u) {
-			CHECK(refused(header.uvBitstreamDirectoryOffset, load(page, header.uvBitstreamDirectoryOffset, 0u) + 4u));
-			CHECK(refused(header.uvDescriptorOffset + offsetof(CLodMeshletUvDescriptor, uvBitOffset), 0x7FFFFFFFu));
+		if (header.attributeSetCount != 0u) {
+			CHECK(refused(header.attributeBitstreamDirectoryOffset, load(page, header.attributeBitstreamDirectoryOffset, 0u) + 4u));
+			CHECK(refused(header.attributeDescriptorOffset + offsetof(CLodMeshletAttributeDescriptor, bitOffset), 0x7FFFFFFFu));
 		}
 		const std::vector<std::byte> truncated(page.begin(), page.end() - 4);
 		CHECK(!CLodCache::TrianglePage::Parse(truncated, parsed));
@@ -247,10 +247,14 @@ void CheckTerminalGeometryMatchesSource(
 void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source)
 {
 	const org::clod::ClusterLODPrebuildArtifacts artifacts = Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
-	const org::clod::ClusterLODPrebuiltData& built = artifacts.prebuiltData;
+	org::clod::ClusterLODPrebuiltData built = artifacts.prebuiltData;
 	CHECK(built.groups.size() > 1u);
 	CHECK(built.voxelPageCount == 0u);
 	CHECK(built.maxDepth > 0u);
+	// The source's vertex format, which a mesh made from the entry alone takes (MeshIngestBuilder::Build).
+	built.vertexFlags = org::clod::kVertexNormals | org::clod::kVertexSkinned;
+	built.vertexByteSize = 24u;
+	built.skinningVertexByteSize = 56u;
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/triangles", "", false };
 	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, artifacts.cacheBuildData.AsPayload()));
@@ -264,6 +268,9 @@ void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source
 	CHECK(loaded.segments.size() == built.segments.size());
 	CHECK(loaded.nodes.size() == built.nodes.size());
 	CHECK(loaded.trianglePageCount == built.trianglePageCount);
+	CHECK(loaded.vertexFlags == built.vertexFlags);
+	CHECK(loaded.vertexByteSize == built.vertexByteSize);
+	CHECK(loaded.skinningVertexByteSize == built.skinningVertexByteSize);
 
 	const auto pages = ReadAllPages(opened);
 	CHECK(pages.size() == artifacts.cacheBuildData.meshPageBlobs.size());
@@ -723,12 +730,12 @@ void TestAttributeSetRoundTrip(const fs::path& root, const SourceMesh& source)
 			++g_failures;
 			continue;
 		}
-		CHECK(page.UvSetCount() == 2u);
+		CHECK(page.AttributeSetCount() == 2u);
 		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
 			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
-			CHECK(page.UvComponents(meshletIndex, 0u) == 2u && page.UvComponents(meshletIndex, 1u) == 1u && page.UvComponents(meshletIndex, 2u) == 0u);
+			CHECK(page.AttributeComponents(meshletIndex, 0u) == 2u && page.AttributeComponents(meshletIndex, 1u) == 1u && page.AttributeComponents(meshletIndex, 2u) == 0u);
 			for (uint32_t vertex = 0; vertex < meshlet.vertexCount; ++vertex) {
-				const DirectX::XMFLOAT2 value = page.Uv(meshletIndex, meshlet, 1u, vertex);
+				const DirectX::XMFLOAT2 value = page.Attribute(meshletIndex, meshlet, 1u, vertex);
 				CHECK(value.y == 0.0f);
 				lowest = std::min(lowest, value.x);
 				highest = std::max(highest, value.x);
@@ -866,11 +873,11 @@ std::vector<std::byte> StripHostWords(const std::vector<std::byte>& page)
 	org::clod::CLodPageHeader header{};
 	std::memcpy(&header, page.data(), sizeof(header));
 	if ((header.attributeMask & org::clod::CLOD_PAGE_ATTRIBUTE_HOST_WORDS) == 0u) return page;
-	CHECK(header.uvSetCount == 0u);
+	CHECK(header.attributeSetCount == 0u);
 	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(org::clod::CLodMeshletDescriptor));
 	const uint32_t shift = (header.meshletCount * 4u + 3u) & ~3u;
-	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionArrayOffset, &header.normalArrayOffset, &header.colorArrayOffset,
-			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
+	for (uint32_t* offset : { &header.attributeDescriptorOffset, &header.positionArrayOffset, &header.normalArrayOffset, &header.colorArrayOffset,
+			 &header.jointArrayOffset, &header.weightArrayOffset, &header.attributeBitstreamDirectoryOffset, &header.triangleStreamOffset,
 			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
 		if (*offset != 0u) *offset -= shift;
 	}
@@ -949,7 +956,7 @@ void TestClusterHostWord(const fs::path& root)
 			continue;
 		}
 		CHECK(page.HasHostWords() && !plainPage.HasHostWords());
-		CHECK(page.Header().uvDescriptorOffset == 0u &&
+		CHECK(page.Header().attributeDescriptorOffset == 0u &&
 			page.Header().positionArrayOffset == plainPage.Header().positionArrayOffset + ((page.MeshletCount() * 4u + 3u) & ~3u));
 		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
 			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
@@ -1026,6 +1033,109 @@ void TestClusterHostWord(const fs::path& root)
 	}
 }
 
+// A dome around the normal where the tangent basis switches axis (z = 0.999): a page's tangent, read back as the shaders read it, is
+// the source's everywhere. The basis comes from the stored normal on both sides; from the exact one the writer took the other axis
+// for the few normals that rounding moves across the switch.
+void TestTangentFramesRoundTrip()
+{
+	constexpr uint32_t kFlags = VertexFlags::VERTEX_NORMALS | VertexFlags::VERTEX_TANGENTS;
+	const size_t tangentOffset = org::clod::VertexLayout::TangentOffset(kFlags);
+	const size_t stride = tangentOffset + sizeof(DirectX::XMFLOAT4);
+	constexpr uint32_t kRings = 24u, kSpokes = 256u;
+	const auto normalAt = [](uint32_t ring, uint32_t spoke) {
+		const float z = 0.999f + (static_cast<float>(ring) - 11.5f) * 2.0e-6f;
+		const float angle = 6.2831853f * static_cast<float>(spoke) / static_cast<float>(kSpokes);
+		const float radius = std::sqrt(1.0f - z * z);
+		return DirectX::XMFLOAT3{ radius * std::cos(angle), radius * std::sin(angle), z };
+	};
+	std::vector<std::byte> vertices;
+	std::vector<uint32_t> indices;
+	for (uint32_t ring = 0; ring < kRings; ++ring) {
+		for (uint32_t spoke = 0; spoke < kSpokes; ++spoke) {
+			const DirectX::XMFLOAT3 normal = normalAt(ring, spoke);
+			// The position names the vertex: (spoke, ring).
+			const DirectX::XMFLOAT3 position{ static_cast<float>(spoke), static_cast<float>(ring), 0.0f };
+			const float length = std::sqrt(normal.x * normal.x + normal.z * normal.z);
+			const DirectX::XMFLOAT4 tangent{ normal.z / length, 0.0f, -normal.x / length, ring % 2u == 0u ? 1.0f : -1.0f };
+			const size_t offset = vertices.size();
+			vertices.resize(offset + stride);
+			std::memcpy(vertices.data() + offset + MeshVertexLayout::PositionOffset, &position, sizeof(position));
+			std::memcpy(vertices.data() + offset + MeshVertexLayout::NormalOffset, &normal, sizeof(normal));
+			std::memcpy(vertices.data() + offset + tangentOffset, &tangent, sizeof(tangent));
+			if (ring + 1u < kRings && spoke + 1u < kSpokes) {
+				const uint32_t a = ring * kSpokes + spoke;
+				indices.insert(indices.end(), { a, a + 1u, a + kSpokes + 1u, a, a + kSpokes + 1u, a + kSpokes });
+			}
+		}
+	}
+	const org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
+		vertices, static_cast<uint32_t>(stride), nullptr, 0u, indices, {}, kFlags, org::clod::GetDefaultBuilderSettings());
+	uint32_t checked = 0, wrong = 0;
+	for (const std::vector<std::byte>& bytes : artifacts.cacheBuildData.meshPageBlobs) {
+		org::clod::CLodCache::TrianglePage page;
+		if (org::clod::CLodCache::GetPageKind(bytes) != org::clod::CLodCache::PageKind::Triangle || !org::clod::CLodCache::TrianglePage::Parse(bytes, page)) continue;
+		CHECK(page.HasTangentFrames());
+		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
+			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
+			for (uint32_t vertex = 0; vertex < meshlet.vertexCount; ++vertex) {
+				const DirectX::XMFLOAT3 position = page.Position(meshlet, vertex);
+				const auto spoke = static_cast<uint32_t>(std::lround(position.x)), ring = static_cast<uint32_t>(std::lround(position.y));
+				// Coarser groups solve moved vertices' normals and tangents: only a source vertex with its own normal is compared.
+				if (ring >= kRings || spoke >= kSpokes || position.x != static_cast<float>(spoke) || position.y != static_cast<float>(ring)) continue;
+				const DirectX::XMFLOAT3 normal = normalAt(ring, spoke), stored = page.Normal(meshlet, vertex);
+				if (std::abs(stored.x - normal.x) + std::abs(stored.y - normal.y) > 2.0e-4f) continue;
+				const DirectX::XMFLOAT4 tangent = page.Tangent(meshlet, vertex);
+				const float length = std::sqrt(normal.x * normal.x + normal.z * normal.z);
+				const float cosine = (tangent.x * normal.z - tangent.z * normal.x) / length;
+				++checked;
+				if (cosine < 0.999f || (tangent.w > 0.0f) != (ring % 2u == 0u)) ++wrong;
+			}
+		}
+	}
+	std::fprintf(stderr, "tangent frames: %u vertices checked, %u wrong\n", checked, wrong);
+	CHECK(checked >= kRings * kSpokes && wrong == 0u);
+}
+
+// What names an entry: settings other than the defaults (MeshCacheIdentity::builderSettings), and the pages a container holds.
+void TestIdentity(const fs::path& root)
+{
+	constexpr const char* kAsset = "clod_format_test.identity";
+	org::clod::ClusterLODBuilderSettings settings = org::clod::GetDefaultBuilderSettings(kAsset);
+	CHECK(org::clod::CLodCache::BuilderSettingsCacheKey(settings, kAsset) == 0u);
+	settings.doubleSidedVoxelSourceNormals = !settings.doubleSidedVoxelSourceNormals; // named by the identity's own field
+	CHECK(org::clod::CLodCache::BuilderSettingsCacheKey(settings, kAsset) == 0u);
+	settings.voxelRaysPerCell += 1u;
+	const uint64_t rays = org::clod::CLodCache::BuilderSettingsCacheKey(settings, kAsset);
+	settings.simplifyTangentWeight *= 2.0f;
+	const uint64_t raysAndTangents = org::clod::CLodCache::BuilderSettingsCacheKey(settings, kAsset);
+	CHECK(rays != 0u && raysAndTangents != 0u && rays != raysAndTangents);
+
+	// The same key with other settings is another entry, and each container has the hash of its own pages.
+	const SourceMesh coarse = MakeBumpySheet(24u), fine = MakeBumpySheet(32u);
+	const auto save = [&](const SourceMesh& mesh, uint64_t builderSettings) {
+		const org::clod::ClusterLODPrebuildArtifacts artifacts = Build(mesh, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
+		const org::clod::CLodCacheLoader::MeshCacheIdentity identity{ .sourceIdentifier = kAsset, .primPath = "/identity", .builderSettings = builderSettings };
+		CHECK(!org::clod::CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		const auto loaded = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
+		CHECK(loaded.has_value());
+		return loaded ? fs::path(org::clod::CLodCache::ResolveContainerPath(loaded->cacheSource)) : fs::path();
+	};
+	const fs::path first = save(coarse, 0u), second = save(coarse, rays), third = save(fine, raysAndTangents);
+	CHECK(first != second && second != third);
+	const uint64_t hash = org::clod::CLodCache::ReadContainerContentHash(first);
+	CHECK(hash != 0u && hash == org::clod::CLodCache::ReadContainerContentHash(second) && hash != org::clod::CLodCache::ReadContainerContentHash(third));
+	CHECK(org::clod::CLodCache::ReadContainerContentHash(root / "missing.clodbin") == 0u);
+
+	// A container of another page layout is not read (its header's last word is the layout's hash).
+	{
+		std::fstream file(third, std::ios::binary | std::ios::in | std::ios::out);
+		file.seekp(24);
+		file.put('\x5A');
+	}
+	CHECK(org::clod::CLodCache::ReadContainerContentHash(third) == 0u);
+}
+
 // A bit field a value does not fit throws instead of losing its top bits (a mesh of more than 65,534 groups used to wrap its
 // clusters' refined groups).
 void TestPagePackingLimits()
@@ -1092,7 +1202,7 @@ void TestOpacityMicromapRoundTrip(const fs::path& root)
 	org::clod::CLodCache::OpacityMicromapFileInfo info{};
 	info.identity = identity;
 	info.subdivisionLevel = 4u;
-	info.containerBytes = 123456u;
+	info.containerHash = 123456u;
 	info.groupCount = 3u;
 	std::string error;
 	CHECK(org::clod::CLodCache::SaveOpacityMicromaps(path, info, std::span(&group, 1), &error));
@@ -1331,6 +1441,8 @@ int main()
 		TestOpenFailures(root);
 		TestAppearanceBlocksRoundTrip(root, source);
 		TestAttributeSetRoundTrip(root, source);
+		TestTangentFramesRoundTrip();
+		TestIdentity(root);
 		TestPagePackingLimits();
 		TestDefaultsAndCacheKey();
 		TestClusterHostWord(root);

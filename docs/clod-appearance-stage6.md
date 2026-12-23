@@ -447,18 +447,21 @@ without a default feature, set its variable to `0`.
 
 ### The cache key
 
-The build key covers the **effective** value of every simplification and appearance setting (`ComputeBuildConfigHash` and
-`HashSimplificationSettings` in [CLodCache.cpp](../Plugins/ClusterLOD/src/Cache/CLodCache.cpp)): the struct defaults under the
-environment. A variable set to its default value keys the same caches as leaving it unset, and changing a default invalidates the
-caches built under the old one. For an asset with an asset settings rule, the rule document is hashed, and every variable that is
-set also enters by its text, since there a variable equal to the struct default can differ from unset. The material appearance
-enters through the mesh's identity (`|appearance=<hash>`, above), not the build key.
+The build key (`ComputeBuildConfigHash` in [CLodCache.cpp](../Plugins/ClusterLOD/src/Cache/CLodCache.cpp)) covers the builder's
+revision, the schema version, the page layout's hash (generated from the format's schema) and the **effective** value of every
+setting that changes the output (`HashBuilderSettings`): the struct defaults, then the asset's rule in the settings document, then the
+environment. A variable or a rule that sets a default keys the same caches as leaving it unset, and changing a default invalidates the
+caches built under the old one. Bump `kBuilderRevision` when the output changes for the same settings and layout. The material
+appearance enters through the mesh's identity (`|appearance=<hash>`, above), and settings a host passes in enter there too
+(`BuilderSettingsCacheKey`), not the build key.
 
-### The single cache format (schema 85)
+### The single cache format (schema 86)
 
-The cache schema is `kSchemaVersion = 85` ([CLodCache.h](../Plugins/ClusterLOD/include/CLod/CLodCache.h)). A binary reads only
+The cache schema is `kSchemaVersion = 86` ([CLodCache.h](../Plugins/ClusterLOD/include/ORGClusterLOD/CLodCache.h)). A binary reads only
 its own version: older caches are rejected and rebuilt.
 
+- **86**: the metadata stores the vertex format the mesh was built from (flags and sizes), so a mesh made from its entry alone is
+  skinned exactly when a fresh build is.
 - **84**: one metadata layout for every mesh. The appearance block counts (`uvRemapClusters`, `uvRemapBytes`,
   `normalSpreadClusters`, `normalSpreadBytes`) are always written, zero for a mesh without blocks. Whether a cluster has a block
   is its page's attribute bits and its UV set 0 descriptor, not these counts. The remap blocks have one layout

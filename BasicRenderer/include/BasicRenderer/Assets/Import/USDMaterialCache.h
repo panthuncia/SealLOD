@@ -40,7 +40,8 @@ namespace USDMaterialCache {
 // Version 20 (OP11.5b): the Skyrim source's argument block is version 5 (its Community Shaders PBR record, read from BRNifly's
 // brnifly:communityShadersPbr; the demo's fixtures only).
 // Version 21 (AP1): a network names its nodes and types as MaterialX does, and the library's are orgm_ (br_ before); same layout.
-inline constexpr std::uint32_t kManifestVersion = 21;
+// Version 22: a binding's factor and the OpenPBR parameters field by field, so two imports of one source write the same bytes.
+inline constexpr std::uint32_t kManifestVersion = 22;
 
 struct AssemblyMaterialEntry {
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity;

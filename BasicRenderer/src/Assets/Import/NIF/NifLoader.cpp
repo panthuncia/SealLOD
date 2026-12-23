@@ -1102,6 +1102,7 @@ USDLoader::InMemoryStageOptions MakeStageOptions(
     const std::string& normalizedCacheKey)
 {
     USDLoader::InMemoryStageOptions options{};
+    options.readCachedMeshGeometry = true;
     options.sourceIdentifier = sourceIdentifier;
     options.sourceDirectory = sourceDirectory;
     options.textureSearchRoots = textureSearchRoots;
@@ -2401,7 +2402,7 @@ bool PrebuiltContainsObjectReyesAtlasUvSet(
 		org::clod::CLodPageHeader header{};
 		std::memcpy(std::addressof(header), page.data(), sizeof(header));
 		if (header.formatAndKind != org::clod::CLOD_TRIANGLE_PAGE_MAGIC ||
-			requiredUvSetIndex >= header.uvSetCount) {
+			requiredUvSetIndex >= header.attributeSetCount) {
 			return false;
 		}
 	}

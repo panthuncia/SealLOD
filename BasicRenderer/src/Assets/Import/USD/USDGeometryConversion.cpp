@@ -481,7 +481,10 @@ namespace USDLoader {
 			resolvedDesc.geometricDisplacementMin = preprocessResult->objectAtlasDisplacementMin;
 			resolvedDesc.geometricDisplacementMax = preprocessResult->objectAtlasDisplacementMax;
 		}
-		if (preprocessResult) {
+		// Only a surface sampled in object space reads the density. It differs from mesh to mesh, so on any other material it would
+		// only keep meshes from sharing one.
+		if (preprocessResult && (resolvedDesc.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None ||
+			resolvedDesc.objectSurfaceUseTriplanarProjection || resolvedDesc.objectSurfaceUseTripleTapStochastic)) {
 			resolvedDesc.objectSurfaceTexelDensity = preprocessResult->objectSurfaceTexelDensity;
 		}
 		// BR_TEST_REYES_ANY_HEIGHT=1 (test only, Material.h): a displaced material's own height map is its object Reyes atlas.
@@ -542,7 +545,7 @@ namespace USDLoader {
 		}
 		const std::vector<std::byte>& vertices = result.ingest.GetVertices();
 		const std::vector<std::uint32_t>& indices = result.ingest.GetIndices();
-		const std::vector<MeshUvSetData>& uvSets = result.ingest.GetUvSets();
+		const std::vector<MeshUvSetData>& uvSets = result.ingest.GetAttributeSets();
 		const std::uint32_t vertexSize = result.ingest.GetVertexSize();
 		const std::uint32_t vertexFlags = result.ingest.GetFlags();
 		if (vertexSize == 0u ||
@@ -997,7 +1000,7 @@ namespace USDLoader {
 
 		std::vector<std::byte> vertices;
 		std::vector<std::uint32_t> indices;
-		std::vector<MeshUvSetData> uvSets = first.ingest.GetUvSets();
+		std::vector<MeshUvSetData> uvSets = first.ingest.GetAttributeSets();
 		std::size_t totalVertexCount = 0;
 		std::size_t totalIndexCount = 0;
 		for (std::size_t index : group) {
@@ -1005,7 +1008,7 @@ namespace USDLoader {
 			if (result.ingest.GetVertexSize() != vertexSize ||
 				result.ingest.GetSkinningVertexSize() != skinningVertexSize ||
 				result.ingest.GetFlags() != vertexFlags ||
-				result.ingest.GetUvSets().size() != uvSets.size()) {
+				result.ingest.GetAttributeSets().size() != uvSets.size()) {
 				return std::nullopt;
 			}
 			totalVertexCount += result.ingest.GetVertices().size() / static_cast<std::size_t>(vertexSize);
@@ -1023,7 +1026,7 @@ namespace USDLoader {
 			const MeshPreprocessResult& result = preprocessed[index].value();
 			const std::vector<std::byte>& srcVertices = result.ingest.GetVertices();
 			const std::vector<std::uint32_t>& srcIndices = result.ingest.GetIndices();
-			const std::vector<MeshUvSetData>& srcUvSets = result.ingest.GetUvSets();
+			const std::vector<MeshUvSetData>& srcUvSets = result.ingest.GetAttributeSets();
 			vertices.insert(vertices.end(), srcVertices.begin(), srcVertices.end());
 			for (std::uint32_t srcIndex : srcIndices) {
 				indices.push_back(vertexBase + srcIndex);
@@ -1048,7 +1051,7 @@ namespace USDLoader {
 		}
 
 		MeshIngestBuilder ingest(vertexSize, 0u, vertexFlags, builderSettings);
-		ingest.SetUvSets(std::move(uvSets));
+		ingest.SetAttributeSets(std::move(uvSets));
 		ingest.ReserveVertices(totalVertexCount);
 		for (std::size_t vertexIndex = 0; vertexIndex < totalVertexCount; ++vertexIndex) {
 			ingest.AppendVertexBytes(vertices.data() + vertexIndex * static_cast<std::size_t>(vertexSize), vertexSize);
@@ -1172,7 +1175,7 @@ namespace USDLoader {
 			sources.push_back(br::import::ObjectReyesAtlasSourceMesh{
 				.vertices = std::addressof(normalizedVertices),
 				.indices = std::addressof(result.ingest.GetIndices()),
-				.uvSets = std::addressof(result.ingest.GetUvSets()),
+				.uvSets = std::addressof(result.ingest.GetAttributeSets()),
 				.vertexSize = vertexSize,
 				.vertexFlags = vertexFlags,
 				.materialIndex = static_cast<std::uint32_t>(groupEntry),
@@ -1381,7 +1384,7 @@ namespace USDLoader {
 			}
 
 			MeshIngestBuilder ingest(vertexSize, 0u, vertexFlags, builderSettings);
-			ingest.SetUvSets(std::vector<MeshUvSetData>(atlasResult.uvSets));
+			ingest.SetAttributeSets(std::vector<MeshUvSetData>(atlasResult.uvSets));
 			ingest.ReserveVertices(atlasVertexCount);
 			for (std::size_t vertexIndex = 0; vertexIndex < atlasVertexCount; ++vertexIndex) {
 				ingest.AppendVertexBytes(
@@ -1424,7 +1427,7 @@ namespace USDLoader {
 				std::memcpy(std::addressof(header), page.data(), sizeof(header));
 				atlasUvPresentInEveryPage =
 					header.formatAndKind == org::clod::CLOD_TRIANGLE_PAGE_MAGIC &&
-					atlasResult.atlasUvSetIndex < header.uvSetCount;
+					atlasResult.atlasUvSetIndex < header.attributeSetCount;
 			}
 			if (!atlasUvPresentInEveryPage) {
 				spdlog::error(
@@ -1641,7 +1644,7 @@ namespace USDLoader {
 					extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
 						retainArtifactsForAssetAssembly ||
 						(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
-					extractOptions.skipCachedClusterLODMeshBuilds = !extractOptions.retainClusterLODArtifacts &&
+					extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry && !extractOptions.retainClusterLODArtifacts &&
 						!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 					if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(extractOptions)) {
 						spdlog::info(
@@ -1680,7 +1683,7 @@ namespace USDLoader {
 						extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
 							retainArtifactsForAssetAssembly ||
 							(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
-						extractOptions.skipCachedClusterLODMeshBuilds = !extractOptions.retainClusterLODArtifacts &&
+						extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry && !extractOptions.retainClusterLODArtifacts &&
 							!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 						if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(extractOptions)) {
 							spdlog::info(
@@ -2070,7 +2073,7 @@ namespace USDLoader {
 					subset.staticTextureOverrideSourceName == mesh.GetPrim().GetName().GetString();
 				material = ResolveMaterialForMesh(
 					subset.material,
-					result.ingest.GetUvSets(),
+					result.ingest.GetAttributeSets(),
 					record.authoredDoubleSided || subset.inferredDoubleSided || result.forceDoubleSidedPreview,
 					subsetCameFromOwnerMesh ? mesh.GetPrim() : UsdPrim(),
 					std::addressof(result),

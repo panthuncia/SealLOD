@@ -277,8 +277,16 @@ std::shared_ptr<Mesh> MeshIngestBuilder::Build(
 		return nullptr;
 	}
 
+	// Built from the cache alone, without vertices: the cache entry has their format. A mesh whose flags depended on whether its
+	// entry was already cached would be skinned after one import and rigid after another.
+	if (m_vertexSize == 0u) {
+		m_flags |= prebuiltClusterLOD->vertexFlags;
+		m_vertexSize = prebuiltClusterLOD->vertexByteSize;
+		m_skinningVertexSize = prebuiltClusterLOD->skinningVertexByteSize;
+	}
+
 	auto vertices = std::make_unique<std::vector<std::byte>>(std::move(m_vertices));
-	auto uvSets = std::move(m_uvSets);
+	auto uvSets = std::move(m_attributeSets);
 
 	std::optional<std::unique_ptr<std::vector<std::byte>>> skinningVertices;
 	if (!m_skinningVertices.empty()) {

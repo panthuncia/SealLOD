@@ -3,7 +3,7 @@
   <!--
     The example module's providers (include/ExampleMaterialProviders/ExampleProviders.h), declared for a host whose materials
     compile from MaterialX node graphs: the module links no materials library, so this document is data the host loads as a
-    provider library (the orgm* attributes are that host's terms; BasicRenderer's Materials/ProviderLibrary.h). The files resolve
+    provider library (the orgm* attributes are that host's terms; ORGMaterials/ProviderLibrary.h). The files resolve
     under the module's prefix, ExampleProvidersShaders/. A material reads each by its orgm_external declaration name:
 
       example.ripple    Function: ExampleRipple (exampleProviders.hlsli), from the world position; no value past its radius
