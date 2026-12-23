@@ -279,7 +279,7 @@ void TestHierarchy(const Case& test)
 		for (uint32_t m = 0; m < header.meshletCount; ++m) {
 			org::clod::CLodMeshletDescriptor desc{};
 			std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
-			const uint32_t slot = org::clod::CLodDescriptorMaterialSlot(desc);
+			const uint32_t slot = desc.materialSlot;
 			CHECK(slot < 3u);
 			slotsSeen |= 1u << slot;
 		}
@@ -452,7 +452,7 @@ void CheckPagesRefineInside(const org::clod::ClusterLODPrebuildArtifacts& built)
 			for (uint32_t m = 0; m < header.meshletCount; ++m) {
 				org::clod::CLodMeshletDescriptor desc{};
 				std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
-				CHECK(static_cast<int32_t>(desc.triangleCountAndRefinedGroup >> 16u) - 1 < groupCount);
+				CHECK(org::clod::CLodDescRefinedGroupId(desc) < groupCount);
 			}
 		} else if (magic == org::clod::CLOD_VOXEL_PAGE_MAGIC) {
 			org::clod::CLodVoxelPageHeader header{};
@@ -491,7 +491,7 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 		std::memcpy(&desc, page.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
 		words[m] = TestHostWord(desc);
 	}
-	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionBitstreamOffset, &header.normalArrayOffset, &header.colorArrayOffset,
+	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionArrayOffset, &header.normalArrayOffset, &header.colorArrayOffset,
 			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
 			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
 		if (*offset != 0u) *offset += shift;
@@ -511,8 +511,8 @@ std::vector<std::byte> AddHostWords(const std::vector<std::byte>& page)
 	for (uint32_t d = 0; header.uvDescriptorOffset != 0u && d < header.meshletCount * header.uvSetCount; ++d) {
 		org::clod::CLodMeshletUvDescriptor uv{};
 		std::memcpy(&uv, out.data() + header.uvDescriptorOffset + d * sizeof(uv), sizeof(uv));
-		if (uv.reserved0 != 0u) uv.reserved0 += shift;
-		if (uv.reserved1 != 0u) uv.reserved1 += shift;
+		if (uv.uvRemapOffset != 0u) uv.uvRemapOffset += shift;
+		if (uv.normalSpreadOffset != 0u) uv.normalSpreadOffset += shift;
 		std::memcpy(out.data() + header.uvDescriptorOffset + d * sizeof(uv), &uv, sizeof(uv));
 	}
 	return out;
@@ -542,7 +542,7 @@ PageWordCounts CountPageWords(const std::vector<std::vector<std::byte>>& pages)
 			org::clod::CLodMeshletDescriptor desc{};
 			std::memcpy(&desc, blob.data() + header.descriptorOffset + m * sizeof(desc), sizeof(desc));
 			++counts.clusters;
-			counts.slotSum += org::clod::CLodDescriptorMaterialSlot(desc);
+			counts.slotSum += desc.materialSlot;
 			if (!hostWords) continue;
 			++counts.clustersInHostWordPages;
 			uint32_t word = 0;

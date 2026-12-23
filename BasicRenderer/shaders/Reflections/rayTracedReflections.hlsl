@@ -28,7 +28,7 @@ uint CLodRtReflectionHitMaterialSlot(uint4 packedCluster, uint drawRecord, uint 
         const CLodMeshletDescriptor descriptor = LoadMeshletDescriptor(slab, pageOffset, header.descriptorOffset,
             CLodVisibleClusterLocalMeshletIndex(packedCluster));
         paletteIndex = CLodPaletteIndexFromDescriptor(meshTemplate, CLodVisibleClusterGroupID(packedCluster), transformIndex,
-            CLodDescriptorMaterialSlot(descriptor));
+            descriptor.materialSlot);
     }
     return CLodResolveMaterialSlot(meshTemplate, paletteIndex);
 }

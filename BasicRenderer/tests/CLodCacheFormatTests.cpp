@@ -157,6 +157,48 @@ std::vector<std::vector<std::byte>> ReadAllPages(const org::clod::CLodCache::Ope
 	return std::move(payload.pageBlobs);
 }
 
+// The decoder lays a page out again from its clusters' counts, so a header, directory or cluster that disagrees with the rest of its
+// page is refused, for every page of a build.
+void CheckPageMutationsRefused(const std::vector<std::vector<std::byte>>& pages)
+{
+	using namespace org::clod;
+	const auto load = []<class T>(const std::vector<std::byte>& page, size_t offset, T value) {
+		std::memcpy(&value, page.data() + offset, sizeof(T));
+		return value;
+	};
+	size_t triangles = 0;
+	for (const auto& page : pages) {
+		if (CLodCache::GetPageKind(page) != CLodCache::PageKind::Triangle) continue;
+		++triangles;
+		CLodCache::TrianglePage parsed;
+		std::string error;
+		CHECK(CLodCache::TrianglePage::Parse(page, parsed, &error));
+		const auto refused = [&](size_t offset, auto value) {
+			std::vector<std::byte> bad = page;
+			std::memcpy(bad.data() + offset, &value, sizeof(value));
+			return !CLodCache::TrianglePage::Parse(bad, parsed);
+		};
+		const CLodPageHeader header = load(page, 0u, CLodPageHeader{});
+		for (size_t word = 0; word < sizeof(CLodPageHeader) / 4u; ++word) {
+			CHECK(refused(word * 4u, load(page, word * 4u, 0u) + 4u)); // no word of the header is free
+		}
+		const size_t last = header.descriptorOffset + size_t{ header.meshletCount - 1u } * sizeof(CLodMeshletDescriptor);
+		const CLodMeshletDescriptor desc = load(page, last, CLodMeshletDescriptor{});
+		CHECK(refused(last + offsetof(CLodMeshletDescriptor, positionByteOffset), desc.positionByteOffset + 12u));
+		CHECK(refused(last + offsetof(CLodMeshletDescriptor, vertexAttributeOffset), desc.vertexAttributeOffset + 1u));
+		CHECK(refused(last + offsetof(CLodMeshletDescriptor, triangleByteOffset), desc.triangleByteOffset + 3u));
+		CHECK(refused(last + offsetof(CLodMeshletDescriptor, triangleCountAndRefinedGroup), desc.triangleCountAndRefinedGroup + 2u));
+		CHECK(refused(last + offsetof(CLodMeshletDescriptor, kindFlagsAndBoneCount), desc.kindFlagsAndBoneCount + (1u << 16u)));
+		if (header.uvSetCount != 0u) {
+			CHECK(refused(header.uvBitstreamDirectoryOffset, load(page, header.uvBitstreamDirectoryOffset, 0u) + 4u));
+			CHECK(refused(header.uvDescriptorOffset + offsetof(CLodMeshletUvDescriptor, uvBitOffset), 0x7FFFFFFFu));
+		}
+		const std::vector<std::byte> truncated(page.begin(), page.end() - 4);
+		CHECK(!CLodCache::TrianglePage::Parse(truncated, parsed));
+	}
+	CHECK(triangles != 0u);
+}
+
 // The triangles that are never refined further are the original mesh, whatever the hierarchy did.
 void CheckTerminalGeometryMatchesSource(
 	const org::clod::ClusterLODPrebuiltData& prebuilt,
@@ -632,6 +674,7 @@ void TestAppearanceBlocksRoundTrip(const fs::path& root, const SourceMesh& sourc
 		CHECK(blocks == loaded.normalSpreadClusters && blockBytes == loaded.normalSpreadBytes);
 		CHECK((pagesWithBit != 0u) == c.spread);
 		CheckTerminalGeometryMatchesSource(loaded, pages, source);
+		CheckPageMutationsRefused(pages);
 	}
 
 	// Counts without bytes (or bytes without counts) are corrupt, not a mesh without blocks.
@@ -696,6 +739,7 @@ void TestAttributeSetRoundTrip(const fs::path& root, const SourceMesh& source)
 	std::fprintf(stderr, "attribute sets: %u meshlets, mask decoded in [%g, %g]\n", meshlets, lowest, highest);
 	CHECK(meshlets > 0u && lowest >= 0.25f - 0.02f && highest <= 0.75f + 0.02f && highest > lowest);
 	CheckTerminalGeometryMatchesSource(opened.data.prebuiltData, pages, source);
+	CheckPageMutationsRefused(pages);
 }
 
 // The builder defaults are the recommended build, every one can be turned back off from the environment, and the cache key
@@ -825,7 +869,7 @@ std::vector<std::byte> StripHostWords(const std::vector<std::byte>& page)
 	CHECK(header.uvSetCount == 0u);
 	const uint32_t at = header.descriptorOffset + header.meshletCount * static_cast<uint32_t>(sizeof(org::clod::CLodMeshletDescriptor));
 	const uint32_t shift = (header.meshletCount * 4u + 3u) & ~3u;
-	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionBitstreamOffset, &header.normalArrayOffset, &header.colorArrayOffset,
+	for (uint32_t* offset : { &header.uvDescriptorOffset, &header.positionArrayOffset, &header.normalArrayOffset, &header.colorArrayOffset,
 			 &header.jointArrayOffset, &header.weightArrayOffset, &header.uvBitstreamDirectoryOffset, &header.triangleStreamOffset,
 			 &header.tangentFrameArrayOffset, &header.boneIndexStreamOffset }) {
 		if (*offset != 0u) *offset -= shift;
@@ -906,7 +950,7 @@ void TestClusterHostWord(const fs::path& root)
 		}
 		CHECK(page.HasHostWords() && !plainPage.HasHostWords());
 		CHECK(page.Header().uvDescriptorOffset == 0u &&
-			page.Header().positionBitstreamOffset == plainPage.Header().positionBitstreamOffset + ((page.MeshletCount() * 4u + 3u) & ~3u));
+			page.Header().positionArrayOffset == plainPage.Header().positionArrayOffset + ((page.MeshletCount() * 4u + 3u) & ~3u));
 		for (uint32_t meshletIndex = 0; meshletIndex < page.MeshletCount(); ++meshletIndex) {
 			const org::clod::CLodCache::TriangleMeshlet meshlet = page.Meshlet(meshletIndex);
 			std::vector<DirectX::XMFLOAT3> clusterPositions(meshlet.vertexCount);
@@ -922,8 +966,8 @@ void TestClusterHostWord(const fs::path& root)
 			std::memcpy(&stored, hookPages[pageIndex].data() + org::clod::CLodPageHostWordOffset(page.Header().descriptorOffset, page.MeshletCount(), meshletIndex),
 				sizeof(stored));
 			CHECK(stored == expected);
-			CHECK(org::clod::CLodDescriptorMaterialSlot(meshlet.descriptor) == 0u);
-			CHECK(org::clod::CLodDescriptorMaterialSlot(plainPage.Meshlet(meshletIndex).descriptor) == 0u);
+			CHECK(meshlet.descriptor.materialSlot == 0u);
+			CHECK(plainPage.Meshlet(meshletIndex).descriptor.materialSlot == 0u);
 			CHECK(plainPage.HostWord(meshletIndex, 0xDEADBEEFu) == 0xDEADBEEFu); // no array: the fallback
 			++clustersChecked;
 		}
@@ -967,6 +1011,9 @@ void TestClusterHostWord(const fs::path& root)
 		CheckTerminalGeometryMatchesSource(opened.data.prebuiltData, pages, source);
 	}
 
+	CheckPageMutationsRefused(withHook.cacheBuildData.meshPageBlobs);
+	CheckPageMutationsRefused(withoutHook.cacheBuildData.meshPageBlobs);
+
 	// A page claiming host words it has no room for is refused.
 	if (!hookPages.empty() && org::clod::CLodCache::GetPageKind(hookPages.front()) == org::clod::CLodCache::PageKind::Triangle) {
 		org::clod::CLodPageHeader header{};
@@ -977,6 +1024,26 @@ void TestClusterHostWord(const fs::path& root)
 		org::clod::CLodCache::TrianglePage page;
 		CHECK(!org::clod::CLodCache::TrianglePage::Parse(truncated, page));
 	}
+}
+
+// A bit field a value does not fit throws instead of losing its top bits (a mesh of more than 65,534 groups used to wrap its
+// clusters' refined groups).
+void TestPagePackingLimits()
+{
+	using namespace org::clod;
+	const auto throws = [](auto&& pack) {
+		try { pack(); } catch (const std::out_of_range&) { return true; }
+		return false;
+	};
+	CLodMeshletDescriptor desc{};
+	desc.triangleCountAndRefinedGroup = CLodPackTriangleCountAndRefinedGroup(128u, 65534);
+	CHECK(CLodDescTriangleCount(desc) == 128u && CLodDescRefinedGroupId(desc) == 65534);
+	desc.triangleCountAndRefinedGroup = CLodPackTriangleCountAndRefinedGroup(1u, -1);
+	CHECK(CLodDescRefinedGroupId(desc) == -1);
+	CHECK(throws([] { (void)CLodPackTriangleCountAndRefinedGroup(1u, 65535); }));
+	CHECK(throws([] { (void)CLodPackTriangleCountAndRefinedGroup(65536u, 0); }));
+	CHECK(throws([] { (void)CLodPackVertexCount(256u); }));
+	CHECK(throws([] { (void)CLodPackClusterCullMetadata(0u, 0u, 65536u); }));
 }
 
 // Opacity micromap sidecars: what's written reads back, and a file for another material, another container, or with an
@@ -1264,6 +1331,7 @@ int main()
 		TestOpenFailures(root);
 		TestAppearanceBlocksRoundTrip(root, source);
 		TestAttributeSetRoundTrip(root, source);
+		TestPagePackingLimits();
 		TestDefaultsAndCacheKey();
 		TestClusterHostWord(root);
 		TestOpacityMicromapRoundTrip(root);
