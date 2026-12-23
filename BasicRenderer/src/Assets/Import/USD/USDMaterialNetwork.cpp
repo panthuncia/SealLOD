@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <optional>
 #include <set>
@@ -134,8 +135,8 @@ namespace USDLoader {
 
 			ProceduralGraph Take() { return std::move(m_g); }
 
-			// The surface shader, as node 0.
-			void Surface(const pxr::UsdShadeShader& shader, const std::string& nodedef) {
+			// The surface shader, as node 0. With `displaced` its displacement input is left out: the row states it.
+			void Surface(const pxr::UsdShadeShader& shader, const std::string& nodedef, bool displaced) {
 				const org::materials::graph::SurfaceShader kind = org::materials::graph::RecogniseSurfaceShader(nodedef);
 				m_g.nodes.emplace_back();
 				ProceduralNode node;
@@ -143,6 +144,7 @@ namespace USDLoader {
 				node.nodedef = nodedef;
 				for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
 					const std::string name = input.GetBaseName().GetString();
+					if (displaced && name == "displacement") continue;
 					const org::materials::graph::SurfaceShaderInputDef* def = org::materials::graph::FindSurfaceShaderInput(kind, name, nodedef);
 					if (std::optional<ProceduralInput> in = Input(input, name, def ? def->type : BaseType::Invalid, node.name)) {
 						node.inputs.push_back(std::move(*in));
@@ -419,7 +421,118 @@ namespace USDLoader {
 			return pxr::UsdShadeShader();
 		}
 
+		// The value a shader's input states itself, `fallback` when it has none. A connected input has no value of its own.
+		std::vector<double> OwnValue(const pxr::UsdShadeShader& shader, const char* name, std::vector<double> fallback) {
+			const pxr::UsdShadeInput in = shader.GetInput(pxr::TfToken(name));
+			if (!in) return fallback;
+			const std::string where = "its displacement's " + shader.GetPrim().GetName().GetString() + " " + name;
+			if (in.HasConnectedSource()) throw Unmapped(where + " is connected");
+			pxr::VtValue v;
+			if (!in.Get(&v)) return fallback;
+			std::optional<std::vector<double>> n = Numbers(v);
+			if (!n || n->size() != fallback.size()) throw Unmapped(where + " is not of its type");
+			return std::move(*n);
+		}
+
+		// ReadMaterialNetworkDisplacement, throwing Unmapped for a displacement that is not a height texture.
+		std::optional<MaterialNetworkDisplacement> NetworkDisplacement(const pxr::UsdShadeMaterial& material) {
+			const pxr::UsdShadeShader surface = SurfaceShader(material);
+			if (!surface) return std::nullopt;
+			const auto idOf = [](const pxr::UsdShadeShader& shader) {
+				pxr::TfToken id;
+				shader.GetShaderId(&id);
+				return id.GetString();
+			};
+			pxr::UsdAttribute source;       // the texture's output
+			pxr::UsdShadeShader statedBy;   // the shader whose displacement input states it
+			double amount = 1.0;
+			for (const pxr::UsdShadeOutput& output : material.GetDisplacementOutputs()) {
+				if (!output.HasConnectedSource()) continue;
+				if (output.GetBaseName() != pxr::TfToken("displacement")) {
+					throw Unmapped("its displacement is the output of a render context, " + output.GetFullName().GetString());
+				}
+				const pxr::UsdShadeAttributeVector sources = output.GetValueProducingAttributes(true);
+				const pxr::UsdShadeShader producer = sources.empty() ? pxr::UsdShadeShader() : pxr::UsdShadeShader(sources.front().GetPrim());
+				if (!producer) throw Unmapped("its displacement output connects to no shader");
+				const std::string id = idOf(producer);
+				if (id == "UsdUVTexture") {
+					source = sources.front();
+				} else if (id == "ND_displacement_float") {
+					statedBy = producer;
+					amount = OwnValue(producer, "scale", { 1.0 })[0];
+				} else if (producer.GetPrim() == surface.GetPrim() && (id == "UsdPreviewSurface" || id == kPreviewSurfaceDef)) {
+					statedBy = producer;
+				} else {
+					throw Unmapped("its displacement output is node '" + producer.GetPrim().GetName().GetString() + "' (" + id +
+						"), not a height texture's");
+				}
+			}
+			const bool terminal = source || statedBy;
+			if (!terminal) {
+				const std::string id = idOf(surface);
+				if (id != "UsdPreviewSurface" && id != kPreviewSurfaceDef) return std::nullopt;
+				statedBy = surface;
+			}
+			if (statedBy) {
+				const pxr::UsdShadeInput input = statedBy.GetInput(pxr::TfToken("displacement"));
+				const pxr::UsdShadeAttributeVector sources = input ? input.GetValueProducingAttributes(false) : pxr::UsdShadeAttributeVector();
+				if (sources.empty() || !pxr::UsdShadeOutput::IsOutput(sources.front())) {
+					float value = 0.0f;
+					const bool stated = !sources.empty() && sources.front().Get(&value) && value != 0.0f;
+					if (!terminal && !stated && !(input && input.HasConnectedSource())) return std::nullopt;
+					throw Unmapped(stated ? "its displacement is a constant, not a height texture" : "its displacement output is connected but reads no height texture");
+				}
+				source = sources.front();
+			}
+
+			const pxr::UsdShadeShader texture(source.GetPrim());
+			const std::string id = texture ? idOf(texture) : std::string();
+			if (id != "UsdUVTexture") {
+				throw Unmapped("its displacement is node '" + source.GetPrim().GetName().GetString() + "' (" + id + "), not a height texture");
+			}
+			if (const std::string channel = pxr::UsdShadeOutput(source).GetBaseName().GetString(); channel != "r") {
+				throw Unmapped("its displacement reads channel '" + channel + "' of its texture, not r");
+			}
+			MaterialNetworkDisplacement result;
+			if (const pxr::UsdShadeInput file = texture.GetInput(pxr::TfToken("file"))) {
+				if (file.HasConnectedSource()) throw Unmapped("its displacement texture's file is connected");
+				pxr::VtValue v;
+				if (file.Get(&v)) result.file = Text(v).value_or(std::string());
+			}
+			if (result.file.empty()) throw Unmapped("its displacement texture names no file");
+			// The atlas bake places the height map by a texture coordinate set alone.
+			if (const pxr::UsdShadeInput st = texture.GetInput(pxr::TfToken("st")); st && st.HasConnectedSource()) {
+				const pxr::UsdShadeAttributeVector sources = st.GetValueProducingAttributes(true);
+				const pxr::UsdShadeShader reader = sources.empty() ? pxr::UsdShadeShader() : pxr::UsdShadeShader(sources.front().GetPrim());
+				if (!reader || idOf(reader) != "UsdPrimvarReader_float2") throw Unmapped("its displacement texture is not placed by a primvar alone");
+			}
+			result.srgb = UsdTextureReadsSrgb(texture, result.file, material.GetPrim().GetStage());
+			result.scale = static_cast<float>(amount * OwnValue(texture, "scale", { 1.0, 1.0, 1.0, 1.0 })[0]);
+			result.bias = static_cast<float>(amount * OwnValue(texture, "bias", { 0.0, 0.0, 0.0, 0.0 })[0]);
+			if (!std::isfinite(result.scale) || !std::isfinite(result.bias) || result.scale <= 0.0f) {
+				throw Unmapped("its displacement's scale is not above 0");
+			}
+			return result;
+		}
+
 	} // namespace
+
+	std::optional<MaterialNetworkDisplacement> ReadMaterialNetworkDisplacement(const pxr::UsdShadeMaterial& material, std::string* why) {
+		if (why) why->clear();
+		if (!material) return std::nullopt;
+		try {
+			return NetworkDisplacement(material);
+		} catch (const Unmapped& e) {
+			if (why) *why = e.what();
+			return std::nullopt;
+		}
+	}
+
+	void ApplyMaterialNetworkDisplacement(const MaterialNetworkDisplacement& displacement, MaterialDescription& row) {
+		row.enableGeometricDisplacement = true;
+		row.geometricDisplacementMin = displacement.bias;
+		row.geometricDisplacementMax = displacement.bias + displacement.scale;
+	}
 
 	std::optional<MaterialGraphSource> ReadMaterialNetwork(const pxr::UsdShadeMaterial& material, std::string* why) {
 		const auto refuse = [&](std::string reason) -> std::optional<MaterialGraphSource> {
@@ -456,28 +569,31 @@ namespace USDLoader {
 		if (nodedef == "UsdPreviewSurface") nodedef = std::string(kPreviewSurfaceDef);
 		const org::materials::graph::SurfaceShader kind = org::materials::graph::RecogniseSurfaceShader(nodedef);
 		if (kind == org::materials::graph::SurfaceShader::None) return std::nullopt; // not a standard surface shader: the description path's
-		// A displacement keeps the description path (W138): the network form does not drive Reyes yet.
-		for (const pxr::UsdShadeOutput& output : material.GetDisplacementOutputs()) {
-			if (output.HasConnectedSource()) return refuse("its displacement output is connected (W138)");
-		}
-		if (kind == org::materials::graph::SurfaceShader::UsdPreviewSurface) {
-			if (const pxr::UsdShadeInput displacement = shader.GetInput(pxr::TfToken("displacement"))) {
-				float value = 0.0f;
-				if (displacement.HasConnectedSource() || (displacement.Get(&value) && value != 0.0f)) return refuse("it has a displacement (W138)");
-			}
-		}
+		// A height texture displaces through the row; any other displacement keeps the description path.
+		std::string displacementReason;
+		const std::optional<MaterialNetworkDisplacement> displacement = ReadMaterialNetworkDisplacement(material, &displacementReason);
+		if (!displacementReason.empty()) return refuse(std::move(displacementReason));
 
 		MaterialGraphSource source;
 		source.kind = MaterialGraphSourceKind::Network;
+		source.displacement = displacement.has_value();
 		try {
 			NetworkReader reader(material.GetPrim().GetPath().GetString());
-			reader.Surface(shader, nodedef);
+			reader.Surface(shader, nodedef, source.displacement);
 			source.network = reader.Take();
 		} catch (const Unmapped& e) {
 			return refuse(e.what());
 		}
 		source.shaderNode = 0;
 		if (std::string check = org::materials::graph::CheckSurfaceNetwork(source.network, 0); !check.empty()) return refuse(std::move(check));
+		if (displacement) {
+			// A program names a texture by its file, so one file is read in one colour space.
+			for (const MaterialNetworkImage& image : MaterialNetworkImages(source.network)) {
+				if (image.file == displacement->file && image.srgb != displacement->srgb) {
+					return refuse("its displacement reads '" + image.file + "' in another colour space than its surface");
+				}
+			}
+		}
 		return source;
 	}
 

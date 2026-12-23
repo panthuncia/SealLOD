@@ -26,7 +26,9 @@
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Assets/Import/CLodCache.h"
 #include "BasicRenderer/Assets/Import/USDMaterialCache.h"
+#include "Assets/Import/USD/USDMaterialConversion.h"
 #include "Assets/Import/USD/USDMaterialNetwork.h"
+#include "Assets/Import/USD/USDMaterialShaders.h"
 #include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdShade/material.h>
@@ -1046,6 +1048,153 @@ def Xform "W"
             token outputs:surface
         }
     }
+    def Material "Height"
+    {
+        token outputs:surface.connect = </W/Height/S.outputs:surface>
+        token outputs:displacement.connect = </W/Height/S.outputs:displacement>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:roughness = 0.4
+            float inputs:displacement.connect = </W/Height/H.outputs:r>
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "H"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @height.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (0.25, 1, 1, 1)
+            float4 inputs:bias = (-0.1, 0, 0, 0)
+            float2 inputs:st.connect = </W/Height/P.outputs:result>
+            float outputs:r
+        }
+        def Shader "P"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+    def Material "HeightNode"
+    {
+        token outputs:surface.connect = </W/HeightNode/S.outputs:surface>
+        token outputs:displacement.connect = </W/HeightNode/D.outputs:out>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:roughness = 0.4
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "H"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @height.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (0.25, 1, 1, 1)
+            float4 inputs:bias = (-0.1, 0, 0, 0)
+            float2 inputs:st.connect = </W/HeightNode/P.outputs:result>
+            float outputs:r
+        }
+        def Shader "P"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+        def Shader "D"
+        {
+            uniform token info:id = "ND_displacement_float"
+            float inputs:displacement.connect = </W/HeightNode/H.outputs:r>
+            float inputs:scale = 2
+            token outputs:out
+        }
+    }
+    def Material "HeightTexture"
+    {
+        token outputs:surface.connect = </W/HeightTexture/S.outputs:surface>
+        token outputs:displacement.connect = </W/HeightTexture/H.outputs:r>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:roughness = 0.4
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "H"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @height.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (0.25, 1, 1, 1)
+            float4 inputs:bias = (-0.1, 0, 0, 0)
+            float2 inputs:st.connect = </W/HeightTexture/P.outputs:result>
+            float outputs:r
+        }
+        def Shader "P"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+    def Material "HeightGreen"
+    {
+        token outputs:surface.connect = </W/HeightGreen/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:roughness = 0.4
+            float inputs:displacement.connect = </W/HeightGreen/H.outputs:g>
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "H"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @height.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (0.25, 1, 1, 1)
+            float4 inputs:bias = (-0.1, 0, 0, 0)
+            float2 inputs:st.connect = </W/HeightGreen/P.outputs:result>
+            float outputs:g
+        }
+        def Shader "P"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+    def Material "Flat"
+    {
+        token outputs:surface.connect = </W/Flat/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:roughness = 0.4
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "H"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @height.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (0.25, 1, 1, 1)
+            float4 inputs:bias = (-0.1, 0, 0, 0)
+            float2 inputs:st.connect = </W/Flat/P.outputs:result>
+            float outputs:r
+        }
+        def Shader "P"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
     def Material "Nifly" (
         customData = { string "brnifly:material" = "{}" }
     )
@@ -1176,8 +1325,113 @@ def Xform "W"
 			Require(linearKtx2 && linearKtx2->twoChannelUnorm && !*br::import::AutoColorSpaceIsSrgb(*linearKtx2), "a BC5 KTX2 is two-channel and raw");
 		}
 
-		// Displacement (W138) and BRNifly's content (W139) keep their descriptions.
-		Require(!USDLoader::ReadMaterialNetwork(material("/W/Displaced"), &why) && why.find("W138") != std::string::npos, "a displacement keeps the description");
+		// A height texture with a scale and a bias displaces: the network leaves the texture out, the row takes the range, and the
+		// program reads the row's atlas once the row takes object Reyes.
+		{
+			const std::optional<MaterialGraphSource> height = USDLoader::ReadMaterialNetwork(material("/W/Height"), &why);
+			Require(height && height->kind == MaterialGraphSourceKind::Network && height->displacement, "a height texture's network reads: " + why);
+			Require(USDLoader::MaterialNetworkImages(height->network).empty(), "the height texture is the row's, not the network's");
+			const std::optional<MaterialGraphSource> flat = USDLoader::ReadMaterialNetwork(material("/W/Flat"), &why);
+			Require(flat && !flat->displacement, "a network without displacement: " + why);
+			const auto displacementOf = [&](const char* path) { return USDLoader::ReadMaterialNetworkDisplacement(material(path), &why); };
+			const auto direct = displacementOf("/W/Height"), node = displacementOf("/W/HeightNode"), texture = displacementOf("/W/HeightTexture");
+			Require(direct && node && texture && !displacementOf("/W/Flat") && why.empty(), "the displacements read");
+			for (const auto& d : { *direct, *texture }) {
+				Require(d.file == "height.png" && !d.srgb && d.scale == 0.25f && d.bias == -0.1f, "the texture's scale and bias");
+			}
+			Require(node->scale == 0.5f && node->bias == -0.2f, "ND_displacement_float's scale multiplies both");
+
+			MaterialDescription row;
+			row.heightMap = Tex("height.png", 1.0f, { 0u });
+			row.heightMap.sourceColorSpace = TextureSourceColorSpace::Raw;
+			USDLoader::ApplyMaterialNetworkDisplacement(*direct, row);
+			Require(row.enableGeometricDisplacement && row.heightMapScale == MaterialDescription{}.heightMapScale && row.geometricDisplacementMin == -0.1f &&
+						row.geometricDisplacementMax == -0.1f + 0.25f, "the row's range");
+			const auto build = [&](const MaterialGraphSource& source, const MaterialDescription& description) {
+				MaterialGraphSource s = source;
+				s.row = std::make_shared<const MaterialDescription>(description);
+				MaterialDescriptionGraph g = br::materials::BuildMaterialGraphSourceGraph(s);
+				Require(g.error.empty(), "the displaced network builds: " + g.error);
+				return g;
+			};
+			const MaterialDescriptionGraph plain = build(*flat, row);
+			Require(!build(*height, row).graph.outputs.displacement.Valid(), "no displacement without the object Reyes atlas");
+			// On a mesh without the atlas the material is the description's, with its parallax.
+			const auto unbakedFrom = [&](const MaterialGraphSource& graphSource) {
+				MaterialGraphSource s = graphSource;
+				s.row = std::make_shared<const MaterialDescription>(row);
+				return Material::CreateFromGraphSource(s, MaterialSourceFamily::Usd);
+			};
+			const auto hasParallax = [](const Material& m) { return (m.GetData().materialFlags & MaterialFlags::MATERIAL_PARALLAX) != 0u; };
+			const auto unbaked = unbakedFrom(*height), described = Material::CreateShared(row, MaterialSourceFamily::Usd);
+			Require(!unbaked->GetGraphSource() && hasParallax(*unbaked) && unbaked->GetData().materialFlags == described->GetData().materialFlags &&
+						unbaked->GetData().heightMapScale == described->GetData().heightMapScale, "an unbaked height keeps the description's parallax");
+			Require(unbakedFrom(*flat)->GetGraphSource() != nullptr, "a network without displacement stays a network");
+			row.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			row.geometricDisplacementOptIn = true;
+			row.heightMap.uvSetName = "__object_reyes_atlas_height";
+			row.heightMap.uvSetIndex = 1u;
+			Require(!build(*flat, row).graph.outputs.displacement.Valid(), "a network without displacement ignores the row's atlas");
+			const MaterialDescriptionGraph reyes = build(*height, row);
+			Require(reyes.graph.outputs.displacement.Valid() && reyes.textures.contains("height.png"), "the program displaces by the row's atlas");
+			Require(reyes.arguments.roughness == plain.arguments.roughness && reyes.arguments.metalness == plain.arguments.metalness,
+				"the displacement does not change the proxy's surface");
+
+			const org::materials::graph::CompileResult rc = org::materials::graph::CompileMaterial(reyes.graph, Host(), Options());
+			Require(rc.Ok() && rc.program, "the displaced network compiles:\n" + org::materials::graph::FormatDiagnostics(rc.diagnostics));
+			const org::materials::graph::ProgramSlice* slice = rc.program->FindSlice("displacement");
+			Require(slice && slice->present && slice->samples == 1u, "the displacement slice samples the atlas once");
+			const std::optional<double> bound = org::materials::graph::DisplacementBound(*rc.program, rc.instance,
+				{ { br::materials::kDisplacementScaleInput, { 1.0, 1.0 } } });
+			Require(bound && std::abs(*bound - 0.15) < 1.0e-5, "the slice's bound is the range's larger end");
+			// The material: object Reyes' raster flag and range on the row, as a description's.
+			MaterialGraphSource source = *height;
+			source.row = std::make_shared<const MaterialDescription>(row);
+			const auto made = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
+			const auto isDisplaced = [](const Material& m) {
+				return (static_cast<uint32_t>(m.Technique().rasterFlags) & static_cast<uint32_t>(MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement)) != 0u;
+			};
+			Require(isDisplaced(*made) && made->GetData().geometricDisplacementEnabled == 1u && made->GetData().geometricDisplacementMin == -0.1f &&
+						made->GetData().heightUvSetIndex == 1u, "the material displaces");
+			Require(made->GetGraphSource() && made->GetGraphSource()->kind == MaterialGraphSourceKind::Network && !hasParallax(*made),
+				"a baked height stays a network");
+			// A bake's row names the atlas before the host binds its texture.
+			MaterialDescription unbound = row;
+			unbound.heightMap.texture.reset();
+			unbound.heightMap.sourcePath.clear();
+			source.row = std::make_shared<const MaterialDescription>(unbound);
+			Require(Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd)->GetGraphSource() != nullptr, "an atlas not bound yet stays a network");
+			source.row = std::make_shared<const MaterialDescription>(row);
+			// The headless extractor's displacement is the importer's.
+			for (const char* path : { "/W/Height", "/W/HeightNode", "/W/HeightTexture", "/W/HeightGreen", "/W/Displaced", "/W/Flat" }) {
+				USDLoader::MaterialTemplateRecord live;
+				live.desc = USDLoader::ParseUsdShadeMaterial(material(path), {}, stage, false, false);
+				USDLoader::ReadUsdMaterialSource(material(path), stage, false, live);
+				USDLoader::ApplyTestReyesAnyHeight(live.desc);
+				const MaterialDescription headless = USDMaterialCache::ExtractMaterialDescription(material(path));
+				const TextureAndConstant &a = live.desc.heightMap, &b = headless.heightMap;
+				Require(a.sourcePath == b.sourcePath && a.uvSetName == b.uvSetName && a.channels == b.channels && a.sourceColorSpace == b.sourceColorSpace &&
+							live.desc.enableGeometricDisplacement == headless.enableGeometricDisplacement &&
+							live.desc.heightMapScale == headless.heightMapScale &&
+							live.desc.geometricDisplacementMin == headless.geometricDisplacementMin &&
+							live.desc.geometricDisplacementMax == headless.geometricDisplacementMax,
+					std::string("the headless displacement is the importer's: ") + path);
+			}
+			const MaterialDescription extracted = USDMaterialCache::ExtractMaterialDescription(material("/W/Height"));
+			Require(extracted.heightMap.sourcePath == "height.png" && extracted.enableGeometricDisplacement &&
+						extracted.geometricDisplacementMin == -0.1f && extracted.geometricDisplacementMax == -0.1f + 0.25f, "the headless height map and range");
+			source.displacement = false;
+			Require(!isDisplaced(*Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd)), "a network without displacement makes no displaced material");
+			// The same atlas from a description: equal slices share one displacement case (reported, not required).
+			const org::materials::graph::CompileResult dc = org::materials::graph::CompileMaterial(BuildMaterialDescriptionGraph(row).graph, Host(), Options());
+			Require(dc.Ok() && dc.program, "the description compiles");
+			std::printf("       usd displacement: the network's slice %s the description's displacement case\n",
+				org::materials::graph::GenerateProgramHlsl(*rc.program, Host()).displacementKey ==
+						org::materials::graph::GenerateProgramHlsl(*dc.program, Host()).displacementKey ? "shares" : "does not share");
+		}
+		// Any other displacement, and BRNifly's content (W139), keep their descriptions.
+		Require(!USDLoader::ReadMaterialNetwork(material("/W/Displaced"), &why) && why.find("constant") != std::string::npos, "a constant displacement keeps the description");
+		Require(!USDLoader::ReadMaterialNetwork(material("/W/HeightGreen"), &why) && why.find("channel 'g'") != std::string::npos, "a green height keeps the description");
 		Require(!USDLoader::ReadMaterialNetwork(material("/W/Nifly"), &why), "BRNifly's content keeps the description");
 
 		// The manifest stores the source (version 14) and rejects a manifest of another version.
@@ -1187,10 +1441,11 @@ def Xform "W"
 		entry.identity.sourceIdentifier = id;
 		entry.material.name = "Net";
 		entry.source = *net;
+		entry.source->displacement = true;
 		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, { entry }), "the manifest saves");
 		const auto loaded = USDMaterialCache::LoadAssemblyMaterialManifest(id);
 		Require(loaded && loaded->size() == 1u && (*loaded)[0].source && (*loaded)[0].source->kind == MaterialGraphSourceKind::Network &&
-					(*loaded)[0].source->network == net->network && (*loaded)[0].material.name == "Net",
+					(*loaded)[0].source->network == net->network && (*loaded)[0].source->displacement && (*loaded)[0].material.name == "Net",
 			"the manifest round-trips the network");
 		std::string canonical = id;
 		std::replace(canonical.begin(), canonical.end(), '/', '\\');

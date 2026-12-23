@@ -17,9 +17,12 @@
 //     written as MaterialX's definitions implement them (bxdf/usd_preview_surface.mtlx): UsdUVTexture is an image (its wrap
 //     modes, fallback, scale and bias) whose outputs are extracted per channel; UsdPrimvarReader_* is a geompropvalue;
 //     UsdTransform2d is scale, rotate2d and offset (MaterialX's IMP_UsdTransform2d), conjugated by the importer's flip of v.
+//   - A displacement is not one of the network's nodes: a height texture with a scale and a bias (ReadMaterialNetworkDisplacement)
+//     goes to the row's height map and range, which object Reyes bakes to its atlas, and the program reads the atlas. On a
+//     mesh without an atlas the material is made from the row's description, with its parallax (GraphSourceRendersFromRow).
 //   - Anything else keeps the description path (ParseMaterialGraph): another shader id, a node the reader does not map, a
-//     network the walker refuses (CheckSurfaceNetwork), a displacement (UsdPreviewSurface's displacement input or the material's
-//     displacement output; Materials_Cutover.md W138), and every material that carries BRNifly's metadata (SARP's content: its
+//     network the walker refuses (CheckSurfaceNetwork), any other displacement (a constant, another channel, a node other than
+//     UsdUVTexture), and every material that carries BRNifly's metadata (SARP's content: its
 //     descriptions carry Skyrim's shader flags, decals, parallax and object Reyes, which no library function states; W139).
 
 #include <optional>
@@ -39,6 +42,21 @@ namespace USDLoader {
 	// nullopt when it keeps the description path, with the reason in `why` (empty for a material that never had a network to read,
 	// such as an unknown shader id).
 	std::optional<MaterialGraphSource> ReadMaterialNetwork(const pxr::UsdShadeMaterial& material, std::string* why = nullptr);
+
+	// A network's displacement: scale * h + bias, h the red channel of a UsdUVTexture's file, the texture's own scale and bias
+	// (times ND_displacement_float's scale) included. It is what the universal displacement output connects to (the texture, an
+	// ND_displacement_float over it, or the UsdPreviewSurface, whose displacement input states it), else that input. nullopt with
+	// an empty `why`: the material has none; with a reason: one that is not such a texture.
+	struct MaterialNetworkDisplacement {
+		std::string file;
+		bool srgb = false;
+		float scale = 1.0f; // above 0
+		float bias = 0.0f;
+	};
+	std::optional<MaterialNetworkDisplacement> ReadMaterialNetworkDisplacement(const pxr::UsdShadeMaterial& material, std::string* why = nullptr);
+	// Sets the row description's displacement range. Its height map and its parallax scale (heightMapScale) are
+	// ReadUsdDisplacement's (USDMaterialShaders.h).
+	void ApplyMaterialNetworkDisplacement(const MaterialNetworkDisplacement& displacement, MaterialDescription& row);
 
 	// The images a network reads: each image node's `file` value, in node order, once each, and whether its colour space is sRGB
 	// (srgb_texture: the importer loads it as an sRGB texture, as the program reads it).

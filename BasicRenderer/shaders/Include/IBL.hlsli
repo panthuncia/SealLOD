@@ -78,7 +78,12 @@ float3 prefilteredRadiance(float3 reflection, float roughness, unsigned int pref
 {
     
     TextureCube<float4> prefilteredEnvironment = ResourceDescriptorHeap[prefilteredEnvironmentDescriptorIndex];
-    float lod = roughness * float(12 - 1);
+    // The filter pass spreads roughness 0 to 1 over the cube's whole mip chain.
+    uint width = 1u;
+    uint height = 1u;
+    uint mips = 1u;
+    prefilteredEnvironment.GetDimensions(0u, width, height, mips);
+    float lod = saturate(roughness) * float(mips - 1u);
     float4 specularSample = prefilteredEnvironment.SampleLevel(g_linearClamp, reflection, lod);
     return specularSample.rgb;
 }

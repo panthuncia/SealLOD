@@ -63,6 +63,9 @@ struct MaterialGraphSource {
     std::string document;
     std::string documentMaterial;
     bool twoSided = false; // the mesh draws both sides whatever the material says (OR-ed into the graph's)
+    bool displacement = false; // Network: the network displaces by a height texture. The row holds its map and range; the program
+                               // displaces when the row takes object Reyes (SupportsObjectReyesGeometricDisplacement), and
+                               // without an atlas the material is the row's (GraphSourceRendersFromRow)
     std::shared_ptr<const MaterialDescription> row; // Network and Document: the importer's description (the material's identity);
                                                     // Skyrim: the full description the block was made from
     std::map<std::string, std::shared_ptr<TextureAsset>> textures;
@@ -147,13 +150,22 @@ inline const char* TestReyesAnyHeightIdentitySuffix() {
     return TestReyesAnyHeight() ? "#test_reyes_any_height=1" : "";
 }
 
-inline bool SupportsObjectReyesGeometricDisplacement(const MaterialDescription& d) {
-    const bool hasBakedAtlasHeight =
-        d.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight &&
+// The mesh has an object Reyes atlas: its height reads the atlas's UV set. The host may bind the atlas's texture later.
+inline bool HasObjectReyesAtlasHeight(const MaterialDescription& d) {
+    return d.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight &&
         d.heightMap.uvSetName == "__object_reyes_atlas_height";
+}
+
+// A displaced network whose mesh has no object Reyes atlas renders from its row's description, which draws the height as
+// parallax; the network's program only displaces.
+inline bool GraphSourceRendersFromRow(const MaterialGraphSource& source, const MaterialDescription& row) {
+    return source.kind == MaterialGraphSourceKind::Network && source.displacement && !HasObjectReyesAtlasHeight(row);
+}
+
+inline bool SupportsObjectReyesGeometricDisplacement(const MaterialDescription& d) {
     return d.enableGeometricDisplacement &&
         d.geometricDisplacementOptIn &&
-        hasBakedAtlasHeight &&
+        HasObjectReyesAtlasHeight(d) &&
         HasMaterialHeightBinding(d) &&
         !d.heightMapFromBaseColorAlpha &&
         (d.heightMap.channels.empty() || d.heightMap.channels[0] == 0u);

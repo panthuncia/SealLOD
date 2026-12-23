@@ -2615,6 +2615,8 @@ void AppendWholeAssetAssemblyCaches(
 		std::optional<MaterialGraphSource> source;
 		if (!materialPath.empty()) {
 			source = USDMaterialCache::ExtractMaterialGraphSource(UsdShadeMaterial(stage->GetPrimAtPath(SdfPath(materialPath))));
+			// Rendered from its description: the importer stores none either.
+			if (source && GraphSourceRendersFromRow(*source, materials.at(materialPath))) source.reset();
 		}
 		// A converted NIF's shape (BRNifly's metadata, OP11.4a, D187): a Skyrim source, its shader part the first shape's, before the
 		// preview surface, as the uncached load makes it (USDGeometryConversion). The cached load makes it from the stored row and

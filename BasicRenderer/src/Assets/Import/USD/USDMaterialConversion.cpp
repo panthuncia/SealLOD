@@ -562,6 +562,17 @@ namespace USDLoader {
 		result.geometricDisplacementMax = std::max(result.geometricDisplacementMax, displacementScale);
 	}
 
+	void ApplyTestReyesAnyHeight(MaterialDescription& desc)
+	{
+		if (TestReyesAnyHeight() && desc.enableGeometricDisplacement && HasMaterialHeightBinding(desc) &&
+			!desc.heightMapFromBaseColorAlpha && desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::None &&
+			(desc.heightMap.channels.empty() || desc.heightMap.channels[0] == 0u)) {
+			desc.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::AtlasBakedHeight;
+			desc.heightMap.uvSetName = "__object_reyes_atlas_height";
+			desc.geometricDisplacementOptIn = true;
+		}
+	}
+
 	void DisableModelSpaceNormalMap(MaterialDescription& result)
 	{
 		result.brniflyModelSpaceNormals = true;
@@ -1239,10 +1250,6 @@ namespace USDLoader {
 			materialDesc = brniflyMaterial ? ParseBrniflyMaterial(material, brniflyOpacity, stage, loadMaterialTextures)
 				: ParseUsdShadeMaterial(material, directory, stage, isUSDZ, loadMaterialTextures);
 		}
-		ApplyObjectReyesDisplacementScaleOverride(
-			materialDesc,
-			stageOptions.objectReyesDisplacementScaleOverrides,
-			materialPath);
         MaterialTemplateRecord record;
         record.desc = std::move(materialDesc);
         record.loadTextures = loadMaterialTextures;
@@ -1253,6 +1260,11 @@ namespace USDLoader {
 		if (!brniflyMaterial) {
 			ReadUsdMaterialSource(material, stage, loadMaterialTextures, record);
 		}
+		// After the source: a host's override replaces the range a network states.
+		ApplyObjectReyesDisplacementScaleOverride(
+			record.desc,
+			stageOptions.objectReyesDisplacementScaleOverrides,
+			materialPath);
 		loadingCache.materialTemplateCache[material.GetPrim().GetPath().GetString()] = std::move(record);
 	}
 

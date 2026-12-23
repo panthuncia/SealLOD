@@ -201,7 +201,9 @@ public sealed class MaterialBaselines : Scenario
             ctx.Commands.Invoke("settings.set", new { values = new Dictionary<string, object> { ["clodVsmRasterMode"] = 2 } });
             await ctx.Frames(10);
             models.Add(scene.Instantiate("floor.glb"));
-            models.Add(scene.Instantiate("displaced_panel.usda", position: (-0.6, 0.0, 0.0)));
+            // SLAB_DISPLACED_NETWORK=1: the first panel's material as a UsdShade network; the images are to agree.
+            string panel = Environment.GetEnvironmentVariable("SLAB_DISPLACED_NETWORK") == "1" ? "displaced_network_panel.usda" : "displaced_panel.usda";
+            models.Add(scene.Instantiate(panel, position: (-0.6, 0.0, 0.0)));
             models.Add(scene.Instantiate("displaced_checker_panel.usda", position: (0.6, 0.0, 0.0)));
         } else {
             models.Add(scene.Instantiate("floor.glb"));

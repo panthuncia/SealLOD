@@ -366,7 +366,10 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
     `rotate2d` and offset on st (§1.2). A node of the library table (above) is called as a function, its images loaded with
     the network's; orgmlib's surface nodes are refused.
   - Primvars a network reads are streams (§1.5).
-  - Kept on the description path, with a warning naming the reason: a displacement (W138), content with BRNifly's
+  - A displacement that is the red channel of a UsdUVTexture (its scale and bias, and `ND_displacement_float`'s scale,
+    included) gives the row its height map and range; the program displaces by the row's object Reyes atlas. On a mesh
+    without an atlas the material is made from the row's description, which draws the height as parallax.
+  - Kept on the description path, with a warning naming the reason: any other displacement, content with BRNifly's
     metadata (W139), an unmapped node, a network `CheckSurfaceNetwork` refuses. A network that does not build or a document
     that does not load renders as the proxy, on an opaque row. The row comes from the graph and program (below, "Rows"),
     with the proxy's arguments and the record flags (`EvaluateProxyArguments`: the surface evaluated at a few texture
@@ -909,4 +912,4 @@ Fixture: `fold.mtlx` (a sum, an argmax, a parameter fold with and without a defa
 - UDIM support (§1.6).
 - Half precision for colour-only subgraphs (§2.1); `isfinite` cost on float textures (§2.4); numeric tolerances (§2.5).
 - Analytic noise gradients (§3.3).
-- From OP9.5-OP9.7: USD displacement and Skyrim content through networks (W138, W139).
+- From OP9.5-OP9.7: Skyrim content through networks (W139); USD displacements other than one height texture.

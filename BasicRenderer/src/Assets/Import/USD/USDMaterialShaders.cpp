@@ -1,6 +1,7 @@
 // The USD materials a NIF never has: UsdShade networks (textures, primvar readers, OpenPBR surfaces, displacement), and the
 // network and document sources (USDMaterialNetwork.h). Only the USD converter's fingerprint covers this file, so nothing here
-// may run for a converted NIF (USDMaterialConversion.cpp IsBrniflyPreviewMaterial).
+// may change what a converted NIF gives (USDMaterialConversion.cpp IsBrniflyPreviewMaterial): the headless extractor calls
+// ReadUsdDisplacement for its materials too, which state no displacement.
 #include "Assets/Import/USD/USDMaterialShaders.h"
 
 #include <algorithm>
@@ -799,6 +800,53 @@ namespace USDLoader {
 		}
 	}
 
+	// Whether a surface shader's input is its displacement, which ReadUsdDisplacement reads.
+	bool IsDisplacementInput(const pxr::UsdShadeInput& input, bool isOpenPBRSurface)
+	{
+		const std::string name = input.GetBaseName().GetString();
+		return (isOpenPBRSurface ? NormalizeUsdIdentifier(name) : name) == "displacement";
+	}
+
+	void ReadUsdDisplacement(const UsdShadeMaterial& material, const UsdStageRefPtr& stage, bool loadMaterialTextures, MaterialDescription& row)
+	{
+		const pxr::UsdShadeOutput surface = material.GetSurfaceOutput(pxr::UsdShadeTokens->universalRenderContext);
+		if (!surface) return;
+		const auto surfaceSources = surface.GetConnectedSources();
+		if (surfaceSources.empty()) return;
+		std::unordered_map<ResolveCacheKey, ResolvedProducer, ResolveCacheKeyHash> cache;
+		const auto shader = ResolveToShaderOutput(pxr::UsdShadeConnectableAPI(surfaceSources[0].source.GetPrim()), surfaceSources[0].sourceName, &cache);
+		pxr::TfToken id;
+		if (!shader || !shader->shader.GetIdAttr().Get(&id)) return;
+		const bool isOpenPBRSurface = IsOpenPBRShaderId(id);
+		if (!isOpenPBRSurface && !IsUsdPreviewSurfaceShaderId(id)) return;
+
+		for (const auto& input : shader->shader.GetInputs()) {
+			if (!IsDisplacementInput(input, isOpenPBRSurface)) continue;
+			const auto sources = input.GetConnectedSources();
+			if (sources.empty()) {
+				float value = 0.0f;
+				if (input.Get(&value) && value != 0.0f) {
+					MarkDisplacementEnabled(row, value);
+				}
+				continue;
+			}
+			for (const auto& src : sources) {
+				const auto producer = ResolveToShaderOutput(pxr::UsdShadeConnectableAPI(src.source.GetPrim()), src.sourceName, &cache);
+				if (!producer) continue;
+				pxr::TfToken producerId;
+				producer->shader.GetIdAttr().Get(&producerId);
+				if (producerId == pxr::TfToken("UsdUVTexture")) {
+					MarkDisplacementEnabled(row, row.heightMapScale);
+					ProcessTexture(row, src, stage, TfToken("displacement"), material, loadMaterialTextures);
+				}
+				else {
+					spdlog::warn("Unsupported displacement producer: {} in material {}", producerId.GetString(), material.GetPrim().GetPath().GetString());
+				}
+			}
+		}
+		ProcessDisplacementTerminal(row, material, stage, cache, loadMaterialTextures);
+	}
+
 	MaterialDescription ParseUsdShadeMaterial(
 		const pxr::UsdShadeMaterial& material,
 		const std::string& directory,
@@ -864,6 +912,9 @@ namespace USDLoader {
 
 		for (auto const& input : surfaceShader.GetInputs()) {
 			auto name = input.GetBaseName();
+			if (IsDisplacementInput(input, isOpenPBRSurface)) {
+				continue; // ReadUsdDisplacement, below
+			}
 
 			// Read constants if unconnected
 			if (input.GetConnectedSources().empty()) {
@@ -910,12 +961,6 @@ namespace USDLoader {
 				else if (texName == TfToken("opacityThreshold") && input.GetConnectedSources().empty()) {
 					float v; input.Get(&v);
 					result.alphaCutoff = v;
-				}
-				else if (texName == TfToken("displacement") && input.GetConnectedSources().empty()) {
-					float v; input.Get(&v);
-					if (v != 0.0f) {
-						MarkDisplacementEnabled(result, v);
-					}
 				}
 				else if (isOpenPBRSurface) {
 					// OpenPBR inputs this importer does not parse (subsurface, transmission, thin film, anisotropy, ...): the
@@ -971,9 +1016,6 @@ namespace USDLoader {
 						spdlog::warn("Unsupported OpenPBR texture input '{}' in material {}", name.GetString(), material.GetPrim().GetPath().GetString());
 						continue;
 					}
-					if (*legacyTextureName == TfToken("displacement")) {
-						MarkDisplacementEnabled(result, result.heightMapScale);
-					}
 					ProcessTexture(result, src, stage, *legacyTextureName, material, loadMaterialTextures);
 				}
 				else if (prodId == pxr::TfToken("UsdPrimvarReader_float2")) {
@@ -992,7 +1034,7 @@ namespace USDLoader {
 			}
 		}
 
-        ProcessDisplacementTerminal(result, material, stage, cache, loadMaterialTextures);
+        ReadUsdDisplacement(material, stage, loadMaterialTextures, result);
 
 		//Post-process to assign 1.0 to undefined factors with a valid texture
 		ForEachMaterialTextureBinding(result, [](TextureAndConstant& binding) {
@@ -1112,6 +1154,9 @@ namespace USDLoader {
 						record.referencedStreamNames.push_back(std::move(stream));
 					}
 				}
+			}
+			if (source->displacement) {
+				if (const auto displacement = ReadMaterialNetworkDisplacement(material)) ApplyMaterialNetworkDisplacement(*displacement, record.desc);
 			}
 			if (record.desc.name.empty()) record.desc.name = material.GetPrim().GetName().GetString();
 			spdlog::debug("USD material {}: {} source", materialPath, source->kind == MaterialGraphSourceKind::Network ? "network" : "document");

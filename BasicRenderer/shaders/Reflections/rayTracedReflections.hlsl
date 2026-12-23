@@ -90,6 +90,7 @@ void CLodRtReflectionTraceCS(uint3 id : SV_DispatchThreadID)
             record.frontFace = hit.frontFace ? 1u : 0u;
             record.barycentrics = hit.barycentrics;
             record.t = hit.t;
+            record.surfaceWeight = hit.surfaceWeight;
             // A mirror on a curved or rough surface spreads rays out, so the hit is seen through a wider footprint.
             record.coneWidth = (distance + hit.t) * pixelSpread + hit.t * roughness * roughness;
             record.origin = ray.Origin;

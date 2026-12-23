@@ -70,5 +70,5 @@ void CLodRtReflectionProgramShadeCS(uint3 id : SV_DispatchThreadID)
         lit = lightFragmentSurface(fragment, surface, camera, perFrame.activeEnvironmentIndex, lightingOptions).lighting;
     }
     RWTexture2D<float4> output = ResourceDescriptorHeap[CLOD_RT_SEC_OUTPUT_UAV];
-    output[id.xy] = float4(lit, 1.0f);
+    output[id.xy] = float4(lit * hit.surfaceWeight, 1.0f);
 }

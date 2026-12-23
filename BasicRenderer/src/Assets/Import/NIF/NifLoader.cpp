@@ -1103,6 +1103,8 @@ USDLoader::InMemoryStageOptions MakeStageOptions(
 {
     USDLoader::InMemoryStageOptions options{};
     options.readCachedMeshGeometry = true;
+    // Plain meshes, whoever imports: merged static meshes open them as parts, which an assembly cannot be.
+    options.allowWholeAssetAssembly = false;
     options.sourceIdentifier = sourceIdentifier;
     options.sourceDirectory = sourceDirectory;
     options.textureSearchRoots = textureSearchRoots;

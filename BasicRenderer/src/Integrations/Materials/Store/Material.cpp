@@ -311,6 +311,7 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
         }
         return CreateSkyrimShared(*source.row, family, &source.skyrim.shader, source.bindFamilyMaximal);
     }
+    if (source.row && GraphSourceRendersFromRow(source, *source.row)) return CreateShared(*source.row, family);
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
     if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
         org::materials::graph::library::GltfMaterialArguments& g = graphSource->gltf;
@@ -359,6 +360,24 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
         data.surfaceFlags = row.surfaceFlags;
         data.diagnosticReason = row.diagnosticReason;
         material->m_diagnosticReason = row.diagnosticReason;
+        // A network that displaces by the row's height atlas: object Reyes' raster flag, range and UV set, as CreateShared sets
+        // them from a description, and the atlas among the images the material references.
+        if (graphSource->displacement && traits.displacement) {
+            data.materialFlags |= MaterialFlags::MATERIAL_GEOMETRIC_DISPLACEMENT;
+            data.heightMapScale = row.heightMapScale;
+            data.geometricDisplacementMin = row.geometricDisplacementMin;
+            data.geometricDisplacementMax = row.geometricDisplacementMax;
+            data.geometricDisplacementEnabled = 1u;
+            data.heightUvSetIndex = row.heightMap.uvSetIndex;
+            data.objectSurfaceSamplingMode = static_cast<uint32_t>(row.objectSurfaceSamplingMode);
+            material->m_heightUvSetIndex = row.heightMap.uvSetIndex;
+            material->m_geometricDisplacementOptIn = row.geometricDisplacementOptIn;
+            material->m_technique.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsGeometricDisplacement;
+            if (row.heightMap.texture) {
+                const std::string& path = row.heightMap.texture->Meta().filePath;
+                graphSource->textures.emplace(path.empty() ? row.heightMap.sourcePath : path, row.heightMap.texture);
+            }
+        }
     }
     material->m_graphSource = std::move(graphSource);
     return material;

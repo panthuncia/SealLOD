@@ -5,7 +5,8 @@
        M_tinted        an amber film, optically thin (tau 0.3: mostly the unscattered beam, tinted by its scattering), over a blue base
        M_tinted_base   the blue base alone
        M_milky         a white film, half opaque (tau 2: mostly scattered), over a dark red base
-       M_milky_base    the dark red base alone -->
+       M_milky_base    the dark red base alone
+       M_tinted_alone, M_milky_alone   the same films with nothing under them: they transmit what crosses them -->
   <!-- The definition the materials module registers with THIN_MEDIUM (org::materials::RegisterThinMediumKind; RegisteredKindSchema):
        orgm_slab's inputs FromBase starts from (only f0, f90, roughness and normal are read: the film's body replaces the diffuse),
        then the kind's record. A document must declare it the same, defaults included. -->
@@ -63,5 +64,11 @@
   </orgm_material>
   <orgm_material name="M_milky_base" type="material">
     <input name="surface" type="orgmsurface" nodename="red" />
+  </orgm_material>
+  <orgm_material name="M_tinted_alone" type="material">
+    <input name="surface" type="orgmsurface" nodename="amber_film" />
+  </orgm_material>
+  <orgm_material name="M_milky_alone" type="material">
+    <input name="surface" type="orgmsurface" nodename="milky_film" />
   </orgm_material>
 </materialx>

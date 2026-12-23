@@ -41,7 +41,8 @@ namespace USDMaterialCache {
 // brnifly:communityShadersPbr; the demo's fixtures only).
 // Version 21 (AP1): a network names its nodes and types as MaterialX does, and the library's are orgm_ (br_ before); same layout.
 // Version 22: a binding's factor and the OpenPBR parameters field by field, so two imports of one source write the same bytes.
-inline constexpr std::uint32_t kManifestVersion = 22;
+// Version 23: a network's displacement (MaterialGraphSource::displacement); its height map and range are the row's.
+inline constexpr std::uint32_t kManifestVersion = 23;
 
 struct AssemblyMaterialEntry {
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity;

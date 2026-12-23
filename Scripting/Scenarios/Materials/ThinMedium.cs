@@ -7,8 +7,10 @@
 //   empty        no objects (the gate finds the objects as what the base step adds to it)
 //   base         the bases alone
 //   film         the films over their bases
-// SARP scripts/materials_gate.py (check_thin_medium) judges each object's light and the film's change over its base, raster
-// against path traced.
+//   alone_front  upright double-sided panels of the films with nothing under them, the sun in front
+//   alone_back   the same panels, the sun behind: lit only by what crosses them
+// SARP scripts/materials_gate.py (check_thin_medium) judges each object's light, the film's change over its base and the panels'
+// light, raster against path traced.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/ThinMedium.cs --script-exit
@@ -25,6 +27,8 @@ public sealed class ThinMedium : Scenario
 {
     static readonly string[] Objects = { "tinted", "milky" };
     static readonly Vec3[] Places = { (-0.55, 0.4, 0.0), (0.55, 0.4, 0.0) };
+    static readonly Vec3[] PanelPlaces = { (-0.55, 0.0, 0.0), (0.55, 0.0, 0.0) }; // a panel stands on its origin
+    static readonly Vec3 SunInFront = (0.4, -0.7, -0.6), SunBehind = (0.4, -0.7, 0.6);
 
     public override async Task Run(ScenarioContext ctx)
     {
@@ -38,21 +42,25 @@ public sealed class ThinMedium : Scenario
 
         var scene = ctx.Scene;
         // From above, to the left and behind the camera: the spheres' camera sides are lit.
-        scene.DirectionalLight(direction: (0.4, -0.7, -0.6), intensity: 6f);
+        var sun = scene.DirectionalLight(direction: SunInFront, intensity: 6f);
         var bases = new Dictionary<string, Model>();
         var films = new Dictionary<string, Model>();
+        var panels = new Dictionary<string, Model>();
         for (int i = 0; i < Objects.Length; i++) {
             bases[Objects[i]] = scene.Instantiate(Path.Combine(here, $"thin_medium_{Objects[i]}_base.glb"), position: Parked(2 * i), name: Objects[i] + "_base");
             films[Objects[i]] = scene.Instantiate(Path.Combine(here, $"thin_medium_{Objects[i]}.glb"), position: Parked(2 * i + 1), name: Objects[i]);
+            panels[Objects[i]] = scene.Instantiate(Path.Combine(here, $"thin_medium_{Objects[i]}_alone.glb"), position: Parked(2 * Objects.Length + i),
+                name: Objects[i] + "_alone");
         }
-        await Task.WhenAll(bases.Values.Concat(films.Values).Select(m => m.WhenReady()));
+        await Task.WhenAll(bases.Values.Concat(films.Values).Concat(panels.Values).Select(m => m.WhenReady()));
         await WaitForPrograms(ctx, "content programs", -1);
-        // Each sphere's material bound to its program by name (a name binding replaces the row's content binding).
+        // Each object's material bound to its program by name (a name binding replaces the row's content binding).
         int programsBefore = ctx.Commands.Invoke("material.programs").GetProperty("programs").GetInt32();
         string document = Path.Combine(here, "thin_medium.mtlx");
         foreach (string o in Objects) {
             ctx.Commands.Invoke("material.program", new { material = $"thin_medium_{o}", file = document, name = $"M_{o}" });
             ctx.Commands.Invoke("material.program", new { material = $"thin_medium_{o}_base", file = document, name = $"M_{o}_base" });
+            ctx.Commands.Invoke("material.program", new { material = $"thin_medium_{o}_alone", file = document, name = $"M_{o}_alone" });
         }
         await WaitForPrograms(ctx, "thin-medium programs", programsBefore);
         ctx.Camera.Fov(40).LookAt(eye: (0, 0.7, 3.0), target: (0, 0.4, 0.0));
@@ -66,15 +74,17 @@ public sealed class ThinMedium : Scenario
 
         void Show(string step)
         {
+            sun.Direction = step == "alone_back" ? SunBehind : SunInFront;
             for (int i = 0; i < Objects.Length; i++) {
                 bases[Objects[i]].Position = step == "base" ? Places[i] : Parked(2 * i);
                 films[Objects[i]].Position = step == "film" ? Places[i] : Parked(2 * i + 1);
+                panels[Objects[i]].Position = step.StartsWith("alone_") ? PanelPlaces[i] : Parked(2 * Objects.Length + i);
             }
         }
 
         foreach (string mode in modes) {
             SetMode(ctx, mode, spp);
-            foreach (string step in new[] { "empty", "base", "film" }) {
+            foreach (string step in new[] { "empty", "base", "film", "alone_front", "alone_back" }) {
                 Show(step);
                 await Capture(ctx, Path.Combine(root, mode, step), $"{mode}: {step}");
             }

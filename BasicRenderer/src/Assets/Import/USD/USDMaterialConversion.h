@@ -71,6 +71,8 @@ namespace USDLoader {
     bool IsBlack(const DirectX::XMFLOAT4& value);
     bool NormalTextureNeedsReconstructedZ(rhi::Format format);
     void MarkDisplacementEnabled(MaterialDescription& result, float displacementScale);
+    // BR_TEST_REYES_ANY_HEIGHT=1 (test only, Material.h): a displaced material's own height map is its object Reyes atlas.
+    void ApplyTestReyesAnyHeight(MaterialDescription& desc);
     bool PromoteParallaxHeightSourceFromBaseColor(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
     std::optional<std::filesystem::path> ResolveTexturePathFromSearchRoots(const std::string& texturePath);
     // preservePackedChannels: keep every channel (a packed map read per channel, as SARP's Community Shaders RMAOS and feature

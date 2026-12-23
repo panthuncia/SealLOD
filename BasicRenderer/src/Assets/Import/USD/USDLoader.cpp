@@ -382,7 +382,8 @@ namespace USDLoader {
 		std::vector<AssetAssemblyBucketInfo> assemblyBuckets;
 		const bool isGrassPrototypePayload =
 			options.sourceIdentifier.find("#sarp-grass-prototype-v2") != std::string::npos;
-		if (!isGrassPrototypePayload &&
+		if (options.allowWholeAssetAssembly &&
+			!isGrassPrototypePayload &&
 			!importSettings.enableNifTreeProceduralWind &&
 			!importSettings.prepareObjectReyesAtlasRecipes) {
 			assemblyBuckets = DiscoverAssetAssemblyBuckets(

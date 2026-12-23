@@ -21,7 +21,9 @@
 #include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Generated/UsdConverterFingerprint.h>
 
+#include "Assets/Import/USD/USDMaterialConversion.h"
 #include "Assets/Import/USD/USDMaterialNetwork.h"
+#include "Assets/Import/USD/USDMaterialShaders.h"
 
 namespace USDMaterialCache {
 namespace {
@@ -192,6 +194,7 @@ void WriteSource(Writer& out, const MaterialGraphSource& source) {
 	}
 	out.Pod(source.shaderNode); out.String(source.document); out.String(source.documentMaterial);
 	out.Pod(source.twoSided); // version 16
+	out.Pod(source.displacement); // version 23
 }
 
 bool ReadSource(Reader& in, MaterialGraphSource& source) {
@@ -223,7 +226,8 @@ bool ReadSource(Reader& in, MaterialGraphSource& source) {
 		node.outputs.resize(n);
 		for (auto& [name, type] : node.outputs) if (!in.String(name) || !in.String(type)) return false;
 	}
-	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial) && in.Pod(source.twoSided);
+	return in.Pod(source.shaderNode) && in.String(source.document) && in.String(source.documentMaterial) && in.Pod(source.twoSided) &&
+		in.Pod(source.displacement);
 }
 
 // A source's identifier as the manifest keys it: backslashes and lower case, so a path spelled two ways names one manifest
@@ -333,6 +337,15 @@ MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& mate
 			binding->uvSetName = uvName.GetString();
 		}
 	}
+	// The displacement as the importer reads it (ParseUsdShadeMaterial, ReadUsdMaterialSource), so both store the same height map,
+	// scale and range.
+	USDLoader::ReadUsdDisplacement(material, material.GetPrim().GetStage(), false, result);
+	if (const auto source = USDLoader::ReadMaterialNetwork(material); source && source->displacement) {
+		if (const auto displacement = USDLoader::ReadMaterialNetworkDisplacement(material)) {
+			USDLoader::ApplyMaterialNetworkDisplacement(*displacement, result);
+		}
+	}
+	USDLoader::ApplyTestReyesAnyHeight(result);
 	return result;
 }
 

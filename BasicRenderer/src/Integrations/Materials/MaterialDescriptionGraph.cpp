@@ -15,6 +15,7 @@
 #include <ORGMaterials/Slab/SlabKinds.h>
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Terrain/BrTerrain.h"
+#include <ORGMaterials/Graph/MaterialNodeDefs.h>
 #include <ORGMaterials/Graph/MaterialProcedurals.h>
 #include <ORGMaterials/Graph/MaterialRow.h>
 #if BASICRENDERER_HAS_MTLX
@@ -768,6 +769,33 @@ namespace br::materials {
 			});
 		}
 
+		// The displacement output of a network whose row takes object Reyes: the nodes the library's surface function builds for a
+		// description's (MaterialLibrary.cpp Displacement): mix(min, max, saturate(h)) times the renderer's scale, h the red channel of
+		// the row's height atlas at its UV set as stored, clamped to [0, 1].
+		void AddNetworkDisplacement(const MaterialDescription& row, org::materials::graph::MaterialGraphBuilder& b, MaterialDescriptionGraph& result) {
+			using org::materials::graph::Arg;
+			using org::materials::graph::BaseType;
+			using org::materials::graph::Port;
+			using org::materials::graph::Value;
+			using Builder = org::materials::graph::MaterialGraphBuilder;
+			const TextureAndConstant& height = row.heightMap;
+			const std::string file = height.texture ? AssetFileName(height.texture) : height.sourcePath;
+			const bool srgb = height.sourceColorSpace != TextureSourceColorSpace::Default ? height.sourceColorSpace == TextureSourceColorSpace::Srgb
+				: height.texture && height.texture->Meta().preferSRGB;
+			result.textures.emplace(file, height.texture);
+			const Port uv = Builder::Out(b.Node("texcoord", BaseType::Vector2, { Arg("index", Value::Integer(static_cast<int32_t>(height.uvSetIndex))) }));
+			const Port coordinate = Builder::Out(b.Node("clamp", BaseType::Vector2, { Arg("in", uv), Arg("low", 0.0), Arg("high", 1.0) }));
+			const std::vector<Arg> image{ Arg("file", Value::Filename(file)), Arg("texcoord", coordinate) };
+			const Port texel = Builder::Out(b.NodeByDef(org::materials::graph::FindNodeDef("ND_image_color4"), image, "height",
+				srgb ? ColorSpace::SrgbRec709 : ColorSpace::Data));
+			const Port red = Builder::Out(b.Node("extract", BaseType::Float, { Arg("in", texel), Arg("index", Value::Integer(0)) }));
+			const Port h = Builder::Out(b.Node("clamp", BaseType::Float, { Arg("in", red), Arg("low", 0.0), Arg("high", 1.0) }));
+			const Port range = Builder::Out(b.Node("mix", BaseType::Float, { Arg("bg", Value::Float(row.geometricDisplacementMin)),
+				Arg("fg", Value::Float(row.geometricDisplacementMax)), Arg("mix", h) }));
+			const Port scale = Builder::Out(b.External(kDisplacementScaleInput, { BaseType::Float, org::materials::graph::Space::None }, Value::Float(1.0)));
+			b.Outputs().displacement = Builder::Out(b.Node("multiply", BaseType::Float, { Arg("in1", range), Arg("in2", scale) }));
+		}
+
 		MaterialDescriptionGraph BuildNetworkSourceGraph(const MaterialGraphSource& source) {
 			MaterialDescriptionGraph result;
 			org::materials::graph::ProceduralGraph network = source.network;
@@ -775,6 +803,9 @@ namespace br::materials {
 			try {
 				org::materials::graph::MaterialGraphBuilder builder(network.name);
 				org::materials::graph::BuildSurfaceNetwork(builder, network, source.shaderNode);
+				if (source.displacement && source.row && SupportsObjectReyesGeometricDisplacement(*source.row)) {
+					AddNetworkDisplacement(*source.row, builder, result);
+				}
 				result.graph = builder.Build();
 			} catch (const std::exception& e) {
 				result.graph = {};

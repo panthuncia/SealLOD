@@ -3023,7 +3023,7 @@ Fixes the owner asked for before OP11, each with its own gate profile (`scripts/
   id (W254): registration is opt-in (`materials::RegisterThinMediumKind`), so a host that does not register it compiles HEAD's
   shaders. The demo registers it (`BR_DEMO_THIN_MEDIUM=0` leaves it out); SARP does not, until OP11's content needs it. The
   closure is the interface's GGX (the Slab kind's specular) over the medium's BRDF S_R / (2 pi), coupled by
-  (1 - E(v))(1 - E(l)) / (1 - E_avg) (W256); it does not transmit (W257). The cover passes
+  (1 - E(v))(1 - E(l)) / (1 - E_avg) (W256); since 2026-12-23 a film in no Layer's top transmits by a lobe of its own. The cover passes
   (1 - E_spec(mu)) (e^{-tau/mu} + T_dir(mu)) and routes the base's interreflection as the Fuzz cover does. Record: albedo (3),
   thickness, mean free path (3); `br_thin_medium` in MaterialX, layered with `br_layer`. CPU twin `SlabThinMedium.h/.cpp`, GPU
   `slabClosureThinMedium.hlsli`.

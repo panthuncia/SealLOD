@@ -61,6 +61,9 @@ namespace USDLoader {
 		std::vector<ObjectReyesBakedHeightMaterialEntry> objectReyesBakedHeightMaterials;
 		bool isUsdPackage = false;
 		bool requireCachedAssembly = false;
+		// Import the stage as whole-asset assemblies where its meshes allow it. An importer whose payloads several programs write under
+		// one key (NIFs: the preprocessor and the renderer) turns it off, so the payload does not depend on which of them wrote it.
+		bool allowWholeAssetAssembly = true;
 		// Offline preprocessing requires a durable material-bucket assembly. When
 		// enabled, assembly discovery/build failures must not fall through to the
 		// ordinary expanded payload, because that would report a cache build as

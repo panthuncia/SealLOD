@@ -62,6 +62,8 @@ fixture's material identity is its file name. Standard library only; the outputs
     stress_panel.usda      4 x 2.5 m upright quad, coat (textured weight) and fuzz: the fullscreen stress material
     displaced_panel.usda   upright 1 m UsdPreviewSurface quad displaced by bumps_height.png (scale 0.25), grey (OP6.4)
     displaced_checker_panel.usda  the same displacement under a coat_checker.png diffuse: an equal displacement slice
+    displaced_network_panel.usda  displaced_panel.usda with the scale on the height's UsdUVTexture, where UsdPreviewSurface has it: the
+                           material is a network, not a description, and displaces alike (MaterialBaselines.cs)
     bumps_height.png       greyscale egg-crate height field in [0.1, 0.9]
 
 glTF extensions through the library (Materials_Overhaul_Plan.md OP9.5c; GltfExtensions.cs): gltf_extensions/<row>.glb, one
@@ -200,13 +202,20 @@ def translucency_fixtures(here):
 def thin_medium_fixtures(here):
     """D139's thin scattering medium (ThinMedium.cs): thin_medium/<object>.glb, spheres whose materials ThinMedium.cs binds to
     thin_medium/thin_medium.mtlx's programs by material name (the glTF material is a placeholder: a THIN_MEDIUM film over a base
-    is a Layer, which glTF cannot write). tinted and milky: a film over a base; tinted_base and milky_base: the base alone."""
+    is a Layer, which glTF cannot write). tinted and milky: a film over a base; tinted_base and milky_base: the base alone;
+    tinted_alone and milky_alone: upright double-sided quads for the film with nothing under it, seen lit from behind."""
     out = here / "thin_medium"
     out.mkdir(exist_ok=True)
     written = []
     for name in ("tinted", "tinted_base", "milky", "milky_base"):
         file = f"thin_medium_{name}.glb"
         write_glb(out / file, Path(file).stem, sphere(0.4), pbr((0.5, 0.5, 0.5), 0.5, 0.0))
+        written.append(f"thin_medium/{file}")
+    for name in ("tinted_alone", "milky_alone"):
+        file = f"thin_medium_{name}.glb"
+        material = pbr((0.5, 0.5, 0.5), 0.5, 0.0)
+        material["doubleSided"] = True
+        write_glb(out / file, Path(file).stem, quad(0.8, 0.8), material)
         written.append(f"thin_medium/{file}")
     return written
 
@@ -848,7 +857,8 @@ def usd_value(value):
 
 def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_open_pbr_surface_surfaceshader", transform=None):
     """One mesh bound to one OpenPBR surface (ND_open_pbr_surface_surfaceshader), metres, +Y up. `inputs` maps OpenPBR input
-    names to constants; `textured` maps input names to (png file, channel) read through UsdUVTexture on primvar st. A textured
+    names to constants; `textured` maps input names to (png file, channel) read through UsdUVTexture on primvar st, with an
+    optional third entry, the texture's scale. A textured
     "displacement" input also connects the material's displacement output to the surface's."""
     positions, normals, uvs, indices = mesh
     kinds = {"base_color": "color3f", "coat_color": "color3f", "fuzz_color": "color3f", "specular_color": "color3f",
@@ -863,7 +873,8 @@ def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_op
     # transform: (rotation degrees, (sx, sy), (tx, ty)) through a UsdTransform2d between the primvar reader and the textures.
     st_source = "Transform" if transform else "Uv"
     texture_prims = []
-    for i, (input_name, (file, channel)) in enumerate((textured or {}).items()):
+    for i, (input_name, (file, channel, *texture_scale)) in enumerate((textured or {}).items()):
+        scale_line = f"\n                float4 inputs:scale = {usd_value(texture_scale[0])}" if texture_scale else ""
         # A colour input reads its texture as sRGB, a scalar or a displacement raw (UsdPreviewSurface's sourceColorSpace; the
         # importer honours it since CS2).
         color_space = "sRGB" if kinds.get(input_name) == "color3f" else "raw"
@@ -874,7 +885,7 @@ def write_openpbr_usda(path, name, mesh, inputs, textured=None, shader_id="ND_op
             {{
                 uniform token info:id = "UsdUVTexture"
                 asset inputs:file = @{file}@
-                token inputs:sourceColorSpace = "{color_space}"
+                token inputs:sourceColorSpace = "{color_space}"{scale_line}
                 float2 inputs:st.connect = </{name}/Material/{st_source}.outputs:result>
                 {"float3" if channel == "rgb" else "float"} outputs:{channel}
             }}''')
@@ -1845,6 +1856,8 @@ def main():
                                  {"displacement": ("bumps_height.png", "r")}, None),
         "displaced_checker_panel.usda": (quad(1.0, 1.0), {"roughness": 0.5, "scale": 0.25},
                                          {"diffuseColor": ("coat_checker.png", "rgb"), "displacement": ("bumps_height.png", "r")}, None),
+        "displaced_network_panel.usda": (quad(1.0, 1.0), {"diffuseColor": (0.6, 0.6, 0.6), "roughness": 0.5},
+                                         {"displacement": ("bumps_height.png", "r", (0.25, 1.0, 1.0, 1.0))}, None),
     }
     for file, (mesh, inputs, textured, transform) in preview.items():
         write_openpbr_usda(here / file, Path(file).stem, mesh, inputs, textured, shader_id="UsdPreviewSurface", transform=transform)

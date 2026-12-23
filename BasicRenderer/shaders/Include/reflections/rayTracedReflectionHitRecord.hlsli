@@ -22,7 +22,7 @@ struct CLodRtReflectionHit
     float3 origin;
     uint materialRow;    // the material table row at the hit (its palette resolved)
     float3 direction;
-    float pad;
+    float surfaceWeight; // CLodRtHit::surfaceWeight
 };
 
 // The bin a hit lists under in the hit classification (the row record's rayHitBin: its row is live on a program whose ray
