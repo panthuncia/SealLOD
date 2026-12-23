@@ -460,6 +460,8 @@ struct EnvironmentInfo {
 // the basis constants: irradiance(n) = sum of coefficients[i].rgb * P_i(n), with P = (1, y, z, x, xy, yz, 3z^2 - 1, xz,
 // x^2 - y^2). coefficients[0].w is 1 once the environment's SH pass has written them. GPU-written only (EnvironmentSHPass), in
 // Builtin::Environment::IrradianceSHBuffer at the environment's index; the CPU never uploads over them.
+// brightIrradiance.rgb is the irradiance of that bright part on a surface facing the cone's axis; the coefficients leave it out
+// (environmentIrradiance.hlsli), unless the cone is too wide to be one direction, when it is zero.
 // brightCone bounds the environment's texels brighter than ENVIRONMENT_BRIGHT_LUMINANCE (structs.hlsli), such as a sun disc
 // in the image, which the path tracer samples as a light (pathTracingLights.hlsli): xyz the cone's axis, w 1 - cos of its
 // half-angle, 0 when no texel is that bright. brightCdf is the cumulative distribution the path tracer draws directions in that
@@ -469,6 +471,7 @@ inline constexpr unsigned int kEnvironmentBrightGrid = 32u;
 struct EnvironmentSH {
     DirectX::XMFLOAT4 coefficients[9];
     DirectX::XMFLOAT4 brightCone;
+    DirectX::XMFLOAT4 brightIrradiance;
     float brightCdf[kEnvironmentBrightGrid * kEnvironmentBrightGrid];
 };
 

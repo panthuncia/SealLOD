@@ -16,10 +16,11 @@ EnvironmentJobGraph::EnvironmentJobGraph(std::shared_ptr<org::Runtime> runtime, 
     : m_work(work) {
     org::GraphDesc desc("EnvironmentJobs");
     desc.SetFramesInFlight(framesInFlight);
-    // Conversion first: SH and prefiltering of an HDRI environment read the cubemap it writes.
+    // Conversion first: SH and prefiltering of an HDRI environment read the cubemap it writes. SH before prefiltering, which reads
+    // the sun disc it finds.
     m_conversion = std::make_shared<EnvironmentConversionPass>(work.conversion);
-    m_sphericalHarmonics = std::make_shared<EnvironmentSHPass>(work.sphericalHarmonics, std::move(environmentSH));
-    m_filter = std::make_shared<EnvironmentFilterPass>(work.prefilter);
+    m_sphericalHarmonics = std::make_shared<EnvironmentSHPass>(work.sphericalHarmonics, environmentSH);
+    m_filter = std::make_shared<EnvironmentFilterPass>(work.prefilter, std::move(environmentSH));
     desc.Add(org::ExternalPassDesc::Compute("Environment Conversion Pass", m_conversion));
     desc.Add(org::ExternalPassDesc::Compute("Environment Spherical Harmonics Pass", m_sphericalHarmonics));
     desc.Add(org::ExternalPassDesc::Compute("Environment Prefilter Pass", m_filter));

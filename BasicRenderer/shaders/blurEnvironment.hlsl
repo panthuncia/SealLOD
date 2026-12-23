@@ -1,3 +1,7 @@
+#include "include/constants.hlsli"
+#include "include/structs.hlsli"
+#include "include/environmentBright.hlsli"
+
 cbuffer PrefilterPC : register(b0, space0)
 {
     uint SrcCubeSrvIndex;
@@ -6,11 +10,11 @@ cbuffer PrefilterPC : register(b0, space0)
     uint Size;
     uint RoughnessBits; // asuint(roughness)
     uint SampleCount;   // GGX samples per texel (EnvironmentFilterPass::PrefilterSampleCount)
+    uint EnvironmentSHSrvIndex;
+    uint EnvironmentIndex;
 };
 
 SamplerState gLinearClamp : register(s0);
-
-static const float PI = 3.14159265359;
 
 // Face uv [-1,1] -> world dir
 float3 FaceUVToDir(uint face, float2 uv)
@@ -73,13 +77,42 @@ float2 Hammersley(uint i, uint N)
     return float2(float(i) / float(N), RadicalInverse_VdC(i));
 }
 
-[numthreads(8, 8, 1)]
-void CSMain(uint3 tid : SV_DispatchThreadID)
+// A sun disc is a few hundredths of a percent of the sphere with half of its light (sky.hdr). GGX samples either hit it or miss it,
+// at the same places of the lobe in every texel, so it came out as a cloud of its copies (D190). It is added apart instead: every
+// texel of the group weighs the same points of the disc, one per cell of the cone's polar grid, by its own lobe.
+#define BRIGHT_POINTS (ENVIRONMENT_BRIGHT_GRID * ENVIRONMENT_BRIGHT_GRID)
+#define GROUP_THREADS 64u
+groupshared float3 g_brightDirection[BRIGHT_POINTS];
+groupshared float3 g_brightLight[BRIGHT_POINTS]; // excess radiance times solid angle
+
+float3 BrightExcess(float3 radiance)
 {
+    const float luminance = dot(radiance, float3(0.2126f, 0.7152f, 0.0722f));
+    return luminance > ENVIRONMENT_BRIGHT_LUMINANCE ? radiance * (1.0f - ENVIRONMENT_BRIGHT_LUMINANCE / luminance) : 0.0f.xxx;
+}
+
+[numthreads(8, 8, 1)]
+void CSMain(uint3 tid : SV_DispatchThreadID, uint thread : SV_GroupIndex)
+{
+    const float roughness = asfloat(RoughnessBits);
+    StructuredBuffer<EnvironmentSH> environments = ResourceDescriptorHeap[EnvironmentSHSrvIndex];
+    const float4 brightCone = environments[EnvironmentIndex].brightCone;
+    // Zero when the environment has no such disc, or its harmonics are not written yet: the samples below then take it all.
+    // A mirror mip copies its texel.
+    const float3 brightIrradiance = environments[EnvironmentIndex].brightIrradiance.rgb;
+    const bool brightApart = roughness > 0.0f && any(brightIrradiance > 0.0f);
+    if (brightApart) {
+        TextureCube<float4> source = ResourceDescriptorHeap[SrcCubeSrvIndex];
+        for (uint cell = thread; cell < BRIGHT_POINTS; cell += GROUP_THREADS) {
+            const float3 direction = EnvironmentBrightCellDirection(brightCone, cell, 0.5f.xx);
+            g_brightDirection[cell] = direction;
+            g_brightLight[cell] = BrightExcess(source.SampleLevel(gLinearClamp, direction, 0.0f).rgb) *
+                (EnvironmentBrightCellFraction(cell) * 2.0f * PI * brightCone.w);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (tid.x >= Size || tid.y >= Size)
         return;
-
-    float roughness = asfloat(RoughnessBits);
 
     // Compute cube face direction for this pixel
     float2 uv = (float2(tid.xy) + 0.5) / float(Size); // [0,1]
@@ -108,12 +141,30 @@ void CSMain(uint3 tid : SV_DispatchThreadID)
 
         if (ndotl > 0.0)
         {
-            float3 c = srcCube.Sample(gLinearClamp, L).rgb;
+            float3 c = srcCube.SampleLevel(gLinearClamp, L, 0.0f).rgb;
+            if (brightApart) c -= BrightExcess(c);
             prefiltered += c * ndotl;
             totalWeight += ndotl;
         }
     }
 
+    if (brightApart) {
+        // The samples' density with V = N is D(h) / 4, so the disc adds the integral of L D / 4 NoL times their count.
+        const float a2 = roughness * roughness * roughness * roughness;
+        float3 lobe = 0.0f.xxx;
+        float3 points = 0.0f.xxx;
+        [loop]
+        for (uint cell = 0u; cell < BRIGHT_POINTS; ++cell) {
+            const float3 offset = N - g_brightDirection[cell];
+            const float sin2H = 0.25f * dot(offset, offset); // 1 - NoH^2, exact for narrow lobes
+            const float denominator = 1.0f - (1.0f - sin2H) * (1.0f - a2);
+            const float density = a2 / (4.0f * PI * denominator * denominator);
+            lobe += g_brightLight[cell] * (density * max(dot(N, g_brightDirection[cell]), 0.0f));
+            points += g_brightLight[cell] * max(dot(brightCone.xyz, g_brightDirection[cell]), 0.0f);
+        }
+        // The points give the disc's shape; its light is the one summed over every texel.
+        prefiltered += lobe * (brightIrradiance / max(points, 1e-20f)) * float(SAMPLE_COUNT);
+    }
     prefiltered = (totalWeight > 0.0) ? prefiltered / totalWeight : 0.0;
     dstCube[tid.xy] = float4(prefiltered, 1.0);
 }

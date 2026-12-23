@@ -35,7 +35,11 @@ using System.Linq;
 [Scenario("skyrim-library", TimeoutSeconds = 60, Description = "Materials OP11.4-OP11.5b: the Skyrim library's functions, one row per function or rule.")]
 public sealed class SkyrimLibrary : Scenario
 {
-    static readonly string[] Rows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft", "multilayer", "snow", "skin", "hair", "eye", "pbr", "pbr2" };
+    static readonly string[] AllRows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft", "multilayer", "snow", "skin", "hair", "eye", "pbr", "pbr2" };
+    // SKYRIM_LIBRARY_FLOOR=0 leaves the floor out: then nothing but the sky and the other spheres lights a sphere, as raster assumes.
+    // SKYRIM_LIBRARY_ROWS (a comma list) loads and captures only those, for a quick look at one of them.
+    static readonly string[] Rows = Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_ROWS") is { Length: > 0 } list
+        ? AllRows.Where(list.Split(',').Contains).ToArray() : AllRows;
     const int Spheres = 4;
     static readonly Vec3 Stage = (0.0, 0.5, 0.0);
 
@@ -56,7 +60,8 @@ public sealed class SkyrimLibrary : Scenario
         // Q8's transmission is off by default (SARP's setting); materials read it as they are made, so before the rows load.
         ctx.Settings.Set("skyrimSoftLightTransmission", true);
         if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
-        var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"));
+        var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"),
+            position: Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_FLOOR") == "0" ? (0.0, -200.0, 0.0) : (0.0, 0.0, 0.0));
         var rows = new Dictionary<string, Model>();
         for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, Rows[i] + ".usda"), position: Parked(i), name: Rows[i]);
         await Task.WhenAll(rows.Values.Append(floor).Select(m => m.WhenReady()));

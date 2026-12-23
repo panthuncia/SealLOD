@@ -3,24 +3,15 @@
 
 #include "include/constants.hlsli"
 #include "include/cbuffers.hlsli"
+#include "include/environmentIrradiance.hlsli"
 #include "include/PBR.hlsli"
 
-// Irradiance at a surface facing n, from the environment's order-2 spherical harmonics (EnvironmentSH, written by
-// sphericalHarmonics.hlsl already convolved with the clamped cosine and multiplied by the basis constants). Multiply by
-// Fd_Lambert for the radiance a Lambertian surface reflects. Zero until the environment's coefficients are written.
+// Irradiance at a surface facing n, from the environment (environmentIrradiance.hlsli). Multiply by Fd_Lambert for the radiance a
+// Lambertian surface reflects. Zero until the environment's coefficients are written.
 float3 irradianceSH(float3 n, in const uint environmentIndex)
 {
     StructuredBuffer<EnvironmentSH> environments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::IrradianceSHBuffer)];
-    const EnvironmentSH sh = environments[environmentIndex];
-    return sh.coefficients[0].rgb
-        + sh.coefficients[1].rgb * n.y
-        + sh.coefficients[2].rgb * n.z
-        + sh.coefficients[3].rgb * n.x
-        + sh.coefficients[4].rgb * (n.x * n.y)
-        + sh.coefficients[5].rgb * (n.y * n.z)
-        + sh.coefficients[6].rgb * (3.0f * n.z * n.z - 1.0f)
-        + sh.coefficients[7].rgb * (n.x * n.z)
-        + sh.coefficients[8].rgb * (n.x * n.x - n.y * n.y);
+    return EnvironmentIrradiance(environments, environmentIndex, n);
 }
 
 /**

@@ -225,10 +225,11 @@ void CachePrefilteredCubemap(const EnvironmentManager::RequestReadbackFn& readba
 	}, true);
 }
 
-// Per environment and resolution; the skybox cache it was filtered from is per environment too. "hdr": written from the
-// RGBA16F prefilter (OP9.5d); the older "_prefiltered_<res>_bc6h" files hold the RGBA8 one, clamped at 1, and are ignored.
+// Per environment and resolution; the skybox cache it was filtered from is per environment too. "hdr2": written from the
+// RGBA16F prefilter (OP9.5d) with the sun disc apart (D190). Older files are ignored: "_prefiltered_hdr_" holds the sun as speckles,
+// "_prefiltered_<res>_bc6h" the RGBA8 prefilter, clamped at 1.
 std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& name, unsigned int resolution) {
-	return GetCacheFilePath(name + L"_prefiltered_hdr_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
+	return GetCacheFilePath(name + L"_prefiltered_hdr2_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
 }
 
 } // namespace

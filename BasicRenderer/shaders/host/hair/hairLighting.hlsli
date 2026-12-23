@@ -13,6 +13,7 @@
 #endif
 
 #include "HairHost/brHairHostCommon.hlsli"
+#include "include/environmentIrradiance.hlsli"
 #include "include/lighting.hlsli"
 
 typedef LightInfo HairLight;
@@ -178,16 +179,16 @@ bool HairLightingOpaqueInsideBox(float3 position, float3 toLight, float exitDist
 #endif
 }
 
-// The renderer keeps the spherical harmonics convolved with the cosine lobe (irradianceSH, IBL.hlsli).
+// The renderer keeps the spherical harmonics convolved with the cosine lobe, without the sun disc (environmentIrradiance.hlsli). The
+// hair reads harmonics alone, as a radiance blurred by that lobe, so the disc goes back in.
 HairEnvironmentSH HairLightingLoadEnvironment()
 {
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     StructuredBuffer<EnvironmentSH> environments = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::IrradianceSHBuffer)];
-    const EnvironmentSH sh = environments[perFrame.activeEnvironmentIndex];
     HairEnvironmentSH environment;
     for (uint i = 0u; i < 9u; ++i)
     {
-        environment.coefficients[i] = sh.coefficients[i].rgb;
+        environment.coefficients[i] = EnvironmentSHCoefficientWithBright(environments, perFrame.activeEnvironmentIndex, i);
     }
     return environment;
 }

@@ -2,17 +2,18 @@
 #include "include/structs.hlsli"
 #include "include/constants.hlsli"
 #include "include/environmentBright.hlsli"
+#include "include/environmentIrradiance.hlsli"
 
 // An environment's diffuse light as order-2 spherical harmonics (EnvironmentSH, structs.hlsli). One group of 1024 threads
 // walks every texel of the cube's top mip, weights it by the solid angle it subtends, and reduces; the coefficients are
-// written convolved with the clamped cosine (A0 = pi, A1 = 2pi/3, A2 = pi/4, Ramamoorthi and Hanrahan 2001) and multiplied by
-// the basis constants, so irradiance(n) = sum C_i * P_i(n) with
+// written convolved with the clamped cosine and multiplied by the basis constants (kEnvironmentSHScale), so irradiance(n) = sum C_i * P_i(n) with
 // P = (1, y, z, x, xy, yz, 3z^2 - 1, xz, x^2 - y^2). The coefficients are overwritten, not accumulated: running it again for
 // the same environment gives the same result.
 //
 // The same walk bounds the texels brighter than ENVIRONMENT_BRIGHT_LUMINANCE (a sun disc in the image) by a cone,
 // EnvironmentSH::brightCone, which the path tracer samples as a light: the axis is their excess-weighted mean direction,
-// the half-angle reaches the farthest of them plus two texels for bilinear filtering.
+// the half-angle reaches the farthest of them plus two texels for bilinear filtering. In a narrow cone their excess leaves the
+// harmonics and becomes one direction's light, EnvironmentSH::brightIrradiance.
 
 #define SH_THREADS 1024u
 
@@ -64,15 +65,7 @@ void CSMain(uint thread : SV_GroupIndex)
         const float3 d = FaceDirection(face, u, v) * rsqrt(lengthSquared);
         const float3 radiance = environmentMap.SampleLevel(environmentSampler, d, 0.0f).rgb * weight;
 
-        sums[0] += radiance;
-        sums[1] += radiance * d.y;
-        sums[2] += radiance * d.z;
-        sums[3] += radiance * d.x;
-        sums[4] += radiance * (d.x * d.y);
-        sums[5] += radiance * (d.y * d.z);
-        sums[6] += radiance * (3.0f * d.z * d.z - 1.0f);
-        sums[7] += radiance * (d.x * d.z);
-        sums[8] += radiance * (d.x * d.x - d.y * d.y);
+        [unroll] for (uint basis = 0u; basis < 9u; ++basis) sums[basis] += radiance * EnvironmentSHBasis(basis, d);
         weightSum += weight;
         const float excess = dot(radiance / weight, float3(0.2126f, 0.7152f, 0.0722f)) - ENVIRONMENT_BRIGHT_LUMINANCE;
         if (excess > 0.0f) brightSum += float4(d, 1.0f) * (excess * weight);
@@ -104,15 +97,27 @@ void CSMain(uint thread : SV_GroupIndex)
     const float3 brightAxis = axisLength > 1e-6f * g_weight[0] ? g_partial[0] / axisLength : float3(0.0f, 1.0f, 0.0f);
     GroupMemoryBarrierWithGroupSync();
     float minimumCos = 1.0f;
+    // The bright texels' excess, projected like the whole image and as a surface facing the axis receives it.
+    float3 brightSums[9];
+    [unroll] for (uint b = 0u; b < 9u; ++b) brightSums[b] = 0.0f.xxx;
+    float3 brightIrradiance = 0.0f.xxx;
     if (hasBright) {
         for (uint texel = thread; texel < 6u * texelsPerFace; texel += SH_THREADS) {
             const uint face = texel / texelsPerFace;
             const uint inFace = texel - face * texelsPerFace;
             const float u = (float(inFace % faceSize) + 0.5f) * texelSize - 1.0f;
             const float v = (float(inFace / faceSize) + 0.5f) * texelSize - 1.0f;
-            const float3 d = normalize(FaceDirection(face, u, v));
+            const float lengthSquared = 1.0f + u * u + v * v;
+            const float3 d = FaceDirection(face, u, v) * rsqrt(lengthSquared);
             const float3 radiance = environmentMap.SampleLevel(environmentSampler, d, 0.0f).rgb;
-            if (dot(radiance, float3(0.2126f, 0.7152f, 0.0722f)) > ENVIRONMENT_BRIGHT_LUMINANCE) minimumCos = min(minimumCos, dot(d, brightAxis));
+            const float luminance = dot(radiance, float3(0.2126f, 0.7152f, 0.0722f));
+            if (luminance > ENVIRONMENT_BRIGHT_LUMINANCE) {
+                minimumCos = min(minimumCos, dot(d, brightAxis));
+                const float weight = texelSize * texelSize / (lengthSquared * sqrt(lengthSquared));
+                const float3 excess = radiance * ((1.0f - ENVIRONMENT_BRIGHT_LUMINANCE / luminance) * weight);
+                [unroll] for (uint basis = 0u; basis < 9u; ++basis) brightSums[basis] += excess * EnvironmentSHBasis(basis, d);
+                brightIrradiance += excess * max(dot(d, brightAxis), 0.0f);
+            }
         }
     }
     g_weight[thread] = minimumCos;
@@ -128,6 +133,18 @@ void CSMain(uint thread : SV_GroupIndex)
         const float sinHalf = sin(0.5f * halfAngle);
         brightCone = float4(brightAxis, max(2.0f * sinHalf * sinHalf, 1e-7f));
     }
+    const bool brightApart = hasBright && brightCone.w <= ENVIRONMENT_BRIGHT_APART_MAX_CONE;
+    if (brightApart) {
+        [unroll] for (uint b = 0u; b < 9u; ++b) sums[b] -= brightSums[b];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    g_partial[thread] = brightApart ? brightIrradiance : 0.0f.xxx;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = SH_THREADS / 2u; stride > 0u; stride >>= 1u) {
+        if (thread < stride) g_partial[thread] += g_partial[thread + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    const float3 brightTotal = g_partial[0] * normalization;
     GroupMemoryBarrierWithGroupSync();
 
     // The bright part's sampling table (environmentBright.hlsli): one cell per thread, weighted by the largest excess luminance
@@ -163,19 +180,6 @@ void CSMain(uint thread : SV_GroupIndex)
     const float brightCdf = tableTotal > 0.0f ? (thread + 1u == SH_THREADS ? 1.0f : g_weight[thread] / tableTotal) : uniformCdf;
     GroupMemoryBarrierWithGroupSync();
 
-    // Basis constants squared (projection and reconstruction) times the cosine-lobe convolution.
-    static const float kScale[9] = {
-        PI * 0.282094792f * 0.282094792f,
-        (2.0f * PI / 3.0f) * 0.488602512f * 0.488602512f,
-        (2.0f * PI / 3.0f) * 0.488602512f * 0.488602512f,
-        (2.0f * PI / 3.0f) * 0.488602512f * 0.488602512f,
-        (PI / 4.0f) * 1.092548431f * 1.092548431f,
-        (PI / 4.0f) * 1.092548431f * 1.092548431f,
-        (PI / 4.0f) * 0.315391565f * 0.315391565f,
-        (PI / 4.0f) * 1.092548431f * 1.092548431f,
-        (PI / 4.0f) * 0.546274215f * 0.546274215f,
-    };
-
     RWStructuredBuffer<EnvironmentSH> coefficients = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Environment::IrradianceSHBuffer)];
     coefficients[environmentIndex].brightCdf[thread] = brightCdf;
     [unroll] for (uint c = 0u; c < 9u; ++c) {
@@ -186,8 +190,11 @@ void CSMain(uint thread : SV_GroupIndex)
             GroupMemoryBarrierWithGroupSync();
         }
         if (thread == 0u) {
-            coefficients[environmentIndex].coefficients[c] = float4(g_partial[0] * (normalization * kScale[c]), c == 0u ? 1.0f : 0.0f);
-            if (c == 0u) coefficients[environmentIndex].brightCone = brightCone;
+            coefficients[environmentIndex].coefficients[c] = float4(g_partial[0] * (normalization * kEnvironmentSHScale[c]), c == 0u ? 1.0f : 0.0f);
+            if (c == 0u) {
+                coefficients[environmentIndex].brightCone = brightCone;
+                coefficients[environmentIndex].brightIrradiance = float4(brightTotal, 0.0f);
+            }
         }
         GroupMemoryBarrierWithGroupSync();
     }

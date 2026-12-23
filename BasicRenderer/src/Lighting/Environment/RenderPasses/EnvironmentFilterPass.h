@@ -20,11 +20,13 @@
 struct EnvironmentFilterBindings {
     struct Job {
         org::DeclaredViewToken source;
+        uint32_t environmentIndex = 0;
         std::vector<org::DeclaredViewToken> destinationFaces;
         uint32_t baseResolution = 0, mipCount = 0;
     };
     br::PipelineState pipeline;
     std::vector<Job> jobs;
+    org::DeclaredViewToken environmentSH; // the sun disc's cone and light, written by EnvironmentSHPass just before
     // The work of each job, in the same order. Executions take work only from it (PreparesOnlyDeclaredWork).
     br::render::EnvironmentPrefilterWorkQueue::Snapshot declared;
 };
@@ -37,15 +39,18 @@ class EnvironmentFilterPass : public org::TypedRenderGraphPass<EnvironmentFilter
     EnvironmentFilterFrame, EnvironmentFilterBindings>, public org::IDynamicDeclaredResources {
 public:
     // Runs in the environment job graph (EnvironmentJobGraph): it takes its work queue directly.
-    explicit EnvironmentFilterPass(br::render::EnvironmentPrefilterWorkQueue work) : m_work(std::move(work)) {}
+    EnvironmentFilterPass(br::render::EnvironmentPrefilterWorkQueue work, std::shared_ptr<org::Resource> environmentSH)
+        : m_work(std::move(work)), m_environmentSH(std::move(environmentSH)) {}
 
     EnvironmentFilterBindings Declare(org::PassBuilder& builder) {
         EnvironmentFilterBindings bindings;
         bindings.pipeline = br::render::DeclarePipeline(PipelineDesc());
+        bindings.environmentSH = builder.ShaderResource(m_environmentSH).View();
         for (const auto& j : m_pending) {
             if (!j->work.srcCubemap || !j->work.dstPrefilteredCubemap) continue;
             EnvironmentFilterBindings::Job job{};
             job.source = builder.ShaderResource(j->work.srcCubemap).View();
+            job.environmentIndex = j->work.environmentIndex;
             job.baseResolution = j->work.baseResolution;
             job.mipCount = j->work.dstPrefilteredCubemap->GetNumUAVMipLevels();
             std::vector<org::UavView> views;
@@ -95,8 +100,8 @@ public:
                 const uint32_t samples = PrefilterSampleCount(size, roughnessValue);
                 for (uint32_t face = 0; face < 6; ++face) {
                     if (!bound) { context.BindComputePipeline(bindings.pipeline); bound = true; }
-                    const std::array<uint32_t, 6> constants{src, context.Index(job.destinationFaces[mip * 6 + face]),
-                        face, size, roughness, samples};
+                    const std::array<uint32_t, 8> constants{src, context.Index(job.destinationFaces[mip * 6 + face]),
+                        face, size, roughness, samples, context.Index(bindings.environmentSH), job.environmentIndex};
                     context.PushConstants(0, constants);
                     context.Commands().Dispatch((size + 7) / 8, (size + 7) / 8, 1);
                 }
@@ -114,7 +119,8 @@ public:
 
     // GGX samples per texel of a size x size face at a roughness (OP9.5d): a budget of 2^24 samples a face, from 64 to 65536 a
     // texel. A mirror mip needs one. A rough mip has few texels and a wide lobe, so its texels take many samples: a bright small
-    // sun stays smooth instead of a few texels' blotches (16 samples a texel did that once the output kept HDR).
+    // region stays smooth instead of a few texels' blotches (16 samples a texel did that once the output kept HDR). A sun disc is
+    // too small and bright for any of these counts, and is added apart (blurEnvironment.hlsl).
     static uint32_t PrefilterSampleCount(uint32_t size, float roughness) {
         if (roughness <= 0.0f) return 1u;
         const uint64_t texels = uint64_t{ size } * size;
@@ -125,6 +131,7 @@ public:
 
 private:
     br::render::EnvironmentPrefilterWorkQueue m_work;
+    std::shared_ptr<org::Resource> m_environmentSH;
     br::render::EnvironmentPrefilterWorkQueue::Snapshot m_pending;
     bool m_declaredResourcesChanged = true;
 
@@ -142,10 +149,10 @@ private:
         s.sampler.addressV = rhi::AddressMode::Clamp;
         s.sampler.addressW = rhi::AddressMode::Clamp;
 
-        // Push constants: 6x uint32 (roughness bits, then the sample count)
+        // Push constants: 8x uint32
         rhi::PushConstantRangeDesc pc{};
         pc.visibility = rhi::ShaderStage::Compute;
-        pc.num32BitValues = 6;   // SrcSrv, DstUav, Face, Size, RoughnessBits, SampleCount
+        pc.num32BitValues = 8;   // SrcSrv, DstUav, Face, Size, RoughnessBits, SampleCount, EnvironmentSHSrv, EnvironmentIndex
         pc.set = 0;   // space0
         pc.binding = 0;   // b0
 

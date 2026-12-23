@@ -316,6 +316,11 @@ on code. All are accepted as recommended, except that `br_` naming is deleted, w
     runs it with `BR_TEST_SKYRIM_4B_OFF=1`).
   - The old pre bundle is backed up in `build/materials_gate/pre_backup_pre11d` (1.7 GB). Delete it once fix 4 is committed.
 - **Disk:** 78 GB free on C: (2026-12-20, after OP11.7). Before: 81 GB (after OP11.5b). Before: 43 GB (after OP11.5a; 36 GB at its low point, before deleting run 20261220_112428's captures). Before: 47 GB after OP11.4b. The runs directory holds 120 runs.
+- **Fixed 2026-12-22, D145 and D190:** both came from the sun disc in a sky image (sky.hdr: half its light). It left the order-2
+  harmonics for a direction of its own (`environmentIrradiance.hlsli`, `EnvironmentSH::brightIrradiance`), and the reflection prefilter
+  adds it apart (`blurEnvironment.hlsl`; new cache name `_prefiltered_hdr2_`). SaveLab terrain raster against path traced, by 32-pixel
+  blocks: median error 10.2% to 7.9%. Raster references taken before are off by 1.7% (demo) and 5.7% (SaveLab terrain) in lit colour.
+- **Trap:** the build target `all` leaves out the demo; `demo` gate runs need `BasicRendererDemo` built, or they test an old program.
 - **Next free numbers:** D199 and W298 (OP11.7 added D196-D198 and W297, retired W208). Before that: D196 and W297 (D193 (b) added D195). Before that: D195 and W297 (W296: CS PBR protocol set opt-in in SARP's preprocess, orchestrator after OP11.5b). Before that: D195 and W296 (OP11.5b added D192-D194 and W290-W295, fixed D192, closed D184, retired W274). Before that: D192 and W290 (OP11.5a added W286-W289 and D191, closed D191). Before that: D191 and W286 (OP11.4b added D189, D190 and W281-W285, fixed D188, closed W280, retired W279). Before that: D189 and W281 (OP11.4a added D188 and W276-W280, fixed D185-D187, closed D181, retired W267 and W269). Before that: D185 and W276 (OP11.3b added D184 and W272-W275, fixed D183, decided D182 provisionally). Before that: D184 and W272 (OP11.3a added D182, D183, W270 and W271). Before that: D182 and W270 (OP11.2b added D181 and W266-W269, closed D111 and W139). Before that: D181 and W266
   (OP11.2a added W264 and W265); before that D181 and W264. The (a) rows (item 3 below) added D180, W262 and W263, closed D38 and D170, and updated
   D175 and D179. Fix 4 added D179, W260 and W261, closed D178, and updated D175-D177.

@@ -314,6 +314,8 @@ struct EnvironmentInfo {
 };
 
 // Order-2 SH irradiance, convolved and with the basis constants applied (EnvironmentSH in ShaderBuffers.h).
+// brightIrradiance: rgb, the irradiance of the part above ENVIRONMENT_BRIGHT_LUMINANCE on a surface that faces the cone's axis. It is
+// not in the coefficients (environmentIrradiance.hlsli); zero when it is, or when there is none.
 // brightCone: the cone that holds every texel above ENVIRONMENT_BRIGHT_LUMINANCE, xyz its axis and w 1 - cos(half-angle), w = 0
 // when there is none (ShaderBuffers.h). brightCdf: the cumulative distribution over the cone's polar grid
 // (environmentBright.hlsli).
@@ -322,6 +324,7 @@ struct EnvironmentInfo {
 struct EnvironmentSH {
     float4 coefficients[9];
     float4 brightCone;
+    float4 brightIrradiance;
     float brightCdf[ENVIRONMENT_BRIGHT_GRID * ENVIRONMENT_BRIGHT_GRID];
 };
 
