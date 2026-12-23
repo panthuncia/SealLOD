@@ -424,7 +424,7 @@ namespace br::render {
 
 	uint32_t BrMaterialProgramKeyFlags(bool alphaTest, bool twoSided) {
 		MaterialRasterFlags flags = MaterialRasterFlagsNone;
-		if (alphaTest) flags |= MaterialRasterFlagsAlphaTest | MaterialRasterFlagsDoubleSided;
+		if (alphaTest) flags |= MaterialRasterFlagsAlphaTest;
 		if (twoSided) flags |= MaterialRasterFlagsDoubleSided;
 		return flags;
 	}

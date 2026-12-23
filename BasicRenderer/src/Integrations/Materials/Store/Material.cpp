@@ -37,7 +37,7 @@ const char* MaterialSourceFamilyName(MaterialSourceFamily family) {
     }
 }
 
-TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The alpha-test/double-sided logic is wrong here
+TechniqueDescriptor PickTechnique(const MaterialDescription& d) {
     TechniqueDescriptor tech{};
     const auto transparency = PickTransparency(d);
 	tech.passes.insert(Engine::Primary::ShadowMapsPass); // All materials cast shadows
@@ -48,8 +48,7 @@ TechniqueDescriptor PickTechnique(const MaterialDescription& d) { // TODO: The a
     else {
         if (transparency.isTransparent) {
 			tech.alphaTest = true;
-			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsAlphaTest;
-			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsDoubleSided;
+			tech.rasterFlags |= MaterialRasterFlags::MaterialRasterFlagsAlphaTest; // its sides are the description's, as for an opaque one
 		}
 		tech.passes.insert(Engine::Primary::GBufferPass);
     }
@@ -427,9 +426,8 @@ std::shared_ptr<Material> Material::CreateSkyrimShared(const MaterialDescription
 
     // The technique the program's row traits give (rows from programs, Q4 (a)): its alpha mode, sides and displacement, compared
     // with the description's (PickTechnique) and a difference counted and logged. With a lighting shader part the program's is
-    // taken (W267, OP11.4, provisional): its sides are the NIF's double-sided flag, as the engine draws them, where PickTechnique
-    // draws every alpha-tested material two-sided. Without one the description's is kept (the bound program's raster key then
-    // replaces it, OP6.5, as for a description's row).
+    // taken (W267, OP11.4, provisional): its sides are the NIF's double-sided flag, as the engine draws them. Without one the
+    // description's is kept (the bound program's raster key then replaces it, OP6.5, as for a description's row).
     const br::materials::MaterialDescriptionGraph converted = br::materials::BuildMaterialGraphSourceGraph(*graphSource);
     const org::materials::graph::MaterialRowTraits traits = org::materials::graph::DeriveMaterialRowTraits(converted.graph);
     TechniqueDescriptor technique = TechniqueFromRowTraits(traits);

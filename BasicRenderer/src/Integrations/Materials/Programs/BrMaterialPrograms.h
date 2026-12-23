@@ -274,7 +274,7 @@ namespace br::render {
 	uint32_t BrMaterialProgramCoverageFlags(bool twoSided, bool skinned, uint32_t slot);
 	uint32_t BrCoverageRasterSampleRequirements(const org::materials::graph::Program& program);
 	// A program's raster key (OP6.5): the MaterialRasterFlags its metadata gives a material row, by the rule the material's
-	// technique follows (PickTechnique): alpha test draws double-sided; two-sided draws double-sided.
+	// technique follows (PickTechnique): an alpha test does not imply two sides, as in rays.
 	uint32_t BrMaterialProgramKeyFlags(bool alphaTest, bool twoSided);
 	// Whether a program's coverage runs in coverage buckets: masked, programmable coverage, no displacement.
 	bool BrMaterialProgramHasCoverageBuckets(const org::materials::graph::Program& program, uint32_t displacementCase);
