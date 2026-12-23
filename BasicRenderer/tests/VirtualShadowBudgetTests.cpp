@@ -751,6 +751,26 @@ void RunLocalShadowCases()
     }
 }
 
+// Casters left out while their pipeline builds: drawing them later starts the cache over, once; other casters do not.
+void RunLeftOutCasterCases()
+{
+    org::vsm::State state;
+    const auto check = [](bool ok, const char* what) { if (!ok) throw std::runtime_error(what); };
+    state.CastersDrawn(1u);
+    check(!state.TakeLeftOutCastersDrawn(), "casters never left out started the shadow cache over");
+    state.CastersLeftOut(1u);
+    state.CastersLeftOut(1u);
+    state.CastersLeftOut(2u);
+    state.CastersDrawn(3u);
+    check(!state.TakeLeftOutCastersDrawn(), "the shadow cache started over while casters were still left out");
+    state.CastersDrawn(1u);
+    check(state.TakeLeftOutCastersDrawn(), "casters drawn after they were left out did not start the shadow cache over");
+    state.CastersDrawn(1u);
+    check(!state.TakeLeftOutCastersDrawn(), "the shadow cache started over twice for the same casters");
+    state.CastersDrawn(2u);
+    check(state.TakeLeftOutCastersDrawn(), "a second pipeline's casters did not start the shadow cache over");
+}
+
 int main()
 {
     try {
@@ -763,6 +783,7 @@ int main()
         RunAbsolutePageTagCases();
         RunDirectionalClipFitCases();
         RunCasterExtensionCases();
+        RunLeftOutCasterCases();
         RunLocalShadowCases();
         std::cout << "Virtual shadow budget tests passed.\n";
         return 0;

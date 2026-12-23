@@ -121,6 +121,10 @@ give identical caches.
    `record-list-coverage` lost shadow tiles (62 instead of 229). The whole attempt is in SARP's `build/cs5_d128_attempt`. To integrate it, on
    top of the held sun direction (B5): start over when the atlas's memory moves (`GetBackingGeneration`), invalidate pages when a
    material's programmable coverage becomes ready, and clear the per-graph candidate count on each graph's first frame.
+   **In use since 2026-12-23 (D128 fixed):** rebuilt graphs continue the shadow cache. The attempt's missing shadows were casters
+   left out of the first pages while their raster pipelines were still building; writers now report them
+   (`org::vsm::State::CastersLeftOut`, `CastersDrawn`), and the cache starts over once when they can be drawn. The setup clears the candidate
+   count every frame, as a new graph's buffer is new.
 9. **Decided 2026-12-21, removals:** StochasticDI's nine rejected experiments and the recompilation of retired material programs (D216).
    **Open again:** OMS's `HzbPass` was to go as unused, but the Community Shaders fork uses it (occlusion culling, on `org_integration`).
 
