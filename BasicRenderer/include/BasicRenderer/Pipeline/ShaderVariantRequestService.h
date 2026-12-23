@@ -65,6 +65,13 @@ inline std::optional<org::clod::CLodRasterOutputKind> ShaderVariantRasterOutputK
 	}
 }
 
+// Where a requested variant's pipeline build stands. Failed is final until a shader reload: waiting for it would not end.
+enum class ShaderVariantStatus : std::uint8_t {
+	Pending,
+	Ready,
+	Failed
+};
+
 class ShaderVariantRequestService {
 public:
 	struct BatchRequestResult {
@@ -72,8 +79,9 @@ public:
 		std::size_t unique{ 0 };
 		std::size_t ready{ 0 };
 		std::size_t pending{ 0 };
+		std::size_t failed{ 0 };
 	};
 
-	bool RequestShaderVariant(const ShaderVariantRequest& request) const;
+	ShaderVariantStatus RequestShaderVariant(const ShaderVariantRequest& request) const;
 	BatchRequestResult RequestShaderVariants(const std::vector<ShaderVariantRequest>& requests) const;
 };

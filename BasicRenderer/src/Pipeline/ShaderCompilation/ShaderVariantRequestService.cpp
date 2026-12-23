@@ -26,27 +26,33 @@ struct ShaderVariantRequestHash {
 	}
 };
 
+ShaderVariantStatus StatusOf(const org::modules::ModulePipeline& pipeline)
+{
+	return pipeline.Ready() ? ShaderVariantStatus::Ready : pipeline.Failed() ? ShaderVariantStatus::Failed : ShaderVariantStatus::Pending;
 }
 
-bool ShaderVariantRequestService::RequestShaderVariant(const ShaderVariantRequest& request) const
+}
+
+ShaderVariantStatus ShaderVariantRequestService::RequestShaderVariant(const ShaderVariantRequest& request) const
 {
 	const ShaderVariantRequest normalized = NormalizeShaderVariantRequest(request);
 	switch (normalized.kind) {
 	case ShaderVariantKind::MaterialEvaluation:
 		// Only a program bin's key names a pipeline (terrain's fixed keys went in OP7.2).
-		return !br::render::IsMaterialProgramBinKey(normalized.materialBinKey) ||
-			br::render::RequestBrMaterialEvaluationProgram(normalized.materialBinKey).Ready();
+		return br::render::IsMaterialProgramBinKey(normalized.materialBinKey)
+			? StatusOf(br::render::RequestBrMaterialEvaluationProgram(normalized.materialBinKey))
+			: ShaderVariantStatus::Ready;
 	case ShaderVariantKind::ClusterLODSoftwareRaster:
-		return org::clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind).Ready();
+		return StatusOf(org::clod::CLodRequestSoftwareRasterPipeline(normalized.materialRasterFlags, normalized.rasterOutputKind));
 	default:
 		break;
 	}
 	// CLod's hardware raster families: the pipelines its raster passes request (AVBOIT shading for host flags 0).
 	if (const auto outputKind = ShaderVariantRasterOutputKind(normalized.kind))
-		return org::clod::CLodRequestHardwareRasterPipeline(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
-			normalized.singleView).Ready();
+		return StatusOf(org::clod::CLodRequestHardwareRasterPipeline(*outputKind, normalized.materialRasterFlags, normalized.wireframe,
+			normalized.singleView));
 
-	return false;
+	return ShaderVariantStatus::Pending;
 }
 
 ShaderVariantRequestService::BatchRequestResult ShaderVariantRequestService::RequestShaderVariants(
@@ -63,11 +69,10 @@ ShaderVariantRequestService::BatchRequestResult ShaderVariantRequestService::Req
 
 	result.unique = uniqueRequests.size();
 	for (const ShaderVariantRequest& request : uniqueRequests) {
-		if (RequestShaderVariant(request)) {
-			++result.ready;
-		}
-		else {
-			++result.pending;
+		switch (RequestShaderVariant(request)) {
+		case ShaderVariantStatus::Ready: ++result.ready; break;
+		case ShaderVariantStatus::Failed: ++result.failed; break;
+		case ShaderVariantStatus::Pending: ++result.pending; break;
 		}
 	}
 

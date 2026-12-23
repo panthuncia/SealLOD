@@ -327,7 +327,7 @@ namespace br::demo_splats {
 			request.debugName = "demo.splats " + file.filename().string();
 			LoadedTexture loaded;
 			loaded.texture = br::textures::RequestTexture(std::move(request));
-			// Readiness is read from the texture itself (ReadyImage), not from this callback.
+			// The callback only reports a failure: the upload needs the image itself, and reads it each frame (ReadyImage).
 			br::textures::LoadTexture(loaded.texture, [name = file.filename().string()](bool ok) {
 				if (!ok) spdlog::error("Demo splats: texture {} did not load", name);
 			});

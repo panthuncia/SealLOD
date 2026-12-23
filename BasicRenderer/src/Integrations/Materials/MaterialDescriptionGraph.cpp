@@ -610,7 +610,6 @@ namespace br::materials {
 			s.opacity = ScalarSlot(m_desc.opacity, 3);
 			s.alphaCutoff = m_desc.alphaCutoff;
 			s.forceTwoSided = m_desc.forceDoubleSided;
-			s.baseAlphaVaries = m_desc.baseColor.texture && !m_desc.baseColor.texture->Meta().alphaIsAllOpaque;
 			s.uvOffset = { m_desc.uvTransform.offset.x, m_desc.uvTransform.offset.y };
 			s.uvScale = { m_desc.uvTransform.scale.x, m_desc.uvTransform.scale.y };
 			s.uvRotation = m_desc.uvTransform.rotation;
@@ -904,13 +903,12 @@ namespace br::materials {
 				return asset;
 			};
 			org::materials::skyrim::SurfaceInputs& s = a.surface;
-			const std::shared_ptr<TextureAsset> base = bind(s.base);
+			bind(s.base);
 			for (library::TextureSlot* slot : { &s.metalness, &s.roughness, &s.emission, &s.normal.texture, &s.occlusion, &s.coatWeight,
 					 &s.coatColor, &s.coatRoughness, &s.fuzzWeight, &s.fuzzColor, &s.fuzzRoughness, &s.height, &s.opacity, &s.environmentMask,
 					 &s.softLight, &s.innerLayer, &s.backlight }) { // slots 6 and 7 (OP11.5a) bind too (D192)
 				bind(*slot);
 			}
-			s.baseAlphaVaries = base && !base->Meta().alphaIsAllOpaque;
 			result.graph = org::materials::skyrim::BuildSkyrimMaterial(a);
 			result.arguments = org::materials::skyrim::SkyrimSurfaceArguments(a);
 			for (const MaterialGraphImage& image : MaterialGraphImages(result.graph)) {

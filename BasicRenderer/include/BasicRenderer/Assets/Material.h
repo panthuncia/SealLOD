@@ -116,7 +116,6 @@ inline TransparencyPick PickTransparency(const MaterialDescription& d) {
 
 inline bool PickDescriptionDoubleSided(const MaterialDescription& d) {
     return d.forceDoubleSided ||
-        (d.baseColor.texture && !d.baseColor.texture->Meta().alphaIsAllOpaque) ||
         d.opacity.factor.Get() < 1.0f;
 }
 
@@ -212,9 +211,6 @@ public:
             materialFlags |= MaterialFlags::MATERIAL_ALPHA_TEST;
         }
         if (desc.baseColor.texture) {
-            if (!desc.baseColor.texture->Meta().alphaIsAllOpaque) {
-                materialFlags |= MaterialFlags::MATERIAL_DOUBLE_SIDED;
-            }
             materialFlags |= MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE | MaterialFlags::MATERIAL_TEXTURED;
         }
         if (desc.metallic.texture) {

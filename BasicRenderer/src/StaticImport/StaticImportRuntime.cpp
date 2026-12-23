@@ -502,6 +502,19 @@ namespace br::staticimport
 			};
 		}
 
+		// Once per variant: many groups share one.
+		void ReportFailedShaderVariant(const ShaderVariantRequest& request) const
+		{
+			{
+				std::lock_guard lock(_failedShaderVariantMutex);
+				if (std::ranges::find(_failedShaderVariants, request) != _failedShaderVariants.end()) return;
+				_failedShaderVariants.push_back(request);
+			}
+			spdlog::error(
+				"Static import: a shader variant failed to build (kind {}, raster flags {:#x}, material bin {:#x}). Static objects load without it and are missing from the passes that need it.",
+				static_cast<unsigned>(request.kind), static_cast<std::uint64_t>(request.materialRasterFlags), static_cast<std::uint64_t>(request.materialBinKey));
+		}
+
 		std::vector<StaticImportDependencyRequest> CollectDirectStaticShaderVariantDependencies(
 			const DirectStaticReadyGroup& ready) const
 		{
@@ -526,7 +539,11 @@ namespace br::staticimport
 			auto warmupRequests = CollectDirectStaticShaderVariantRequests(buildInfos, options);
 			_shared.sceneIngestionServices.shaderVariants->RequestShaderVariants(warmupRequests);
 			for (const auto& request : warmupRequests) {
-				if (_shared.sceneIngestionServices.shaderVariants->RequestShaderVariant(request)) {
+				// Waiting for a variant whose build failed would never end, so the group loads without it: the passes skip a pipeline
+				// that is not ready, and pick it up if a shader reload builds it.
+				const auto status = _shared.sceneIngestionServices.shaderVariants->RequestShaderVariant(request);
+				if (status == ShaderVariantStatus::Failed) ReportFailedShaderVariant(request);
+				if (status != ShaderVariantStatus::Pending) {
 					continue;
 				}
 				dependencies.push_back(MakeStaticImportDependencyRequest(StaticShaderVariantRequest{ .request = request }));
@@ -1485,7 +1502,8 @@ namespace br::staticimport
 			BT_ZONE_SCOPE("SARP::LiveSceneBridge::StaticImportServiceWorker::ProcessShaderVariant");
 			StaticImportDependencyResultStatus status = StaticImportDependencyResultStatus::Failed;
 			if (_shared.hasSceneIngestionServices && _shared.sceneIngestionServices.shaderVariants) {
-				status = _shared.sceneIngestionServices.shaderVariants->RequestShaderVariant(request.request)
+				// A failed variant is settled: its groups resume and load without it.
+				status = _shared.sceneIngestionServices.shaderVariants->RequestShaderVariant(request.request) != ShaderVariantStatus::Pending
 					? StaticImportDependencyResultStatus::Ready
 					: StaticImportDependencyResultStatus::Pending;
 			}
@@ -2958,6 +2976,8 @@ namespace br::staticimport
 		br::render::ArtifactObservation _graphMaterialObservation;
 		br::render::ArtifactObservation _graphStaticGroupObservation;
 		br::render::ArtifactObservation _graphStaticVariantObservation;
+		mutable std::mutex _failedShaderVariantMutex;
+		mutable std::vector<ShaderVariantRequest> _failedShaderVariants; // Reported ones (ReportFailedShaderVariant).
 		bool _started{ false };
 		bool _shutdown{ false };
 	};

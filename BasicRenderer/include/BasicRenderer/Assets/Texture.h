@@ -126,6 +126,8 @@ struct TextureFileMeta {
 	std::string filePath;
 	ImageFiletype fileType = ImageFiletype::UNKNOWN;
 	ImageLoader loader{};
+	// Nothing writes this yet, so it is true for every texture, and the coverage-preserving mips that need it false never run
+	// (Materials_Cutover.md D189). The processed texture cache's key hashes it.
 	bool alphaIsAllOpaque = true;
     bool preferSRGB = false;
     bool isProcessingCacheArtifact = false;

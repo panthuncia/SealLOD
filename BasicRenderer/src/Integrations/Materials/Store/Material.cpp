@@ -315,12 +315,6 @@ std::shared_ptr<Material> Material::CreateFromGraphSource(const MaterialGraphSou
     auto graphSource = std::make_shared<MaterialGraphSource>(source);
     if (graphSource->kind == MaterialGraphSourceKind::Gltf) {
         org::materials::graph::library::GltfMaterialArguments& g = graphSource->gltf;
-        // BasicRenderer's sides rule (the host's, applied to the source so the program and the row both follow it): glTF's
-        // doubleSided, or a base colour texture whose alpha is not all opaque.
-        if (g.baseColorTexture.Present()) {
-            const auto found = graphSource->textures.find(g.baseColorTexture.file);
-            if (found != graphSource->textures.end() && found->second && !found->second->Meta().alphaIsAllOpaque) g.twoSided = true;
-        }
         // BR_TEST_GLINT_ALL gives every material a glint of that density.
         if (const float density = TestForcedGlintDensity(); density > 0.0f && !g.glint) {
             g.glint = true;

@@ -334,6 +334,9 @@ public:
 	bool Ready() const noexcept override {
 		return !m_entry || m_entry->Status(org::DeviceInstanceId::Primary) == br::PipelineBuildStatus::Ready;
 	}
+	bool Failed() const noexcept override {
+		return m_entry && m_entry->Status(org::DeviceInstanceId::Primary) == br::PipelineBuildStatus::Failed;
+	}
 
 private:
 	br::PipelineState m_state;

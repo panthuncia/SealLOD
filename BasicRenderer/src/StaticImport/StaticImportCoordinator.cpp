@@ -272,8 +272,9 @@ namespace br::staticimport
 				request.materialVariantRequest.variant) != nullptr;
 		case StaticImportDependencyKind::ShaderVariant:
 			if (_shared->hasSceneIngestionServices && _shared->sceneIngestionServices.shaderVariants) {
+				// A failed variant is settled too: its groups load without it (CollectDirectStaticShaderVariantDependencies).
 				return _shared->sceneIngestionServices.shaderVariants->RequestShaderVariant(
-					request.shaderVariantRequest.request);
+					request.shaderVariantRequest.request) != ShaderVariantStatus::Pending;
 			}
 			return false;
 		case StaticImportDependencyKind::Host:
