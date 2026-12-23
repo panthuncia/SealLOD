@@ -52,10 +52,10 @@ void CLodRtShadowTraceCS(uint3 id : SV_DispatchThreadID)
     const float3 normal = normalize(normals[id.xy].xyz);
     float3 shadingNormal = all(isfinite(normal)) ? normal : sun;
     if (dot(shadingNormal, sun) <= 0.0f) {
-        // Facing away: dark regardless, and tracing it would only add acne; unless the pixel transmits the sun (OP10.5: a
-        // closure with an Interior extension, MATERIALS_HEADER_INTERIOR, e.g. diffuse transmission), whose ray starts on the far side.
+        // Facing away: dark regardless, and tracing it would only add acne; unless the pixel transmits the sun (a
+        // closure with a transmission extension, MATERIALS_HEADER_TRANSMISSION), whose ray starts on the far side.
         Texture2D<uint> headers = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::SlabHeader)];
-        if ((headers[id.xy] & MATERIALS_HEADER_INTERIOR) == 0u) {
+        if ((headers[id.xy] & MATERIALS_HEADER_TRANSMISSION) == 0u) {
             output[id.xy] = 1.0f;
             return;
         }

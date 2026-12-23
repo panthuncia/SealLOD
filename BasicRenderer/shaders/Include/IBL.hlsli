@@ -85,15 +85,22 @@ float3 prefilteredRadiance(float3 reflection, float roughness, unsigned int pref
 
 #define IBL_ANISOTROPIC_TAPS 4
 
-// The prefiltered environment over an anisotropic GGX lobe (OP10.1): Cocco, Zanni and Chermain, "Anisotropic Specular
-// Image-Based Lighting Based on BRDF Major Axis Sampling", CGF 43(7), 2024, ported from the authors' shader (AnisotropyEditor
-// src/Render/Shaders/fast.frag, MIT). The lobe's slope-space confidence ellipse (radii alpha / sqrt 2 along t and b) gives,
-// analytically, the half vectors at its major axis' ends and its minor axis' width; IBL_ANISOTROPIC_TAPS reflections spaced along
-// the major axis read the existing prefiltered probe at a roughness from the minor width and the taps' spacing. The authors map
-// that width to a mip by sqrt; here it becomes the probe's perceptual roughness, scaled so an isotropic lobe at normal
-// incidence reads its own roughness. t, b, n: the lobe's turned frame; v the view (world); alphas along t and b.
-// W171 (OP10.3): against IBL_ANISOTROPIC_REFERENCE (below), the four taps lose 0.5-1.4% of the gltf-extensions anisotropy
-// spheres' luminance under the sky at strengths 1/3 to 1, so raster's sweep there turns the other way from path tracing's.
+// The prefiltered environment over an anisotropic GGX lobe: IBL_ANISOTROPIC_TAPS lookups placed as the lobe's visible normals
+// are distributed. Dupuy and Benyoub ("Sampling Visible GGX Normals with Spherical Caps", 2023): in the space where the lobe is a
+// hemisphere (h scaled by the alphas), a visible normal is s + c, s the stretched view and c uniform on the cap c.z > -s.z of the
+// unit sphere. The sphere's area is uniform along any axis, so the cap is cut into slices across the major axis; a tap stands at
+// the middle of its slice's arc and weighs the slice's visible share times G1(l), the masking a reflected direction keeps
+// (IBL_ANISOTROPIC_REFERENCE's weight). Each reads the probe at a roughness from the minor width and the taps' spacing.
+// The slices' positions and weights and the two width factors are fitted to the reference over views, alphas (roughness 0.2 to 0.7,
+// strength 1/3 to 1) and rotations of the sky: a sphere's mean light is 6% off (rms), a pixel's error 0.9 of the mean radiance under
+// a sun; Cocco 2024's four taps on the slope ellipse's major axis gave 20% and 1.3. Six fitted taps would give 5.5% and 0.8.
+// t, b, n: the lobe's turned frame; v the view (world); alphas along t and b.
+static const float2 IBL_ANISOTROPIC_SLICES[IBL_ANISOTROPIC_TAPS] = { // the slice's c along the major axis, its weight
+    float2(-0.895f, 0.78f), float2(-0.372f, 1.0f), float2(0.372f, 1.0f), float2(0.895f, 0.78f)
+};
+#define IBL_ANISOTROPIC_MINOR_WIDTH 0.85f
+#define IBL_ANISOTROPIC_SPACING_WIDTH 0.17f
+
 float3 prefilteredRadianceAnisotropic(float3 t, float3 b, float3 n, float3 v, float2 alphas, unsigned int prefilteredEnvironmentDescriptorIndex)
 {
     const float3 wo = float3(dot(v, t), dot(v, b), dot(v, n));
@@ -135,55 +142,43 @@ float3 prefilteredRadianceAnisotropic(float3 t, float3 b, float3 n, float3 v, fl
         return wsum > 0.0f ? acc / wsum : 0.0f.xxx;
     }
 #endif
-    const float2 elp = max(alphas, 1.0e-4f) * 0.70710678f;
-    // The major axis' angle on the ellipse: the roots of the distance to the reflection's centre.
-    const float r2x = elp.x * elp.x;
-    const float r2y = elp.y * elp.y;
-    const float2 wo2 = wo.xy * wo.xy;
-    const float p0 = 2.0f * wo.x * wo.y * elp.x * elp.y;
-    const float p1 = wo2.x * (r2x * r2y + r2y) - wo2.y * (r2x * r2y + r2x) + r2x - r2y;
-    const float p2 = -p0 * (r2y + 1.0f);
-    const float p3 = p0 * p2 * (r2x + 1.0f);
-    const float disc = sqrt(max(p1 * p1 - p3, 0.0f));
-    const float root0 = p2 == 0.0f ? step(0.0f, p1) * (PI / 2.0f) : atan((p1 + disc) / p2);
-    const float root1 = p2 == 0.0f ? root0 + PI / 2.0f : atan((p1 - disc) / p2);
-    const float2 a0 = elp * float2(cos(root1), sin(root1));
-    float3 wm0 = normalize(float3(-a0, 1.0f));
-    float3 wm1 = normalize(float3(a0, 1.0f));
-    // Keep the taps' reflections above the horizon.
+    // The major axis first; the lobe is symmetric, so the swapped frame's handedness does not matter.
+    const bool swapped = alphas.y > alphas.x;
+    const float3 major = swapped ? b : t;
+    const float3 minor = swapped ? t : b;
+    const float3 view = float3(swapped ? wo.yx : wo.xy, wo.z);
+    const float2 a = max(swapped ? alphas.yx : alphas.xy, 1.0e-4f);
+    const float3 stretched = normalize(float3(a * view.xy, max(view.z, 1.0e-4f)));
+    float3 directions[IBL_ANISOTROPIC_TAPS];
+    float weights[IBL_ANISOTROPIC_TAPS];
+    [unroll]
+    for (uint k = 0; k < IBL_ANISOTROPIC_TAPS; ++k)
     {
-        const float q0 = wm1.x * wo.x + wm1.y * wo.y;
-        const float q1 = max(wo.z * (1.0f - wm1.z * wm1.z), 1.0e-8f);
-        const float q2 = sqrt(max(q0 * q0 + wo.z * q1, 0.0f));
-        const float t0 = max(0.5f + wm1.z * (q0 - q2) / (2.0f * q1), 0.0f);
-        const float t1 = min(0.5f + wm1.z * (q0 + q2) / (2.0f * q1), 1.0f);
-        const float3 first = wm0;
-        wm0 = normalize(lerp(wm0, wm1, t0));
-        wm1 = normalize(lerp(first, wm1, t1));
-        const float angleDelta = (t0 > 0.0f ? t0 : t1 - 1.0f) * (root0 - root1);
-        const float min0t = root0 + angleDelta;
-        const float min1t = root0 - angleDelta + PI;
-        const float3 min0Normal = normalize(float3(-elp * float2(cos(min0t), sin(min0t)), 1.0f));
-        const float3 min1Normal = normalize(float3(-elp * float2(cos(min1t), sin(min1t)), 1.0f));
-        const float minLength = length(reflect(-wo, min0Normal) - reflect(-wo, min1Normal));
-        const float maxLength = max(length(reflect(-wo, wm0) - reflect(-wo, wm1)), 1.0e-6f);
-        // Shift the major axis' ends inward by the minor width, which the probe's filter covers.
-        const float ratio = saturate((maxLength - minLength) / maxLength);
-        const float3 wc = normalize(wm0 + wm1);
-        wm0 = normalize(wc + ratio * (wm0 - wc));
-        wm1 = normalize(wc + ratio * (wm1 - wc));
-        const float sampleWidth = 0.5f * max(minLength, 2.3f * maxLength / float(IBL_ANISOTROPIC_TAPS));
-        const float roughness = saturate(sqrt(sampleWidth * 0.70710678f));
-        float3 sum = 0.0f.xxx;
-        [unroll]
-        for (uint k = 0; k < IBL_ANISOTROPIC_TAPS; ++k)
-        {
-            const float3 wm = normalize(lerp(wm0, wm1, float(k) / float(IBL_ANISOTROPIC_TAPS - 1)));
-            const float3 wi = reflect(-wo, wm);
-            sum += prefilteredRadiance(normalize(t * wi.x + b * wi.y + n * wi.z), roughness, prefilteredEnvironmentDescriptorIndex);
-        }
-        return sum * (1.0f / float(IBL_ANISOTROPIC_TAPS));
+        const float x = IBL_ANISOTROPIC_SLICES[k].x;
+        const float radius = sqrt(1.0f - x * x);
+        const float3 h = normalize(float3(a.x * (x + stretched.x), a.y * stretched.y, radius + stretched.z));
+        const float3 l = reflect(-view, h);
+        // The arc's visible share, linear in its limit (acos within 0.09 of the whole arc), times G1(l); 0 below the horizon.
+        const float z = max(l.z, 0.0f);
+        const float g1 = 2.0f * z / max(z + sqrt(z * z + dot(a * l.xy, a * l.xy)), 1.0e-6f);
+        weights[k] = IBL_ANISOTROPIC_SLICES[k].y * (1.0f + min(stretched.z / radius, 1.0f)) * g1;
+        directions[k] = l;
     }
+    float3 sum = 0.0f.xxx;
+    float weightSum = 0.0f;
+    [unroll]
+    for (uint k = 0; k < IBL_ANISOTROPIC_TAPS; ++k)
+    {
+        const uint before = k > 0u ? k - 1u : 0u;
+        const uint after = min(k + 1u, IBL_ANISOTROPIC_TAPS - 1u);
+        const float spacing = length(directions[after] - directions[before]) / float(after - before);
+        const float2 width = float2(IBL_ANISOTROPIC_MINOR_WIDTH * a.y, IBL_ANISOTROPIC_SPACING_WIDTH * spacing);
+        const float roughness = sqrt(saturate(length(width))); // the probe's perceptual roughness
+        const float3 l = directions[k];
+        sum += weights[k] * prefilteredRadiance(major * l.x + minor * l.y + n * l.z, roughness, prefilteredEnvironmentDescriptorIndex);
+        weightSum += weights[k];
+    }
+    return sum / max(weightSum, 1.0e-6f);
 }
 
 #endif // __IBL_HLSLI__

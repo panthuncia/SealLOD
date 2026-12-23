@@ -628,6 +628,7 @@ MaterialDescription Material::ToCacheDescription() const
     desc.emissive.sourcePath = sourcePathFor(m_emissiveSourcePath, m_emissiveTexture);
     // The alpha is diffuseColor.w (m_baseColorFactor.w, set from an opacity factor by Material.h): not again here (BF-4).
     desc.opacity = TextureAndConstant{ m_opacityTexture, 1.0f };
+    if (m_graphSource && m_graphSource->row) desc.opacity.channels = m_graphSource->row->opacity.channels;
     desc.opacity.uvSetIndex = m_opacityUvSetIndex;
     desc.opacity.sourcePath = sourcePathFor(m_opacitySourcePath, m_opacityTexture);
     desc.openPBR = m_openPBRMaterial;

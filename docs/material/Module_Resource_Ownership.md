@@ -227,8 +227,8 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
   dropping there would lose the AVBOIT fit. State is dropped by `GraphHost::DropKeptState(id)` or with the host.
 - **The default publication service is its own target**, `ORGModuleServices::ModulePublication`, so the base library does
   not need the async state graph. `DefaultModuleHost::EnablePublication` is defined in that target.
-- **The default service keeps a CPU image per family** and uploads the whole image for each version; writes patch the
-  image. There is no write journal yet.
+- **The default service keeps a journal per family** (`services::BufferJournal`): a version uploads what changed since its pooled
+  backing was filled, for writes and whole images alike. A `gpuModified` family keeps a CPU image and uploads it whole.
 - **BasicRenderer's implementation over its own state graph is deferred to OP6b.2**, where its first user and test arrive.
   BasicRenderer builds the default target so it keeps compiling.
 - **The facade's render extent in `ModuleSetup` is deferred to OP6b.3**, its first user.
@@ -261,8 +261,8 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
 - **Frames wait for the first module publication** once anything was posted (`Ready`, in the renderer's publication gate),
   so no frame binds a fallback in place of posted contents. The interface's "frames bind an empty buffer until the first
   version" still holds for a family nobody posted to.
-- **No journal yet:** writes patch a CPU image and each version uploads the whole image. A family whose bytes did not change
-  keeps its version (the family's content revision); a post that changes no version posts no root.
+- **A journal per family**, as in the default service. A family whose bytes did not change keeps its version; a post that
+  changes no version posts no root.
 - **Opt-in validation**, `BR_MODULE_PUBLICATION_VALIDATE=1`: every frame, each group's versions must be the ones one post
   recorded, and each family's resolver must resolve the version the frame's state names (`module.publications` reports the
   counts; hosts read them through `BasicRenderer/Diagnostics/ModulePublicationStats.h`).

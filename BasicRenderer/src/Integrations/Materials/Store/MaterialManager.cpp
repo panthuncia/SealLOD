@@ -53,9 +53,10 @@
 
 namespace {
 	// A Skyrim source's normal map (OP11.2b): its block's normal read's asset, the texture whose real format sets the decode (D38).
-	std::shared_ptr<TextureAsset> SkyrimNormalTexture(const MaterialGraphSource* source) {
-		if (!source || source->kind != MaterialGraphSourceKind::Skyrim) return nullptr;
-		const org::materials::graph::library::TextureSlot& slot = source->skyrim.surface.normal.texture;
+	std::shared_ptr<TextureAsset> SourceNormalTexture(const MaterialGraphSource* source) {
+		if (!source || (source->kind != MaterialGraphSourceKind::Skyrim && source->kind != MaterialGraphSourceKind::Gltf)) return nullptr;
+		const org::materials::graph::library::TextureSlot& slot =
+			source->kind == MaterialGraphSourceKind::Skyrim ? source->skyrim.surface.normal.texture : source->gltf.normal.texture;
 		if (!slot.Present()) return nullptr;
 		const auto found = source->textures.find(slot.file);
 		return found != source->textures.end() ? found->second : nullptr;
@@ -754,8 +755,8 @@ namespace {
 	}
 
 	// The description's coverage, which the alpha tests read from MaterialInfo before stage 10: baseColorFactor.a x the base
-	// colour texture's alpha x the opacity texture's alpha, at the material's UV transform, against alphaCutoff.
-	PerMaterialCoverageCB DescriptionCoverageRow(const MaterialData& base, unsigned int uvSet) {
+	// colour texture's alpha x the opacity texture's channel, at the material's UV transform, against alphaCutoff.
+	PerMaterialCoverageCB DescriptionCoverageRow(const MaterialData& base, unsigned int uvSet, unsigned int opacityChannel) {
 		PerMaterialCoverageCB row;
 		const unsigned int flags = base.materialFlags;
 		if ((flags & MaterialFlags::MATERIAL_ALPHA_TEST) != 0u) row.rasterFlags |= kClodRasterFlagAlphaTest;
@@ -769,7 +770,7 @@ namespace {
 		if ((flags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u)
 			AddCoverageRead(row, { base.baseColorTextureIndex, base.baseColorSamplerIndex, base.baseColorStreamingTextureID, 0u }, 3u);
 		if ((flags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u)
-			AddCoverageRead(row, { base.opacityTextureIndex, base.opacitySamplerIndex, base.opacityStreamingTextureID, 0u }, 3u);
+			AddCoverageRead(row, { base.opacityTextureIndex, base.opacitySamplerIndex, base.opacityStreamingTextureID, 0u }, opacityChannel);
 		// The description's UV set (DescriptionCoverageUvSet).
 		row.reads |= (std::min)(uvSet, kMaterialCoverageUvSetMask) << kMaterialCoverageUvSetShift;
 		return row;
@@ -836,7 +837,7 @@ void MaterialManager::OfferRowToContentPrograms(const br::render::MaterialRowArt
 	// flushes whenever it flushes, so a material whose description took its normal decode from a predicted format converted
 	// to the reconstructed-Z decode on one launch and to the RGB decode on the next. Offer once the normal texture's shape is
 	// known, with the description's normal channels taken from that format (NormalizeContentNormalChannels).
-	const std::shared_ptr<TextureAsset> normalTexture = offered.source ? offered.source->normal.texture : SkyrimNormalTexture(offered.graphSource.get());
+	const std::shared_ptr<TextureAsset> normalTexture = offered.source ? offered.source->normal.texture : SourceNormalTexture(offered.graphSource.get());
 	auto post = [this](ContentCompileJob job) {
 		NormalizeContentNormalChannels(job);
 		PostMaterialMutation([this, job = std::move(job)]() mutable {
@@ -866,8 +867,7 @@ void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
 	// decodes the RGB it stores. Every producer derives 0,1,4 from the format alone (SARP's AssetBridge and MaterialBridge, the
 	// NIF and USD importers, terrain), but may have read a stand-in or predicted format: SaveLab's BC3 normal maps were
 	// described with 0,1,4 when processing predicted BC5 and with 0,1,2 when the header had been read (D38).
-	const std::shared_ptr<TextureAsset> skyrimNormal = job.source ? nullptr : SkyrimNormalTexture(job.graphSource.get());
-	const std::shared_ptr<TextureAsset> normalTexture = job.source ? job.source->normal.texture : skyrimNormal;
+	const std::shared_ptr<TextureAsset> normalTexture = job.source ? job.source->normal.texture : SourceNormalTexture(job.graphSource.get());
 	if (!normalTexture) return;
 	bool twoChannel = false;
 	switch (normalTexture->Format()) {
@@ -880,7 +880,7 @@ void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
 	default:
 		break;
 	}
-	if (skyrimNormal) {
+	if (!job.source && job.graphSource->kind == MaterialGraphSourceKind::Skyrim) {
 		// A Skyrim source (OP11.2b) states the decode as its block's normal read does (SkyrimArgumentsFromDescription): 0,1,4
 		// is reconstructZ with channels 0,1,2. The same rule as the description's below, on the block.
 		const org::materials::graph::library::NormalSlot& normal = job.graphSource->skyrim.surface.normal;
@@ -894,13 +894,15 @@ void MaterialManager::NormalizeContentNormalChannels(ContentCompileJob& job) {
 		}
 		return;
 	}
-	const std::vector<uint32_t> reconstructedZ{ 0u, 1u, 4u };
-	const std::vector<uint32_t>& channels = job.source->normal.channels;
-	const bool describedReconstructedZ = channels.size() >= 3u && channels[0] == 0u && channels[1] == 1u && channels[2] == 4u;
-	if (twoChannel != describedReconstructedZ) {
-		auto edited = std::make_shared<MaterialDescription>(*job.source);
-		edited->normal.channels = twoChannel ? reconstructedZ : std::vector<uint32_t>{ 0u, 1u, 2u };
-		job.source = std::move(edited);
+	if (job.source) {
+		const std::vector<uint32_t> reconstructedZ{ 0u, 1u, 4u };
+		const std::vector<uint32_t>& channels = job.source->normal.channels;
+		const bool describedReconstructedZ = channels.size() >= 3u && channels[0] == 0u && channels[1] == 1u && channels[2] == 4u;
+		if (twoChannel != describedReconstructedZ) {
+			auto edited = std::make_shared<MaterialDescription>(*job.source);
+			edited->normal.channels = twoChannel ? reconstructedZ : std::vector<uint32_t>{ 0u, 1u, 2u };
+			job.source = std::move(edited);
+		}
 	}
 	if (twoChannel && job.graphSource && job.graphSource->kind == MaterialGraphSourceKind::Gltf && !job.graphSource->gltf.normal.reconstructZ) {
 		auto edited = std::make_shared<MaterialGraphSource>(*job.graphSource);
@@ -1244,7 +1246,8 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 			spdlog::info("Material programs: '{}' coverage differs from the description's (factor {} cutoff {} reads {}; description factor {} cutoff {} reads {})",
 				result.job.name, row.factor, row.cutoff, row.reads & kMaterialCoverageReadCountMask,
 				m_materialUploadSignatures[materialSlot].materialData.baseColorFactor.w, m_materialUploadSignatures[materialSlot].materialData.alphaCutoff,
-				DescriptionCoverageRow(m_materialUploadSignatures[materialSlot].materialData, m_materialUploadSignatures[materialSlot].descriptionCoverageUvSet).reads &
+				DescriptionCoverageRow(m_materialUploadSignatures[materialSlot].materialData, m_materialUploadSignatures[materialSlot].descriptionCoverageUvSet,
+					m_materialUploadSignatures[materialSlot].descriptionCoverageOpacityChannel).reads &
 					kMaterialCoverageReadCountMask);
 		}
 	}
@@ -1799,7 +1802,9 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	// is active (m_activeMaterialsByID), so the active material cannot supply it.
 	signature.techniqueRasterFlags = row.techniqueRasterFlags;
 	signature.techniqueBlend = row.techniqueBlend;
-	signature.descriptionCoverageUvSet = br::render::DescriptionCoverageUvSet(MaterialDescriptionRow(row.programSource, row.graphSource), row.base.materialFlags);
+	const auto coverageDescription = MaterialDescriptionRow(row.programSource, row.graphSource);
+	signature.descriptionCoverageUvSet = br::render::DescriptionCoverageUvSet(coverageDescription, row.base.materialFlags);
+	signature.descriptionCoverageOpacityChannel = br::render::DescriptionCoverageOpacityChannel(coverageDescription);
 	UpdateRowRasterKeys(row.materialSlot);
 	JournalMaterialRow(row.materialSlot);
 	m_rowsApplied.fetch_add(1, std::memory_order_relaxed);
@@ -2566,7 +2571,8 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 
 PerMaterialCoverageCB MaterialManager::BuildCoverageRowBase(unsigned int materialSlot, const MaterialData& base, bool* differs) const {
 	const PerMaterialCoverageCB description =
-		DescriptionCoverageRow(base, materialSlot < m_materialUploadSignatures.size() ? m_materialUploadSignatures[materialSlot].descriptionCoverageUvSet : 0u);
+		DescriptionCoverageRow(base, materialSlot < m_materialUploadSignatures.size() ? m_materialUploadSignatures[materialSlot].descriptionCoverageUvSet : 0u,
+			materialSlot < m_materialUploadSignatures.size() ? m_materialUploadSignatures[materialSlot].descriptionCoverageOpacityChannel : 0u);
 	if (differs) *differs = false;
 	if (materialSlot >= m_slotCoverage.size()) return description;
 	if (!m_slotCoverage[materialSlot].bound) {

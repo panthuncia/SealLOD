@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -34,8 +35,9 @@ class RendererStateRequestService;
 // - The renderer acknowledges each committed state (Acknowledge), which lets a superseded version's backing go back to its pool
 //   once the frames that may bind it have completed.
 //
-// What it does not have yet: writes are applied to a CPU image and each version uploads the whole image (a journal would upload
-// only what changed); a version whose image did not change is not rebuilt (the family's content revision is reused).
+// - A family's contents are a VersionedGpuBufferJournal: a version is built into a pooled backing and uploads what changed since
+//   that backing was filled, whether the intent was writes or a whole image. An intent that changes nothing posts no version. A
+//   family the GPU modifies has a CPU image instead, and each of its versions uploads it whole.
 inline constexpr std::uint64_t kModulePublicationPrimaryId = 0x4d4f445055420000ull; // "MODPUB"
 
 // One family in a published module state.
@@ -106,6 +108,9 @@ public:
 	// Any thread: the revision of the newest root posted (0 before any). A state whose contents assume the versions posted so
 	// far (a material state whose bins a grown classification buffer holds) requires the root at least at this revision.
 	[[nodiscard]] std::uint64_t PostedRootRevision() const;
+	// Any thread: every frame that may bind a root older than this one completed (0 before any). What only older roots name, such
+	// as an index into a family that a newer post no longer uses, may be used again.
+	[[nodiscard]] std::uint64_t CompletedRootRevision() const;
 	// The elements of the version a state names for a family; 0 when it names none.
 	[[nodiscard]] static std::uint64_t ElementCount(const PublishedRendererState* state, FamilyId family);
 
@@ -132,7 +137,8 @@ private:
 		GroupId group = kNoGroup;
 		std::unique_ptr<VersionedBufferFamily> family;
 		std::shared_ptr<org::IResourceResolver> resolver;
-		std::vector<std::byte> image;
+		std::unique_ptr<VersionedGpuBufferJournal> journal;  // null: the GPU writes or modifies the family
+		std::vector<std::byte> image;                        // gpuModified: the last intent's contents
 		std::uint64_t capacity = 0;
 		std::uint64_t gpuRevision = 0;
 		std::uint64_t post = 0;
@@ -152,6 +158,7 @@ private:
 	void Check(const FamilyState& f, const org::modules::BufferIntent& intent) const;
 	void Submit(FamilyState& f, org::modules::BufferIntent intent, std::uint64_t post);
 	void PostRoot();
+	void AdvanceCompletedRoot() const;  // under m_mutex
 
 	RendererStateRequestService& m_requests;
 	std::shared_ptr<org::runtime::IUploadService> m_uploads;
@@ -162,6 +169,9 @@ private:
 	std::vector<GroupState> m_groups;     // GroupId - 1
 	std::uint64_t m_post = 0;
 	std::uint64_t m_rootRevision = 0;
+	// Acknowledged roots, oldest first, with the retirement clock's point at which the frames before each one have completed.
+	mutable std::deque<std::pair<std::uint64_t, std::uint64_t>> m_superseding;
+	mutable std::uint64_t m_completedRoot = 0;
 	std::vector<ArtifactVersionID> m_rootVersions;  // what the last root named, by family
 	Stats m_stats;
 	bool m_loggedNoUploads = false;

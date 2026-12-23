@@ -217,7 +217,6 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
     // Material programs' hit groups: the selection in ray generation and their closest hits (PathTracePrograms.h).
     br::render::PathTracePrograms::Declare(builder);
     bindings.programGroups = builder.ShaderResource(m_state->programs->Groups()).View();
-    bindings.dielectricTable = builder.ShaderResource(::org::materials::res::Slab::DielectricAlbedo).View();
     bindings.output = builder.UnorderedAccess(Builtin::Color::HDRColorTarget).View();
     bindings.baseColor = builder.UnorderedAccess(Builtin::Surface::BaseColorOpacity).View();
     bindings.normalRoughness = builder.UnorderedAccess(Builtin::Surface::NormalRoughness).View();
@@ -402,7 +401,6 @@ void PathTracePass::Record(const PathTraceBindings& bindings, const PathTraceFra
     constants[CLOD_RT_PT_WATCH_PICK2] = picks[2];
     constants[CLOD_RT_PT_WATCH_PICK3] = picks[3];
     constants[kPathTraceProgramGroupsSlot] = frame.programs ? recording.Index(bindings.programGroups) : CLOD_RT_PT_NO_DESCRIPTOR;
-    constants[kPathTraceDielectricTableSlot] = recording.Index(bindings.dielectricTable);
     frame.system->RecordPixelWatchBegin(recording, bindings.clearPipeline);
     recording.Retain(frame.table);
     static constexpr std::string_view kRvtPrefixes[] = { org::terrain::kRvtResourcePrefix };

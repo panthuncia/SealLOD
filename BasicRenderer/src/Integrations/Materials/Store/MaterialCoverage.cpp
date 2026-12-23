@@ -47,9 +47,11 @@ namespace br::render {
 		// MaterialData's form: the linear part minus identity and the offset (BuildMaterialUvTransformGpu).
 		coverage.transform = { 1.0f + data.uvTransformLinearDelta.x, data.uvTransformLinearDelta.y, data.uvTransformOffset.x,
 			data.uvTransformLinearDelta.z, 1.0f + data.uvTransformLinearDelta.w, data.uvTransformOffset.y };
-		coverage.uvSet = DescriptionCoverageUvSet(MaterialDescriptionRow(material.GetProgramSource(), material.GetGraphSource()), data.materialFlags);
+		const auto description = MaterialDescriptionRow(material.GetProgramSource(), material.GetGraphSource());
+		coverage.uvSet = DescriptionCoverageUvSet(description, data.materialFlags);
 		if ((data.materialFlags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u) coverage.reads.push_back({ material.GetBaseColorTexture(), 3u });
-		if ((data.materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u) coverage.reads.push_back({ material.GetOpacityTexture(), 3u });
+		if ((data.materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u)
+			coverage.reads.push_back({ material.GetOpacityTexture(), DescriptionCoverageOpacityChannel(description) });
 		return coverage;
 	}
 
@@ -58,6 +60,10 @@ namespace br::render {
 		if ((materialFlags & MaterialFlags::MATERIAL_BASE_COLOR_TEXTURE) != 0u) return description->baseColor.uvSetIndex;
 		if ((materialFlags & MaterialFlags::MATERIAL_OPACITY_TEXTURE) != 0u) return description->opacity.uvSetIndex;
 		return 0u;
+	}
+
+	std::uint32_t DescriptionCoverageOpacityChannel(const MaterialDescription* description) {
+		return description && !description->opacity.channels.empty() ? (std::min)(description->opacity.channels[0], 3u) : 0u;
 	}
 
 	std::optional<MaterialCoverage> ProgramMaterialCoverage(const org::materials::graph::Program& program, const org::materials::graph::CoverageRow& row,

@@ -456,16 +456,13 @@ namespace br::materials {
 			}
 
 			// Coverage: the transparency policy picks the mode; coverage is the geometry opacity times the base colour's alpha
-			// times the opacity texture's channel (alpha unless the slot names one).
+			// times the opacity texture's channel (red unless the slot names one: an opacity map is compressed to that channel).
 			const TransparencyPick transparency = PickTransparency(m_desc);
 			if (transparency.isTransparent) {
 				a.alphaMode = transparency.masked ? org::materials::graph::AlphaMode::Mask : org::materials::graph::AlphaMode::Blend;
 				a.opacity = Clamp01(canonical.geometryOpacity);
 				a.coverageFromBaseAlpha = true;
-				a.opacityTexture = ScalarSlot(m_desc.opacity, 3);
-				if (triplanar && a.opacityTexture.Present()) {
-					a.opacityTexture.channels[0] = 3; // the fixed triplanar body reads opacity's alpha
-				}
+				a.opacityTexture = ScalarSlot(m_desc.opacity, 0);
 			}
 			a.alphaCutoff = Clamp01(m_desc.alphaCutoff);
 			a.twoSided = PickDescriptionDoubleSided(m_desc);
@@ -612,7 +609,7 @@ namespace br::materials {
 			default: s.alphaPolicy = skyrim::AlphaPolicy::Infer; break;
 			}
 			s.opacityFactor = m_desc.opacity.factor.Get();
-			s.opacity = ScalarSlot(m_desc.opacity, 3);
+			s.opacity = ScalarSlot(m_desc.opacity, 0);
 			s.alphaCutoff = m_desc.alphaCutoff;
 			s.forceTwoSided = m_desc.forceDoubleSided;
 			s.uvOffset = { m_desc.uvTransform.offset.x, m_desc.uvTransform.offset.y };

@@ -98,6 +98,8 @@
 #include <BasicRenderer/Assets/Import/SceneManifest.h>
 #include <BasicRenderer/StaticImport/StaticImportRuntime.h>
 #include <BasicRenderer/Assets/ShaderArtifactCompilation.h>
+#include <BasicRenderer/Runtime/EnvironmentOverrides.h>
+#include <BasicRenderer/Runtime/ProcessEnd.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <ORGClusterLOD/CachePaths.h>
 #include <ORGMaterials/Slab/SlabReference.h>
@@ -162,6 +164,8 @@ extern "C" {
 extern "C" { __declspec(dllexport) extern const UINT D3D12SDKVersion = 722;}
 
 extern "C" { __declspec(dllexport) extern const char* D3D12SDKPath = ".\\D3D\\"; }
+
+BR_EXPORT_ENVIRONMENT_OVERRIDES()
 
 #pragma comment(lib, "WinPixEventRuntime.lib")
 
@@ -1744,6 +1748,13 @@ public:
 
     [[nodiscard]] bool UsesNvPerf() const noexcept { return m_usesNvPerf; }
 
+    // Stops the control pipe and closes the database, whose journal closing folds into its file.
+    void Close()
+    {
+        m_controlServer.Stop();
+        m_database.reset();
+    }
+
     bool Enabled() const noexcept { return m_configuration.has_value(); }
     int ExitCode() const noexcept { return m_exitCode; }
 
@@ -3081,12 +3092,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     hairRuntime->Shutdown();
     renderer.Cleanup();
 
+    int exitCode = (smokeValidationFailed || clodStressFailed) ? 1 : 0;
+    if (statisticalSampling.ExitCode() != 0) exitCode = statisticalSampling.ExitCode();
 #if BASICRENDERER_HAS_SCRIPTING
-    if (const auto scriptExitCode = scriptRun.ExitCode()) return *scriptExitCode;
+    if (const auto scriptExitCode = scriptRun.ExitCode()) exitCode = *scriptExitCode;
 #endif
-
-    if (statisticalSampling.ExitCode() != 0) return statisticalSampling.ExitCode();
-    return (smokeValidationFailed || clodStressFailed) ? 1 : 0;
+    statisticalSampling.Close();
+    return br::runtime::EndProcess(exitCode);
 }
 
 // Window callback procedure

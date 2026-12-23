@@ -147,8 +147,9 @@
 // row records, which name instance rows, are one group of the renderer's module publication service
 // (Runtime/Publication/BrModulePublicationService.h): the module's program storage group, which the row records and bucket flags
 // join. Each commit that changes them posts every image of the group (Module::PostProgramStorage); a frame binds the versions of
-// one post, so a binding never names an instance row of another post's storage. They are not resized at the frame boundary. A freed instance row is reused only after kInstanceGraceCommits commits: frames still bind
-// older posts for a few frames, and the footprint words they write per instance row are read back a few frames later.
+// one post, so a binding never names an instance row of another post's storage. They are not resized at the frame boundary.
+// A freed instance row is reused only once every frame that may bind a post naming it completed
+// (BrModulePublicationService::CompletedRootRevision).
 //
 // Thread model: Bind and Commit run on the material acceptance domain (MaterialManager posts them); the readback callbacks run on
 // the render thread and only store what they read; BrMaterialProgramDefines, BrMaterialProgramBindingRows and
@@ -193,6 +194,8 @@
 #include "Interfaces/IResourceProvider.h"
 
 namespace br::render {
+
+	class BrModulePublicationService;
 
 	struct PublishedRendererState;
 
@@ -375,13 +378,11 @@ namespace br::render {
 		using ResolverMap = std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher>;
 		// The program storage is `module`'s; the table's own families post through `publication` (the renderer's). Throws
 		// without either.
-		BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication, std::shared_ptr<::org::materials::Module> module);
+		BrMaterialProgramTable(std::shared_ptr<BrModulePublicationService> publication, std::shared_ptr<::org::materials::Module> module);
 		~BrMaterialProgramTable();
 
 		// Registers the table's own buffers (above) under their names, as resolvers (the module exports its own).
 		void AddResources(ResourceMap& resources, ResolverMap& resolvers) const;
-		// Frames shared by the group's versions before a freed instance row is reused (above).
-		static constexpr uint32_t kInstanceGraceCommits = 8u;
 		// The per-bin buffers hold `bins` bins (the bin buffers' capacity).
 		void EnsureBinCapacity(uint32_t bins);
 
@@ -565,7 +566,7 @@ namespace br::render {
 		// The table's families in the module's program storage group (above).
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kMeshStreams, kHostFamilyCount };
 		uint64_t m_meshStreamsRevision = 0; // BrMeshStreamsRevision at the last post
-		std::shared_ptr<org::modules::IModulePublicationService> m_publication;
+		std::shared_ptr<BrModulePublicationService> m_publication;
 		std::shared_ptr<::org::materials::Module> m_module;
 		std::array<org::modules::IModulePublicationService::FamilyId, kHostFamilyCount> m_hostFamilies{};
 		std::array<std::shared_ptr<org::IResourceResolver>, kHostFamilyCount> m_hostResolvers;

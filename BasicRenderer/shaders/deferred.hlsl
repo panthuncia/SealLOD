@@ -100,15 +100,106 @@ bool DeferredSubsurfaceSunThickness(float3 positionWS, float3 normalWS, out floa
     thickness = max(depth - lookup.closestDepth, 0.0f);
     return true;
 }
+
+// The same toward a spot or point light with virtual shadow map faces from firstSlice on, along the ray to the light: the receiver's
+// depth in its face less the nearest occluder's, in the mip the lit lookup reads (vsmReceiver.hlsli VsmLocalOcclusion).
+bool DeferredSubsurfaceLocalThickness(uint firstSlice, float3 positionWS, float pixelWorldSize, out float thickness)
+{
+    thickness = 0.0f;
+    if (firstSlice < kVsmFirstLocalSlice || firstSlice >= kVsmMaxSliceCount)
+    {
+        return false;
+    }
+    StructuredBuffer<VsmClipmapInfo> clipmapInfos = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::ClipmapInfo)];
+    StructuredBuffer<VsmSliceCamera> sliceCameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::SliceCameras)];
+    Texture2DArray<uint> pageTable = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PageTable)];
+    Texture2D<uint> physicalPages = ResourceDescriptorHeap[ResourceDescriptorIndex(Vsm::PhysicalPages)];
+    const VsmClipmapInfo firstInfo = clipmapInfos[firstSlice];
+    if (!VsmClipmapIsValid(firstInfo) || !VsmClipmapIsLocal(firstInfo))
+    {
+        return false;
+    }
+    const float3 fromLight = positionWS - float3(firstInfo.worldOriginX, firstInfo.worldOriginY, firstInfo.worldOriginZ);
+    const float lightDistance = length(fromLight);
+    if (lightDistance > firstInfo.depthNear + firstInfo.depthRange)
+    {
+        return false;
+    }
+    const uint face = (firstInfo.flags & kVsmClipmapCubeFlag) != 0u ? VsmReceiverCubeFace(fromLight) : 0u;
+    const uint faceFirstSlice = firstSlice + face * kVsmLocalSlicesPerFace;
+    if (faceFirstSlice >= kVsmMaxSliceCount)
+    {
+        return false;
+    }
+    const VsmClipmapInfo faceInfo = clipmapInfos[faceFirstSlice];
+    float2 faceUv;
+    float viewDepth;
+    if (!VsmClipmapIsValid(faceInfo) || !VsmReceiverProjectToLocalFace(positionWS, sliceCameras[faceFirstSlice], faceUv, viewDepth))
+    {
+        return false;
+    }
+    [loop]
+    for (uint mip = VsmLocalSelectMip(VsmLocalContinuousMip(pixelWorldSize, faceInfo.texelWorldSize * viewDepth, faceInfo.directionalLodBias));
+        mip < kVsmLocalMipCount; ++mip)
+    {
+        uint2 cachedPageCoord = 0xFFFFFFFFu.xx;
+        uint cachedPageEntry = 0u;
+        const uint depthBits = VsmReceiverLoadLocalFaceDepth(faceFirstSlice, mip, faceUv, faceInfo, pageTable, physicalPages,
+            cachedPageCoord, cachedPageEntry);
+        if (depthBits == kVsmMissingDepth)
+        {
+            continue;
+        }
+        if (depthBits == kVsmClearedDepth)
+        {
+            return false;
+        }
+        // Face depths run along the face's axis; the ray to the light is longer by distance / depth.
+        thickness = max(viewDepth - VsmDecodeDepth(depthBits, faceInfo), 0.0f) * lightDistance / max(viewDepth, 1.0e-6f);
+        return true;
+    }
+    return false;
+}
+
+// The light one light sends through the surface from behind, per unit albedo: zero when it lights the front, or no virtual shadow map
+// tells the thickness.
+float3 DeferredSubsurfaceTransmittedLight(uint lightIndex, uint sunIndex, float3 positionWS, float3 n, float3 d, float pixelWorldSize)
+{
+    StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];
+    const LightInfo info = lights[lightIndex];
+    const bool directional = info.type == LIGHT_TYPE_DIRECTIONAL;
+    if (directional ? lightIndex != sunIndex : info.shadowViewInfoIndex < 0)
+    {
+        return 0.0f.xxx;
+    }
+    const LightFragmentData light = EvaluateLightAtPoint(info, positionWS);
+    const float back = saturate(-dot(n, light.lightToFrag));
+    if (back <= 0.0f || !LightInRange(info, light) || !any(LightIncidentRadiance(light) > 0.0f))
+    {
+        return 0.0f.xxx;
+    }
+    float thickness;
+    bool known;
+    [branch]
+    if (directional)
+    {
+        known = DeferredSubsurfaceSunThickness(positionWS, -n, thickness);
+    }
+    else
+    {
+        known = DeferredSubsurfaceLocalThickness((uint)info.shadowViewInfoIndex, positionWS, pixelWorldSize, thickness);
+    }
+    return known ? ScreenSpaceSubsurfaceTransmittance(thickness, d) * LightIncidentRadiance(light) * (back / 3.14159265359f) : 0.0f.xxx;
+}
 #endif
 
 // OP10.8: the screen-space subsurface's split (ScreenSpaceSubsurfacePass.h). Lighting shaded the SUBSURFACE closure's local fallback,
 // a diffuse of albedo p0 holding w A. The pass replaces its multiple scattering, w E_ms (E_ms = A x the profile's share), lit at the
 // pixel by the same light spread over the profile: so this writes the pixel's diffuse light per unit albedo, E = D (w A / p0) / (w A)
 // (D the diffuse lobes' light), and the profile the pass reads. Single scattering stays local in lighting. With the virtual shadow
-// map, the sun from behind adds its transmission through the thickness to the sun (the profile's slab transmittance, Golubev 2018):
+// map, a light behind the surface adds its transmission through the thickness toward it (the profile's slab transmittance, Golubev 2018):
 // into E, so the pass spreads it, and its local share w E_ms E_t to the light here, which the pass's local term takes back out.
-float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surface, FragmentInfo fragment, float3 diffuse)
+float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surface, FragmentInfo fragment, Camera mainCamera, float3 diffuse)
 {
     RWTexture2D<float4> irradiance = ResourceDescriptorHeap[SS_SUBSURFACE_IRRADIANCE_UAV];
     RWTexture2D<uint4> parameters = ResourceDescriptorHeap[SS_SUBSURFACE_PARAMETERS_UAV];
@@ -132,19 +223,27 @@ float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surfa
     float3 added = 0.0f.xxx;
 #if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-    if (DeferredShadowingMode() == SHADOWING_MODE_VIRTUAL_SHADOW_MAPS && GetRootEnablePunctualLights() && perFrame.sunLightIndex != 0xFFFFFFFFu)
+    if (DeferredShadowingMode() == SHADOWING_MODE_VIRTUAL_SHADOW_MAPS && GetRootEnablePunctualLights())
     {
-        StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];
-        const LightInfo sun = lights[perFrame.sunLightIndex];
-        const LightFragmentData light = EvaluateLightAtPoint(sun, fragment.fragPosWorldSpace);
-        const float back = saturate(-dot(n, light.lightToFrag));
-        float thickness;
-        if (back > 0.0f && DeferredSubsurfaceSunThickness(fragment.fragPosWorldSpace, -n, thickness))
+        const float pixelWorldSize = abs(fragment.fragPosViewSpace.z) * 2.0f /
+            max(abs(mainCamera.projection[1][1]) * (float)max(perFrame.screenResY, 1u), 1.0e-6f);
+        float3 transmitted = 0.0f.xxx;
+#if defined(PSO_CLUSTERED_LIGHTING)
+        const LightGridRange lightRange = LightGridLoadRange(fragment.pixelCoords, fragment.fragPosViewSpace.z, perFrame, mainCamera);
+        for (uint i = 0u; i < lightRange.count; ++i)
         {
-            const float3 transmitted = ScreenSpaceSubsurfaceTransmittance(thickness, profile.d) * LightIncidentRadiance(light) * (back / 3.14159265359f);
-            E += transmitted;
-            added = w * profile.energy * transmitted;
+            const uint lightIndex = LightGridLight(lightRange, i);
+#else
+        StructuredBuffer<uint> activeLightIndices = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::ActiveLightIndices)];
+        for (uint i = 0u; i < perFrame.numLights; ++i)
+        {
+            const uint lightIndex = activeLightIndices[i];
+#endif
+            transmitted += DeferredSubsurfaceTransmittedLight(lightIndex, perFrame.sunLightIndex, fragment.fragPosWorldSpace, n, profile.d,
+                pixelWorldSize);
         }
+        E += transmitted;
+        added = w * profile.energy * transmitted;
     }
 #endif
     irradiance[pixel] = float4(E, 1.0f);
@@ -323,7 +422,7 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
             Texture2D<float4> stochasticDiffuse = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::StochasticLighting::Diffuse)];
             diffuse += stochasticDiffuse[pixel].rgb;
         }
-        lighting += DeferredScreenSpaceSubsurface(pixel, header, surface, fragmentInfo, diffuse);
+        lighting += DeferredScreenSpaceSubsurface(pixel, header, surface, fragmentInfo, mainCamera, diffuse);
     }
 #endif
 

@@ -444,7 +444,8 @@ bool MaterialsProgramTangentFrameOffered(MaterialsHostSample s)
 }
 
 // The cotangent frame of a UV set (uv: MaterialsProgramUvSet's) in D3D texture space (T along +u, B along +v; scaled by the
-// longer one's length, as cotangent_frame_from_derivs); false when the UV set does not vary over the pixel.
+// longer one's length); false when the UV set does not vary over the pixel. The gradients solve to T and B times the determinant
+// below, whose sign follows the derivatives' winding about n (negative for raster's in a right-handed view), so it is divided out.
 bool MaterialsProgramCotangentFrame(MaterialsHostSample s, MaterialsHostUv uv, out float3 t, out float3 b)
 {
     const float3 n = normalize(s.geo.normalWS);
@@ -457,7 +458,7 @@ bool MaterialsProgramCotangentFrame(MaterialsHostSample s, MaterialsHostUv uv, o
     {
         return false;
     }
-    const float invmax = rsqrt(m);
+    const float invmax = dot(s.geo.dpdxWS, dp2perp) < 0.0f ? -rsqrt(m) : rsqrt(m);
     t *= invmax;
     b *= invmax;
     return true;

@@ -122,6 +122,9 @@ namespace br::staticimport
 				continue;
 			}
 			if (IsDependencyFailed(dependency)) {
+				// The key waits for nothing now: its waiters for the dependencies before this one go too.
+				_state.hostKeyBlocks[index].blockedKeys.insert_or_assign(hostKey, std::move(remaining));
+				ClearHostKeyBlock(_state.hostKeyBlocks[index], hostKey);
 				FailDependency(dependency.key);
 				return StaticHostKeyBlockResult::Failed;
 			}
@@ -635,11 +638,12 @@ namespace br::staticimport
 		for (std::size_t index = 0; index < _state.hostKeyBlocks.size(); ++index) {
 			auto& blocks = _state.hostKeyBlocks[index];
 			if (auto waitersIt = blocks.dependencyWaiters.find(key); waitersIt != blocks.dependencyWaiters.end()) {
-				for (const auto hostKey : waitersIt->second) {
-					blocks.blockedKeys.erase(hostKey);
+				const std::vector<std::uint64_t> dropped(waitersIt->second.begin(), waitersIt->second.end());
+				blocks.dependencyWaiters.erase(waitersIt);
+				for (const auto hostKey : dropped) {
+					ClearHostKeyBlock(blocks, hostKey);
 					_extensions[index]->OnHostKeyDropped(hostKey);
 				}
-				blocks.dependencyWaiters.erase(waitersIt);
 			}
 		}
 		std::vector<std::uint64_t> graphWaiters;
@@ -1316,17 +1320,21 @@ namespace br::staticimport
 			// Every cut is in flight for some frames: it waits for its geometry upload and for a frame to publish it.
 			const auto now = std::chrono::steady_clock::now();
 			const auto inFlightFor = now - _state.graphOwnedSceneInFlightSince;
+			const bool readyToPublish = snapshot.readiness == br::render::ArtifactReadiness::GpuReady;
+			const auto frame = requests.PublicationFrames();
+			if (readyToPublish && !_state.graphOwnedSceneReadyFrame) _state.graphOwnedSceneReadyFrame = frame;
 			if (inFlightFor >= std::chrono::seconds(10) &&
 				now - _state.graphOwnedLastSceneDiagnostic >= std::chrono::seconds(10)) {
 				_state.graphOwnedLastSceneDiagnostic = now;
 				const auto diagnostic = requests.Diagnose(
 					{ br::render::ArtifactKind::StaticScene, 0, 0 });
-				// A ready cut waits only for a frame to publish it. No frame runs while the first pipelines are built, so that is
-				// an error only once it lasts far longer than a build.
-				const bool waitsForFrame = snapshot.readiness == br::render::ArtifactReadiness::GpuReady;
-				spdlog::log(waitsForFrame && inFlightFor < std::chrono::seconds(60) ? spdlog::level::warn : spdlog::level::err,
-					"Static scene publication remains in flight: elapsedMs={} version={}:{}:{} readiness={} desiredRevision={} artifactRevision={} blockers={} chain='{}' ownedGroups={} desiredPlacements={} dirtyPages={}",
-					std::chrono::duration_cast<std::chrono::milliseconds>(inFlightFor).count(),
+				// A ready cut waits only for a frame to publish it, which takes a few frames. None runs while pipelines are built, so
+				// it is an error only once many have passed it by.
+				constexpr std::uint64_t kFramesToPublish = 60;
+				const auto framesReady = readyToPublish ? frame - *_state.graphOwnedSceneReadyFrame : 0;
+				spdlog::log(readyToPublish && framesReady < kFramesToPublish ? spdlog::level::warn : spdlog::level::err,
+					"Static scene publication remains in flight: elapsedMs={} framesReady={} version={}:{}:{} readiness={} desiredRevision={} artifactRevision={} blockers={} chain='{}' ownedGroups={} desiredPlacements={} dirtyPages={}",
+					std::chrono::duration_cast<std::chrono::milliseconds>(inFlightFor).count(), framesReady,
 					static_cast<unsigned>(_state.graphOwnedSceneInFlight.version.address.kind),
 					_state.graphOwnedSceneInFlight.version.generation,
 					_state.graphOwnedSceneInFlight.version.revision,
@@ -1513,6 +1521,7 @@ namespace br::staticimport
 		if (!result) return false;
 		_state.graphOwnedSceneInFlight = result.Handle();
 		_state.graphOwnedSceneInFlightSince = std::chrono::steady_clock::now();
+		_state.graphOwnedSceneReadyFrame.reset();
 		_state.graphOwnedSceneAwaiter = requests.AwaitExact(result.Handle(),
 			br::render::ArtifactReadiness::Published, TaskLane::Streaming,
 			TaskDomain::StaticImportControl,
@@ -2581,6 +2590,12 @@ namespace br::staticimport
 					(void)SubmitDependencyRequest(std::move(dependency));
 				}
 				if (failed) {
+					for (const auto& key : suspension.remaining) {
+						auto waitersIt = _state.graphDependencyWaiters.find(key);
+						if (waitersIt == _state.graphDependencyWaiters.end()) continue;
+						waitersIt->second.erase(blocked.groupID);
+						if (waitersIt->second.empty()) _state.graphDependencyWaiters.erase(waitersIt);
+					}
 					(void)RemoveGroup(blocked.groupID);
 				} else if (suspension.remaining.empty()) {
 					(void)QueueGroupIfRunnable(blocked.groupID);

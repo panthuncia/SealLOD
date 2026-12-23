@@ -64,6 +64,7 @@ namespace USDLoader {
 		for (auto& entry : *manifest) {
 			MaterialDescription& material = entry.material;
 			RestoreSkyrimPbr(entry);
+			LoadPackedOpacityTexture(material, {}, true);
 			LoadSourcePathTextures(material, {}, true, entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
 			for (const TextureAndConstant* binding : {
 				&material.baseColor, &material.metallic, &material.roughness, &material.emissive, &material.opacity, &material.aoMap,
@@ -172,6 +173,7 @@ namespace USDLoader {
 					return std::nullopt;
 				}
 				RestoreSkyrimPbr(entry);
+				LoadPackedOpacityTexture(entry.material, {}, importSettings.loadMaterialTextures);
 				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures,
 					entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
 				std::shared_ptr<Material> material;

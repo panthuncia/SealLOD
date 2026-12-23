@@ -116,18 +116,15 @@ void SsSubsurfaceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         heldMoments = previousMoments[uint2(back)];
         same = held.a >= 1.0f && all(isfinite(held)) && heldMoments.z > 0.0f && abs(heldMoments.z - z0) <= 0.02f * z0;
     }
-    uint taps = SS_SUBSURFACE_SAMPLES;
-    if (taps == 0u) {
-        // Xie et al. 2020: the per-tap relative variance (one frame's variance times its taps, over the mean squared) over the target
-        // error squared. Without a history, or past the light, the most.
-        taps = SS_SUBSURFACE_MAX_TAPS;
-        if (same && held.a >= 4.0f) {
-            const float mean = heldMoments.x;
-            const float variance = max(heldMoments.y - mean * mean, 0.0f);
-            const float perTap = variance * max(heldMoments.w, 1.0f) / max(mean * mean, 1.0e-12f);
-            taps = mean > 1.0e-6f ? (uint)clamp(ceil(perTap / (SS_SUBSURFACE_TARGET_ERROR * SS_SUBSURFACE_TARGET_ERROR)), (float)SS_SUBSURFACE_MIN_TAPS,
-                (float)SS_SUBSURFACE_MAX_TAPS) : SS_SUBSURFACE_MIN_TAPS;
-        }
+    // Xie et al. 2020: the per-tap relative variance (one frame's variance times its taps, over the mean squared) over the target
+    // error squared. Without a history, or past the light, the most.
+    uint taps = SS_SUBSURFACE_MAX_TAPS;
+    if (same && held.a >= 4.0f) {
+        const float mean = heldMoments.x;
+        const float variance = max(heldMoments.y - mean * mean, 0.0f);
+        const float perTap = variance * max(heldMoments.w, 1.0f) / max(mean * mean, 1.0e-12f);
+        taps = mean > 1.0e-6f ? (uint)clamp(ceil(perTap / (SS_SUBSURFACE_TARGET_ERROR * SS_SUBSURFACE_TARGET_ERROR)), (float)SS_SUBSURFACE_MIN_TAPS,
+            (float)SS_SUBSURFACE_MAX_TAPS) : SS_SUBSURFACE_MIN_TAPS;
     }
 
     // The taps: a channel by its share of the energy, a radius from its profile (the mixture of two exponentials), an angle on the
@@ -170,7 +167,7 @@ void SsSubsurfaceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
     float count = 1.0f;
     float3 accumulated = diffusion;
     float2 m = float2(lum, lum * lum);
-    if ((SS_SUBSURFACE_FLAGS & SS_SUBSURFACE_FLAG_ACCUMULATE) != 0u && same) {
+    if (same) {
         count = min(held.a + 1.0f, SS_SUBSURFACE_HISTORY_MAX);
         accumulated = lerp(held.rgb, diffusion, 1.0f / count);
         m = lerp(heldMoments.xy, m, 1.0f / count);
@@ -180,9 +177,5 @@ void SsSubsurfaceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
 
     RWTexture2D<float4> hdr = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
     const float4 lit = hdr[pixel];
-    if ((SS_SUBSURFACE_FLAGS & SS_SUBSURFACE_FLAG_DEBUG) != 0u) {
-        hdr[pixel] = float4(float(taps) / float(SS_SUBSURFACE_MAX_TAPS), count / SS_SUBSURFACE_HISTORY_MAX, 0.0f, lit.a);
-        return;
-    }
     hdr[pixel] = float4(max(lit.rgb + profile.energy * (accumulated - e0.rgb), 0.0f.xxx), lit.a);
 }

@@ -255,6 +255,7 @@ set(SOURCES
     # src
     "src/Scene/Views/DefaultDirection.cpp"
     "src/Runtime/Renderer/RendererGraphConstruction.cpp"
+    "src/Runtime/ProcessEnd.cpp"
     "src/Runtime/Renderer/RendererLifecycle.cpp"
     "src/Runtime/Renderer/RendererFrameRendering.cpp"
     "src/Runtime/Renderer/RendererFrameUpdate.cpp"
@@ -786,6 +787,8 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Diagnostics_SamplingControlServer.cpp"
     "tests/PublicHeaders/Diagnostics_ControlCommandRegistry.cpp"
     "tests/PublicHeaders/Diagnostics_SettingsCommands.cpp"
+    "tests/PublicHeaders/Runtime_EnvironmentOverrides.cpp"
+    "tests/PublicHeaders/Runtime_ProcessEnd.cpp"
     "tests/PublicHeaders/Runtime_Detail_FrameRevisions.cpp"
     "tests/PublicHeaders/Diagnostics_ReadbackCaptures.cpp"
     "tests/PublicHeaders/Pipeline_PipelineDesc.cpp"

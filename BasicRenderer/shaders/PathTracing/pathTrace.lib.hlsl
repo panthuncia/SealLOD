@@ -33,9 +33,8 @@
 #error Path hits only trace static triangles
 #endif
 #define CLOD_RESOLVE_PATH_HIT 1
-// OP10.9: the dielectric table's descriptor in a root constant (PathTracePass.h kPathTraceDielectricTableSlot): the library's
-// named resources are at the 64 root constants' limit.
-#define SLAB_TABLE_DIELECTRIC_DESCRIPTOR UintRootConstant22
+// The library and its providers name more than 64 resources (cbuffers.hlsli).
+#define ORG_DESCRIPTOR_SLOTS_96 1
 #define CLOD_RESOLVE_RAY_HIT 1
 // Unused transmission costs nothing (D136, pre-OP11). Ray generation compiles the interiors, the random walk and the path's
 // wavelength only when some program of the scene can transmit (PATH_TRACE_SCENE_TRANSMITS, PathTraceSceneTransmits). A program's
@@ -125,7 +124,7 @@ bool PathTraceSkipAlphaTest(uint instanceID)
 }
 
 // Payload access qualifiers aren't used, and the library compiles with -disable-payload-qualifiers: the engine's shader
-// preprocessor can't parse them, and without a clean parse it can't prune descriptor names, which have a limit of 64.
+// preprocessor can't parse them, and without a clean parse it can't prune descriptor names, whose number is limited (cbuffers.hlsli).
 struct PathTracePayload
 {
     float3 emitted; // Surface emission, or sky on a miss. Before throughput.
@@ -173,16 +172,18 @@ struct PathTracePayload
 // exit of the multiple-scattering profile's sample (outward toward the ray's origin); payload.medium.y returns the exit's geometric
 // normal (packed).
 #define PATH_TRACE_INTERIOR_PROBE 0x40u
-// OP10.9: with ENTER, the object's volume absorbs (Beer-Lambert): payload.medium holds its INTERIOR words, whose sigma_a ray
-// generation applies over every segment until the path leaves (one medium: a nested one replaces it until then, W230).
+// OP10.9: with ENTER or EXIT, the volume entered or left absorbs (Beer-Lambert): payload.medium holds its INTERIOR words, whose
+// sigma_a ray generation applies over every segment inside. Ray generation keeps the medium the path is in and the one around it.
 #define PATH_TRACE_INTERIOR_ABSORB 0x80u
 // The next ray takes no bounce: it goes on through a surface with specular transmission, or on inside a thick one's object (an
 // internal reflection). pathTracingMaxBounces counts what light scatters off, so a path that ends at an object's far interface
-// would show every clear object black. At most PATH_TRACE_MAX_FREE_CROSSINGS per path; ray generation hands the count so far to
-// each hit in interiorEvent's high half, whose bounce number stays the hit's index along the path.
+// would show every clear object black. Past PATH_TRACE_FREE_CROSSINGS_SURE the path goes on by Russian roulette, which keeps
+// stacked glass right on average, and past PATH_TRACE_MAX_FREE_CROSSINGS a crossing takes a bounce. Ray generation hands the count
+// so far to each hit in interiorEvent's high half, whose bounce number stays the hit's index along the path.
 #define PATH_TRACE_INTERIOR_FREE 0x100u
 #define PATH_TRACE_INTERIOR_CROSSINGS_SHIFT 16u
-#define PATH_TRACE_MAX_FREE_CROSSINGS 16u
+#define PATH_TRACE_FREE_CROSSINGS_SURE 16u
+#define PATH_TRACE_MAX_FREE_CROSSINGS 64u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
 
 // Whether the path goes on after a hit whose sampled ray takes a bounce: the light sample shares with the BSDF ray only then.
@@ -586,6 +587,8 @@ void PathTraceProgramSlots(inout PathTraceProgramSlotsParameters parameters)
     parameters.value = ResourceDescriptorIndex(Materials::Programs::Constants) + ResourceDescriptorIndex(Materials::Programs::Spans)
         + ResourceDescriptorIndex(Materials::Programs::DynamicOffsets) + ResourceDescriptorIndex(Materials::Programs::Dynamic)
         + ResourceDescriptorIndex(Materials::Programs::InstanceRecords) + ResourceDescriptorIndex(Materials::Programs::Footprints);
+    // Only programs that transmit read the dielectric table (slabTableLoads.hlsli).
+    parameters.value += ResourceDescriptorIndex(Materials::Slab::DielectricAlbedo);
     // The meshes' named geometry streams (OP8.3, BrMeshStreams.h), which a program's stream read looks up at a hit.
     parameters.value += OptionalResourceDescriptorIndex(Builtin::MaterialPrograms::MeshStreams);
     // What programs' providers read at a hit: the provider resource sets (OP8.2; the terrain program's surface nodes read the
@@ -630,19 +633,9 @@ void PathTraceRayGen()
     const bool accumulating = (flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u;
     PathRng rng = PathRngCreate(pixel, accumulating ? 0u : perFrame.frameIndex, accumulating ? uint(history.a) : 0u);
 
-    // Accumulating, every sample must land somewhere new in the pixel, and only this offset may move it: the camera's
-    // projectionInverse carries the upscaler's jitter (DLSS stays the upscaler while accumulating), which is indexed by the
-    // global frame number, so sample N landed at a run-dependent point and repeats differed everywhere, the sky included
-    // (BF-30). The jitter is taken back out here, for the pinhole and the lens alike (both read projectionInverse).
-    float2 subpixel = 0.5f.xx;
-    if ((flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u) {
-        subpixel = PathRngNext2(rng);
-        // A translation in NDC: the same at any view point with w != 0 (perspective w is the view depth, orthographic 1).
-        const float4 jittered = mul(float4(0.0f, 0.0f, 1.0f, 1.0f), camera.projection);
-        const float4 plain = mul(float4(0.0f, 0.0f, 1.0f, 1.0f), camera.unjitteredProjection);
-        const float2 jitterNdc = jittered.xy / jittered.w - plain.xy / plain.w;
-        subpixel += float2(jitterNdc.x, -jitterNdc.y) * 0.5f * float2(DispatchRaysDimensions().xy);
-    }
+    // Accumulating, every sample must land somewhere new in the pixel, and only this offset may move it: the camera has no
+    // jitter then (Renderer::RunRenderResourceSyncStage).
+    const float2 subpixel = (flags & CLOD_RT_PT_FLAG_ACCUMULATE) != 0u ? PathRngNext2(rng) : 0.5f.xx;
     RayDesc primary;
     float3 primaryWeight = 1.0f.xxx;
     bool lensBlocked = false;
@@ -690,6 +683,7 @@ void PathTraceRayGen()
 #if SLAB_SURFACE_TRANSMISSION
     uint interiorDepth = 0u;
     float3 interiorSigmaA = 0.0f.xxx; // OP10.9: the entered volume's absorption (Beer-Lambert along the segments inside)
+    float3 outerSigmaA = 0.0f.xxx;    // The absorption around that volume, when it lies inside another (a liquid in glass).
     float wavelength = 0.0f;          // OP10.9: the path's wavelength once a dispersive surface drew one
     // The subsurface random walk (OP10.6): inside a medium, each traced segment ends at a sampled scattering (a miss) or at the
     // surface (the exit, shaded by the closest hit). Its scatterings take no bounce: the entry, the walk and the exit are one.
@@ -899,6 +893,13 @@ void PathTraceRayGen()
 #if SLAB_SURFACE_TRANSMISSION
         if ((payload.interiorEvent & PATH_TRACE_INTERIOR_FREE) != 0u && !guidesOnly) {
             ++freeCrossings;
+            if (freeCrossings > PATH_TRACE_FREE_CROSSINGS_SURE) {
+                const float survival = min(0.95f, max(throughput.x, max(throughput.y, throughput.z)));
+                if (PathRngNext1(rng) >= survival) {
+                    break;
+                }
+                throughput /= survival;
+            }
         }
         if ((payload.interiorEvent & PATH_TRACE_INTERIOR_THIN) != 0u) {
             ray.Origin = payload.throughOrigin;
@@ -907,14 +908,27 @@ void PathTraceRayGen()
             ray.Origin = payload.throughOrigin;
             interiorDepth = (payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u ? min(interiorDepth + 1u, PATH_TRACE_INTERIOR_MAX_DEPTH)
                                                                                      : (interiorDepth > 0u ? interiorDepth - 1u : 0u);
+            // The volume of the crossed surface; none absorbs nothing.
+            float3 crossedSigmaA = 0.0f.xxx;
             if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ABSORB) != 0u) {
                 float3 sigmaS;
                 float g;
-                PathTraceDecodeMedium(payload.medium, interiorSigmaA, sigmaS, g);
-                interiorSigmaA *= asfloat(payload.medium.x); // the slot's strength (PathTraceFindVolume)
+                PathTraceDecodeMedium(payload.medium, crossedSigmaA, sigmaS, g);
+                crossedSigmaA *= asfloat(payload.medium.x); // the slot's strength (PathTraceFindVolume)
             }
-            else if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u || interiorDepth == 0u) {
-                interiorSigmaA = 0.0f.xxx;
+            if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u) {
+                outerSigmaA = interiorSigmaA;
+                interiorSigmaA = crossedSigmaA;
+            }
+            else {
+                // Back to the surrounding medium. Where the two objects overlap, the surrounding one may be the one that ends here.
+                if (!(all(crossedSigmaA == outerSigmaA) && any(crossedSigmaA != interiorSigmaA))) {
+                    interiorSigmaA = outerSigmaA;
+                }
+                outerSigmaA = 0.0f.xxx;
+                if (interiorDepth == 0u) {
+                    interiorSigmaA = 0.0f.xxx;
+                }
             }
         }
 #endif
@@ -1122,7 +1136,7 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     // Spawn on the side the ray arrived from, far enough to clear float error at this distance from the origin.
     const float3 facingNormal = dot(geometricNormalWS, -rayDirection) >= 0.0f ? geometricNormalWS : -geometricNormalWS;
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
-    payload.nextOrigin = position + facingNormal * max(0.02f, magnitude * 3e-7f);
+    payload.nextOrigin = position + facingNormal * max(1e-3f, magnitude * 3e-7f);
 #if PATH_TRACE_PAYLOAD_INTERIOR
     const uint freeCrossings = payload.interiorEvent >> PATH_TRACE_INTERIOR_CROSSINGS_SHIFT;
 #else
@@ -1135,7 +1149,7 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     const bool freeThrough = freeCrossings < PATH_TRACE_MAX_FREE_CROSSINGS && PathTraceSpecularTransmission(context.lit);
     const bool freeInside = freeThrough && g_SlabTransmissionInside && !PathTraceThinTransmission(context.lit);
     // A ray that crosses the surface (a transmission lobe's) spawns on the far side (OP10.4).
-    payload.throughOrigin = position - facingNormal * max(0.02f, magnitude * 3e-7f);
+    payload.throughOrigin = position - facingNormal * max(1e-3f, magnitude * 3e-7f);
     payload.interiorEvent = 0u;
 #endif
 
@@ -1227,7 +1241,8 @@ void PathTraceShadeWalkExit(inout PathTracePayload payload, PathBsdfContext cont
     const bool along = dot(geometricNormalWS, rayDirection) >= 0.0f;
     const float3 outward = along != probe ? geometricNormalWS : -geometricNormalWS;
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
-    payload.nextOrigin = position + outward * max(0.02f, magnitude * 3e-7f);
+    // As close as the walk's entry: both rays from here move away from the face, so only float error could make them hit it.
+    payload.nextOrigin = position + outward * max(1.0e-4f, magnitude * 3e-7f);
     payload.throughOrigin = payload.nextOrigin;
     SlabSurfaceClosure exitClosure = context.lit.closures[0];
     [unroll]
@@ -1484,10 +1499,10 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
     payload.weight *= spectralWeight;
     payload.unoccluded *= spectralWeight;
 #if defined(SLAB_EXTENSION_KIND_INTERIOR) && MATERIALS_REGISTERED_EXTENSIONS
-    // Into a thick object with a volume (OP10.9): ray generation absorbs along the segments inside.
+    // Into a thick object with a volume (OP10.9), or out of it: ray generation absorbs along the segments inside.
     uint4 volumeWords;
     [branch]
-    if ((payload.interiorEvent & PATH_TRACE_INTERIOR_ENTER) != 0u && PathTraceFindVolume(context.lit, volumeWords)) {
+    if ((payload.interiorEvent & (PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT)) != 0u && PathTraceFindVolume(context.lit, volumeWords)) {
         payload.interiorEvent |= PATH_TRACE_INTERIOR_ABSORB;
         payload.medium = volumeWords;
     }

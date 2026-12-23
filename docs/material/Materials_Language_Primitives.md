@@ -98,10 +98,12 @@ followed by `<input>_ddx` and `<input>_ddy`. Today that is `texcoord` of `splitl
   `xyzw`. A multi-component swizzle of a name is read through a constructor and assigned per component.
 - Only functions reachable from the node functions are emitted, in GLSL's include order. Licence comments are kept.
 
-**Patches.** Two places change MaterialX's arithmetic, both to make a GLSL-undefined result total (language reference
+**Patches.** Three places change MaterialX's arithmetic, two of them to make a GLSL-undefined result total (language reference
 §2.3). Each must match its source exactly once, or the tool fails.
 
 - `mx_normalmap_vector2`: a perturbed normal of zero length gives the input normal, not NaN.
+- `mx_normalmap_vector2`: the tangent and bitangent are normalised, so a cotangent frame's unequal lengths do not weaken a map along
+  one axis.
 - `mx_aastep`: `mx_smoothstep_float`'s boundary rule, so a zero footprint is a step. GLSL `smoothstep` with equal edges is
   undefined. For a non-zero footprint the result is MaterialX's.
 

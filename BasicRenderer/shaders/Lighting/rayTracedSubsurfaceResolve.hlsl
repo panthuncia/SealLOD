@@ -60,7 +60,8 @@ void RtSubsurfaceResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 g
                 continue;
             }
             const float4 s = signal[uint2(p)];
-            if (s.a <= 0.0f) {
+            // Nothing there, or a pixel the half-rate trace left to its neighbours.
+            if (s.a < 1.0f) {
                 continue;
             }
             const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(reservoirs[uint(p.y) * perFrame.screenResX + uint(p.x)]);
@@ -70,53 +71,49 @@ void RtSubsurfaceResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 g
             weights += weight;
         }
     }
+    // Half rate: no traced pixel of this surface within the mean's reach. The history then stands as it is.
+    const bool sampled = weights > 0.0f;
     float3 estimate = sum / max(weights, 1.0e-6f);
-    float count = 1.0f;
-    if ((RT_SUBSURFACE_FLAGS & RT_SUBSURFACE_FLAG_ACCUMULATE) != 0u) {
-        RWTexture2D<float4> previousHistory = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_HISTORY0_UAV : RT_SUBSURFACE_HISTORY1_UAV];
-        RWStructuredBuffer<uint4> previous = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR0_UAV : RT_SUBSURFACE_RESERVOIR1_UAV];
-        // Last frame's history at this surface point, bilinear over the four pixels around it that were the same surface
-        // (a nearest pick would re-sample the history's residual noise at a new pixel each frame the surface moves).
-        Texture2D<float2> motion = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Motion)];
-        const float2 at = float2(id.xy) + 0.5f - motion[id.xy] * float2(0.5f, -0.5f) * float2(size) - 0.5f;
-        const int2 base = int2(floor(at));
-        const float2 f = at - float2(base);
-        float4 held = 0.0f.xxxx;
-        float heldWeight = 0.0f;
-        [unroll]
-        for (int tap = 0; tap < 4; ++tap) {
-            const int2 o = int2(tap & 1, tap >> 1);
-            const int2 back = base + o;
-            if (any(back < 0) || any(back >= size)) {
-                continue;
-            }
-            const float w = (o.x ? f.x : 1.0f - f.x) * (o.y ? f.y : 1.0f - f.y);
-            const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(previous[uint(back.y) * perFrame.screenResX + uint(back.x)]);
-            const float4 h = previousHistory[uint2(back)];
-            if (w > 0.0f && RtSubsurfaceSimilar(r, here.depth, here.normal) && all(isfinite(h)) && h.a >= 1.0f) {
-                held += h * w;
-                heldWeight += w;
-            }
+    float count = sampled ? 1.0f : 0.0f;
+    RWTexture2D<float4> previousHistory = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_HISTORY0_UAV : RT_SUBSURFACE_HISTORY1_UAV];
+    RWStructuredBuffer<uint4> previous = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR0_UAV : RT_SUBSURFACE_RESERVOIR1_UAV];
+    // Last frame's history at this surface point, bilinear over the four pixels around it that were the same surface
+    // (a nearest pick would re-sample the history's residual noise at a new pixel each frame the surface moves).
+    Texture2D<float2> motion = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Motion)];
+    const float2 at = float2(id.xy) + 0.5f - motion[id.xy] * float2(0.5f, -0.5f) * float2(size) - 0.5f;
+    const int2 base = int2(floor(at));
+    const float2 f = at - float2(base);
+    float4 held = 0.0f.xxxx;
+    float heldWeight = 0.0f;
+    [unroll]
+    for (int tap = 0; tap < 4; ++tap) {
+        const int2 o = int2(tap & 1, tap >> 1);
+        const int2 back = base + o;
+        if (any(back < 0) || any(back >= size)) {
+            continue;
         }
-        if (heldWeight > 0.05f) {
-            const float4 h = held / heldWeight;
-            count = min(h.a + 1.0f, RT_SUBSURFACE_HISTORY_MAX);
-            // Fireflies: once the history holds a few frames, a sample brighter than RT_SUBSURFACE_FIREFLY times it is
-            // scaled down to that (biased low by the clipped tail; stable under the one-sample-per-pixel estimate).
-            const float heldLight = dot(h.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-            const float now = dot(estimate, float3(0.2126f, 0.7152f, 0.0722f));
-            if (h.a >= 4.0f && now > RT_SUBSURFACE_FIREFLY * heldLight) {
-                estimate *= RT_SUBSURFACE_FIREFLY * heldLight / now;
-            }
-            estimate = lerp(h.rgb, estimate, 1.0f / count);
+        const float w = (o.x ? f.x : 1.0f - f.x) * (o.y ? f.y : 1.0f - f.y);
+        const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(previous[uint(back.y) * perFrame.screenResX + uint(back.x)]);
+        const float4 h = previousHistory[uint2(back)];
+        if (w > 0.0f && RtSubsurfaceSimilar(r, here.depth, here.normal) && all(isfinite(h)) && h.a >= 1.0f) {
+            held += h * w;
+            heldWeight += w;
         }
+    }
+    if (heldWeight > 0.05f) {
+        const float4 h = held / heldWeight;
+        count = sampled ? min(h.a + 1.0f, RT_SUBSURFACE_HISTORY_MAX) : h.a;
+        // Fireflies: once the history holds a few frames, a sample brighter than RT_SUBSURFACE_FIREFLY times it is
+        // scaled down to that (biased low by the clipped tail; stable under the one-sample-per-pixel estimate).
+        const float heldLight = dot(h.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        const float now = dot(estimate, float3(0.2126f, 0.7152f, 0.0722f));
+        if (h.a >= 4.0f && now > RT_SUBSURFACE_FIREFLY * heldLight) {
+            estimate *= RT_SUBSURFACE_FIREFLY * heldLight / now;
+        }
+        estimate = sampled ? lerp(h.rgb, estimate, 1.0f / count) : h.rgb;
     }
     history[id.xy] = float4(estimate, count);
     RWTexture2D<float4> hdr = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
     const float4 lit = hdr[id.xy];
-    if ((RT_SUBSURFACE_FLAGS & RT_SUBSURFACE_FLAG_DEBUG) != 0u) {
-        hdr[id.xy] = float4(count / RT_SUBSURFACE_HISTORY_MAX, centre.a > 1.5f ? 1.0f : 0.0f, 0.0f, lit.a);
-        return;
-    }
     hdr[id.xy] = float4(lit.rgb + estimate * modulation[id.xy].rgb, lit.a);
 }

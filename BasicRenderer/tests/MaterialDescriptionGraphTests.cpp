@@ -585,7 +585,7 @@ namespace {
 					r.arguments.parallaxScaleInput.empty() && r.graph.outputs.displacement.Valid(),
 			"Reyes displacement is covered: the displacement output from the atlas, untransformed (stage 4c)");
 		// Object triplanar is covered (stage 4d): the fixed body's slots read by orgm_object_triplanar, no parallax, coat and fuzz
-		// textures unbound, a tangent-space normal's green sign raw, opacity's alpha; glints keep the footprint gap.
+		// textures unbound, a tangent-space normal's green sign raw, the opacity slot's channel; glints keep the footprint gap.
 		MaterialDescription triplanar;
 		triplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
 		triplanar.objectSurfaceTexelDensity = 0.25f;
@@ -602,11 +602,19 @@ namespace {
 		Require(!t.arguments.heightTexture.Present() && t.arguments.parallaxScaleInput.empty() && t.textures.count("height.png") == 0,
 			"object triplanar has no parallax");
 		Require(t.arguments.coat && !t.arguments.coatColorTexture.Present() && t.textures.count("coat.png") == 0, "object triplanar binds no coat texture");
-		Require(t.arguments.normal.invertGreen && t.arguments.opacityTexture.channels[0] == 3, "object triplanar: the raw green sign, opacity's alpha");
+		Require(t.arguments.normal.invertGreen && t.arguments.opacityTexture.channels[0] == 0, "object triplanar: the raw green sign, the opacity slot's channel");
 		const org::materials::graph::CompileResult tc = org::materials::graph::CompileMaterial(t.graph, Host(), Options());
 		Require(tc.Ok(), "object triplanar compiles");
 		const org::materials::graph::GeneratedProgram th = org::materials::graph::GenerateProgramHlsl(*tc.program, Host());
 		Require(th.ok && th.source.find("[branch] if") != std::string::npos, "object triplanar's taps are lazy branches");
+		// An opacity map is compressed to its red channel: a slot that names no channel reads that one, one that names a channel reads it.
+		MaterialDescription cutOut;
+		cutOut.opacity = Tex("mask.png");
+		cutOut.opacity.channels.clear();
+		cutOut.blendState = BlendState::BLEND_STATE_MASK;
+		Require(BuildMaterialDescriptionGraph(cutOut).arguments.opacityTexture.channels[0] == 0, "an opacity slot without a channel reads red");
+		cutOut.opacity.channels = { 3u };
+		Require(BuildMaterialDescriptionGraph(cutOut).arguments.opacityTexture.channels[0] == 3, "an opacity slot reads the channel it names");
 		MaterialDescription glintTriplanar;
 		glintTriplanar.objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::TriplanarStochastic;
 		glintTriplanar.glintEnabled = true;

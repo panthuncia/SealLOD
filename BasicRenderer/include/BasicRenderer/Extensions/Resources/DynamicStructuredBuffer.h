@@ -64,6 +64,7 @@ public:
         std::scoped_lock lock(m_mutex);
         if (index < m_data.size()) {
             m_data.erase(m_data.begin() + index);
+            m_uploadPolicyState.TrimPendingWork(m_data.size() * sizeof(T));
 
 			// If capacity is half or less, shrink the buffer
             if (m_data.size() <= m_capacity / 2 && m_capacity > 64) {

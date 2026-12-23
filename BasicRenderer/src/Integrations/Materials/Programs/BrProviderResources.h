@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Render/ShaderAPI.h"
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
 
@@ -71,13 +72,13 @@ namespace br::render {
 	// The sets the path tracer's library names under `registry`: every registered interface the registry names, sorted,
 	// not the requested union, so a program bound mid-run changes no closest hit's slot list (BrProviderResourceSet::slotDefines).
 	std::vector<std::string> BrProviderResourceSlotSets(const org::materials::graph::ProviderRegistry& registry);
-	// The path tracer's root-constant slots its own library leaves for provider resources (descriptor indices are 64 root
-	// constants, org::shaderapi): 64 less the 35 names pathTrace.lib.hlsl reads that are no provider set's (measured in CS3e: the
-	// library uses 35 + the distinct provider resources it names, 64 with demo.splats, example.wetness and terrain's two sets, 29
-	// resources; the preprocess logs the count, "uses N of 64 descriptor slots"). Registering interfaces whose distinct resources
+	// The path tracer's root-constant slots its own library leaves for provider resources: the limit (org::shaderapi) less the 36
+	// names pathTrace.lib.hlsl reads that are no provider set's (the library uses 36 + the distinct provider resources it names:
+	// demo.splats, example.wetness and terrain's two sets have 29; the preprocess logs the count, "uses N of 96 descriptor
+	// slots"). Registering interfaces whose distinct resources
 	// pass it is an error naming each interface and its count; the library's compile also fails, naming the count. Update it when
 	// the library's own names change.
-	inline constexpr std::size_t kBrProviderResourceSlotBudget = 64 - 35;
+	inline constexpr std::size_t kBrProviderResourceSlotBudget = org::shaderapi::kNumResourceDescriptorIndicesRootConstants - 36;
 	// Whether a registration of `registry` reads the resource set `set` (ProviderRegistration::resources). A launch seeds from
 	// the program-set archive only the sets its registered providers name (OP9.7); the preprocess compiles the path tracer's
 	// closest hits for each registry's sets alike.

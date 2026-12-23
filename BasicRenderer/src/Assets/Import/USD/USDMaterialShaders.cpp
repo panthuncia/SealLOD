@@ -547,6 +547,22 @@ namespace USDLoader {
 		return uvTexture.GetPrim().HasAttribute(TfToken("outputs:rgb"));
 	}
 
+	// Whether an opacity slot of these channels reads one that an opacity map does not keep (it is compressed to its red).
+	bool OpacityReadsPackedChannel(const std::vector<uint32_t>& channels)
+	{
+		return !channels.empty() && channels[0] != 0u;
+	}
+
+	void LoadPackedOpacityTexture(MaterialDescription& result, const UsdStageRefPtr& stage, bool loadMaterialTextures)
+	{
+		TextureAndConstant& opacity = result.opacity;
+		if (!loadMaterialTextures || opacity.texture || opacity.sourcePath.empty() || !OpacityReadsPackedChannel(opacity.channels)) {
+			return;
+		}
+		opacity.texture = LoadUsdTextureAsset(opacity.sourcePath, stage, TextureSemantic::Opacity,
+			opacity.sourceColorSpace == TextureSourceColorSpace::Srgb, NormalMapConvention::DirectX, true);
+	}
+
 	void ProcessTexture(
 		MaterialDescription& result,
 		const UsdShadeConnectionSourceInfo& src,
@@ -573,7 +589,8 @@ namespace USDLoader {
 					? NormalMapConvention::OpenGL
 					: NormalMapConvention::DirectX;
 				if (loadMaterialTextures) {
-					LoadUsdTextureAsset(logicalPath, stage, semantic, preferSRGB, normalConvention);
+					LoadUsdTextureAsset(logicalPath, stage, semantic, preferSRGB, normalConvention,
+						semantic == TextureSemantic::Opacity && OpacityReadsPackedChannel(SwizzleToIndices(src.sourceName.GetString())));
 				}
 			}
 
@@ -649,7 +666,8 @@ namespace USDLoader {
 			const NormalMapConvention normalConvention = semantic == TextureSemantic::Normal
 				? NormalMapConvention::OpenGL
 				: NormalMapConvention::DirectX;
-			const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention);
+			const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention,
+				semantic == TextureSemantic::Opacity && OpacityReadsPackedChannel(SwizzleToIndices(src.sourceName.GetString())));
 			auto texIt = loadingCache.textureCache.find(cacheKey);
 			auto tex = texIt != loadingCache.textureCache.end() ? texIt->second : std::shared_ptr<TextureAsset>{};
 			if (loadMaterialTextures && texIt == loadingCache.textureCache.end()) {

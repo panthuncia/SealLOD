@@ -342,22 +342,8 @@ namespace {
         return result;
     }
 
-    org::terrain::gpu::uint3 NormalChannelsForTexture(const std::shared_ptr<TextureAsset>& texture)
-    {
-        if (!texture) {
-            return { 0u, 1u, 2u };
-        }
-
-        switch (texture->Format()) {
-        case rhi::Format::BC5_UNorm:
-        case rhi::Format::BC5_SNorm:
-        case rhi::Format::R8G8_UNorm:
-        case rhi::Format::R8G8_SNorm:
-            return { 0u, 1u, 4u };
-        default:
-            return { 0u, 1u, 2u };
-        }
-    }
+    // z is always rebuilt from x and y: a map can be compressed to two channels after it is bound, and its z then reads -1.
+    constexpr org::terrain::gpu::uint3 kLayerNormalChannels{ 0u, 1u, 4u };
 
     bool UploadTerrainTexture(
         const std::shared_ptr<TextureAsset>& texture,
@@ -628,7 +614,7 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
                     layer.normalTextureIndex,
                     layer.normalSamplerIndex,
                     true)) {
-                layer.normalChannels = NormalChannelsForTexture(source.normal);
+                layer.normalChannels = kLayerNormalChannels;
                 ++uploadedNormalLayerCount;
             }
             layer.normalStreamingTextureID = TerrainStreamingTextureID(source.normal);

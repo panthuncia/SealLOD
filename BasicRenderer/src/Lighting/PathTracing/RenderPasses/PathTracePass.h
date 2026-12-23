@@ -92,9 +92,6 @@ struct PathTraceState {
 
 // The material programs' group table's root constant (pathTrace.lib.hlsl: PATH_TRACE_PROGRAM_GROUPS).
 inline constexpr uint32_t kPathTraceProgramGroupsSlot = 21u;
-// OP10.9: the dielectric table's descriptor (pathTrace.lib.hlsl SLAB_TABLE_DIELECTRIC_DESCRIPTOR): the library already names 64
-// resources, the root constants' limit, so this one travels as a descriptor index.
-inline constexpr uint32_t kPathTraceDielectricTableSlot = 22u;
 // pathTrace.lib.hlsl PATH_TRACE_FLAG_SUBSURFACE_FALLBACK (OP10.6): BasicRenderer's own bit of CLOD_RT_PT_FLAGS, above CLod's, set for
 // pathTracingSubsurfaceMode's fallback (PathTracePrograms.h).
 inline constexpr uint32_t kPathTraceFlagSubsurfaceFallback = 1u << 16;
@@ -190,7 +187,6 @@ struct PathTraceBindings {
     org::ResourceBindingToken arguments;
     org::DeclaredViewToken output, baseColor, normalRoughness, motion, projectedDepth, accumulation, specularAlbedo, specularHitDistance;
     org::DeclaredViewToken programGroups; // PathTracePrograms' group table.
-    org::DeclaredViewToken dielectricTable; // Materials::Slab::DielectricAlbedo (kPathTraceDielectricTableSlot).
     bool hasAccumulation = false;
     bool hasRayReconstructionGuides = false;
     // The RVT is declared only when the pipeline recipe has terrain RVT. Without it the terrain program's RVT slots bind as

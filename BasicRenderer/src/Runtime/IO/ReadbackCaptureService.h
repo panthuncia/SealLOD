@@ -84,9 +84,8 @@ private:
 	std::vector<std::shared_ptr<Request>> m_failed;
 	// An after-graph submission of the request failed: it goes out again next frame, or fails after kMaxFailures of them.
 	void RetryAfterGraphLocked(std::shared_ptr<Request> request, const char* reason);
-	// Submit the copies, and then the fills, of these requests as one submission. They throw what the client throws.
+	// Submits these requests' copies, and the fills that follow them, as one submission. Throws what the client throws.
 	void SubmitCopies(org::ExternalClient& client, uint32_t queueSlot, const std::vector<std::shared_ptr<Request>>& requests, bool repeated);
-	void SubmitFills(org::ExternalClient& client, uint32_t queueSlot, const std::vector<std::shared_ptr<Request>>& requests, bool repeated);
 	// Copied by a site's recording this frame, waiting for the frame's fence value.
 	std::shared_ptr<std::vector<std::shared_ptr<Request>>> m_recordedThisFrame;
 	std::deque<Completion> m_inFlight;

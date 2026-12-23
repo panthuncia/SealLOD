@@ -400,8 +400,8 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   except that a Fresnel extension's single-scattering albedo is the closure's own times the kind's `ImageFactor`
   (`MaterialsLightingImageAlbedo`; OP10.2): `THIN_FILM` filters its factor over the reflected lobe's spread of l · h (four
   taps), `F82` reads its pre-integrated term from the GGX table's third channel. A Frame extension's lobe (`LobeAlphas`, the
-  turned frame's GGX alphas) is filtered along its major axis in image-based light (Cocco et al. 2024's taps of the prefiltered
-  probe, `prefilteredRadianceAnisotropic`) and sampled from its visible normals in path tracing (bounded spherical caps mixed
+  turned frame's GGX alphas) is filtered along its major axis in image-based light (four taps of the prefiltered probe, placed
+  by the lobe's visible normals, `prefilteredRadianceAnisotropic`) and sampled from its visible normals in path tracing (bounded spherical caps mixed
   with the baked isotropic lobe, OP10.1). With no Fresnel or Frame kind registered, these paths compile out.
 - **Fit.** `MATERIALS_FIT_DROP_EXTENSION` bakes a Fresnel or Frame extension into F0, F90 and roughness (`Bake`) before
   it drops it. A Fuzz closure takes no extension of any interface. The CPU fit keeps interiors apart (OP10.4): a merge that

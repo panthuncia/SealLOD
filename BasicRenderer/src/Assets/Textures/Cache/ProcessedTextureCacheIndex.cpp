@@ -1,6 +1,7 @@
 #include "Assets/Textures/Cache/ProcessedTextureCache.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -32,7 +33,41 @@ public:
         return index;
     }
 
-    ~HeaderIndex() { Save(); }
+    // The index if something has read a header, null otherwise.
+    static const HeaderIndex* Opened() { return s_opened.load(std::memory_order_acquire); }
+
+    ~HeaderIndex() {
+        s_opened.store(nullptr, std::memory_order_release);
+        Save();
+    }
+
+    void Save() const {
+        std::shared_lock lock(m_recordedMutex);
+        if (!m_enabled || m_recorded.empty()) return;
+        std::filesystem::path temporary(m_file);
+        temporary += L".tmp";
+        {
+            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            if (!out) return;
+            // Sorted by path, so the same entries always produce the same file.
+            std::vector<const std::pair<const std::wstring, FileHeader>*> entries;
+            entries.reserve(m_loaded.size() + m_recorded.size());
+            for (const auto& entry : m_loaded) entries.push_back(&entry);
+            for (const auto& entry : m_recorded) entries.push_back(&entry);
+            std::ranges::sort(entries, [](const auto* a, const auto* b) { return a->first < b->first; });
+            for (const auto* entry : entries) {
+                const auto& [path, header] = *entry;
+                const auto pathLength = static_cast<std::uint32_t>(path.size());
+                out.write(reinterpret_cast<const char*>(&pathLength), sizeof(pathLength));
+                out.write(reinterpret_cast<const char*>(path.data()), pathLength * sizeof(wchar_t));
+                out.write(reinterpret_cast<const char*>(&header), sizeof(header));
+            }
+            if (!out) return;
+        }
+        std::error_code error;
+        std::filesystem::rename(temporary, m_file, error);
+        if (error) std::filesystem::remove(temporary, error);
+    }
 
     [[nodiscard]] bool Find(const std::wstring& path, FileHeader& header) const {
         if (!m_enabled) return false;
@@ -57,6 +92,7 @@ private:
     HeaderIndex() : m_file(GetCacheFilePath(L"processed_header_index.bin", L"textures")) {
         m_enabled = !EnvironmentIs("SARP_RESOLVE_INDEX", "0");
         if (m_enabled && !EnvironmentIs("SARP_RESOLVE_INDEX_REBUILD", "1")) Load();
+        s_opened.store(this, std::memory_order_release);
     }
 
     [[nodiscard]] static bool EnvironmentIs(const char* name, const char* expected) {
@@ -106,32 +142,7 @@ private:
         }
     }
 
-    void Save() const {
-        if (!m_enabled || m_recorded.empty()) return;
-        std::filesystem::path temporary(m_file);
-        temporary += L".tmp";
-        {
-            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-            if (!out) return;
-            // Sorted by path, so the same entries always produce the same file.
-            std::vector<const std::pair<const std::wstring, FileHeader>*> entries;
-            entries.reserve(m_loaded.size() + m_recorded.size());
-            for (const auto& entry : m_loaded) entries.push_back(&entry);
-            for (const auto& entry : m_recorded) entries.push_back(&entry);
-            std::ranges::sort(entries, [](const auto* a, const auto* b) { return a->first < b->first; });
-            for (const auto* entry : entries) {
-                const auto& [path, header] = *entry;
-                const auto pathLength = static_cast<std::uint32_t>(path.size());
-                out.write(reinterpret_cast<const char*>(&pathLength), sizeof(pathLength));
-                out.write(reinterpret_cast<const char*>(path.data()), pathLength * sizeof(wchar_t));
-                out.write(reinterpret_cast<const char*>(&header), sizeof(header));
-            }
-            if (!out) return;
-        }
-        std::error_code error;
-        std::filesystem::rename(temporary, m_file, error);
-        if (error) std::filesystem::remove(temporary, error);
-    }
+    static inline std::atomic<const HeaderIndex*> s_opened{ nullptr };
 
     std::wstring m_file;
     bool m_enabled = false;
@@ -140,6 +151,10 @@ private:
     std::unordered_map<std::wstring, FileHeader> m_recorded;
 };
 
+}
+
+void SaveHeaderIndex() {
+    if (const HeaderIndex* index = HeaderIndex::Opened()) index->Save();
 }
 
 bool ReadHeader(const std::wstring& path, FileHeader& header, std::string* error) {

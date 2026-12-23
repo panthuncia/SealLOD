@@ -12,6 +12,7 @@
 //     environment's irradiance (unshadowed), through the exit's (1 - E(mu)) / (1 - E_avg) / pi.
 // One branch per pixel, as the path tracer's: the profile with probability P, else the traced orders. The estimate is written
 // divided by its modulation (the entry's w (1 - E(mu_v)) A), which the resolve accumulates over frames and multiplies back.
+// RT_SUBSURFACE_HALF_RATE (the setting rayTracedSubsurfaceHalfRate): half of the pixels trace in a frame, the others in the next.
 // This file is the trace (the estimate and the reservoirs); rayTracedSubsurfaceResolve.hlsl accumulates and adds it to the HDR target.
 #define LIGHTING_SLAB_SURFACES 1
 #define LIGHTING_FORM_SURFACES 1
@@ -135,14 +136,10 @@ float RtSubsurfaceTarget(float mu, bool exits, float t, float3 sigmaT, float3 q)
 }
 #endif
 
-[numthreads(8, 8, 1)]
-void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID)
+// One pixel's estimate, modulation and reservoir. Without trace (half rate), no rays: the modulation, the surface the resolve compares
+// (the reservoir's depth and normal) and an estimate marked as its neighbours' to fill.
+void RtSubsurfaceTracePixel(uint2 id, bool trace)
 {
-    uint2 listed;
-    if (!RtSubsurfaceThreadPixel(groupId, groupThreadId, dispatchThreadId, listed)) {
-        return;
-    }
-    const uint3 id = uint3(listed, 0u);
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     if (id.x >= perFrame.screenResX || id.y >= perFrame.screenResY) {
         return;
@@ -213,6 +210,18 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     const float3 albedo = SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / sigmaT, g);
     const float3 modulated = max(entry * albedo, 1.0e-4f.xxx);
     modulation[id.xy] = float4(modulated, 1.0f);
+#if RT_SUBSURFACE_HALF_RATE
+    if (!trace) {
+        RtSubsurfaceReservoir untraced;
+        untraced.direction = float3(0.0f, 0.0f, 1.0f);
+        untraced.weight = 0.0f;
+        untraced.depth = depth;
+        untraced.normal = shadingNormal;
+        reservoirs[index] = RtSubsurfacePackReservoir(untraced);
+        signal[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.5f);
+        return;
+    }
+#endif
 
     RtSubsurfaceScene scene;
     scene.tlas = ResourceDescriptorHeap[CLOD_RT_SEC_TLAS_SRV];
@@ -243,6 +252,12 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
             entryHit.hit = false;
         }
     }
+#if RT_SUBSURFACE_HALF_RATE
+    // The reservoirs' normal is one an untraced pixel knows too: the triangle's comes with the entry ray.
+    const float3 storedNormal = shadingNormal;
+#else
+    const float3 storedNormal = n;
+#endif
     float3 t, b;
     SlabSubsurfaceBasis(n, t, b);
     const float3 inside = position - n * inset;
@@ -257,23 +272,21 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     float weightSum = chosen.z > 0.0f ? chosenTarget / (chosen.z / RT_SUBSURFACE_PI) : 0.0f;
     float candidates = 1.0f;
     const CLodRtHit firstExit = chosenExit;
-    if ((RT_SUBSURFACE_FLAGS & RT_SUBSURFACE_FLAG_REUSE) != 0u) {
-        RWStructuredBuffer<uint4> previous = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR0_UAV : RT_SUBSURFACE_RESERVOIR1_UAV];
-        const float2 pick = PathRngNext2(rng);
-        const int2 neighbour = RtSubsurfacePreviousPixel(id.xy, resolution) + int2(min(int(pick.x * 3.0f), 2) - 1, min(int(pick.y * 3.0f), 2) - 1);
-        if (all(neighbour >= 0) && all(neighbour < int2(resolution))) {
-            const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(previous[uint(neighbour.y) * perFrame.screenResX + uint(neighbour.x)]);
-            if (RtSubsurfaceSimilar(r, depth, n) && r.weight > 0.0f && isfinite(r.weight) && r.direction.z > 0.0f) {
-                const CLodRtHit exit = RtSubsurfaceTraceInside(scene, inside, -(t * r.direction.x + b * r.direction.y + n * r.direction.z), inset, 1.0e20f);
-                const float target = RtSubsurfaceTarget(r.direction.z, exit.hit, exit.t, sigmaT, q);
-                const float reused = target * r.weight;
-                candidates += 1.0f;
-                weightSum += reused;
-                if (weightSum > 0.0f && PathRngNext1(rng) * weightSum < reused) {
-                    chosen = r.direction;
-                    chosenExit = exit;
-                    chosenTarget = target;
-                }
+    RWStructuredBuffer<uint4> previous = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR0_UAV : RT_SUBSURFACE_RESERVOIR1_UAV];
+    const float2 pick = PathRngNext2(rng);
+    const int2 neighbour = RtSubsurfacePreviousPixel(id.xy, resolution) + int2(min(int(pick.x * 3.0f), 2) - 1, min(int(pick.y * 3.0f), 2) - 1);
+    if (all(neighbour >= 0) && all(neighbour < int2(resolution))) {
+        const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(previous[uint(neighbour.y) * perFrame.screenResX + uint(neighbour.x)]);
+        if (RtSubsurfaceSimilar(r, depth, storedNormal) && r.weight > 0.0f && isfinite(r.weight) && r.direction.z > 0.0f) {
+            const CLodRtHit exit = RtSubsurfaceTraceInside(scene, inside, -(t * r.direction.x + b * r.direction.y + n * r.direction.z), inset, 1.0e20f);
+            const float target = RtSubsurfaceTarget(r.direction.z, exit.hit, exit.t, sigmaT, q);
+            const float reused = target * r.weight;
+            candidates += 1.0f;
+            weightSum += reused;
+            if (weightSum > 0.0f && PathRngNext1(rng) * weightSum < reused) {
+                chosen = r.direction;
+                chosenExit = exit;
+                chosenTarget = target;
             }
         }
     }
@@ -282,7 +295,7 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     stored.direction = chosen;
     stored.weight = W;
     stored.depth = depth;
-    stored.normal = n;
+    stored.normal = storedNormal;
     reservoirs[index] = RtSubsurfacePackReservoir(stored);
 
     // ---- The estimate: one branch, the profile's (probability P) or the traced orders'.
@@ -372,7 +385,50 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     if (any(isnan(radiance)) || any(isinf(radiance))) {
         radiance = 0.0f.xxx;
     }
-    // Alpha: 1 from the exact entry (the BVH re-hit), 2 from the visibility buffer's depth (the re-hit missed; RT_SUBSURFACE_FLAG_DEBUG shows it).
-    signal[id.xy] = float4(radiance / modulated, entryHit.hit ? 1.0f : 2.0f);
+    signal[id.xy] = float4(radiance / modulated, 1.0f);
 #endif
 }
+
+#if RT_SUBSURFACE_HALF_RATE
+// A group takes the 64 pixels the full-rate one does, a thread two of them, next to each other in the grid and nearly always in the
+// list: it traces the one on this frame's half of the checkerboard, or, where both or neither are, alternates between them.
+[numthreads(4, 8, 1)]
+void RtSubsurfaceTraceCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    const uint2 size = uint2(perFrame.screenResX, perFrame.screenResY);
+    const uint3 slot = uint3(groupThreadId.x * 2u, groupThreadId.y, 0u);
+    const uint3 cell = uint3(groupId.xy * 8u, 0u) + slot;
+    uint2 first, second;
+    bool firstValid = RtSubsurfaceThreadPixel(groupId, slot, cell, first);
+    bool secondValid = RtSubsurfaceThreadPixel(groupId, slot + uint3(1u, 0u, 0u), cell + uint3(1u, 0u, 0u), second);
+#if FORM_SURFACE_SUBSURFACE_ANY
+    firstValid = firstValid && all(first < size) && (FormSurfaceHeader(min(first, size - 1u)) & MATERIALS_HEADER_SUBSURFACE) != 0u;
+    secondValid = secondValid && all(second < size) && (FormSurfaceHeader(min(second, size - 1u)) & MATERIALS_HEADER_SUBSURFACE) != 0u;
+#else
+    firstValid = false;
+    secondValid = false;
+#endif
+    if (!firstValid && !secondValid) {
+        return;
+    }
+    const uint firstSide = (first.x ^ first.y ^ perFrame.frameIndex) & 1u;
+    const uint secondSide = (second.x ^ second.y ^ perFrame.frameIndex) & 1u;
+    bool traceSecond = firstSide != secondSide ? secondSide == 0u : ((perFrame.frameIndex ^ groupThreadId.y) & 1u) != 0u;
+    // Alone, a pixel traces every frame.
+    traceSecond = !firstValid || (secondValid && traceSecond);
+    RtSubsurfaceTracePixel(traceSecond ? second : first, true);
+    if (firstValid && secondValid) {
+        RtSubsurfaceTracePixel(traceSecond ? first : second, false);
+    }
+}
+#else
+[numthreads(8, 8, 1)]
+void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID)
+{
+    uint2 pixel;
+    if (RtSubsurfaceThreadPixel(groupId, groupThreadId, dispatchThreadId, pixel)) {
+        RtSubsurfaceTracePixel(pixel, true);
+    }
+}
+#endif

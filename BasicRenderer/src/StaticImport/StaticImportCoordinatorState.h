@@ -123,6 +123,8 @@ namespace br::staticimport
 		std::chrono::steady_clock::time_point graphOwnedPublicationCheckAt{};
 		std::chrono::steady_clock::time_point graphOwnedLastSceneDiagnostic{};
 		std::chrono::steady_clock::time_point graphOwnedSceneInFlightSince{};
+		// The renderer's publication frame at which the cut in flight was first seen ready to publish.
+		std::optional<std::uint64_t> graphOwnedSceneReadyFrame;
 		std::chrono::steady_clock::time_point graphOwnedNoPagesSince{};
 		std::chrono::steady_clock::time_point graphOwnedBlockedSuccessorSince{};
 		std::chrono::steady_clock::time_point graphOwnedUnchangedDirtyCutSince{};

@@ -87,15 +87,25 @@ namespace {
         return options;
     }
 
+    void NoteIncludePrefixes(const std::filesystem::path& path, std::span<const std::filesystem::path> bases,
+        const std::vector<org::services::ShaderIncludePrefix>& prefixes, org::services::ShaderIncludeTracker& includes)
+    {
+        for (const std::string& fact : org::services::ShaderIncludePrefixFacts(path, bases))
+            includes.NoteFact(fact, org::services::ShaderIncludePrefixFact(fact, prefixes, br::shaderstore::SourceRoot()));
+    }
+
     // The include folders DXC joins an include's text to, plus the source root relative includes resolve against: an include
     // below one of them that starts with a virtual prefix (br::RegisterShaderIncludePrefix) reads the prefix's folder.
+    // What decides that, which prefixes start with the path's first folder, is noted for the store's record of the shader.
     std::optional<std::filesystem::path> RedirectThroughIncludePrefixes(
         const std::filesystem::path& path,
-        const std::vector<org::services::ShaderIncludePrefix>& prefixes)
+        const std::vector<org::services::ShaderIncludePrefix>& prefixes,
+        org::services::ShaderIncludeTracker& includes)
     {
         if (prefixes.empty()) return std::nullopt;
         const std::filesystem::path& root = br::shaderstore::SourceRoot();
         const std::filesystem::path bases[] = { root, root / L"shaders", root / L"shaders" / L"include" };
+        NoteIncludePrefixes(path, bases, prefixes, includes);
         return org::services::RedirectShaderInclude(path, bases, prefixes);
     }
 
@@ -385,7 +395,7 @@ public:
         // Relative to the folder the shader paths are relative to, not to whatever the working directory is.
         if (path.is_relative()) path = br::shaderstore::SourceRoot() / path;
         // A virtual prefix reads its folder instead; the store records the file actually read, so editing it invalidates.
-        if (auto redirected = RedirectThroughIncludePrefixes(path, m_prefixes)) path = std::move(*redirected);
+        if (auto redirected = RedirectThroughIncludePrefixes(path, m_prefixes, m_includes)) path = std::move(*redirected);
         const std::string* bytes = m_includes.Open(path);
         if (!bytes) return E_FAIL;
         std::string_view text(*bytes);
@@ -687,29 +697,9 @@ ShaderStoreKeys MakeShaderStoreKeys(
         .Add(static_cast<uint64_t>(requestDebugInfo))
         .Add(static_cast<uint64_t>(requestWarningsAsErrors))
         .Add(std::string_view(recipe));
-    // Which folder a virtual prefix reads decides the text. Without prefixes the key is what it always was. A folder under the
-    // source root counts by its path relative to it, as the store names the files it read, and the table in prefix order, not
-    // registration order: the preprocessor (its own executable's folder) and the renderer it prepares (the deployed one) then key
-    // a request alike, so what the preprocessor compiles is what the renderer finds.
-    if (const auto prefixes = org::services::ShaderIncludePrefixes(); !prefixes.empty()) {
-        const std::filesystem::path& root = br::shaderstore::SourceRoot();
-        std::vector<std::string> lines;
-        lines.reserve(prefixes.size());
-        for (const auto& entry : prefixes) {
-            // "WindShaders/" and "WindShaders" are one folder.
-            std::filesystem::path directory = entry.directory.lexically_normal();
-            if (!directory.has_filename() && directory.has_parent_path()) directory = directory.parent_path();
-            const std::filesystem::path relative = directory.lexically_relative(root);
-            const bool inside = !relative.empty() && *relative.begin() != "..";
-            std::wstring text = (inside ? relative : directory).generic_wstring();
-            if (inside) std::ranges::transform(text, text.begin(), [](wchar_t c) { return c < 0x80 ? static_cast<wchar_t>(std::towlower(c)) : c; });
-            lines.push_back(entry.prefix + "\x1f" + ws2s(text) + "\n");
-        }
-        std::ranges::sort(lines);
-        std::string prefixText;
-        for (const auto& line : lines) prefixText += line;
-        variant.Add(std::string_view(prefixText));
-    }
+    // The include prefixes are facts of the variant's record (NoteIncludePrefixes), so a request is not keyed by the ones its
+    // includes do not start with.
+    if (!org::services::ShaderIncludePrefixes().empty()) variant.Add(std::string_view("include-prefixes-are-facts"));
     keys.variant = variant.Finish();
 
     const auto& first = slots.front().info;
@@ -784,6 +774,9 @@ StoredShaders ResolveThroughShaderStore(const ShaderStoreKeys& keys, PSOManagerS
     request.rootBytes = std::as_bytes(std::span(keys.recipe));
     request.hasRootBytes = true;
     request.build = &build;
+    request.fact = [prefixes = org::services::ShaderIncludePrefixes()](std::string_view name) {
+        return org::services::ShaderIncludePrefixFact(name, prefixes, br::shaderstore::SourceRoot());
+    };
     build.SetLabel(keys.label);
     const auto resolveStart = std::chrono::steady_clock::now();
     auto result = br::shaderstore::Store().Resolve(request);
@@ -892,6 +885,7 @@ Microsoft::WRL::ComPtr<ID3DBlob> PSOManager::PreprocessShaderSource(
     const auto prefixes = org::services::ShaderIncludePrefixes();
     const auto prefixed = org::services::ResolveShaderIncludePrefix(std::filesystem::path(filename), prefixes);
     const std::filesystem::path fullPath = prefixed ? *prefixed : root / filename;
+    if (!prefixes.empty()) NoteIncludePrefixes(root / filename, std::span(&root, 1), prefixes, includes);
     // Read through the store, so the root file is a dependency like any include. Copied into a blob, not
     // IDxcUtils::LoadFile: for a file that starts with a UTF-8 byte order mark (an editor's or PowerShell's), releasing
     // the blob LoadFile returned corrupted the heap. The mark is dropped.

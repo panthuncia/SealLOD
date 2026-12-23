@@ -336,6 +336,7 @@ private:
 		uint32_t techniqueRasterFlags = 0;
 		bool techniqueBlend = false;
 		uint32_t descriptionCoverageUvSet = 0; // DescriptionCoverageUvSet of the row's description
+		uint32_t descriptionCoverageOpacityChannel = 0; // DescriptionCoverageOpacityChannel of the row's description
 	};
 	std::vector<MaterialGpuUploadSignature> m_materialUploadSignatures;
 	void JournalMaterialRow(unsigned int materialSlot);

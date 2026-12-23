@@ -5,7 +5,7 @@ determinism stage (docs/material/Materials_Cutover.md, stage DT), 2026-12-10.
 
 ## What makes two launches differ
 
-- **The frame index.** Many inputs follow the renderer's frame count: the camera jitter (a Halton sequence of 16),
+- **The frame index.** Many inputs follow the renderer's frame count: the camera jitter (a Halton sequence of 16; none while the path tracer accumulates),
   `PerFrameCB.frameIndex` (noise seeds), and the virtual shadow maps' own frame index (page management and the SMRT
   receiver hash). A script that waits a number of its own frames still captures at a different renderer frame in each
   launch, because loading takes a different number of frames. On the parallax panel this alone gives 0.18% mean

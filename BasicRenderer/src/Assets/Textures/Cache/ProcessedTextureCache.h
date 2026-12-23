@@ -68,6 +68,10 @@ struct FileHeader {
 // another version's or is shorter than its header says: the caller builds it again. Any thread.
 [[nodiscard]] bool ReadHeader(const std::wstring& path, FileHeader& header, std::string* error = nullptr);
 
+// Writes the headers ReadHeader found this run to the index the next run reads, as the process's static destructors do. For a
+// process that ends without them (br::runtime::EndProcess).
+void SaveHeaderIndex();
+
 inline bool HasFlag(const FileHeader& header, HeaderFlags flag) {
 	return (header.flags & static_cast<uint32_t>(flag)) != 0;
 }

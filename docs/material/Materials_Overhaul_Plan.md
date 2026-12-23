@@ -2809,6 +2809,9 @@ SaveLab's references are retaken only if its programs change; they are not expec
     signal (5x5 joint bilateral on depth and normal), accumulates it over up to 64 frames through a bilinear reprojection of the
     same-surface history (W218), clamps fireflies at 4x the history (W217) and adds signal times modulation to the HDR target.
     DLSS-RR is unchanged (it runs in the path tracer only).
+  - **Half rate** (the setting `rayTracedSubsurfaceHalfRate`, `BR_RT_SUBSURFACE_HALF_RATE=1`; off by default): half of the pixels
+    trace in a frame, a checkerboard that alternates, and the resolve fills the others from their neighbours and the history. Half
+    the samples per frame: slower to converge, more noise where the history is lost.
   - **The lighting's fold**: `PerFrameCB::subsurfaceRayTraced` (a padding word, offset 204) tells `FormSurfaceLoad` the pass runs;
     the subsurface share w A then leaves the diffuse lobe of a complex pixel with the extension (W219). The local fallback returns
     when the pass is off.
@@ -2843,8 +2846,9 @@ SaveLab's references are retaken only if its programs change; they are not expec
   shades the local fallback and, for each `SUBSURFACE` pixel, writes its diffuse light per unit albedo E = D / max(p0, w A)
   (`LightingOutput.diffuse`, with the stochastic shade's diffuse in stochastic mode; W222) to an RGBA16F target and the
   multiple-scattering profile (w x its share, d per channel, the normal) to an RGBA32_UINT target (root constants 30 and 31; ~0u
-  without the pass). In deferred with virtual shadow maps the sun from behind adds its transmission through the thickness to the
-  sun (the receiver's light-view depth less the clipmap's nearest occluder, T(t) = (e^-t/d + 3 e^-t/3d) / 4, Golubev 2018) into
+  without the pass). In deferred with virtual shadow maps a light from behind (the sun, or a spot or point light with its own map)
+  adds its transmission through the thickness toward it (the receiver's light-view depth less the map's nearest occluder,
+  T(t) = (e^-t/d + 3 e^-t/3d) / 4, Golubev 2018) into
   E and its local share to the light (W223). The pass, after lighting: taps on a disc facing the view at the pixel's depth, a
   channel by its energy share, the radius from that channel's profile (`SlabSubsurfaceSampleRadius`, the profile's inverse CDF,
   OP10.7's profile, not forked), golden-angle angles turned per pixel and frame; each tap weighted by the profile at

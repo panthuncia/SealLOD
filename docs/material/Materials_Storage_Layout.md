@@ -1,4 +1,4 @@
-# Storage layout 11: guide targets, header and record
+# Storage layout 12: guide targets, header and record
 
 Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
 gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
@@ -32,6 +32,10 @@ a pixel without an interior has layout 8's bytes and bits, only the version fiel
 
 Layout 10 (OP10.6, 2026-12-18) adds header bit 25, set when some closure carries a `SUBSURFACE` extension (id 31, section
 5.6), so the subsurface passes (OP10.7, OP10.8) can find those pixels without decoding records. Nothing else moved.
+
+Layout 12 (2026-12-23) adds header bit 26, set when some closure carries a `DIFFUSE_TRANSMISSION` or `SPECULAR_TRANSMISSION`
+extension (ids 30 and 17, section 5.6): light from behind the surface reaches the viewer. Ray traced sun shadows trace a pixel that
+faces away from the sun only with this bit; an interior alone does not transmit. Nothing else moved.
 
 Layout 11 (OP10.8, 2026-12-19; D149) lets a **simple subsurface** pixel stay simple: one Slab closure that is simple but for
 exactly one extension, `SUBSURFACE` (an Interior, which surface lighting skips). Its header is a simple pixel's with bits 24
@@ -141,10 +145,11 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 23 | extension table | The record lists its extensions in a table word (section 4.4): some extension is not a glint, or a closure carries two. |
 | 24 | interior | Some closure carries an Interior extension (section 5.6; layout 9, OP10.4). Both encoders set it from the extension table. |
 | 25 | subsurface | Some closure carries a `SUBSURFACE` extension (section 5.6; layout 10, OP10.6). Both encoders set it from the extension table. Bit 24 is set with it. |
-| 26-30 | reserved | 0. |
+| 26 | transmission | Some closure carries a `DIFFUSE_TRANSMISSION` or `SPECULAR_TRANSMISSION` extension (section 5.6; layout 12). Both encoders set it from the extension table. Bit 24 is set with it. |
+| 27-30 | reserved | 0. |
 | 31 | written | As today. |
 
-A simple slab's header is `0x8001101B` (layout 11).
+A simple slab's header is `0x8001101C` (layout 12).
 
 **Classification** (plan §6.3), per pixel, from the header alone:
 

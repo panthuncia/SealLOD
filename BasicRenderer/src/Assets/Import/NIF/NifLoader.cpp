@@ -1989,7 +1989,7 @@ void WriteMaterialDescription(BinaryWriter& writer, const MaterialDescription& d
     WriteTextureBinding(writer, desc.opacity, TextureSemantic::Opacity, false);
     WriteTextureBinding(writer, desc.aoMap, TextureSemantic::AO, false);
     WriteTextureBinding(writer, desc.heightMap, TextureSemantic::Height, false);
-    WriteTextureBinding(writer, desc.normal, TextureSemantic::Normal, false, NormalMapConvention::OpenGL);
+    WriteTextureBinding(writer, desc.normal, TextureSemantic::Normal, false);
     WriteOpenPBRParameters(writer, desc.openPBR);
     writer.Pod(desc.glintEnabled);
     writer.Pod(desc.glint);

@@ -20,6 +20,8 @@ namespace br::render {
 namespace {
 
 constexpr std::size_t kGroupHistory = 64;
+// Changed ranges a family's journal keeps for backings that lag behind: one older than that is written whole.
+constexpr std::size_t kJournalWrites = 1024;
 
 bool EnvironmentFlag(const char* name) {
 	char* value = nullptr;
@@ -122,6 +124,11 @@ BrModulePublicationService::FamilyId BrModulePublicationService::RegisterFamily(
 		.catalogUsage = PublishedResourceUsage::ShaderResource,
 		.catalogVariant = id,
 		.gpuWritten = desc.gpuWritten });
+	if (!desc.gpuWritten && !desc.gpuModified) {
+		f.journal = std::make_unique<VersionedGpuBufferJournal>(desc.elementStride);
+		f.journal->SetHistoryLimit(kJournalWrites);
+		f.journal->SetBackingPool(f.family->Configuration().pool);
+	}
 	auto resolver = std::make_shared<PublishedStateResourceResolver>(m_config.source, CatalogKey(id), m_config.makeFallback(desc), true);
 	// A family's passes name its views by resource name, and a family's backing already changes under them as it grows. So
 	// the fallback stands in before the first publication too: a scalar use (indirect arguments) has its one member.
@@ -144,7 +151,8 @@ void BrModulePublicationService::Check(const FamilyState& f, const org::modules:
 	if (!intent.image.empty() && intent.image.size() != intent.elementCount * f.desc.elementStride)
 		fail("the image has " + std::to_string(intent.image.size()) + " bytes, not elementCount * elementStride");
 	for (const auto& write : intent.writes) {
-		if (write.byteOffset + write.bytes.size() > intent.elementCount * f.desc.elementStride) fail("a write ends past the version's elements");
+		const std::uint64_t bytes = intent.elementCount * f.desc.elementStride;
+		if (write.byteOffset > bytes || write.bytes.size() > bytes - write.byteOffset) fail("a write ends past the version's elements");
 	}
 }
 
@@ -160,18 +168,25 @@ void BrModulePublicationService::Submit(FamilyState& f, org::modules::BufferInte
 		if (!result) fail("the version was refused (status " + std::to_string(static_cast<int>(result.status)) + ")");
 		++f.gpuRevision;
 		version = result.version;
+	} else if (f.journal) {
+		std::vector<VersionedGpuBufferJournal::ByteWrite> writes;
+		if (!intent.image.empty()) writes.push_back({ 0, intent.image });
+		else for (const auto& write : intent.writes) writes.push_back({ write.byteOffset, write.bytes });
+		// An intent that changes nothing keeps the revision, so it posts no version.
+		const std::uint64_t revision = f.journal->Commit(writes, intent.elementCount, capacity, true);
+		version = revision == f.version.revision ? f.version
+			: f.family->PostCapture(m_requests, m_uploads, revision, f.journal->CaptureDesired());
+		if (version.revision == 0) fail("the version was not posted");
 	} else {
 		if (!intent.image.empty()) f.image = std::move(intent.image);
 		else {
 			f.image.resize(intent.elementCount * stride);
 			for (const auto& write : intent.writes) {
-				std::memcpy(f.image.data() + write.byteOffset, write.bytes.data(), write.bytes.size());
+				if (!write.bytes.empty()) std::memcpy(f.image.data() + write.byteOffset, write.bytes.data(), write.bytes.size());
 			}
 		}
 		// A GPU-modified family's every intent is a new version, even with the last one's contents: the GPU changed the buffer.
-		version = f.desc.gpuModified
-			? f.family->PostSnapshot(m_requests, m_uploads, ++f.gpuRevision, std::span<const std::byte>(f.image), intent.elementCount, capacity)
-			: f.family->PostContentSnapshot(m_requests, m_uploads, std::span<const std::byte>(f.image), intent.elementCount, capacity);
+		version = f.family->PostSnapshot(m_requests, m_uploads, ++f.gpuRevision, std::span<const std::byte>(f.image), intent.elementCount, capacity);
 		if (version.revision == 0) fail("the version was not posted");
 	}
 	f.capacity = capacity;
@@ -254,9 +269,25 @@ void BrModulePublicationService::Acknowledge(const PublishedRendererState& state
 	if (published->revision <= m_stats.acknowledged || m_closed) return;
 	for (const auto& entry : published->families) {
 		if (entry.family == 0 || entry.family > m_families.size()) continue;
-		if (auto& family = m_families[entry.family - 1].family) family->Acknowledge(entry.version);
+		auto& f = m_families[entry.family - 1];
+		if (f.family) f.family->Acknowledge(entry.version);
+		if (f.journal) f.journal->Acknowledge(entry.version);
 	}
 	m_stats.acknowledged = published->revision;
+	AdvanceCompletedRoot();
+	m_superseding.emplace_back(published->revision, m_requests.VersionedBuffers().SupersededSafeAt());
+}
+
+void BrModulePublicationService::AdvanceCompletedRoot() const {
+	const std::uint64_t completed = m_requests.VersionedBuffers().RetirementEpoch();
+	for (; !m_superseding.empty() && m_superseding.front().second <= completed; m_superseding.pop_front())
+		m_completedRoot = m_superseding.front().first;
+}
+
+std::uint64_t BrModulePublicationService::CompletedRootRevision() const {
+	std::scoped_lock lock(m_mutex);
+	if (!m_closed) AdvanceCompletedRoot();
+	return m_completedRoot;
 }
 
 bool BrModulePublicationService::Ready(const PublishedRendererState* state) const {
@@ -321,6 +352,7 @@ void BrModulePublicationService::Shutdown() {
 	// Families retain their latest backing and resolvers their fallback: both are device-bound.
 	for (auto& f : m_families) {
 		f.family.reset();
+		f.journal.reset();
 		f.resolver.reset();
 	}
 }

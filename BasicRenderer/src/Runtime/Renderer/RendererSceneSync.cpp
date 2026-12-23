@@ -270,6 +270,9 @@ void Renderer::RunRenderResourceSyncStage() {
 
     {
         BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::CameraSync");
+        // An accumulating path tracer places its samples in the pixel itself. The upscaler's jitter follows the global frame
+        // number: taken out in the shader it still left its rounding in every camera ray, so two accumulations differed.
+        const bool jitterPrimary = m_jitter && !GetPathTracingAccumulation().buffer;
         m_renderSyncCameraQuery.each([&](flecs::entity entity, Components::Matrix& worldMatrix, Components::Camera& camera, Components::RenderViewRef& renderView) {
             const auto* externalCamera = entity.try_get<Components::ExternalCameraMatrices>();
             const XMMATRIX cameraModel = externalCamera ? externalCamera->info.viewInverse : RemoveScalingFromMatrix(worldMatrix.matrix);
@@ -292,7 +295,7 @@ void Renderer::RunRenderResourceSyncStage() {
                 camera.info.aspectRatio = externalCamera->info.aspectRatio;
                 camera.info.zNear = externalCamera->info.zNear;
                 camera.info.zFar = externalCamera->info.zFar;
-            } else if (m_jitter && entity.has<Components::PrimaryCamera>()) {
+            } else if (jitterPrimary && entity.has<Components::PrimaryCamera>()) {
                 const auto jitterPixelSpace = UpscalingManager::GetInstance().GetJitter(m_totalFramesRendered);
                 camera.jitterPixelSpace = jitterPixelSpace;
                 // The attached graphs' render size (M5 step 4): the jitter is in their pixels.

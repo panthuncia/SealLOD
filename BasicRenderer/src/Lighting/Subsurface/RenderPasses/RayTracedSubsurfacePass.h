@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -31,11 +29,12 @@
 // lighting, in two dispatches (Shaders/Lighting/rayTracedSubsurface.hlsl, rayTracedSubsurfaceResolve.hlsl):
 //   - Trace: per pixel whose header has a SUBSURFACE extension, the hybrid estimator (slabSubsurfaceHybrid.hlsli) from the
 //     visibility buffer's surface, ReSTIR on the refraction direction, written demodulated with its modulation;
-//   - Resolve: a 3x3 joint-bilateral mean and temporal accumulation of the demodulated estimate, multiplied back and added to the
+//   - Resolve: a 5x5 joint-bilateral mean and temporal accumulation of the demodulated estimate, multiplied back and added to the
 //     HDR target.
 // While the attached graph has these passes and the scene a BVH, lighting leaves the extension's local fallback out of the diffuse (PerFrameCB::
 // subsurfaceRayTraced, formSurface.hlsli FormSurfaceFoldSubsurface). The reservoirs and the history are two frames each, written
-// by the frame index's parity. BR_RT_SUBSURFACE_REUSE=0 turns the reuse off, BR_RT_SUBSURFACE_DENOISE=0 the accumulation.
+// by the frame index's parity. The setting rayTracedSubsurfaceHalfRate traces half of the pixels each frame, the other half the next;
+// the resolve fills an untraced pixel from its traced neighbours and its history.
 struct RayTracedSubsurfaceResources {
 	std::shared_ptr<org::PixelBuffer> signal, modulation;
 	std::array<std::shared_ptr<org::Buffer>, 2> reservoirs;
@@ -50,7 +49,6 @@ struct RayTracedSubsurfaceFrame {
 
 struct RayTracedSubsurfaceBindings {
 	bool resolve = false;
-	uint32_t flags = 0u;
 	// The deferred classification's subsurface pixel list (OP10.8; every classified mode): content without subsurface costs nearly
 	// nothing; otherwise the grid.
 	bool lists = false;
@@ -66,27 +64,13 @@ class RayTracedSubsurfacePass
 	: public org::TypedRenderGraphPass<RayTracedSubsurfacePass, RayTracedSubsurfaceFrame, RayTracedSubsurfaceBindings> {
 public:
 	RayTracedSubsurfacePass(std::shared_ptr<org::clod::ICLodRayTracingScene> system, std::shared_ptr<org::ResourceGroup> slabs,
-		std::shared_ptr<RayTracedSubsurfaceResources> resources, bool resolve)
-		: m_system(std::move(system)), m_slabs(std::move(slabs)), m_resources(std::move(resources)), m_resolve(resolve) {
-	}
-
-	static uint32_t Flags() {
-		const auto off = [](const char* name) {
-			const char* value = std::getenv(name);
-			return value && std::strcmp(value, "0") == 0;
-		};
-		const auto on = [](const char* name) {
-			const char* value = std::getenv(name);
-			return value && std::strcmp(value, "1") == 0;
-		};
-		return (off("BR_RT_SUBSURFACE_REUSE") ? 0u : RT_SUBSURFACE_FLAG_REUSE) | (off("BR_RT_SUBSURFACE_DENOISE") ? 0u : RT_SUBSURFACE_FLAG_ACCUMULATE)
-			| (on("BR_RT_SUBSURFACE_DEBUG") ? RT_SUBSURFACE_FLAG_DEBUG : 0u);
+		std::shared_ptr<RayTracedSubsurfaceResources> resources, bool resolve, bool halfRate)
+		: m_system(std::move(system)), m_slabs(std::move(slabs)), m_resources(std::move(resources)), m_resolve(resolve), m_halfRate(halfRate) {
 	}
 
 	RayTracedSubsurfaceBindings Declare(org::PassBuilder& builder) {
 		RayTracedSubsurfaceBindings bindings{};
 		bindings.resolve = m_resolve;
-		bindings.flags = Flags();
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);
 		bindings.signal = builder.UnorderedAccess(m_resources->signal).View();
 		bindings.modulation = builder.UnorderedAccess(m_resources->modulation).View();
@@ -126,7 +110,7 @@ public:
 		builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 		org::clod::DeclareCLodRayTracing(builder);
 		if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-		bindings.pipeline = br::render::DeclarePipeline(br::render::RayTracedSubsurfaceTracePipeline(br::render::CLodRtHitDefines()));
+		bindings.pipeline = br::render::DeclarePipeline(br::render::RayTracedSubsurfaceTracePipeline(br::render::CLodRtHitDefines(), m_halfRate));
 		return bindings;
 	}
 
@@ -145,7 +129,6 @@ public:
 		constants[RT_SUBSURFACE_MODULATION_UAV] = recording.Index(bindings.modulation);
 		constants[RT_SUBSURFACE_RESERVOIR0_UAV] = recording.Index(bindings.reservoirs[0]);
 		constants[RT_SUBSURFACE_RESERVOIR1_UAV] = recording.Index(bindings.reservoirs[1]);
-		constants[RT_SUBSURFACE_FLAGS] = bindings.flags;
 		if (bindings.resolve) {
 			constants[RT_SUBSURFACE_HISTORY0_UAV] = recording.Index(bindings.history[0]);
 			constants[RT_SUBSURFACE_HISTORY1_UAV] = recording.Index(bindings.history[1]);
@@ -178,11 +161,13 @@ private:
 	std::shared_ptr<org::ResourceGroup> m_slabs;
 	std::shared_ptr<RayTracedSubsurfaceResources> m_resources;
 	bool m_resolve = false;
+	bool m_halfRate = false;
 };
 
 inline void BuildRayTracedSubsurfacePasses(org::RenderGraph* graph, std::shared_ptr<org::clod::ICLodRayTracingScene> system,
 	std::shared_ptr<org::ResourceGroup> slabs) {
 	const auto resolution = SettingsManager::GetInstance().getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+	const bool halfRate = SettingsManager::GetInstance().getSettingGetter<bool>("rayTracedSubsurfaceHalfRate")();
 	const auto texture = [&](rhi::ContentLifetime lifetime, const char* name) {
 		org::TextureDescription description;
 		description.contentLifetime = lifetime;
@@ -206,8 +191,8 @@ inline void BuildRayTracedSubsurfacePasses(org::RenderGraph* graph, std::shared_
 		buffer->SetName(i == 0 ? "RT subsurface reservoirs A" : "RT subsurface reservoirs B");
 		resources->reservoirs[i] = std::move(buffer);
 	}
-	graph->BuildPass<RayTracedSubsurfacePass>("RayTracedSubsurfaceTracePass", system, slabs, resources, false);
+	graph->BuildPass<RayTracedSubsurfacePass>("RayTracedSubsurfaceTracePass", system, slabs, resources, false, halfRate);
 	graph->SetPassTechnique("RayTracedSubsurfaceTracePass", "Lighting::Ray Traced Subsurface");
-	graph->BuildPass<RayTracedSubsurfacePass>("RayTracedSubsurfaceResolvePass", system, slabs, resources, true);
+	graph->BuildPass<RayTracedSubsurfacePass>("RayTracedSubsurfaceResolvePass", system, slabs, resources, true, halfRate);
 	graph->SetPassTechnique("RayTracedSubsurfaceResolvePass", "Lighting::Ray Traced Subsurface");
 }

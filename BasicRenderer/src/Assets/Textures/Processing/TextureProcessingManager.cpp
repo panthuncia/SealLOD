@@ -321,7 +321,7 @@ DXGI_FORMAT ChooseWorkingFormat(const TextureFileMeta& meta, DXGI_FORMAT sourceF
 	case TextureSemantic::Metallic:
 	case TextureSemantic::Roughness:
 	case TextureSemantic::OpenPBRScalar:
-		return DXGI_FORMAT_R8_UNORM;
+		return meta.processing.preservePackedChannels ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8_UNORM;
 	default:
 		return meta.preferSRGB ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
 	}

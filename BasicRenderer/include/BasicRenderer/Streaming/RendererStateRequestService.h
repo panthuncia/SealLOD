@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -77,6 +78,8 @@ public:
     // Cheap level-triggered wake used once per frame. It only submits work when
     // a retained ready root is newer than the active published fragment.
     void RefreshPublication();
+    // The frames that have asked for it. Any thread: tells a publication that waits for a frame from one that frames pass by.
+    [[nodiscard]] std::uint64_t PublicationFrames() const noexcept { return m_publicationFrames.load(std::memory_order_relaxed); }
     // The manifest state, the retained roots, the last builds' decisions and the publisher's pending patches (start-stall report).
     [[nodiscard]] std::string DescribePublication() const;
 
@@ -115,6 +118,7 @@ private:
     std::shared_ptr<PublicationNodeCache> m_publicationNodes =
         std::make_shared<PublicationNodeCache>();
     std::atomic_bool m_accepting{ true };
+    std::atomic_uint64_t m_publicationFrames{ 0 };
     TaskScope m_manifestScope;
 };
 

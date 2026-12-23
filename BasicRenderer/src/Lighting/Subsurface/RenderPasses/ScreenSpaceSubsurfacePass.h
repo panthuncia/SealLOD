@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <utility>
 
@@ -24,10 +22,8 @@
 // Deferred shading writes each SUBSURFACE pixel's diffuse light per unit albedo and its profile (the split: deferred.hlsl
 // DeferredScreenSpaceSubsurface, into `irradiance` and `parameters`); this pass (Shaders/Lighting/screenSpaceSubsurface.hlsl) spreads
 // it over the multiple-scattering Burley profile in screen space (Golubev 2018), with Xie et al. 2020's variance-guided tap count
-// (8 to 64) and temporal accumulation, and adds the change to the HDR target. One dispatch over the deferred classification's
+// (4 to 64) and temporal accumulation, and adds the change to the HDR target. One dispatch over the deferred classification's
 // subsurface pixel list, the grid without it. The history and moments are two frames each, written by the frame index's parity.
-// BR_SS_SUBSURFACE_SAMPLES=N fixes the taps, BR_SS_SUBSURFACE_DENOISE=0 turns the accumulation off, BR_SS_SUBSURFACE_DEBUG=1 shows
-// the taps and the history length.
 struct ScreenSpaceSubsurfaceResources {
 	std::shared_ptr<org::PixelBuffer> irradiance, parameters;
 	std::array<std::shared_ptr<org::PixelBuffer>, 2> history, moments;
@@ -39,8 +35,6 @@ struct ScreenSpaceSubsurfaceFrame {
 };
 
 struct ScreenSpaceSubsurfaceBindings {
-	uint32_t flags = 0u;
-	uint32_t samples = 0u;
 	bool lists = false;
 	org::ResourceBindingToken tileArgs;
 	br::CommandSignatureState signature;
@@ -55,27 +49,8 @@ class ScreenSpaceSubsurfacePass
 public:
 	explicit ScreenSpaceSubsurfacePass(std::shared_ptr<ScreenSpaceSubsurfaceResources> resources) : m_resources(std::move(resources)) {}
 
-	static uint32_t Flags() {
-		const auto off = [](const char* name) {
-			const char* value = std::getenv(name);
-			return value && std::strcmp(value, "0") == 0;
-		};
-		const auto on = [](const char* name) {
-			const char* value = std::getenv(name);
-			return value && std::strcmp(value, "1") == 0;
-		};
-		return (off("BR_SS_SUBSURFACE_DENOISE") ? 0u : SS_SUBSURFACE_FLAG_ACCUMULATE) | (on("BR_SS_SUBSURFACE_DEBUG") ? SS_SUBSURFACE_FLAG_DEBUG : 0u);
-	}
-
-	static uint32_t Samples() {
-		const char* value = std::getenv("BR_SS_SUBSURFACE_SAMPLES");
-		return value ? static_cast<uint32_t>(std::clamp(std::atoi(value), 0, 256)) : 0u;
-	}
-
 	ScreenSpaceSubsurfaceBindings Declare(org::PassBuilder& builder) {
 		ScreenSpaceSubsurfaceBindings bindings{};
-		bindings.flags = Flags();
-		bindings.samples = Samples();
 		builder.ConstantBuffer(Builtin::PerFrameBuffer);
 		bindings.irradiance = builder.UnorderedAccess(m_resources->irradiance).View();
 		bindings.parameters = builder.UnorderedAccess(m_resources->parameters).View();
@@ -117,8 +92,6 @@ public:
 		constants[SS_SUBSURFACE_HISTORY1_UAV] = recording.Index(bindings.history[1]);
 		constants[SS_SUBSURFACE_MOMENTS0_UAV] = recording.Index(bindings.moments[0]);
 		constants[SS_SUBSURFACE_MOMENTS1_UAV] = recording.Index(bindings.moments[1]);
-		constants[SS_SUBSURFACE_FLAGS] = bindings.flags;
-		constants[SS_SUBSURFACE_SAMPLES] = bindings.samples;
 		if (!bindings.lists) {
 			constants[SS_SUBSURFACE_LIST_BASE] = ~0u;
 			br::render::DispatchCompute(recording, bindings.pipeline, constants, (frame.width + 7u) / 8u, (frame.height + 7u) / 8u);

@@ -17,6 +17,7 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/CachePaths.h>
+#include <BasicRenderer/Runtime/EnvironmentOverrides.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Utilities/Utilities.h"
 
@@ -255,7 +256,6 @@ const fs::path& SourceRoot()
 {
     static const fs::path root = [] {
         fs::path folder = GetExePath();
-        // SARP's scripts/materials_gate.py looks for this name in an executable to tell whether it reads the variable.
         if (const char* chosen = std::getenv("BR_SHADER_ROOT"); chosen && *chosen) folder = fs::absolute(chosen);
         folder = folder.lexically_normal();
         return folder.has_filename() ? folder : folder.parent_path();
@@ -496,3 +496,9 @@ std::shared_ptr<const std::string> GeneratedSource(std::string_view name)
 }
 
 } // namespace br::shaderstore
+
+namespace br::runtime {
+
+const std::filesystem::path& ShaderSourceRoot() { return br::shaderstore::SourceRoot(); }
+
+} // namespace br::runtime

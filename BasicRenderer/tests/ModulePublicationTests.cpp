@@ -58,8 +58,10 @@ void RegisterFakeBufferProducer(AsyncStateGraph& graph) {
 			version->elementCount = input->elementCount;
 			version->capacity = input->capacity;
 			version->elementStride = input->elementStride;
+			version->writeSequence = input->writeSequence;
 			std::uint64_t stamp = 0;
-			if (input->bytes.size() >= sizeof(stamp)) std::memcpy(&stamp, input->bytes.data(), sizeof(stamp));
+			const auto bytes = input->image ? input->image->Materialize() : std::make_shared<const std::vector<std::byte>>(input->bytes);
+			if (bytes->size() >= sizeof(stamp)) std::memcpy(&stamp, bytes->data(), sizeof(stamp));
 			version->contentVersion = stamp;
 			auto fragment = std::make_shared<RendererStateFragmentArtifact>();
 			fragment->kind = PublishedFragmentKind::Modules;

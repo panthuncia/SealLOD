@@ -55,5 +55,8 @@ namespace br::render {
 	// The UV set a description's coverage reads: its base colour texture's when the material reads one, else its
 	// opacity texture's; 0 without a description. Both are read on this one set.
 	std::uint32_t DescriptionCoverageUvSet(const MaterialDescription* description, std::uint32_t materialFlags);
+	// The channel of its opacity texture a description's coverage reads: the slot's own, else red (an opacity map is
+	// compressed to that one channel; its other channels read 0 and its alpha 1).
+	std::uint32_t DescriptionCoverageOpacityChannel(const MaterialDescription* description);
 
 } // namespace br::render

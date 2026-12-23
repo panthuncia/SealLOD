@@ -645,6 +645,8 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>("enableRayTracedReflections", m_rayTracedReflections);
     // OP10.7: the ray traced subsurface pass in raster (RayTracedSubsurfacePass.h); off, raster shades the local fallback.
     settingsManager.registerSetting<bool>("enableRayTracedSubsurface", m_rayTracedSubsurface);
+    // Traces half of its pixels each frame, alternating: about half the trace's cost, for twice the frames to converge.
+    settingsManager.registerSetting<bool>("rayTracedSubsurfaceHalfRate", ReadTruthyEnvironmentFlag("BR_RT_SUBSURFACE_HALF_RATE"));
     // OP10.8: the screen-space subsurface pass (ScreenSpaceSubsurfacePass.h) where the ray traced one is not in the graph.
     settingsManager.registerSetting<bool>("enableScreenSpaceSubsurface", m_screenSpaceSubsurface);
     // 0 raster, 1 raytraced where the BVH can represent the draw, 2 raster with per-pixel agreement counted against rays.
@@ -1099,6 +1101,9 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableRayTracedSubsurface", [this](const bool& newValue) {
         m_rayTracedSubsurface = newValue;
         RequestGraphRebuild(std::string("setting ") + "enableRayTracedSubsurface", VisibilityShadingEpochs());
+        }));
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("rayTracedSubsurfaceHalfRate", [this](const bool&) {
+        RequestGraphRebuild(std::string("setting ") + "rayTracedSubsurfaceHalfRate", VisibilityShadingEpochs());
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableScreenSpaceSubsurface", [this](const bool& newValue) {
         m_screenSpaceSubsurface = newValue;

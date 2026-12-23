@@ -700,9 +700,9 @@ namespace br::render {
 		return g_pathTracePrograms;
 	}
 
-	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<org::modules::IModulePublicationService> publication,
+	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<BrModulePublicationService> publication,
 		std::shared_ptr<::org::materials::Module> module)
-		: m_runtime(::org::materials::ProgramRuntime::Config{ RetireIdleCommits(), kInstanceGraceCommits }), m_publication(std::move(publication)),
+		: m_runtime(::org::materials::ProgramRuntime::Config{ .retireIdleCommits = RetireIdleCommits(), .hostFreesInstances = true }), m_publication(std::move(publication)),
 		  m_module(std::move(module)) {
 		if (!m_publication) throw std::runtime_error("the material program table needs the renderer's module publication service");
 		if (!m_module) throw std::runtime_error("the material program table needs the materials module");
@@ -1127,6 +1127,7 @@ namespace br::render {
 			m_composeSourceSet = std::move(sources);
 			m_dirty = true;
 		}
+		m_runtime.FreeReleased(m_publication->CompletedRootRevision());
 		for (const uint32_t index : m_runtime.Tick()) {
 			auto& program = m_programs[index];
 			if (program->bin != UINT32_MAX) {
@@ -1782,7 +1783,11 @@ namespace br::render {
 	}
 
 	void BrMaterialProgramTable::Upload() {
-		if (!m_dirty) return;
+		if (!m_dirty) {
+			// The newest root's row records name none of the rows released since the last post.
+			m_runtime.StampReleased(m_publication->PostedRootRevision());
+			return;
+		}
 		m_dirty = false;
 		// Every image of the group is built and posted (BrMaterialPrograms.h): the service keeps the versions whose bytes did not
 		// change.
@@ -1996,6 +2001,7 @@ namespace br::render {
 		if (meshStreams.size() < 64u) meshStreams.resize(64u, 0u);
 		intents.emplace_back(m_hostFamilies[kMeshStreams], ImageIntent(meshStreams));
 		m_module->PostProgramStorage(storage, m_binRecordWords, std::move(intents));
+		m_runtime.StampReleased(m_publication->PostedRootRevision());
 		++m_storagePosts;
 	}
 

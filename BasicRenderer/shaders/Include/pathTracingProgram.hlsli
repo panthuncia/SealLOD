@@ -30,27 +30,6 @@ struct PathTraceProgramHit
     uint materialRow;
 };
 
-// The covered share of a blended surface. A ray passes a blended hit with the probability of its uncovered share (pathTrace.lib.hlsl
-// PathTraceHitIsTransparent), so what a hit shades is the covered share alone. A blended program's closure weights and emission carry
-// the coverage C for raster, which draws every such pixel once: counted here too, C would dim the surface twice. The tree at C = 1
-// again: every area weight, the emission and the occupied transmittance over C. The other programs' trees stay as they are.
-void PathTraceTakeCoveredShare(inout MaterialsTree tree)
-{
-    if (MATERIAL_PROGRAM::kAlphaMode != 2u)
-    {
-        return;
-    }
-    const float scale = tree.coverage > 0.0f ? 1.0f / tree.coverage : 0.0f;
-    [unroll]
-    for (uint i = 0; i < MATERIALS_TREE_SLOTS; ++i)
-    {
-        tree.weight[i] *= scale;
-    }
-    tree.emission *= scale;
-    tree.occupied *= scale;
-    tree.coverage = 1.0f;
-}
-
 // False when the hit does not resolve, or its row has no instance for this program.
 bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot, uint primitive, float2 barycentrics, bool frontFace,
     float3 worldPosition, float3 rayDirection, float coneWidth, bool isPrimary, out PathTraceProgramHit hit)
@@ -92,7 +71,8 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], -rayDirection, 0u);
     hit.tree = MaterialsTreeFromForm(form);
-    PathTraceTakeCoveredShare(hit.tree);
+    // A ray passes a blended hit with the probability of its uncovered share (PathTraceHitIsTransparent), so a hit shades the covered one.
+    MaterialsTreeTakeCoveredShare(hit.tree);
     return true;
 }
 

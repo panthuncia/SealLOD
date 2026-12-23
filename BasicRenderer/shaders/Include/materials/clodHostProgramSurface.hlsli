@@ -29,6 +29,7 @@ struct ClodProgramSurface
     float3 positionVS;
     float3 normalWS;      // the shading normal, toward the viewer
     float3 viewWS;        // unit, toward the viewer
+    float3x3 objectAxesWS; // the object's axes in world space (the model matrix' rows): a material's lengths scale by theirs
 };
 
 typedef ClodProgramSurface ClodHostSurface;
@@ -101,6 +102,7 @@ bool ClodHostEvaluateSurface(inout ClodGeometrySample geo, ClodCamera cam, out C
     surface.positionVS = geo.positionVS;
     surface.normalWS = dot(input.geo.normalWS, v) < 0.0f ? -input.geo.normalWS : input.geo.normalWS;
     surface.viewWS = v;
+    surface.objectAxesWS = (float3x3)geo.obj.model;
     return true;
 }
 

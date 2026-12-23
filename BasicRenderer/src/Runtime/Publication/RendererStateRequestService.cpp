@@ -320,6 +320,7 @@ void RendererStateRequestService::OnCandidateRejected(std::uint64_t) {
 }
 
 void RendererStateRequestService::RefreshPublication() {
+    m_publicationFrames.fetch_add(1, std::memory_order_relaxed);
     if (!m_accepting.load(std::memory_order_acquire)) return;
     const auto active = m_publisher.Active();
     bool needsManifest = false;

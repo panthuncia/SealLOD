@@ -849,7 +849,8 @@ void CompileRecordedRayPasses(const RayTracingPlan& plan, br::assets::ContentMat
 	for (const auto& rayLeading : plan.rayLeadings) {
 		std::vector<br::PipelineShaderDefine> defines;
 		for (const auto& [name, value] : rayLeading) defines.push_back({ name, value });
-		subsurface.push_back(br::render::RayTracedSubsurfaceTracePipeline(std::move(defines)));
+		subsurface.push_back(br::render::RayTracedSubsurfaceTracePipeline(defines, false));
+		subsurface.push_back(br::render::RayTracedSubsurfaceTracePipeline(std::move(defines), true));
 	}
 	PrecompileDescribedPipelines(subsurface, result);
 

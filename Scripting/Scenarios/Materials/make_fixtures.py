@@ -12,6 +12,9 @@ fixture's material identity is its file name. Standard library only; the outputs
                            path tracer has no assemblies, which USD models are)
     coat_rough_sphere_gltf.glb  the same with clearcoat roughness 0.4
     emissive_panel.glb     upright quad, emissive (1, 0.5, 0.2) x KHR_materials_emissive_strength 4
+    normal_card.glb        upright card whose normal map tilts four bands to +x, -x, +y and -y (NormalMap.cs)
+    normal_card.usda       the same card as UsdPreviewSurface (skyrim_library/normal_card.usda: as a Skyrim shape, its map green down)
+    normal_card_geometry.glb  the same four tilts as vertex normals, without a normal map: what normal_card.glb must look like
     coat_bumpy_sphere_gltf.glb  red_dielectric with a strong bump normal map under a clear KHR_materials_clearcoat: the coat
                            keeps the geometric normal (P5.2), so its reflection stays sharp over the bumpy base
     ior_one_sphere.glb     white dielectric, KHR_materials_ior 1.0: F0 0, no reflection at any angle (P5.2)
@@ -88,8 +91,8 @@ parameter over the base material (BASE_ROW: (0.6, 0.45, 0.3), roughness 0.35). T
                              values (one program) and through tiledimage. No twin: material.program binds procedural
                              textures, not files (MaterialsMtlxLoadTests ProceduralImageTwin compares the two builds)
     dispersion.glb           KHR_materials_dispersion 0, 1/3, 2/3, 1 (refused, Q3 (a): the base at every value)
-    diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 (rendered since OP10.5: the diffuse partly through
-                             the sphere's wall)
+    diffuse_transmission.glb KHR_materials_diffuse_transmission 0, 1/3, 2/3, 1 on open double-sided upright cards of 0.9 m, not
+                             spheres: a closed sphere's walls let through light from inside it, which raster does not have
 
 USD materials through the library (OP9.6b; UsdMaterials.cs): usd_materials/<row>.usda, each a row of four spheres at the same
 places, materials /<row>/Looks/M0 to M3: base and same (grey UsdPreviewSurface), preview (UsdPreviewSurface with UsdUVTexture and
@@ -379,6 +382,34 @@ def bumps_normal_png(size=128, cells=6, slope=0.9):
 
     header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+
+
+def normal_bands_png(size=64, degrees=40.0, green_down=False):
+    """RGBA PNG: a tangent-space normal map as glTF stores them, of four upright bands tilted to +x, -x, +y and -y. green_down: as
+    DirectX and Skyrim store them."""
+    t, z = math.sin(math.radians(degrees)), math.cos(math.radians(degrees))
+    texel = [bytes([int(round((c * 0.5 + 0.5) * 255)) for c in n]) + b"\xff" for n in ((t, 0, z), (-t, 0, z), (0, -t if green_down else t, z), (0, t if green_down else -t, z))]
+    data = (b"\0" + b"".join(texel[4 * x // size] for x in range(size))) * size
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(data))
+            + chunk(b"IEND", b""))
+
+
+def tilted_bands(width=1.6, height=1.2, degrees=40.0):
+    """normal_bands_png's four bands as geometry: flat upright quads whose vertex normals are tilted to +x, -x, +y and -y."""
+    t, z = math.sin(math.radians(degrees)), math.cos(math.radians(degrees))
+    positions, normals, uvs, indices = [], [], [], []
+    for band, normal in enumerate(([t, 0.0, z], [-t, 0.0, z], [0.0, t, z], [0.0, -t, z])):
+        x0, x1 = (width * (band + side) / 4.0 - width / 2.0 for side in (0, 1))
+        first = len(positions)
+        positions += [[x0, 0.0, 0.0], [x1, 0.0, 0.0], [x1, height, 0.0], [x0, height, 0.0]]
+        normals += [normal] * 4
+        uvs += [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+        indices += [first + i for i in (0, 1, 2, 0, 2, 3)]
+    return positions, normals, uvs, indices
 
 
 def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None, scalars=None, colors=None):
@@ -1548,7 +1579,82 @@ def skyrim_library_fixtures(here):
     write_skyrim_row(out / "pbr_panel.usda", "pbr_panel", [pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0)],
                      mesh=quad(4.0, 2.5))
     written.append("skyrim_library/pbr_panel.usda")
+    # normal_card.glb as a Skyrim shape: the game's normal maps are green down (NormalMap.cs).
+    bands = SK_TEXTURES + "normal_bands_dx.png"
+    (out / bands).write_bytes(normal_bands_png(green_down=True))
+    write_skyrim_row(out / "normal_card.usda", "normal_card", [skyrim_shape(textures=[SK_DIFFUSE, bands])], mesh=quad(1.6, 1.2))
+    written += [f"skyrim_library/{bands}", "skyrim_library/normal_card.usda"]
     return written
+
+
+def write_usd_normal_card(here):
+    """normal_card.glb as a UsdPreviewSurface quad: its normal input reads a green-up map (raw, scale 2, bias -1)."""
+    (here / "normal_bands.png").write_bytes(normal_bands_png())
+    positions, normals, uvs, _ = quad(1.6, 1.2)
+
+    def vec_list(values):
+        return "[" + ", ".join("(" + ", ".join(f"{c:.6g}" for c in v) + ")" for v in values) + "]"
+
+    text = f'''#usda 1.0
+(
+    defaultPrim = "card"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "Generated by BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py: normal_card.glb as UsdPreviewSurface"
+)
+
+def Xform "card"
+{{
+    def Mesh "Card" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = {vec_list(positions)}
+        normal3f[] normals = {vec_list(normals)} (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = {vec_list([(u, 1.0 - v) for u, v in uvs])} (
+            interpolation = "vertex"
+        )
+        uniform token orientation = "rightHanded"
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </card/Material>
+    }}
+
+    def Material "Material"
+    {{
+        token outputs:surface.connect = </card/Material/Surface.outputs:surface>
+        def Shader "Surface"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+            float inputs:roughness = 1
+            normal3f inputs:normal.connect = </card/Material/Bands.outputs:rgb>
+            token outputs:surface
+        }}
+        def Shader "Bands"
+        {{
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./normal_bands.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (2, 2, 2, 1)
+            float4 inputs:bias = (-1, -1, -1, 0)
+            float2 inputs:st.connect = </card/Material/Uv.outputs:result>
+            float3 outputs:rgb
+        }}
+        def Shader "Uv"
+        {{
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }}
+    }}
+}}
+'''
+    (here / "normal_card.usda").write_text(text, encoding="utf-8", newline="\n")
+    return ["normal_bands.png", "normal_card.usda"]
 
 
 def usd_material_rows(here):
@@ -1611,6 +1717,11 @@ def main():
     bumpy["normalTexture"] = {"index": 0, "scale": 1.0}
     bumpy["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.03}}
     emit("coat_bumpy_sphere_gltf.glb", ball, bumpy, image=bumps_normal_png(), extensions_used=("KHR_materials_clearcoat",))
+    banded = pbr((0.8, 0.8, 0.8), 1.0, 0.0)
+    banded["normalTexture"] = {"index": 0, "scale": 1.0}
+    emit("normal_card.glb", quad(1.6, 1.2), banded, image=normal_bands_png())
+    written += write_usd_normal_card(here)
+    emit("normal_card_geometry.glb", tilted_bands(), pbr((0.8, 0.8, 0.8), 1.0, 0.0))
     for file, ior in (("ior_one_sphere.glb", 1.0), ("ior_diamond_sphere.glb", 2.4)):
         material = pbr((0.8, 0.8, 0.8), 0.15, 0.0)
         material["extensions"] = {"KHR_materials_ior": {"ior": ior}}
@@ -1688,9 +1799,14 @@ def main():
 
     # glTF extensions through the library (OP9.5c): one row file per extension.
     rows, procedural_twins = extension_rows()
+    positions, normals, uvs, indices = quad(0.9, 0.9)
+    card = ([[x, y - 0.45, z] for x, y, z in positions], normals, uvs, indices)  # centred on the origin, as the spheres are
     for row, (materials, used, image, extensions) in rows.items():
         file = f"gltf_extensions/{row}.glb"
-        write_row_glb(here / file, ball, materials, image=image, extensions_used=used, extensions=extensions)
+        cards = row == "diffuse_transmission"
+        for material in materials if cards else ():
+            material["doubleSided"] = True
+        write_row_glb(here / file, card if cards else ball, materials, image=image, extensions_used=used, extensions=extensions)
         written.append(file)
     (here / "gltf_extensions" / "procedurals.mtlx").write_text(checker_mtlx(procedural_twins), encoding="utf-8")
     written.append("gltf_extensions/procedurals.mtlx")

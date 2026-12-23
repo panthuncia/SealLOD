@@ -57,6 +57,8 @@ struct TextureProcessingSettings {
     bool allowAsyncPlaceholder = false;
     bool allowCpuBootstrapBeforeAsyncProcessing = false;
     bool preferSRGB = false;
+    // Keep every channel of a scalar map (BC7 instead of BC4). A Normal texture does not read this: keepNormalAlpha and
+    // keepNormalZ say which of its channels stay.
     bool preservePackedChannels = false;
 	// A normal map whose alpha is data too (Skyrim's specular mask): a source with an alpha that is not all opaque keeps four
 	// channels; any other keeps two.

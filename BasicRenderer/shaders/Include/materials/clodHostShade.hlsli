@@ -71,11 +71,21 @@ float3 ClodHostSurfaceThrough(ClodHostSurface surface)
 // D160's thick specular transmission (Materials_Overhaul_Plan.md §11.7, OP10.9; KHR's sample viewer's screen-space refraction): the
 // opaque background (Builtin::Color::TransmissionBackground, TransmissionBackgroundPass.h: the HDR image after deferred shading, a its
 // linear depth) at the point the refracted ray reaches. The ray refracts once, through the front interface at the closure's IOR,
-// and runs through the object's thickness (glTF's thicknessFactor), at most to the opaque depth behind the pixel; without a
+// and runs through the object's thickness (glTF's thicknessFactor, scaled by its node: ClodHostWorldThickness), at most to the opaque depth behind the pixel; without a
 // thickness, to that depth, capped at CLOD_HOST_REFRACTION_MAX_PATH. Beer-Lambert along that path with the volume's sigma_a. The
 // mip blurs a rough interface: log2(width) x roughness x clamp(2 ior - 2, 0, 1), at most the 11 mips the pass writes. With
 // dispersion (Q7) three taps, one IOR per channel.
 #define CLOD_HOST_REFRACTION_MAX_PATH 1.0f
+
+// A thickness in the object's units, crossed along the unit world direction r, in world units: r is length(o) object units long, o its
+// object-space vector (for orthogonal axes, r's dot product with each axis over the axis' squared length).
+float ClodHostWorldThickness(ClodHostSurface surface, float3 r, float thickness)
+{
+    const float3 lengthSquared = float3(dot(surface.objectAxesWS[0], surface.objectAxesWS[0]), dot(surface.objectAxesWS[1], surface.objectAxesWS[1]),
+        dot(surface.objectAxesWS[2], surface.objectAxesWS[2]));
+    const float3 o = mul(surface.objectAxesWS, r) / max(lengthSquared, 1.0e-12f);
+    return thickness / max(length(o), 1.0e-6f);
+}
 
 float3 ClodHostRefractionTap(ClodHostSurface surface, Camera camera, float3 n, float ior, float thickness, float behind, float lod,
     out float path)
@@ -84,7 +94,7 @@ float3 ClodHostRefractionTap(ClodHostSurface surface, Camera camera, float3 n, f
     const float3 r = dot(r0, r0) > 0.0f ? r0 : -surface.viewWS;
     // The camera's depth axis, signed so that the linear depth grows along it.
     const float3 forward = float3(camera.view._13, camera.view._23, camera.view._33) * (surface.positionVS.z < 0.0f ? -1.0f : 1.0f);
-    path = min(behind / max(dot(r, forward), 0.25f), thickness > 0.0f ? thickness : CLOD_HOST_REFRACTION_MAX_PATH);
+    path = min(behind / max(dot(r, forward), 0.25f), thickness > 0.0f ? ClodHostWorldThickness(surface, r, thickness) : CLOD_HOST_REFRACTION_MAX_PATH);
     const float4 clip = mul(float4(surface.positionWS + r * path, 1.0f), camera.viewProjection);
     const float2 ndc = clip.xy / max(clip.w, 1.0e-6f);
     const float2 uv = saturate(float2(0.5f + 0.5f * ndc.x, 0.5f - 0.5f * ndc.y));
