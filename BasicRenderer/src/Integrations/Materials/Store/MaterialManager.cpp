@@ -411,6 +411,14 @@ void MaterialManager::ShutdownTextureStreaming() {
 		m_textureStreamingManager->Shutdown();
 	}
 }
+void MaterialManager::StopAcceptance() {
+	try {
+		if (m_snapshotCommitScope.Valid()) m_snapshotCommitScope.CancelAndWait();
+	} catch (const std::exception& error) {
+		spdlog::error("MaterialManager: an acceptance task failed: {}", error.what());
+	}
+	m_rendererStateRequests = nullptr;
+}
 void MaterialManager::SubmitTextureStreamingFeedbackReadback(org::ExternalClient& client, uint32_t queueSlot) {
 	if (!m_textureStreamingManager || m_textureStreamingFeedbackSuppressed) return;
 	m_textureStreamingManager->SubmitTextureStreamingFeedbackReadback(client, queueSlot);

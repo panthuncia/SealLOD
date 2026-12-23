@@ -665,7 +665,8 @@ doesn't feed back. It is wide where the history is short, and never off:
 - The taps' depth and normal come from this frame's surface history (`DENOISE_SPATIAL_SURFACE_HISTORY`; the spatial pass binds it
   at `STOCHASTIC_DENOISE_SURFACE_HISTORY_UAV`).
 - Edge-stopping weights: relative depth (2%); normal, as `dot^32`; luminance against 4 σ of the history's own standard deviation
-  (variance over length).
+  (variance over length). The luminance stop fades in over the history's first 4 frames (`DENOISE_SHORT_HISTORY`), none at
+  length 1: one frame's luminance is noise, and a stop scaled by it keeps the dark pixels dark.
 - It remodulates by the floored albedos (and, normalized, by the output pixel's guide).
 
 **Random numbers.** The light selection's stratified numbers come from an R1 sequence per pixel: a hashed per-pixel offset plus

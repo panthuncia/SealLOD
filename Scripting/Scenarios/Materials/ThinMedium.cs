@@ -101,6 +101,7 @@ public sealed class ThinMedium : Scenario
     // No pending rows, and (programsBefore >= 0) more programs than before the bindings.
     static async Task WaitForPrograms(ScenarioContext ctx, string what, int programsBefore)
     {
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
@@ -109,7 +110,7 @@ public sealed class ThinMedium : Scenario
                 ctx.Log($"thin-medium: {what} live ({stats.GetProperty("live_rows").GetInt32()} rows, {programs} programs)");
                 return;
             }
-            if (frame > 1500) throw new TimeoutException($"thin-medium: {what} did not go live: {pending} pending, {programs} programs");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"thin-medium: {what} did not go live: {pending} pending, {programs} programs");
             await ctx.NextFrame();
         }
     }

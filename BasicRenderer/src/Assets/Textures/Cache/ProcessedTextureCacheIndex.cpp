@@ -6,8 +6,10 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -66,8 +68,28 @@ private:
         return matches;
     }
 
+    // The size of each file beside the index, by name, from one listing of the directory: no file is opened.
+    [[nodiscard]] static std::optional<std::unordered_map<std::wstring, std::uint64_t>> ListFiles(const std::filesystem::path& directory) {
+        std::unordered_map<std::wstring, std::uint64_t> sizes;
+        std::error_code error;
+        std::filesystem::directory_iterator it(directory, error);
+        if (error) return std::nullopt;
+        for (const std::filesystem::directory_iterator end; it != end;) {
+            std::error_code entryError;
+            const std::uint64_t size = it->file_size(entryError);
+            if (!entryError) sizes.emplace(it->path().filename().wstring(), size);
+            it.increment(error);
+            if (error) return std::nullopt;
+        }
+        return sizes;
+    }
+
+    // Entries of files that are gone or shorter than their header says are left out, so such a file is a miss and is built again.
     void Load() {
+        const std::filesystem::path directory = std::filesystem::path(m_file).parent_path();
         std::ifstream in(std::filesystem::path(m_file), std::ios::binary);
+        if (!in) return;
+        const auto files = ListFiles(directory);
         std::uint32_t pathLength = 0;
         std::wstring path;
         FileHeader header{};
@@ -75,9 +97,12 @@ private:
             path.resize(pathLength);
             if (!in.read(reinterpret_cast<char*>(path.data()), pathLength * sizeof(wchar_t)) ||
                 !in.read(reinterpret_cast<char*>(&header), sizeof(header))) break;
-            if (header.magic == kMagic && header.version == kVersion && header.headerSize == sizeof(header)) {
-                m_loaded.emplace(path, header);
+            if (header.magic != kMagic || header.version != kVersion || header.headerSize != sizeof(header)) continue;
+            if (const std::filesystem::path file(path); files && file.parent_path() == directory) {
+                const auto found = files->find(file.filename().wstring());
+                if (found == files->end() || found->second < header.dataOffset + header.dataSizeBytes) continue;
             }
+            m_loaded.emplace(path, header);
         }
     }
 
@@ -117,12 +142,27 @@ private:
 
 }
 
-bool TryFindIndexedHeader(const std::wstring& path, FileHeader& header) {
-    return HeaderIndex::Get().Find(path, header);
-}
-
-void RecordIndexedHeader(const std::wstring& path, const FileHeader& header) {
+bool ReadHeader(const std::wstring& path, FileHeader& header, std::string* error) {
+    if (error) error->clear();
+    if (HeaderIndex::Get().Find(path, header)) return true;
+    const auto fail = [&](const char* why) {
+        if (error) *error = why;
+        return false;
+    };
+    std::ifstream file(std::filesystem::path(path), std::ios::binary);
+    if (!file) return fail("failed to open conditioned texture cache file");
+    if (!file.read(reinterpret_cast<char*>(&header), sizeof(header))) return fail("failed to read conditioned texture cache header");
+    if (header.magic != kMagic || header.version != kVersion || header.headerSize != sizeof(header) ||
+        header.dataOffset < sizeof(header) || header.dataSizeBytes == 0) {
+        return fail("conditioned texture cache header is invalid");
+    }
+    file.seekg(0, std::ios::end);
+    const std::streamoff size = file.tellg();
+    if (size < 0 || static_cast<std::uint64_t>(size) < header.dataOffset + header.dataSizeBytes) {
+        return fail("conditioned texture cache file is shorter than its header says");
+    }
     HeaderIndex::Get().Record(path, header);
+    return true;
 }
 
 }

@@ -259,6 +259,8 @@ struct FrameBuildOutputs {
     MaterialEvaluationBuildInputs materialEvaluationInputs;
     // Shading: the path tracer's state, which only its own passes and the renderer read.
     std::shared_ptr<PathTraceState> pathTraceState;
+    // Shading: whether the graph has the ray traced subsurface passes (PerFrameCB::subsurfaceRayTraced).
+    bool rayTracedSubsurface = false;
     // Visibility: the interface's visibility buffer, when the canonical surface was declared (attached to the primary view).
     std::shared_ptr<org::PixelBuffer> visibilityBuffer;
     // Visibility: the virtual shadow casters of this build's graph (SARP grass), registered as their extensions are made. The shadow

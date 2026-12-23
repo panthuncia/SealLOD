@@ -35,7 +35,10 @@
 
 #include "Render/RenderGraph/RenderGraphExtension.h"
 
-namespace org::modules { class IModuleHost; }
+namespace org::modules {
+	class IModuleHost;
+	class IShaderInterfaceService;
+}
 
 namespace example_contributor {
 
@@ -95,5 +98,9 @@ namespace example_contributor {
 
 	// The pass. Throws std::invalid_argument without a host or its pipeline and shader interface services.
 	std::unique_ptr<org::IRenderGraphExtension> MakeExtension(Options options);
+
+	// The pipeline the pass declares for a variant, with the defines of the host's interfaces as registered now, so a host's
+	// offline compile builds the shader the pass will ask for.
+	org::modules::ComputePipelineDesc VariantPipelineDesc(const Variant& variant, const org::modules::IShaderInterfaceService& interfaces);
 
 } // namespace example_contributor

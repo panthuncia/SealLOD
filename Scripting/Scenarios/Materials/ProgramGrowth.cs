@@ -61,13 +61,14 @@ public sealed class ProgramGrowth : Scenario
             await ctx.Frames(3);
         }
         await Task.WhenAll(placed.Select(m => m.WhenReady()));
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0) {
                 ctx.Log($"program-growth: settled ({stats.GetProperty("live_rows").GetInt32()} live rows, {stats.GetProperty("instance_rows").GetInt32()} instance rows)");
                 break;
             }
-            if (frame > 600) throw new TimeoutException("the bindings did not go live");
+            if (ctx.TimeoutTime - waitStart > 10.0) throw new TimeoutException("the bindings did not go live");
             await ctx.NextFrame();
         }
         await ctx.Frames(30);

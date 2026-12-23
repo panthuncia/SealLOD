@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "ThirdParty/DirectX/dxcapi.h"
+#include "../src/Pipeline/ShaderCompilation/DxcScalableMalloc.h"
 
 namespace slab_gpu_test {
 
@@ -221,8 +222,15 @@ namespace slab_gpu_test {
 		Require(create != nullptr, "DxcCreateInstance missing");
 		ComPtr<IDxcUtils> utils;
 		ComPtr<IDxcCompiler3> compiler;
-		Check(create(CLSID_DxcUtils, IID_PPV_ARGS(&utils)), "DxcUtils");
-		Check(create(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)), "DxcCompiler");
+		// On tbbmalloc when it and DxcCreateInstance2 exist, as the renderer's: the tests compile on several threads.
+		auto create2 = reinterpret_cast<DxcCreateInstance2Proc>(GetProcAddress(dxc, "DxcCreateInstance2"));
+		if (IMalloc* malloc = br::DxcScalableMalloc::Instance(); malloc && create2) {
+			Check(create2(malloc, CLSID_DxcUtils, IID_PPV_ARGS(&utils)), "DxcUtils on tbbmalloc");
+			Check(create2(malloc, CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)), "DxcCompiler on tbbmalloc");
+		} else {
+			Check(create(CLSID_DxcUtils, IID_PPV_ARGS(&utils)), "DxcUtils");
+			Check(create(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)), "DxcCompiler");
+		}
 		ComPtr<IDxcIncludeHandler> defaultIncludes;
 		Check(utils->CreateDefaultIncludeHandler(&defaultIncludes), "include handler");
 		detail::RecordingIncludeHandler includes(defaultIncludes);

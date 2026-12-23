@@ -109,8 +109,9 @@ public:
     // dropping those that no longer compile. For an offline tool after the shader sources change. progress gets (done, total).
     struct RecordedShaderReplay {
         std::size_t resolved = 0;
-        // Lines dropped because a generated include they name (a define whose value is a quoted path under a registered
-        // prefix, such as a material program's file) is not in this process's folder: not a compile failure.
+        // Lines not compiled because a generated include they name (a define whose value is a quoted path under a registered
+        // prefix, such as a material program's file) is not in this process's folder: not a compile failure. Kept in the manifest
+        // until PruneRetiredRecordedShaderBundles, for the recompiles that read them (a new dispatch, a renamed program).
         std::size_t sourceMissing = 0;
         std::size_t failed = 0; // lines dropped because they no longer compile
         // Lines skipped, not compiled, because a generated include they name is one this build no longer makes
@@ -124,7 +125,7 @@ public:
     // Compiles the lines the last replay skipped as unwanted whose generated includes are wanted now: for an offline compile that
     // has identified its content's programs since (also while the replay still runs). Returns the lines compiled.
     std::size_t CompileSkippedRecordedShaderBundles();
-    // Drops from the compile manifest the lines the replay skips as retired (above), and those that name `deletedIncludes`
+    // Drops from the compile manifest the lines the replay skips as retired or missing (above), and those that name `deletedIncludes`
     // (generated files about to be deleted: ProgramSourceStore::PlanPrune), once nothing reads them: the offline compile's last
     // step, after its renames of known programs read their old lines. Returns the lines dropped.
     std::size_t PruneRetiredRecordedShaderBundles(const std::vector<std::string>& deletedIncludes = {});

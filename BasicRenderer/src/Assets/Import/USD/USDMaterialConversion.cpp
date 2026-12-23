@@ -891,11 +891,13 @@ namespace USDLoader {
 	}
 
 	std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention,
-		bool preservePackedChannels)
+		bool preservePackedChannels, bool keepNormalAlpha, std::uint8_t alphaCoverageReference)
 	{
 		return logicalPath + "|semantic:" + std::to_string(static_cast<uint32_t>(semantic)) +
 			(preferSRGB ? "|srgb" : "|linear") +
-			"|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention)) + (preservePackedChannels ? "|packed" : "");
+			"|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention)) + (preservePackedChannels ? "|packed" : "") +
+			(keepNormalAlpha ? "|normalalpha" : "") +
+			(alphaCoverageReference != 0u ? "|coverage:" + std::to_string(alphaCoverageReference) : std::string());
 	}
 
 	std::shared_ptr<TextureAsset> LoadUsdTextureAsset(
@@ -904,13 +906,16 @@ namespace USDLoader {
 		TextureSemantic semantic,
 		bool preferSRGB,
 		NormalMapConvention normalConvention,
-		bool preservePackedChannels)
+		bool preservePackedChannels,
+		bool keepNormalAlpha,
+		std::uint8_t alphaCoverageReference)
 	{
 		if (logicalPath.empty()) {
 			return nullptr;
 		}
 
-		const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention, preservePackedChannels);
+		const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention, preservePackedChannels,
+			keepNormalAlpha, alphaCoverageReference);
 		if (auto it = loadingCache.textureCache.find(cacheKey); it != loadingCache.textureCache.end()) {
 			return it->second;
 		}
@@ -938,6 +943,8 @@ namespace USDLoader {
 
 		br::textures::TextureRequest request;
 		request.processing = MakeMaterialTextureProcessingSettings(semantic, preferSRGB, {}, preservePackedChannels, normalConvention);
+		request.processing.keepNormalAlpha = keepNormalAlpha;
+		request.processing.alphaCoverageReference = alphaCoverageReference;
 		request.preferSRGB = preferSRGB;
 		request.debugName = logicalPath;
 		if (std::error_code ec; std::filesystem::is_regular_file(resolvedPath, ec)) {
@@ -967,7 +974,8 @@ namespace USDLoader {
 		const UsdStageRefPtr& stage,
 		TextureSemantic semantic,
 		bool preferSRGB,
-		NormalMapConvention normalConvention)
+		NormalMapConvention normalConvention,
+		bool keepNormalAlpha = false)
 	{
 		if (binding.texture || binding.sourcePath.empty()) {
 			return;
@@ -976,10 +984,24 @@ namespace USDLoader {
 		if (binding.sourceColorSpace != TextureSourceColorSpace::Default) {
 			preferSRGB = binding.sourceColorSpace == TextureSourceColorSpace::Srgb;
 		}
-		binding.texture = LoadUsdTextureAsset(binding.sourcePath, stage, semantic, preferSRGB, normalConvention);
+		binding.texture = LoadUsdTextureAsset(binding.sourcePath, stage, semantic, preferSRGB, normalConvention, false, keepNormalAlpha);
 	}
 
-	void LoadSourcePathTextures(MaterialDescription& result, const UsdStageRefPtr& stage, bool loadMaterialTextures)
+	void KeepCutOutCoverage(MaterialDescription& result, const UsdStageRefPtr& stage)
+	{
+		const std::uint8_t reference = AlphaCoverageReference(result.blendState == BlendState::BLEND_STATE_MASK, result.alphaCutoff,
+			result.diffuseColor.w * result.opacity.factor.Get());
+		if (reference == 0u || !result.baseColor.texture || result.baseColor.sourcePath.empty()) {
+			return;
+		}
+		const bool srgb = result.baseColor.sourceColorSpace != TextureSourceColorSpace::Raw;
+		if (auto texture = LoadUsdTextureAsset(result.baseColor.sourcePath, stage, TextureSemantic::BaseColor, srgb, NormalMapConvention::DirectX,
+				false, false, reference)) {
+			result.baseColor.texture = std::move(texture);
+		}
+	}
+
+	void LoadSourcePathTextures(MaterialDescription& result, const UsdStageRefPtr& stage, bool loadMaterialTextures, bool skyrim)
 	{
 		if (!loadMaterialTextures) {
 			return;
@@ -1003,13 +1025,14 @@ namespace USDLoader {
 		}
 
 		LoadSourcePathTextureBinding(result.baseColor, stage, TextureSemantic::BaseColor, true, NormalMapConvention::DirectX);
+		KeepCutOutCoverage(result, stage);
 		LoadSourcePathTextureBinding(result.metallic, stage, TextureSemantic::Metallic, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.roughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.emissive, stage, TextureSemantic::Emissive, true, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.opacity, stage, TextureSemantic::Opacity, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.aoMap, stage, TextureSemantic::AO, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.heightMap, stage, TextureSemantic::Height, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.normal, stage, TextureSemantic::Normal, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.normal, stage, TextureSemantic::Normal, false, NormalMapConvention::DirectX, skyrim);
 		LoadSourcePathTextureBinding(result.openPBRTextures.coatColor, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.openPBRTextures.coatWeight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
 		LoadSourcePathTextureBinding(result.openPBRTextures.coatRoughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
@@ -1171,7 +1194,7 @@ namespace USDLoader {
 			if (opacity) result.opacity.factor = *opacity;
 			ApplyBrniflyMaterialMetadata(result, material.GetPrim());
 			PromoteParallaxHeightSourceFromBaseColor(result, stage, loadMaterialTextures);
-			LoadSourcePathTextures(result, stage, loadMaterialTextures);
+			LoadSourcePathTextures(result, stage, loadMaterialTextures, true);
 			ForEachMaterialTextureBinding(result, [](TextureAndConstant& binding) {
 				if (binding.texture && !binding.factor.HasValue()) {
 					binding.factor = 1.0f;

@@ -15,7 +15,10 @@
 #include <string_view>
 #include <vector>
 
-namespace org::modules { class IModuleHost; }
+namespace org::modules {
+	class IModuleHost;
+	struct ComputePipelineDesc;
+}
 namespace br::pipeline { class PipelineRecipe; }
 
 namespace br::example_contributor {
@@ -33,6 +36,10 @@ namespace br::example_contributor {
 	// Compiles the variants' programs and adds the pass (kExtensionId, the visibility epoch, after the material evaluation). Not
 	// kept when path traced: the path tracer does not see the spheres. False (nothing added) when a program does not compile.
 	bool AddBrExampleContributorExtension(br::pipeline::PipelineRecipe& recipe, org::modules::IModuleHost* host, std::string* error = nullptr);
+
+	// The variants' pipelines as a launch with the extension declares them, their programs compiled and their files written, for the
+	// demo's preprocess. After RegisterBrExampleContributorShaders. Empty (logged, and in `error`) when a program does not compile.
+	std::vector<org::modules::ComputePipelineDesc> BrExampleContributorPipelineDescs(org::modules::IModuleHost& host, std::string* error = nullptr);
 
 	// What the variants compiled to (for the demo's example.contributor reply).
 	struct VariantInfo {

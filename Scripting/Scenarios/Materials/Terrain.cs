@@ -79,15 +79,15 @@ public sealed class Terrain : Scenario
 
     static async Task WaitForPrograms(ScenarioContext ctx, int rows)
     {
-        // A cold shader store compiles the terrain program here (the demo is not preprocessed): wait by the clock.
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // A cold shader store compiles the terrain program here (the demo is not preprocessed): wait by the clock that pauses for compiles.
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= rows) {
                 ctx.Log($"terrain: {stats.GetProperty("live_rows").GetInt32()} program rows live after {frame} frames");
                 return;
             }
-            if (clock.Elapsed.TotalSeconds > 40) throw new TimeoutException("the terrain and sphere programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 40.0) throw new TimeoutException("the terrain and sphere programs did not go live");
             await ctx.NextFrame();
         }
     }

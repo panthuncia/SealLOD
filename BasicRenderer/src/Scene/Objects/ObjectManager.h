@@ -169,6 +169,9 @@ public:
 	// Owner-thread entry: seals nothing itself, it schedules PublishDesiredBufferState
 	// on a worker so the renderer thread never enters the state-graph mutex.
 	void ScheduleDesiredBufferStatePublish();
+	/** @brief Renderer shutdown: joins the publish task and publishes no more. It uses the request service, which the renderer
+	 * frees before this manager. */
+	void StopDesiredBufferStatePublish();
 	br::render::ArtifactVersionHandle DesiredBufferStateHandle() const;
 	br::render::DesiredObjectBufferStateCut DesiredBufferStateCut() const;
 	br::render::DesiredObjectBufferGateState DesiredBufferGateState() const;

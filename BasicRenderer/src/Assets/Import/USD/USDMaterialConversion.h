@@ -76,9 +76,12 @@ namespace USDLoader {
     // preservePackedChannels: keep every channel (a packed map read per channel, as SARP's Community Shaders RMAOS and feature
     // maps; OP11.5b), not the semantic's reduced format.
     std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB,
-        NormalMapConvention normalConvention, bool preservePackedChannels = false);
+        NormalMapConvention normalConvention, bool preservePackedChannels = false, bool keepNormalAlpha = false,
+        std::uint8_t alphaCoverageReference = 0);
+    // keepNormalAlpha and alphaCoverageReference: TextureProcessingSettings' (Assets/Texture.h).
     std::shared_ptr<TextureAsset> LoadUsdTextureAsset(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage,
-        TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention, bool preservePackedChannels = false);
+        TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention, bool preservePackedChannels = false,
+        bool keepNormalAlpha = false, std::uint8_t alphaCoverageReference = 0);
     std::string NormalizeObjectReyesWhitelistPath(std::string_view path);
     bool MaterialUsesWhitelistedTexture(const MaterialDescription& desc,
         const std::vector<std::string>& textureWhitelist);
@@ -96,7 +99,11 @@ namespace USDLoader {
     // (2 emissive, 5 RMAOS, 6 and 7 the feature maps), the OpenPBR model and MaterialDescription::skyrimPbr.
     std::optional<org::materials::skyrim::CommunityShadersPbrInputs> ReadBrniflyCommunityShadersPbr(const pxr::UsdPrim& prim);
     void ApplyBrniflyCommunityShadersPbr(MaterialDescription& result, const pxr::UsdPrim& prim);
-    void LoadSourcePathTextures(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures);
+    // `skyrim`: a Skyrim material, whose normal map's alpha is its specular mask.
+    void LoadSourcePathTextures(MaterialDescription& result, const pxr::UsdStageRefPtr& stage, bool loadMaterialTextures, bool skyrim = false);
+    // The loaded base colour again, its mips keeping their coverage at the material's cutoff, when the material is a cut-out (its
+    // alpha test may be the mesh's, known after its textures were requested). Nothing for any other material.
+    void KeepCutOutCoverage(MaterialDescription& result, const pxr::UsdStageRefPtr& stage);
     void ProcessMaterial(const pxr::UsdShadeMaterial& material, const pxr::UsdStageRefPtr& stage,
         const InMemoryStageOptions& stageOptions, bool isUSDZ, const std::string& directory,
         bool loadMaterialTextures);

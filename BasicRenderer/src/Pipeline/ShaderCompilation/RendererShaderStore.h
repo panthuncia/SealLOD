@@ -53,7 +53,9 @@ inline constexpr uint32_t kBundleLayoutVersion = 1;
 
 // Opened on first use. The cache root must be chosen by then.
 org::services::ShaderStore& Store();
-// The folder every shader path is relative to: the executable's.
+// The folder every shader path is relative to, with shaders/ and the modules' staged shader folders: the executable's, or
+// BR_SHADER_ROOT's when set (an executable kept from another build then compiles its own sources). Generated sources go to its
+// generated/ folder. The store names files relative to it, so trees of the same contents share artifacts wherever they are.
 const std::filesystem::path& SourceRoot();
 // The loaded dxcompiler.dll's contents, hashed once. Contents, not path or time: the offline preprocessor and the
 // installed renderer load byte-identical copies from different folders.

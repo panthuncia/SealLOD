@@ -117,9 +117,13 @@ namespace br::staticimport
 		std::size_t graphOwnedLastSceneGroupCount{ 0 };
 		std::size_t graphOwnedMembershipChangesSinceCheckpoint{ 0 };
 		std::chrono::steady_clock::time_point graphOwnedDirtySince{};
-		// The last event-less drain that retried a scene cut because the draw records need more geometry than the last scene covers.
+		// The next time a scene cut may be retried because the draw records need more geometry than the last scene covers.
 		std::chrono::steady_clock::time_point graphOwnedGeometryRetryAt{};
+		// The next look for a stalled publication, and since when each unfinished state has lasted.
+		std::chrono::steady_clock::time_point graphOwnedPublicationCheckAt{};
 		std::chrono::steady_clock::time_point graphOwnedLastSceneDiagnostic{};
+		std::chrono::steady_clock::time_point graphOwnedSceneInFlightSince{};
+		std::chrono::steady_clock::time_point graphOwnedNoPagesSince{};
 		std::chrono::steady_clock::time_point graphOwnedBlockedSuccessorSince{};
 		std::chrono::steady_clock::time_point graphOwnedUnchangedDirtyCutSince{};
 		std::uint64_t nextPublishTicketID{ 1 };

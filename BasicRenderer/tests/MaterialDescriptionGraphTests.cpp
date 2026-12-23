@@ -1079,6 +1079,7 @@ def Xform "W"
 		Require(preview && preview->kind == MaterialGraphSourceKind::Network, "the UsdPreviewSurface network reads: " + why);
 		const std::vector<USDLoader::MaterialNetworkImage> images = USDLoader::MaterialNetworkImages(preview->network);
 		Require(images.size() == 1u && images[0].file == "albedo.png" && images[0].srgb, "the preview reads albedo.png as sRGB");
+		Require(!images[0].redOnly && images[0].alphaCoverageReference == 128u, "the preview's cut-out tests albedo.png's alpha at its threshold, 0.5");
 		MaterialGraphSource previewSource = *preview;
 		// Its primvar reader of "st" is the mesh's texture set, not a named stream.
 		USDLoader::BindNetworkUvSets(previewSource.network, { "st" });
@@ -1145,6 +1146,26 @@ def Xform "W"
 			Require(!png(8, 2, "gAMA", 100000) && png(16, 2, "sRGB", 0) && png(8, 0, "gAMA", 45455), "a PNG's own colour space wins");
 			const auto bc5 = br::import::ReadImageHeader(rgNormal);
 			Require(bc5 && bc5->twoChannelUnorm && !*br::import::AutoColorSpaceIsSrgb(*bc5), "a BC5 file is two-channel and raw");
+
+			// A legacy DDS with a D3DFMT float code (113, A16B16G16R16F), and a KTX2 by its descriptor's transfer function.
+			std::vector<std::uint8_t> half(128, 0u);
+			std::copy_n("DDS ", 4, half.begin());
+			half[80] = 4u; // DDPF_FOURCC
+			half[84] = 113u;
+			const auto halfHeader = br::import::ReadImageHeader(half);
+			Require(halfHeader && halfHeader->channels == 4u && !*br::import::AutoColorSpaceIsSrgb(*halfHeader), "a legacy half-float DDS is raw");
+			const auto ktx2 = [](std::uint8_t format, std::uint8_t transfer) {
+				const std::array<std::uint8_t, 12> identifier{ 0xAB, 'K', 'T', 'X', ' ', '2', '0', 0xBB, '\r', '\n', 0x1A, '\n' };
+				std::vector<std::uint8_t> b(128, 0u);
+				std::copy(identifier.begin(), identifier.end(), b.begin());
+				b[12] = format; // vkFormat
+				b[48] = 80u;    // the descriptor's offset
+				b[80 + 14] = transfer;
+				return br::import::ReadImageHeader(b);
+			};
+			const auto srgbKtx2 = ktx2(146u, 2u), linearKtx2 = ktx2(141u, 1u);
+			Require(srgbKtx2 && *br::import::AutoColorSpaceIsSrgb(*srgbKtx2), "an sRGB BC7 KTX2 is sRGB");
+			Require(linearKtx2 && linearKtx2->twoChannelUnorm && !*br::import::AutoColorSpaceIsSrgb(*linearKtx2), "a BC5 KTX2 is two-channel and raw");
 		}
 
 		// Displacement (W138) and BRNifly's content (W139) keep their descriptions.

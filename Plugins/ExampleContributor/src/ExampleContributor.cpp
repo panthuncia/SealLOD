@@ -106,11 +106,7 @@ namespace example_contributor {
 						bindings.pipelines.emplace_back();
 						continue;
 					}
-					std::vector<const org::modules::ShaderInterface*> interfaces{ surfaceWrite, view };
-					if (variant.records) interfaces.push_back(recordWrite);
-					bindings.pipelines.push_back(m_pipelines->DeclarePipeline(org::modules::ComputePipeline(
-						Wide(kShaderPrefix) + L"exampleContributor.hlsl", L"ExampleContributorCS", "ExampleContributor.Surface[" + variant.name + "]",
-						VariantDefines(variant, interfaces))));
+					bindings.pipelines.push_back(m_pipelines->DeclarePipeline(VariantPipelineDesc(variant, *m_interfaces)));
 				}
 				return bindings;
 			}
@@ -182,6 +178,13 @@ namespace example_contributor {
 		};
 
 	} // namespace
+
+	org::modules::ComputePipelineDesc VariantPipelineDesc(const Variant& variant, const org::modules::IShaderInterfaceService& interfaces) {
+		std::vector<const org::modules::ShaderInterface*> used{ interfaces.FindInterface(kSurfaceWriteInterface), interfaces.FindInterface(kViewInterface) };
+		if (variant.records) used.push_back(interfaces.FindInterface(kSurfaceRecordWriteInterface));
+		return org::modules::ComputePipeline(Wide(kShaderPrefix) + L"exampleContributor.hlsl", L"ExampleContributorCS",
+			"ExampleContributor.Surface[" + variant.name + "]", VariantDefines(variant, used));
+	}
 
 	std::unique_ptr<org::IRenderGraphExtension> MakeExtension(Options options) { return std::make_unique<Extension>(std::move(options)); }
 

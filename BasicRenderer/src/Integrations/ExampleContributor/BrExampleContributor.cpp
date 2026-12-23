@@ -64,6 +64,37 @@ namespace br::example_contributor {
 			return a;
 		}
 
+		// The two variants, their programs compiled through the materials module's contributor API with the renderer's host injected.
+		// The coat variant stores records (ContributorOptions::records). recordUsage: a launch's programs are known usage; the
+		// preprocess's are not, or it would compile a content program's variants for them. False when a program does not compile.
+		bool MakeVariants(bool recordUsage, std::vector<::example_contributor::Variant>& variants, std::vector<VariantInfo>& infos, std::string* error) {
+			const br::render::ContributorProgramHost programHost = br::render::GetContributorProgramHost();
+			for (const bool coat : { false, true }) {
+				::org::materials::ContributorOptions programOptions = programHost.options;
+				programOptions.records = true;
+				if (!recordUsage) programOptions.usageOptions.clear();
+				programOptions.usageName = coat ? "example contributor (coat)" : "example contributor (plain)";
+				const ::org::materials::ContributorProgram program = ::org::materials::RegisterContributorProgram(
+					org::materials::graph::library::BuildOpenPBRSurface(VariantArguments(coat)), *programHost.providers, programOptions);
+				if (!program.ok) {
+					const std::string why = std::string(coat ? "coat" : "plain") + ": " + program.error;
+					spdlog::error("Example contributor: the {} program does not compile", why);
+					if (error) *error = why;
+					return false;
+				}
+				::example_contributor::Variant variant;
+				variant.name = coat ? "coat" : "plain";
+				variant.defines = program.defines;
+				variant.block = program.block;
+				for (const auto& define : program.defines) variant.records = variant.records || define.name == L"MATERIALS_CONTRIBUTOR_RECORD_WORDS";
+				variants.push_back(std::move(variant));
+				infos.push_back({ coat ? "coat" : "plain", program.key, program.recordWords, program.closures });
+				spdlog::info("Example contributor: {} program {:016x} ({} closures, {} record words, records {})", coat ? "coat" : "plain",
+					program.key, program.closures, program.recordWords, variants.back().records);
+			}
+			return true;
+		}
+
 	} // namespace
 
 	void RegisterBrExampleContributorShaders(org::modules::IModuleHost& host, const std::filesystem::path& shaderDirectory,
@@ -99,38 +130,25 @@ namespace br::example_contributor {
 		// After the frame's material evaluation: the classification reset the record cursor, and the passes that read the
 		// surface and the depth come later.
 		options.where = org::ExternalInsertPoint::After("EvaluateMaterialGroupsPass");
-		// The programs, through the materials module's contributor API with the renderer's host injected. The coat variant stores
-		// records (ContributorOptions::records).
-		const br::render::ContributorProgramHost programHost = br::render::GetContributorProgramHost();
 		std::vector<VariantInfo> infos;
-		for (const bool coat : { false, true }) {
-			::org::materials::ContributorOptions programOptions = programHost.options;
-			programOptions.records = true;
-			programOptions.usageName = coat ? "example contributor (coat)" : "example contributor (plain)";
-			const ::org::materials::ContributorProgram program = ::org::materials::RegisterContributorProgram(
-				org::materials::graph::library::BuildOpenPBRSurface(VariantArguments(coat)), *programHost.providers, programOptions);
-			if (!program.ok) {
-				const std::string why = std::string(coat ? "coat" : "plain") + ": " + program.error;
-				spdlog::error("Example contributor: the {} program does not compile", why);
-				if (error) *error = why;
-				return false;
-			}
-			::example_contributor::Variant variant;
-			variant.name = coat ? "coat" : "plain";
-			variant.defines = program.defines;
-			variant.block = program.block;
-			for (const auto& define : program.defines) variant.records = variant.records || define.name == L"MATERIALS_CONTRIBUTOR_RECORD_WORDS";
-			options.variants.push_back(std::move(variant));
-			infos.push_back({ coat ? "coat" : "plain", program.key, program.recordWords, program.closures });
-			spdlog::info("Example contributor: {} program {:016x} ({} closures, {} record words, records {})", coat ? "coat" : "plain",
-				program.key, program.closures, program.recordWords, options.variants.back().records);
-		}
+		if (!MakeVariants(true, options.variants, infos, error)) return false;
 		{
 			std::scoped_lock lock(VariantsMutex());
 			VariantsState() = std::move(infos);
 		}
 		recipe.AddExtension(std::string(kExtensionId), [options] { return ::example_contributor::MakeExtension(options); }, br::render::kVisibilityEpoch);
 		return true;
+	}
+
+	std::vector<org::modules::ComputePipelineDesc> BrExampleContributorPipelineDescs(org::modules::IModuleHost& host, std::string* error) {
+		std::vector<org::modules::ComputePipelineDesc> descs;
+		const auto* interfaces = host.GetService<org::modules::IShaderInterfaceService>();
+		if (!interfaces) return descs;
+		std::vector<::example_contributor::Variant> variants;
+		std::vector<VariantInfo> infos;
+		if (!MakeVariants(false, variants, infos, error)) return descs;
+		for (const auto& variant : variants) descs.push_back(::example_contributor::VariantPipelineDesc(variant, *interfaces));
+		return descs;
 	}
 
 	std::vector<VariantInfo> BrExampleContributorVariants() {

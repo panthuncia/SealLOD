@@ -46,10 +46,11 @@ public sealed class CustomSurface : Scenario
 
         // The content path binds the loaded materials to programs of their own: let those land first, or they replace the
         // binding below.
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= 2) break;
-            if (frame > 1500) throw new TimeoutException("the content programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException("the content programs did not go live");
             await ctx.NextFrame();
         }
         await Bind(ctx, file, "M_cs_graph");
@@ -69,11 +70,12 @@ public sealed class CustomSurface : Scenario
         ctx.Commands.Invoke("material.program", new { material = Sphere, file, name = program });
         // The binding goes live when its bin does (material.programs counts the pending rows).
         await ctx.Frames(10);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0) { ctx.Log($"custom-surface: {program} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); break; }
-            if (frame > 1500) throw new TimeoutException($"the program did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"the program did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

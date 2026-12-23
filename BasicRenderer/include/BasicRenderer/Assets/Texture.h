@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -57,11 +58,27 @@ struct TextureProcessingSettings {
     bool allowCpuBootstrapBeforeAsyncProcessing = false;
     bool preferSRGB = false;
     bool preservePackedChannels = false;
+	// A normal map whose alpha is data too (Skyrim's specular mask): a source with an alpha that is not all opaque keeps four
+	// channels; any other keeps two.
+	bool keepNormalAlpha = false;
+	// The alpha a cut-out's material tests this texture against, in 1/255 (AlphaCoverageReference): each generated mip keeps the
+	// first mip's coverage at it. 0: the material does not test the texture's alpha.
+	std::uint8_t alphaCoverageReference = 0;
     NormalMapConvention normalConvention = NormalMapConvention::DirectX;
 	// Zero retains the complete chain. A value N retains mip indices [0, N).
 	uint32_t maxMipLevels = 0;
     std::string sourceIdentity;
 };
+
+// TextureProcessingSettings::alphaCoverageReference of a texture a material tests as factor x alpha against cutoff. 0 when it does
+// not test it, or when no alpha or every alpha passes.
+inline std::uint8_t AlphaCoverageReference(bool alphaTested, float cutoff, float factor = 1.0f)
+{
+    if (!alphaTested || !(factor > 0.0f)) return 0;
+    const float reference = cutoff / factor;
+    if (!(reference > 0.0f) || reference >= 1.0f) return 0;
+    return static_cast<std::uint8_t>((std::clamp)(reference * 255.0f + 0.5f, 1.0f, 254.0f));
+}
 
 inline TextureProcessingSettings MakeMaterialTextureProcessingSettings(
     TextureSemantic semantic,
@@ -126,9 +143,6 @@ struct TextureFileMeta {
 	std::string filePath;
 	ImageFiletype fileType = ImageFiletype::UNKNOWN;
 	ImageLoader loader{};
-	// Nothing writes this yet, so it is true for every texture, and the coverage-preserving mips that need it false never run
-	// (Materials_Cutover.md D189). The processed texture cache's key hashes it.
-	bool alphaIsAllOpaque = true;
     bool preferSRGB = false;
     bool isProcessingCacheArtifact = false;
     TextureLoadPathTelemetry loadPath = TextureLoadPathTelemetry::Unknown;

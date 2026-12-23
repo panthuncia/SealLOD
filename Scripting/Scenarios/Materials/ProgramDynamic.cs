@@ -38,10 +38,11 @@ public sealed class ProgramDynamic : Scenario
 
         // The content path binds the loaded materials to programs of their own: let those land first, or they replace the
         // bindings below.
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= models.Count) break;
-            if (frame > 600) throw new TimeoutException("the content programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 10.0) throw new TimeoutException("the content programs did not go live");
             await ctx.NextFrame();
         }
         ctx.Commands.Invoke("material.time", new { seconds = 8.0 });
@@ -70,11 +71,12 @@ public sealed class ProgramDynamic : Scenario
         ctx.Commands.Invoke("material.program", new { material = TimeSphere, file, name = timeProgram });
         // The bindings go live when their bins do (material.programs counts the pending rows).
         await ctx.Frames(10);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0) { ctx.Log($"program-dynamic: {offsetProgram}, {timeProgram} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); break; }
-            if (frame > 600) throw new TimeoutException($"the programs did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 10.0) throw new TimeoutException($"the programs did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

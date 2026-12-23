@@ -3,6 +3,7 @@
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <exception>
 #include <format>
@@ -16,6 +17,7 @@
 
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/Materials/Programs/BrProgramHostInterface.h"
+#include "Pipeline/ShaderCompilation/CompileCostReport.h"
 #include "Render/PassBuilders.h"
 #include "Render/ShaderAPI.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
@@ -25,6 +27,9 @@ namespace br::render {
 	namespace {
 		constexpr const wchar_t* kPathTraceLibrary = L"Shaders/PathTracing/pathTrace.lib.hlsl";
 		constexpr const wchar_t* kPathTraceTarget = L"lib_6_10";
+
+		// Closest hits Select asked for whose compiles have not ended (PathTraceProgramsCompiling).
+		std::atomic<uint32_t> g_programsCompiling{ 0 };
 
 		std::string Narrow(const std::wstring& text) {
 			std::string out;
@@ -115,6 +120,8 @@ namespace br::render {
 		return requested;
 	}
 
+	uint32_t PathTraceProgramsCompiling() { return g_programsCompiling.load(std::memory_order_acquire); }
+
 	bool PathTraceSceneTransmits() {
 		const auto set = BrMaterialPathTraceProgramSet();
 		return set && set->transmits;
@@ -193,6 +200,7 @@ namespace br::render {
 			PathTraceProgramLibrary library;
 			std::vector<size_t> mains; // the mains it counts for
 			uint64_t cost = 0;         // estimated: the program's text, twice with transmission (its lobe and interior events)
+			bool transmits = false;
 		};
 		std::vector<Work> work;
 		for (size_t g = 0; g < sharing.size(); ++g) {
@@ -209,7 +217,7 @@ namespace br::render {
 					if (library.library.path.empty()) continue;
 					const uint64_t cost = (index < programUnion.cost.size() ? programUnion.cost[index] : 1u) * (transmits && sceneTransmits ? 2u : 1u);
 					const auto [found, added] = byDefines.try_emplace(library.library.defines, work.size());
-					if (added) work.push_back({ g, std::move(library), {}, cost });
+					if (added) work.push_back({ g, std::move(library), {}, cost, transmits && sceneTransmits });
 					work[found->second].mains.push_back(m);
 				}
 			}
@@ -220,6 +228,7 @@ namespace br::render {
 		std::mutex failedMutex;
 		// Each lane takes the next closest hit until none is left: their compiles take from seconds to minutes, so a lane that
 		// drew a long one holds no other back, and no union waits for another's slowest (D138).
+		br::CompileCostReport report;
 		std::atomic<size_t> next{ 0 };
 		const size_t lanes = (std::min)(work.size(), size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
 		TaskSchedulerManager::GetInstance().ParallelFor("br::render::PrecompilePathTraceProgramLibraries", lanes, [&](std::size_t) {
@@ -227,7 +236,9 @@ namespace br::render {
 				const Work& hit = work[item];
 				const ShaderLibraryBundle& main = mains[sharing[hit.group].front()].library;
 				try {
-					CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), hit.library.library);
+					report.Time(hit.transmits ? "closest hit, transmitting" : "closest hit", hit.cost, [&] {
+						CompileProgramLibrary(kPathTraceLibrary, kPathTraceTarget, {}, main.slotNames.get(), hit.library.library);
+					});
 					compiled.fetch_add(hit.mains.size(), std::memory_order_relaxed);
 				} catch (const std::exception& error) {
 					spdlog::error("Path tracer program closest hits: {} did not compile: {}", hit.library.hitGroup, error.what());
@@ -239,6 +250,7 @@ namespace br::render {
 				}
 			}
 		});
+		report.Log("path tracer closest hits");
 		result.compiled = compiled.load();
 		return result;
 	}
@@ -295,6 +307,7 @@ namespace br::render {
 				const auto found = m_shared->libraries.find(key);
 				if (found == m_shared->libraries.end()) {
 					m_shared->libraries.emplace(key, Shared::State::Compiling);
+					g_programsCompiling.fetch_add(1, std::memory_order_acq_rel);
 					TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::ShaderCompile, "PathTracePrograms::Compile",
 						[shared = m_shared, key, mainPath = base.libraryPath, target = base.target, mainDefines = base.defines, library]() {
 							Shared::State state = Shared::State::Failed;
@@ -310,6 +323,7 @@ namespace br::render {
 								shared->libraries[key] = state;
 							}
 							shared->finished.fetch_add(1, std::memory_order_acq_rel);
+							g_programsCompiling.fetch_sub(1, std::memory_order_acq_rel);
 						});
 					compiling = true;
 					selection.awaitingProxy = selection.awaitingProxy || program.proxy;

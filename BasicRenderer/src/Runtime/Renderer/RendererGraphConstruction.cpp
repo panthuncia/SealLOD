@@ -1353,7 +1353,11 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
         if (out.visibilityBuffer)
             m_pViewManager->AttachVisibilityBuffer(build.inputs.primaryViewID, out.visibilityBuffer, build.inputs.frameInterface.visibilityHeadPointers);
     }
-    if (build.Declares(br::render::kShadingEpoch)) m_pathTraceState = build.Outputs(br::render::kShadingEpoch).pathTraceState;
+    if (build.Declares(br::render::kShadingEpoch)) {
+        const auto& out = build.Outputs(br::render::kShadingEpoch);
+        m_pathTraceState = out.pathTraceState;
+        m_rayTracedSubsurfaceAttached = out.rayTracedSubsurface;
+    }
 }
 
 std::string Renderer::DumpFrameGraphMemory() {
@@ -1904,7 +1908,8 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
         }
         {
             // OP10.7: the ray traced subsurface after lighting, deferred or stochastic (RayTracedSubsurfacePass.h). Lighting leaves the
-            // local fallback out of the diffuse while this graph has the pass (PerFrameCB::subsurfaceRayTraced).
+            // local fallback out of the diffuse while the attached graph has the pass and the scene a BVH (PerFrameCB::
+            // subsurfaceRayTraced).
             // OP10.8: where it is not built (no clustered ray tracing, the pass off, or deferred with shadow maps and no BVH), the
             // screen-space subsurface (ScreenSpaceSubsurfacePass.h): deferred shading writes its split, the pass spreads it.
             const bool pathTraced = recipe.Contains<br::pipeline::PathTracingTechnique>();
@@ -1916,7 +1921,7 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
                 screenSpaceResources);
             if (subsurface) BuildRayTracedSubsurfacePasses(&graph, m_clodRayTracingSystem, in.clodSlabs);
             if (screenSpace) BuildScreenSpaceSubsurfacePass(&graph, std::move(screenSpaceResources));
-            m_rayTracedSubsurfaceBuilt.store(subsurface, std::memory_order_release);
+            out.rayTracedSubsurface = subsurface;
             // D160: the opaque background raster's forward bucket refracts through, for CLod's transparent geometry only
             // (TransmissionBackgroundPass.h).
             if (!pathTraced && recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) BuildTransmissionBackgroundPasses(&graph);

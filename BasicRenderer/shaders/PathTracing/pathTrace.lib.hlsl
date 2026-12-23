@@ -176,7 +176,20 @@ struct PathTracePayload
 // OP10.9: with ENTER, the object's volume absorbs (Beer-Lambert): payload.medium holds its INTERIOR words, whose sigma_a ray
 // generation applies over every segment until the path leaves (one medium: a nested one replaces it until then, W230).
 #define PATH_TRACE_INTERIOR_ABSORB 0x80u
+// The next ray takes no bounce: it goes on through a surface with specular transmission, or on inside a thick one's object (an
+// internal reflection). pathTracingMaxBounces counts what light scatters off, so a path that ends at an object's far interface
+// would show every clear object black. At most PATH_TRACE_MAX_FREE_CROSSINGS per path; ray generation hands the count so far to
+// each hit in interiorEvent's high half, whose bounce number stays the hit's index along the path.
+#define PATH_TRACE_INTERIOR_FREE 0x100u
+#define PATH_TRACE_INTERIOR_CROSSINGS_SHIFT 16u
+#define PATH_TRACE_MAX_FREE_CROSSINGS 16u
 #define PATH_TRACE_INTERIOR_MAX_DEPTH 4u
+
+// Whether the path goes on after a hit whose sampled ray takes a bounce: the light sample shares with the BSDF ray only then.
+bool PathTraceBouncesLeft(uint hitIndex, uint freeCrossings)
+{
+    return hitIndex - freeCrossings + 1u < CLOD_RT_PT_MAX_BOUNCES;
+}
 
 #if SLAB_SURFACE_TRANSMISSION
 // Whether every closure that transmits is thin-walled: a Slab closure transmits only through its folded diffuse transmission,
@@ -195,6 +208,17 @@ bool PathTraceThinTransmission(MaterialsLightingSurface s)
         }
     }
     return true;
+}
+
+// Whether a Slab closure of the surface transmits specularly (PATH_TRACE_INTERIOR_FREE).
+bool PathTraceSpecularTransmission(MaterialsLightingSurface s)
+{
+    bool found = false;
+    [unroll]
+    for (uint c = 0u; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c) {
+        found = found || ((s.transmitting & (1u << c)) != 0u && s.closures[c].kind == SLAB_CLOSURE_KIND_SLAB && s.closures[c].p2.w < 0.0f);
+    }
+    return found;
 }
 #endif
 
@@ -688,7 +712,8 @@ void PathTraceRayGen()
     float3 walkProfileEnergy = 0.0f.xxx;
     float walkMultipleP = 1.0f;
 #endif
-    for (uint bounce = 0u; bounce < maxBounces;) {
+    uint freeCrossings = 0u; // Hits that took no bounce (PATH_TRACE_INTERIOR_FREE).
+    for (uint bounce = 0u; bounce < maxBounces + freeCrossings;) {
         PathTracePayload payload = (PathTracePayload)0;
         payload.rngState = rng.state;
         payload.rngIncrement = rng.increment;
@@ -701,7 +726,8 @@ void PathTraceRayGen()
         payload.wavelength = wavelength;
 #endif
 #if SLAB_SURFACE_TRANSMISSION
-        payload.interiorEvent = inWalk ? (PATH_TRACE_INTERIOR_WALK | (walkProbe ? PATH_TRACE_INTERIOR_PROBE : 0u)) : 0u;
+        payload.interiorEvent = (inWalk ? (PATH_TRACE_INTERIOR_WALK | (walkProbe ? PATH_TRACE_INTERIOR_PROBE : 0u)) : 0u)
+            | (freeCrossings << PATH_TRACE_INTERIOR_CROSSINGS_SHIFT);
 #endif
 
         const uint twoStateFlag = bounce == 0u ? CLOD_RT_PT_FLAG_OMM_2_STATE_PRIMARY : CLOD_RT_PT_FLAG_OMM_2_STATE_SECONDARY;
@@ -871,6 +897,9 @@ void PathTraceRayGen()
         }
         ray.Origin = payload.nextOrigin;
 #if SLAB_SURFACE_TRANSMISSION
+        if ((payload.interiorEvent & PATH_TRACE_INTERIOR_FREE) != 0u && !guidesOnly) {
+            ++freeCrossings;
+        }
         if ((payload.interiorEvent & PATH_TRACE_INTERIOR_THIN) != 0u) {
             ray.Origin = payload.throughOrigin;
         }
@@ -1094,7 +1123,17 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     const float3 facingNormal = dot(geometricNormalWS, -rayDirection) >= 0.0f ? geometricNormalWS : -geometricNormalWS;
     const float magnitude = max(abs(position.x), max(abs(position.y), abs(position.z)));
     payload.nextOrigin = position + facingNormal * max(0.02f, magnitude * 3e-7f);
+#if PATH_TRACE_PAYLOAD_INTERIOR
+    const uint freeCrossings = payload.interiorEvent >> PATH_TRACE_INTERIOR_CROSSINGS_SHIFT;
+#else
+    const uint freeCrossings = 0u;
+#endif
+    const bool bouncesLeft = PathTraceBouncesLeft(payload.bounce, freeCrossings);
 #if SLAB_SURFACE_TRANSMISSION
+    // The directions whose ray takes no bounce (PATH_TRACE_INTERIOR_FREE): across a specularly transmitting surface, and every one
+    // from inside a thick object.
+    const bool freeThrough = freeCrossings < PATH_TRACE_MAX_FREE_CROSSINGS && PathTraceSpecularTransmission(context.lit);
+    const bool freeInside = freeThrough && g_SlabTransmissionInside && !PathTraceThinTransmission(context.lit);
     // A ray that crosses the surface (a transmission lobe's) spawns on the far side (OP10.4).
     payload.throughOrigin = position - facingNormal * max(0.02f, magnitude * 3e-7f);
     payload.interiorEvent = 0u;
@@ -1118,7 +1157,11 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         // A light a BSDF ray can also find shares it with that ray (PathMissRadiance), by the balance heuristic. After the
         // last bounce no BSDF ray is traced, so the light sample takes it all.
         float misWeight = 1.0f;
-        if (light.lightPdf > 0.0f && payload.bounce + 1u < CLOD_RT_PT_MAX_BOUNCES) {
+        bool rayFindsLight = bouncesLeft;
+#if SLAB_SURFACE_TRANSMISSION
+        rayFindsLight = rayFindsLight || freeInside || (freeThrough && dot(facingNormal, light.direction) < 0.0f);
+#endif
+        if (light.lightPdf > 0.0f && rayFindsLight) {
             misWeight = light.lightPdf / (light.lightPdf + PathBsdfPdf(context, light.direction));
         }
         const float3 unoccluded = PathBsdfEval(context, light.direction) * light.radiance / light.pdf * misWeight;
@@ -1141,6 +1184,9 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         payload.weight = weight;
         payload.nextDirection = PathTracePackDirection(nextDirection);
 #if SLAB_SURFACE_TRANSMISSION
+        if (freeInside || (freeThrough && dot(facingNormal, nextDirection) < 0.0f)) {
+            payload.interiorEvent |= PATH_TRACE_INTERIOR_FREE;
+        }
         if (dot(facingNormal, nextDirection) < 0.0f) {
             // Through the surface: across a thin wall (OP10.5), or into the object from its front side, out of it from its back.
             payload.interiorEvent |= PathTraceThinTransmission(context.lit) ? PATH_TRACE_INTERIOR_THIN | closedWallEvent
@@ -1174,6 +1220,7 @@ void PathTraceShadeWalkExit(inout PathTracePayload payload, PathBsdfContext cont
     rng.increment = payload.rngIncrement;
     payload.emitted = 0.0f.xxx;
     const bool probe = (payload.interiorEvent & PATH_TRACE_INTERIOR_PROBE) != 0u;
+    const bool bouncesLeft = PathTraceBouncesLeft(payload.bounce, payload.interiorEvent >> PATH_TRACE_INTERIOR_CROSSINGS_SHIFT);
     payload.interiorEvent = 0u;
     payload.medium = uint4(asuint(t), PathTracePackDirection(geometricNormalWS), 0u, 0u);
     // A walk's segment arrives from inside (outward along the ray); the hybrid's probe from outside (outward against it).
@@ -1203,7 +1250,7 @@ void PathTraceShadeWalkExit(inout PathTracePayload payload, PathBsdfContext cont
     const float muL = dot(outward, light.direction);
     if (light.valid && muL > 0.0f) {
         float misWeight = 1.0f;
-        if (light.lightPdf > 0.0f && payload.bounce + 1u < CLOD_RT_PT_MAX_BOUNCES) {
+        if (light.lightPdf > 0.0f && bouncesLeft) {
             misWeight = light.lightPdf / (light.lightPdf + muL * SLAB_INV_PI);
         }
         const float3 unoccluded = PATH_TRACE_EXIT_FACTOR(muL) * (muL * SLAB_INV_PI) * light.radiance / light.pdf * misWeight;

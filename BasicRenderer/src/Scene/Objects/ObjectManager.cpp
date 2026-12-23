@@ -542,6 +542,15 @@ void ObjectManager::ScheduleDesiredBufferStatePublish() {
 	if (!submitted) m_desiredPublishScheduled.store(false, std::memory_order_release);
 }
 
+void ObjectManager::StopDesiredBufferStatePublish() {
+	try {
+		if (m_desiredPublishScope.Valid()) m_desiredPublishScope.CancelAndWait();
+	} catch (const std::exception& error) {
+		spdlog::error("ObjectManager: the desired buffer state's publish failed: {}", error.what());
+	}
+	m_rendererStateRequests = nullptr;
+}
+
 std::uint64_t ObjectManager::PublishDesiredBufferState() {
 	if (!m_rendererStateRequests || !m_uploadService || m_graphBufferBindings.empty()) return 0;
 	std::lock_guard graphStateLock(m_objectBufferGraphStateMutex);

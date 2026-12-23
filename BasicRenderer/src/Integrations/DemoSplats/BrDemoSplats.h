@@ -51,8 +51,8 @@ namespace br::demo_splats {
 
 	// The state's [0].x: false makes every read of the list empty (count 0, the defaults).
 	void SetBrDemoSplatsAvailable(bool available);
-	// Requests and loads the textures records index (at most kMaxTextures; more throw). Needs the extensions (they own the
-	// textures): throws when none is live.
+	// Requests and loads the textures records index (at most kMaxTextures; more throw). The extensions' resources own them;
+	// before the first graph has made those, the textures wait for them.
 	void SetBrDemoSplatsTextures(const std::vector<std::filesystem::path>& files);
 
 	struct BrDemoSplatsStatus {

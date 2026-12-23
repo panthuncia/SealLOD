@@ -508,6 +508,17 @@ namespace br::render {
 
 	size_t RestoreArchivedMaterialProgramSources() { return BrMaterialProgramSources().RestoreArchived(); }
 
+	void PruneGeneratedMaterialProgramSources() {
+		using Store = ::org::materials::ProgramSourceStore;
+		try {
+			auto& store = BrMaterialProgramSources();
+			const auto plan = store.PlanPrune(::org::materials::kProgramPruneMinAge, {}, Store::PruneScope::Generated);
+			if (!plan.files.empty()) store.Prune(plan);
+		} catch (const std::exception& e) {
+			spdlog::warn("Material programs: the generated folder was not pruned: {}", e.what());
+		}
+	}
+
 	void EnsureBrMaterialProviders() {
 		static std::once_flag once;
 		std::call_once(once, [] {

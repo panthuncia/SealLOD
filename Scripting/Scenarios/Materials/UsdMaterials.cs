@@ -99,11 +99,12 @@ public sealed class UsdMaterials : Scenario
 
     static async Task WaitForPrograms(ScenarioContext ctx, string what)
     {
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0 && frame > 2) { ctx.Log($"usd-materials: {what} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); return; }
-            if (frame > 1500) throw new TimeoutException($"usd-materials: {what} did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"usd-materials: {what} did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

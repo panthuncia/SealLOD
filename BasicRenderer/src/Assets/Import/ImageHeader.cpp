@@ -101,6 +101,14 @@ namespace br::import {
 				case 61: case 80: case 81: info.channels = 1; break;
 				case 49: case 83: info.channels = 2; info.twoChannelUnorm = true; break;
 				case 84: info.channels = 2; break;
+				case 11: info.channels = 4; info.bitsPerChannel = 16; break;                                  // R16G16B16A16_UNORM
+				case 24: info.channels = 4; info.bitsPerChannel = 10; break;                                  // R10G10B10A2_UNORM
+				case 35: info.channels = 2; info.bitsPerChannel = 16; info.twoChannelUnorm = true; break;     // R16G16_UNORM
+				case 56: info.channels = 1; info.bitsPerChannel = 16; break;                                  // R16_UNORM
+				case 51: info.channels = 2; break;                                                            // R8G8_SNORM
+				case 31: info.channels = 4; info.tag = ImageHeaderInfo::Tag::Linear; break;                   // R8G8B8A8_SNORM
+				case 6: info.channels = 3; info.bitsPerChannel = 32; info.tag = ImageHeaderInfo::Tag::Linear; break;           // R32G32B32_FLOAT
+				case 26: case 67: info.channels = 3; info.bitsPerChannel = 16; info.tag = ImageHeaderInfo::Tag::Linear; break; // R11G11B10, R9G9B9E5
 				case 95: case 96: info.channels = 3; info.bitsPerChannel = 16; info.tag = ImageHeaderInfo::Tag::Linear; break;
 				case 10: info.channels = 4; info.bitsPerChannel = 16; info.tag = ImageHeaderInfo::Tag::Linear; break;
 				case 2: info.channels = 4; info.bitsPerChannel = 32; info.tag = ImageHeaderInfo::Tag::Linear; break;
@@ -117,7 +125,20 @@ namespace br::import {
 				info.twoChannelUnorm = true;
 			}
 			else if (fourcc == "BC5S") info.channels = 2;
-			else if (flags & 0x4) return std::nullopt; // another FourCC (float formats by D3DFMT code): not read
+			else if (flags & 0x4) {
+				// A D3DFMT code in the FourCC's place: A16B16G16R16, then R16F to A32B32G32R32F.
+				const uint32_t code = Le32(b, 84);
+				if (code == 36) {
+					info.channels = 4;
+					info.bitsPerChannel = 16;
+				}
+				else if (code >= 111 && code <= 116) {
+					info.channels = 1u << ((code - 111) % 3);
+					info.bitsPerChannel = code <= 113 ? 16u : 32u;
+					info.tag = ImageHeaderInfo::Tag::Linear;
+				}
+				else return std::nullopt;
+			}
 			else {
 				const uint32_t bits = Le32(b, 88);
 				const bool alpha = (flags & 0x1) != 0;
@@ -125,6 +146,29 @@ namespace br::import {
 				else if (flags & 0x20000) info.channels = alpha ? 2u : 1u;
 				else if (flags & 0x2) info.channels = 1; // alpha only
 				else return std::nullopt;
+			}
+			return info;
+		}
+
+		// The transfer function of the basic data format descriptor, which every KTX2 file has, states the colour space.
+		std::optional<ImageHeaderInfo> Ktx2(Bytes b) {
+			if (b.size() < 80) return std::nullopt;
+			const size_t transfer = size_t(Le32(b, 48)) + 14;
+			if (transfer >= b.size()) return std::nullopt;
+			ImageHeaderInfo info;
+			info.bitsPerChannel = 8;
+			switch (b[transfer]) {
+			case 1: info.tag = ImageHeaderInfo::Tag::Linear; break; // KHR_DF_TRANSFER_LINEAR
+			case 2: info.tag = ImageHeaderInfo::Tag::Srgb; break;   // KHR_DF_TRANSFER_SRGB
+			default: return std::nullopt;
+			}
+			switch (Le32(b, 12)) { // vkFormat
+			case 9: case 139: info.channels = 1; break;                                     // R8_UNORM, BC4_UNORM
+			case 16: case 141: info.channels = 2; info.twoChannelUnorm = true; break;       // R8G8_UNORM, BC5_UNORM
+			case 23: case 29: info.channels = 3; break;                                     // R8G8B8 UNORM and SRGB
+			case 97: case 143: case 144: info.channels = 4; info.bitsPerChannel = 16; break; // R16G16B16A16_SFLOAT, BC6H
+			case 109: info.channels = 4; info.bitsPerChannel = 32; break;                   // R32G32B32A32_SFLOAT
+			default: info.channels = 4; break;
 			}
 			return info;
 		}
@@ -162,6 +206,7 @@ namespace br::import {
 		if (Starts(bytes, "\x89PNG\r\n\x1a\n")) return Png(bytes);
 		if (Starts(bytes, "\xFF\xD8")) return Jpeg(bytes);
 		if (Starts(bytes, "DDS ")) return Dds(bytes);
+		if (Starts(bytes, "\xABKTX 20\xBB\r\n\x1a\n")) return Ktx2(bytes);
 		if (Starts(bytes, "\x76\x2F\x31\x01")) {
 			ImageHeaderInfo info; // OpenEXR: half or float, linear by definition; channels not read
 			info.bitsPerChannel = 16;

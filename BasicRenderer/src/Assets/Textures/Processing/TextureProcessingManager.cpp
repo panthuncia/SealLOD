@@ -88,15 +88,26 @@ bool SupportsNormalGreenFlip(DXGI_FORMAT format) {
 	}
 }
 
-bool ShouldPreserveAlphaCoverage(const TextureFileMeta& meta, const TextureSourceData& sourceData) {
-	if (!meta.processing.isParticipatingMaterialTexture || meta.alphaIsAllOpaque) {
-		return false;
+// The chain below an uncompressed image. A cut-out thins out at a distance unless each mip keeps the first mip's coverage, so its
+// mips' alpha is scaled to it.
+ScratchImage GenerateProcessedMipChain(const ScratchImage& image, const TextureFileMeta& meta, uint32_t mipLevels) {
+	ScratchImage chain;
+	HRESULT hr = GenerateMipMaps(image.GetImages(), image.GetImageCount(), image.GetMetadata(), TEX_FILTER_DEFAULT, mipLevels, chain);
+	if (FAILED(hr)) {
+		throw std::runtime_error(std::format("TextureProcessingManager: DirectXTex GenerateMipMaps failed (0x{:08X})", static_cast<uint32_t>(hr)));
 	}
-	if (sourceData.desc.isArray || sourceData.desc.isCubemap || sourceData.desc.channels != 4 || sourceData.desc.imageDimensions.empty()) {
-		return false;
+	const TexMetadata& metadata = chain.GetMetadata();
+	if (meta.processing.alphaCoverageReference == 0u || metadata.arraySize != 1u || !HasAlpha(metadata.format)) return chain;
+	ScratchImage scaled;
+	hr = scaled.Initialize(metadata);
+	if (SUCCEEDED(hr)) {
+		hr = ScaleMipMapsAlphaForCoverage(chain.GetImages(), chain.GetImageCount(), metadata, 0u,
+			static_cast<float>(meta.processing.alphaCoverageReference) / 255.0f, scaled);
 	}
-
-	return rhi::helpers::stripSrgb(sourceData.desc.format) == rhi::Format::R8G8B8A8_UNorm;
+	if (FAILED(hr)) {
+		throw std::runtime_error(std::format("TextureProcessingManager: DirectXTex ScaleMipMapsAlphaForCoverage failed (0x{:08X})", static_cast<uint32_t>(hr)));
+	}
+	return scaled;
 }
 
 bool IsSourceBlockCompressed(const TextureSourceData& sourceData) {
@@ -300,10 +311,10 @@ bool TryWriteConditionedTextureCache(const std::wstring& cachePath, const Textur
 	return file.good();
 }
 
-DXGI_FORMAT ChooseWorkingFormat(const TextureFileMeta& meta) {
+DXGI_FORMAT ChooseWorkingFormat(const TextureFileMeta& meta, DXGI_FORMAT sourceFormat) {
 	switch (meta.processing.semantic) {
 	case TextureSemantic::Normal:
-		return DXGI_FORMAT_R8G8_UNORM;
+		return meta.processing.keepNormalAlpha && HasAlpha(sourceFormat) ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8_UNORM;
 	case TextureSemantic::Height:
 	case TextureSemantic::AO:
 	case TextureSemantic::Opacity:
@@ -316,6 +327,28 @@ DXGI_FORMAT ChooseWorkingFormat(const TextureFileMeta& meta) {
 	}
 }
 
+// Whether an RGBA8 image's first mip has an alpha below one.
+bool HasTranslucentPixels(const TextureSourceData& sourceData) {
+	switch (rhi::helpers::stripSrgb(sourceData.desc.format)) {
+	case rhi::Format::R8G8B8A8_UNorm:
+	case rhi::Format::B8G8R8A8_UNorm:
+		break;
+	default:
+		return false;
+	}
+	if (sourceData.subresources.empty() || !sourceData.subresources.front() || sourceData.desc.imageDimensions.empty()) return false;
+	const auto& dims = sourceData.desc.imageDimensions.front();
+	const std::vector<uint8_t>& bytes = *sourceData.subresources.front();
+	for (size_t y = 0; y < dims.height; ++y) {
+		const size_t row = y * static_cast<size_t>(dims.rowPitch);
+		for (size_t x = 0; x < dims.width; ++x) {
+			const size_t alpha = row + x * 4u + 3u;
+			if (alpha >= bytes.size()) return false;
+			if (bytes[alpha] != 255u) return true;
+		}
+	}
+	return false;
+}
 
 DXGI_FORMAT ChooseCompressedFormat(const TextureSourceData& sourceData, const TextureFileMeta& meta) {
 	if (!meta.processing.requestBlockCompression) {
@@ -328,7 +361,7 @@ DXGI_FORMAT ChooseCompressedFormat(const TextureSourceData& sourceData, const Te
 	case TextureSemantic::OpenPBRColor:
 		return meta.preferSRGB ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
 	case TextureSemantic::Normal:
-		return DXGI_FORMAT_BC5_UNORM;
+		return meta.processing.keepNormalAlpha && HasTranslucentPixels(sourceData) ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_BC5_UNORM;
 	case TextureSemantic::AO:
 	case TextureSemantic::Opacity:
 	case TextureSemantic::Metallic:
@@ -1117,12 +1150,13 @@ std::shared_ptr<TextureSourceData> PrepareTextureSourceDataForBackend(
 	const bool needNormalConventionConversion = NeedsNormalConventionConversion(meta);
 	// A single-mip RGBA8 source bound for GPU BC7 gets its chain from the texture job graph's mip pass, ahead of compression
 	// (SubmitBC7CompressionJob); FinalizeTextureSourceDataOnCpu builds it if that route falls back to the CPU.
+	// A cut-out's chain is the CPU's, scaled at its own cutoff.
 	const bool gpuMipsBeforeBc7 = needMipChain && sourceMipLevels == 1u && !needNormalConventionConversion &&
+		meta.processing.alphaCoverageReference == 0u &&
 		!sourceIsBlockCompressed &&
 		rhi::helpers::stripSrgb(clampedSourceData->desc.format) == rhi::Format::R8G8B8A8_UNorm &&
 		ShouldUseGpuBc7Backend(*clampedSourceData, meta);
-	const bool needGpuMipChain = needMipChain && (ShouldPreserveAlphaCoverage(meta, *sourceData) || gpuMipsBeforeBc7);
-	const bool needCpuMipChain = needMipChain && !needGpuMipChain;
+	const bool needCpuMipChain = needMipChain && !gpuMipsBeforeBc7;
 
 	if (!needMipChain && !needCompression && !needDecompression && !needNormalConventionConversion) {
 		return clampedSourceData;
@@ -1134,13 +1168,14 @@ std::shared_ptr<TextureSourceData> PrepareTextureSourceDataForBackend(
 		throw std::runtime_error("TextureProcessingManager: failed to initialize working scratch image");
 	}
 
+	const DXGI_FORMAT workingFormat = ChooseWorkingFormat(meta, workingImage.GetMetadata().format);
 	ScratchImage linearImage;
 	if (sourceIsBlockCompressed) {
 		hr = Decompress(
 			workingImage.GetImages(),
 			workingImage.GetImageCount(),
 			workingImage.GetMetadata(),
-			ChooseWorkingFormat(meta),
+			workingFormat,
 			linearImage);
 		if (FAILED(hr)) {
 			throw std::runtime_error("TextureProcessingManager: DirectXTex decompress failed");
@@ -1151,13 +1186,13 @@ std::shared_ptr<TextureSourceData> PrepareTextureSourceDataForBackend(
 	}
 
 	if (needNormalConventionConversion) {
-		if (linearImage.GetMetadata().format != ChooseWorkingFormat(meta)) {
+		if (linearImage.GetMetadata().format != workingFormat) {
 			ScratchImage convertedNormalImage;
 			hr = Convert(
 				linearImage.GetImages(),
 				linearImage.GetImageCount(),
 				linearImage.GetMetadata(),
-				ChooseWorkingFormat(meta),
+				workingFormat,
 				TEX_FILTER_DEFAULT,
 				TEX_THRESHOLD_DEFAULT,
 				convertedNormalImage);
@@ -1173,16 +1208,7 @@ std::shared_ptr<TextureSourceData> PrepareTextureSourceDataForBackend(
 	ScratchImage mipChainImage;
 	ScratchImage* currentImage = &linearImage;
 	if (needCpuMipChain) {
-		hr = GenerateMipMaps(
-			linearImage.GetImages(),
-			linearImage.GetImageCount(),
-			linearImage.GetMetadata(),
-			TEX_FILTER_DEFAULT,
-			requestedMipLevels,
-			mipChainImage);
-		if (FAILED(hr)) {
-			throw std::runtime_error(std::format("TextureProcessingManager: DirectXTex GenerateMipMaps failed (0x{:08X})", static_cast<uint32_t>(hr)));
-		}
+		mipChainImage = GenerateProcessedMipChain(linearImage, meta, requestedMipLevels);
 		currentImage = &mipChainImage;
 	}
 
@@ -1269,27 +1295,7 @@ std::shared_ptr<TextureSourceData> FinalizeTextureSourceDataOnCpu(
 		preparedSourceData->desc.imageDimensions[0].height);
 	if (meta.processing.requestMipChain && !IsSourceBlockCompressed(*preparedSourceData) &&
 		GetTextureMipLevelCount(*preparedSourceData) < requestedMipLevels) {
-		ScratchImage mipChainImage;
-		hr = GenerateMipMaps(
-			preparedImage.GetImages(),
-			preparedImage.GetImageCount(),
-			preparedImage.GetMetadata(),
-			TEX_FILTER_DEFAULT,
-			requestedMipLevels,
-			mipChainImage);
-		if (FAILED(hr)) {
-			throw std::runtime_error(std::format("TextureProcessingManager: DirectXTex GenerateMipMaps failed (0x{:08X})", static_cast<uint32_t>(hr)));
-		}
-		// Alpha-tested foliage thins out at a distance unless each mip keeps the first mip's coverage.
-		if (ShouldPreserveAlphaCoverage(meta, *preparedSourceData)) {
-			constexpr float kCoverageAlphaReference = 0.5f;
-			hr = ScaleMipMapsAlphaForCoverage(
-				mipChainImage.GetImages(), mipChainImage.GetImageCount(), mipChainImage.GetMetadata(), 0u, kCoverageAlphaReference, mipChainImage);
-			if (FAILED(hr)) {
-				throw std::runtime_error("TextureProcessingManager: DirectXTex ScaleMipMapsAlphaForCoverage failed");
-			}
-		}
-		preparedImage = std::move(mipChainImage);
+		preparedImage = GenerateProcessedMipChain(preparedImage, meta, requestedMipLevels);
 	}
 
 	if (!meta.processing.requestBlockCompression) {
@@ -1750,7 +1756,10 @@ std::string TextureProcessingManager::BuildProcessingCacheKey(
 	boost::hash_combine(seed, meta.processing.preservePackedChannels);
 	boost::hash_combine(seed, static_cast<uint32_t>(meta.processing.normalConvention));
 	boost::hash_combine(seed, meta.processing.maxMipLevels);
-	boost::hash_combine(seed, meta.alphaIsAllOpaque);
+	boost::hash_combine(seed, meta.processing.alphaCoverageReference == 0u);
+	// Hashed only where they are set, so every other texture keeps its key.
+	if (meta.processing.alphaCoverageReference != 0u) boost::hash_combine(seed, static_cast<uint32_t>(meta.processing.alphaCoverageReference));
+	if (meta.processing.keepNormalAlpha && meta.processing.semantic == TextureSemantic::Normal) boost::hash_combine(seed, std::string("normal alpha"));
 	// Any change that can alter processed pixels, formats, or the exported mip
 	// chain must increment this version. Version 16 invalidates artifacts built
 	// while concurrent graph compilation could race the BC7 pass job queues.

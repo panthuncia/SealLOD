@@ -1833,7 +1833,8 @@ bool ReadTextureBinding(
     TextureSemantic semantic,
     bool preferSRGB,
     const std::vector<std::string>& textureSearchRoots,
-    bool loadMaterialTextures)
+    bool loadMaterialTextures,
+    std::uint8_t alphaCoverageReference = 0)
 {
     ZoneScopedN("NifLoader::ReadTextureBinding");
     bool hadTexture = false;
@@ -1872,6 +1873,8 @@ bool ReadTextureBinding(
             br::textures::TextureRequest request;
             request.source = br::textures::MakeFileTextureSource(*resolvedTexturePath);
             request.processing = processing;
+            request.processing.keepNormalAlpha = semantic == TextureSemantic::Normal; // a Skyrim normal map's alpha is its specular mask
+            request.processing.alphaCoverageReference = alphaCoverageReference;
             request.preferSRGB = processing.isParticipatingMaterialTexture ? processing.preferSRGB : preferSRGB;
             request.debugName = texturePath;
             binding.texture = br::textures::RequestTexture(std::move(request));
@@ -2110,7 +2113,9 @@ bool ReadMaterialDescription(
     desc.materialModel = static_cast<MaterialModel>(model);
     desc.objectSurfaceSamplingMode = static_cast<ObjectSurfaceSamplingMode>(objectSurfaceSamplingMode);
     desc.blendState = static_cast<BlendState>(blend);
-    return ReadTextureBinding(reader, desc.baseColor, TextureSemantic::BaseColor, true, textureSearchRoots, loadMaterialTextures) &&
+    // The opacity factor is not read yet: a cut-out with one below 1 keeps its coverage at the cutoff of a factor of 1.
+    const std::uint8_t alphaCoverage = AlphaCoverageReference(desc.blendState == BlendState::BLEND_STATE_MASK, desc.alphaCutoff, desc.diffuseColor.w);
+    return ReadTextureBinding(reader, desc.baseColor, TextureSemantic::BaseColor, true, textureSearchRoots, loadMaterialTextures, alphaCoverage) &&
         ReadTextureBinding(reader, desc.metallic, TextureSemantic::Metallic, false, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.roughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures) &&
         ReadTextureBinding(reader, desc.emissive, TextureSemantic::Emissive, true, textureSearchRoots, loadMaterialTextures) &&

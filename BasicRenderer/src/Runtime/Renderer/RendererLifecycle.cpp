@@ -64,6 +64,7 @@
 #include "Terrain/Residency/TerrainStateArtifacts.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include "Runtime/Publication/StaticStateArtifacts.h"
@@ -170,7 +171,11 @@ void Renderer::Cleanup() {
 	m_renderTransformUpdatedCleanupQuery = {};
 	m_renderSyncQueriesBuilt = false;
 	if (m_pMaterialManager) {
+		// Its acceptance tasks use the texture streaming, the request service and the module publications, which all go below.
+		m_pMaterialManager->StopAcceptance();
 		m_pMaterialManager->ShutdownTextureStreaming();
+		// No binding is accepted any more, so the store knows every generated file this run wanted.
+		br::render::PruneGeneratedMaterialProgramSources();
 	}
 	// Its last user (the texture transfer service's failure path) has stopped.
 	DeviceManager::GetInstance().SetSubmissionDrain({});
@@ -181,6 +186,8 @@ void Renderer::Cleanup() {
     if (m_pIndirectCommandBufferManager) {
         m_pIndirectCommandBufferManager->Shutdown();
     }
+    // Its publish task borrows the request service too. After the indirect builds, which read the object manager's gate state.
+    if (m_pObjectManager) m_pObjectManager->StopDesiredBufferStatePublish();
     // Close the renderer-state request boundary before any upload/descriptor
     // service it can target is destroyed. CancelAndWait also prevents a late
     // producer completion from publishing into manager teardown.

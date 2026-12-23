@@ -239,8 +239,8 @@ public:
     void IngestExternalSnapshot(const br::render::SceneFrameSnapshot& snapshot);
     br::render::ObjectStorageStats GetObjectManagerStats() const;
     SamplingReadinessSnapshot GetSamplingReadinessSnapshot(bool includeExpensiveDiagnostics = true) const;
-    // Shader pipelines requested and not yet built: on-demand variants (material evaluation, CLod raster) and the graph's pass
-    // pipelines, queued ones included. A pass or material whose pipeline is pending draws nothing yet.
+    // Shader pipelines requested and not yet built: on-demand variants (material evaluation, CLod raster), the graph's pass
+    // pipelines and the path tracer's program closest hits, queued ones included. A pass or material whose pipeline is pending draws nothing yet.
     uint32_t GetPendingShaderCompileCount() const;
     void SetDeterministicSamplingMode(bool enabled);
     // Callbacks that change the current scene: create, move and destroy entities, set components. Each runs once per
@@ -962,7 +962,7 @@ private:
     bool m_rayTracedReflections = false;
     bool m_rayTracedSubsurface = true; // OP10.7: enableRayTracedSubsurface
     bool m_rayTracedSubsurfaceForced = false; // OP10.7: BR_RT_SUBSURFACE=1, the BVH for the subsurface pass alone
-    std::atomic<bool> m_rayTracedSubsurfaceBuilt{ false }; // The latest graph built the subsurface pass (PerFrameCB::subsurfaceRayTraced).
+    bool m_rayTracedSubsurfaceAttached = false; // The attached graph has the subsurface passes (PerFrameCB::subsurfaceRayTraced); set at its publication.
     bool m_screenSpaceSubsurface = true; // OP10.8: enableScreenSpaceSubsurface (where the ray traced pass is not built; BR_SS_SUBSURFACE=0 off)
     bool m_pathTracing = false;
     std::shared_ptr<PathTraceState> m_pathTraceState; // The current graph's, when it path traces.

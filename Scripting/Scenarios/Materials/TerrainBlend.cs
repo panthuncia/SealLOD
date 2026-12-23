@@ -137,14 +137,14 @@ public sealed class TerrainBlend : Scenario
 
     static async Task WaitForPrograms(ScenarioContext ctx, int rows)
     {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= rows) {
                 ctx.Log($"terrain-blend: {stats.GetProperty("live_rows").GetInt32()} program rows live after {frame} frames");
                 return;
             }
-            if (clock.Elapsed.TotalSeconds > 40) throw new TimeoutException("the terrain and sphere programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 40.0) throw new TimeoutException("the terrain and sphere programs did not go live");
             await ctx.NextFrame();
         }
     }
@@ -153,11 +153,12 @@ public sealed class TerrainBlend : Scenario
     {
         ctx.Commands.Invoke("material.program", new { material, file, name = program });
         await ctx.Frames(10);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0) { ctx.Log($"terrain-blend: {program} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); break; }
-            if (frame > 1500) throw new TimeoutException($"the program did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"the program did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }
@@ -166,7 +167,7 @@ public sealed class TerrainBlend : Scenario
     {
         // The overlay's rows move to their compose variants with the next commits: wait for them to go live.
         await ctx.Frames(10);
-        for (int frame = 0; frame < 1500; frame++) {
+        for (double waitStart = ctx.TimeoutTime; ctx.TimeoutTime - waitStart < 20.0;) {
             if (ctx.Commands.Invoke("material.programs").GetProperty("pending_rows").GetInt32() == 0) break;
             await ctx.NextFrame();
         }

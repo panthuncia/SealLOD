@@ -56,7 +56,9 @@ Running needs the .NET 10 runtime.
 **Preprocess.** `BasicRenderer.exe --preprocess --preprocess-documents scenarios` compiles, without a device, what the
 scenarios' launches will need: the compile manifest, every material program a launch of this build registered (known usage)
 and the materials of the `.mtlx` documents under the given folder, as `material.program` compiles them, with the terrain and
-proxy programs, and records them in the program-set archive `cache/shaders/MaterialsPrograms/program_set.bin`. It then exits
+proxy programs, and records them in the program-set archive `cache/shaders/MaterialsPrograms/program_set.bin`. Hair's resolve,
+the example contributor's variants, CLod's Reyes patch rasters and the ray traced subsurface pass are compiled from their
+passes' descriptions, whether or not a launch recorded them. It then exits
 (1 when a shader did not compile; the log says what it did). Run it after a build or a shader edit, so a launch compiles
 nothing: the materials gate's `demo-preprocess` step does, and `scripts\deploy_demo.ps1` runs it in the deployment. A
 scenario that registers a program no earlier launch did compiles that program once; the next preprocess takes it.
@@ -164,7 +166,7 @@ lights shine along their local +Z.
 | | |
 |---|---|
 | **Waiting** | `NextFrame()`, `Frames(n)`, `Seconds(s)`, `Wait(TimeSpan)`, `Until(cond, timeout?)`, `WaitUntilStable(frames = 30, timeout?)`. `WaitUntilStable` waits until nothing streams, uploads or compiles, no model is loading, and the workload signature (the demo sampler's criterion) has been unchanged for `frames` frames. Timeouts (`Until`'s, `WaitUntilStable`'s and the scenario's own) do not count frames that begin with shader compiles pending, so a launch that compiles on demand (a cold shader store) does not time out waiting for its pipelines; `Seconds`, `Wait` and animations run on full scenario time. |
-| **Time** | `Frame`, `Time`, `DeltaTime` (scenario frames and seconds, both 0 during the first frame), `Cancellation`. |
+| **Time** | `Frame`, `Time`, `DeltaTime` (scenario frames and seconds, both 0 during the first frame), `TimeoutTime` (`Time` without the frames that began with shader compiles pending: what timeouts count, and what a wait for a program to go live measures its limit with), `Cancellation`. |
 | **Scene** | `ctx.Scene.Instantiate(path, position?, name?)` places a model at once; `await ctx.Scene.LoadModel(...)` waits until it is in the scene. Also `DirectionalLight`, `PointLight`, `SpotLight`, `Environment(name)`, `Status`, `Entities`. A relative model path is looked up beside the scenario first. Loads are cached by path. |
 | **Entities** | `Transform`, `Position`, `Rotation`, `Scale` (all local), `Parent` (keeps the local transform), and `WorldMatrix` / `WorldPosition` (what the renderer last used). Also `State`, `IsReady`, `IsAlive`, `Error`, `WhenReady()`, `Destroy()`, and the fluent `At(...)`, `Rotated(...)`, `Scaled(...)`, `ChildOf(...)`. |
 | **Lights** | `Color`, `Intensity`, `Range`, `SourceRadius`, `InnerConeDegrees`, `OuterConeDegrees`, `Direction`, and `FadeTo(intensity, seconds)`. `Kind` and `CastsShadows` are fixed at creation. |

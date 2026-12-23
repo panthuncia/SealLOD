@@ -62,6 +62,7 @@ namespace br::import
 		TextureSemantic semantic = TextureSemantic::Unknown;
 		bool preservePackedChannels = false;
 		NormalMapConvention normalConvention = NormalMapConvention::DirectX;
+		std::uint8_t alphaCoverageReference = 0; // TextureProcessingSettings::alphaCoverageReference
 	};
 
 	// The version of the materials a scene section holds. A section of another version loads from its source instead
@@ -74,7 +75,8 @@ namespace br::import
 	// per material. 9: a procedural graph's image files as scene texture keys, with their colour spaces (CS3). 10:
 	// KHR_materials_diffuse_transmission in those arguments (OP10.5). 11: ORG_materials_subsurface in those arguments (OP10.6).
 	// 12: KHR_materials_transmission's texture, KHR_materials_volume's thickness and KHR_materials_dispersion in them (OP10.9).
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 12;
+	// 13: a cut-out's base colour texture states the alpha it is tested against (SceneCacheTexture::alphaCoverageReference).
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 13;
 
 	struct SceneCacheMaterial
 	{

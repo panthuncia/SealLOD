@@ -25,11 +25,13 @@
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include <BasicRenderer/Pipeline/PSOFlags.h>
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
+#include "Pipeline/ShaderCompilation/CompileCostReport.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodRasterPipelines.h"
+#include <ORGClusterLOD/Runtime/CLodDisplacementVariants.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
 #include "Integrations/Materials/Evaluation/BrMaterialEvaluation.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
@@ -54,6 +56,22 @@ void PrecompileDescription(const Desc& desc, ShaderInfoBundle& info)
 ShaderInfo ToShaderInfo(const org::modules::PipelineShaderSource& source)
 {
 	return ShaderInfo(source.path, source.entry, source.target);
+}
+
+// A compute pipeline description's shader, compiled as the pipeline library compiles it: a target the description leaves empty is
+// the library's default (PipelineLibrary.cpp), so the store keys match. False (logged) when it does not compile.
+template<class Desc>
+bool TryPrecompileComputePipeline(const Desc& desc)
+{
+	ShaderInfoBundle info;
+	info.computeShader = ShaderInfo(desc.shader.path, desc.shader.entry, desc.shader.target.empty() ? L"cs_6_6" : desc.shader.target);
+	try {
+		PrecompileDescription(desc, info);
+		return true;
+	} catch (const std::exception& error) {
+		spdlog::error("Shader preprocess: pipeline {} does not compile: {}", desc.name, error.what());
+		return false;
+	}
 }
 
 } // namespace
@@ -116,6 +134,16 @@ void br::assets::PrecompileShaderArtifact(const ShaderVariantRequest& request)
 void br::assets::PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle)
 {
 	PSOManager::GetInstance().PrecompileShaderBundleArtifact(shaderInfoBundle);
+}
+
+std::size_t br::assets::PrecompileComputePipelines(std::span<const org::modules::ComputePipelineDesc> pipelines)
+{
+	InitializeShaderArtifactCompiler();
+	std::atomic<std::size_t> failed{ 0 };
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PrecompileComputePipelines", pipelines.size(), [&](std::size_t index) {
+		if (!TryPrecompileComputePipeline(pipelines[index])) failed.fetch_add(1, std::memory_order_relaxed);
+	});
+	return failed.load();
 }
 
 namespace {
@@ -317,6 +345,23 @@ br::assets::LoweredMaterialDescriptions br::assets::LowerMaterialGraphSources(
 	return result;
 }
 
+br::assets::LoweredMaterialDescriptions br::assets::LowerMaterials(std::span<const std::shared_ptr<Material>> materials)
+{
+	std::vector<std::shared_ptr<const MaterialGraphSource>> sources;
+	std::vector<std::shared_ptr<const MaterialDescription>> descriptions;
+	for (const auto& material : materials) {
+		if (!material) continue;
+		if (auto source = material->GetGraphSource()) sources.push_back(std::move(source));
+		else if (auto description = material->GetProgramSource()) descriptions.push_back(std::move(description));
+	}
+	LoweredMaterialDescriptions result = LowerMaterialGraphSources(sources);
+	LoweredMaterialDescriptions described = LowerMaterialDescriptions(descriptions);
+	std::ranges::move(described.content, std::back_inserter(result.content));
+	result.descriptions += described.descriptions;
+	result.gaps += described.gaps;
+	return result;
+}
+
 std::string br::assets::MaterialProgramArchiveProblem()
 {
 	const auto& store = br::render::BrMaterialProgramSources();
@@ -487,18 +532,21 @@ ProgramWork PlanProgramWork(const ::org::materials::WarmCachePlan& plan, br::ass
 // compiles start at once and the loop ends on short ones instead of waiting on a long one a lane drew last (the same lanes as
 // the path tracer's closest hits, D138). tbb's parallel_for alone splits the index range, so its thieves start the far end first.
 struct OrderedCompile {
+	std::string kind; // what the times are reported by (CompileCostReport)
 	uint64_t cost = 0;
 	std::function<void()> run;
 };
 void RunLongestFirst(std::string_view name, std::vector<OrderedCompile>& work)
 {
 	std::ranges::stable_sort(work, [](const OrderedCompile& a, const OrderedCompile& b) { return a.cost > b.cost; });
+	br::CompileCostReport report;
 	std::atomic<std::size_t> next{ 0 };
 	const std::size_t lanes = (std::min)(work.size(), std::size_t{ 4 } * (std::max)(1u, std::thread::hardware_concurrency()));
 	TaskSchedulerManager::GetInstance().ParallelFor(name, lanes, [&](std::size_t) {
 		for (std::size_t item = next.fetch_add(1, std::memory_order_relaxed); item < work.size(); item = next.fetch_add(1, std::memory_order_relaxed))
-			work[item].run();
+			report.Time(work[item].kind, work[item].cost, work[item].run);
 	});
+	report.Log(name);
 }
 
 // The evaluation variants, the compose stages, and blended and programmable coverage programs' raster pipelines: one loop, longest
@@ -521,11 +569,12 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 		const uint64_t bytes = written.evaluationBytes[index];
 		evaluationBytes += bytes;
 		uint64_t cost = bytes * 4u;
-		if ((key & kMaterialProgramReyesPatchGeometry) != 0u) cost *= 2u;
-		if ((key & kMaterialProgramHostDebugViews) != 0u) cost = cost * 3u / 2u;
-		if ((key & kMaterialProgramHostRvtTelemetry) != 0u) cost = cost * 9u / 8u;
-		if ((key & kMaterialProgramVoxelGeometry) != 0u) cost = cost * 5u / 4u;
-		work.push_back({ cost, [&, index] {
+		std::string kind = "evaluation";
+		if ((key & kMaterialProgramReyesPatchGeometry) != 0u) cost *= 2u, kind += " reyes";
+		if ((key & kMaterialProgramHostDebugViews) != 0u) cost = cost * 3u / 2u, kind += " debug";
+		if ((key & kMaterialProgramHostRvtTelemetry) != 0u) cost = cost * 9u / 8u, kind += " rvt";
+		if ((key & kMaterialProgramVoxelGeometry) != 0u) cost = cost * 5u / 4u, kind += " voxel";
+		work.push_back({ std::move(kind), cost, [&, index] {
 			const auto& name = written.evaluation[index].second;
 			const auto desc = ::org::materials::evaluation::ProgramPipelineDesc(written.evaluation[index].first, defines[index]);
 			ShaderInfoBundle info;
@@ -560,7 +609,7 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 		overlayDescs = ::org::materials::evaluation::ComposePipelineDescs(BrMaterialComposeFieldDefines(), {});
 	}
 	for (std::size_t index = 0; index < overlayDescs.size(); ++index) {
-		work.push_back({ averageEvaluation, [&, index] {
+		work.push_back({ "compose", averageEvaluation, [&, index] {
 			const auto& desc = overlayDescs[index];
 			ShaderInfoBundle info;
 			info.computeShader = ToShaderInfo(desc.shader);
@@ -594,7 +643,7 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 		}
 	}
 	for (std::size_t index = 0; index < forwardWork.size(); ++index) {
-		work.push_back({ averageEvaluation, [&, index] {
+		work.push_back({ "forward pipeline", averageEvaluation, [&, index] {
 			const auto& [rasterFlags, kind] = forwardWork[index];
 			const auto desc = org::clod::CLodHardwareRasterPipelineDesc(kind.first, rasterFlags, false, false, kind.second);
 			ShaderInfoBundle info;
@@ -635,7 +684,7 @@ void CompileProgramVariants(ProgramWork& written, br::assets::ContentMaterialPro
 	std::atomic<std::size_t> coverageFailed{ 0 };
 	constexpr std::size_t kPerBucket = 5u;
 	for (std::size_t index = 0; index < coverageFlags.size() * kPerBucket; ++index) {
-		work.push_back({ (std::max)(uint64_t{ 1 }, averageEvaluation / 4u), [&, index] {
+		work.push_back({ "coverage pipeline", (std::max)(uint64_t{ 1 }, averageEvaluation / 4u), [&, index] {
 			const uint32_t rasterFlags = coverageFlags[index / kPerBucket].first;
 			const std::size_t kind = index % kPerBucket;
 			ShaderInfoBundle info;
@@ -773,6 +822,19 @@ RayTracingPlan PlanRayTracing(const ProviderRegistries& registries, const Progra
 	return plan;
 }
 
+// Pipelines a launch may ask for whether or not a recorded run did, compiled from the descriptions their passes declare.
+template<class Desc>
+void PrecompileDescribedPipelines(const std::vector<Desc>& pipelines, br::assets::ContentMaterialPrograms& result)
+{
+	std::vector<uint8_t> compiled(pipelines.size(), 0);
+	TaskSchedulerManager::GetInstance().ParallelFor("br::assets::PreprocessMaterialPrograms::Described", pipelines.size(),
+		[&](std::size_t index) { compiled[index] = TryPrecompileComputePipeline(pipelines[index]) ? 1 : 0; });
+	for (std::size_t index = 0; index < pipelines.size(); ++index) {
+		if (compiled[index]) result.describedPipelines += 1;
+		else result.derivedFailures.push_back("pipeline " + pipelines[index].name);
+	}
+}
+
 // The recorded pipelines that trace CLod's BVH, compiled again with each ray hit variant's defines first (PlanRayTracing), and
 // the terrain RVT's land-form bake.
 void CompileRecordedRayPasses(const RayTracingPlan& plan, br::assets::ContentMaterialPrograms& result)
@@ -781,6 +843,15 @@ void CompileRecordedRayPasses(const RayTracingPlan& plan, br::assets::ContentMat
 		result.coverageRayBundles += PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithLeadingDefines(rayLeading,
 			[](const ShaderInfo& compute) { return br::render::CLodRtHitShader(compute.filename, compute.target); });
 	}
+	// The ray traced subsurface pass runs only with content that has the extension, so the recorded runs may never have had it: from
+	// its descriptions, with the same defines.
+	std::vector<br::ComputePipelineDesc> subsurface{ br::render::RayTracedSubsurfaceResolvePipeline() };
+	for (const auto& rayLeading : plan.rayLeadings) {
+		std::vector<br::PipelineShaderDefine> defines;
+		for (const auto& [name, value] : rayLeading) defines.push_back({ name, value });
+		subsurface.push_back(br::render::RayTracedSubsurfaceTracePipeline(std::move(defines)));
+	}
+	PrecompileDescribedPipelines(subsurface, result);
 
 	// The terrain RVT's host bake under the land form: every recorded page generation pipeline (the custom form's, which
 	// a run with the RVT records) compiled again with the bake's defines after its own, as Terrain.cpp's DeclareBake appends
@@ -818,6 +889,14 @@ void RecompileRecordedPasses(const ::org::materials::WarmCachePlan& plan, br::as
 		result.displacingBundles = PSOManager::GetInstance().PrecompileRecordedShaderBundlesWithDefine(
 			br::render::kMaterialDisplacementDispatchDefine, plan.displacement->defineValue);
 	}
+	// CLod's displacing passes themselves, from their descriptions: they run only with displacing content, so the recorded runs may
+	// never have had one. Without a displacing program a launch declares them with no variant.
+	org::clod::CLodDisplacementVariant displacement;
+	if (plan.displacement) displacement.defines.push_back({ br::render::kMaterialDisplacementDispatchDefine, plan.displacement->defineValue });
+	const std::vector<org::modules::ComputePipelineDesc> displacing{
+		org::clod::CLodWithDisplacementVariant(org::clod::CLodReyesPatchRasterPipelineDesc(), displacement),
+		org::clod::CLodWithDisplacementVariant(org::clod::CLodReyesPatchVirtualShadowRasterPipelineDesc(), displacement) };
+	PrecompileDescribedPipelines(displacing, result);
 
 	// Lines the replay skipped, of programs it could not know: this run's content gives them (their files are written by now).
 	result.skippedBundles = PSOManager::GetInstance().CompileSkippedRecordedShaderBundles();
@@ -934,14 +1013,15 @@ std::string br::assets::ContentMaterialPrograms::Describe() const
 		notReproduced, dropped, archiveRejected.empty() ? std::string() : "; the previous archive was another build's: " + archiveRejected) +
 		std::format("; {} known programs renamed, {} recorded bundles compiled with their new files", renamedPrograms, renamedBundles) +
 		std::format("; {} recorded bundles the replay had skipped", skippedBundles) +
+		std::format("; {} pipelines compiled from their descriptions", describedPipelines) +
 		std::format("; terrain RVT land bake: {} bundles compiled ({} as recorded)", terrainBakeBundles, terrainBakeBundlesRecorded) +
 		std::format("; {} generated files nothing names deleted", prunedFiles);
 }
 
 std::string br::assets::RecordedShaderArtifacts::Describe() const
 {
-	return std::format("{} resolved; {} generated program sources restored from the archive; {} dropped because their program "
-		"source was not archived (recorded by an older build); {} dropped because they no longer compile; {} skipped because no launch is "
+	return std::format("{} resolved; {} generated program sources restored from the archive; {} not compiled because their program "
+		"source is not archived (recorded by an older build); {} dropped because they no longer compile; {} skipped because no launch is "
 		"known to ask for their programs; {} switchable variants "
 		"(deferred shading, CLod deep visibility resolve, terrain material evaluation), {} did not compile",
 		resolved, restoredProgramSources, sourceNotArchived, failed, skippedPrograms, switchableVariants, switchableFailed);

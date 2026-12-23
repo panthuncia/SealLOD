@@ -437,7 +437,10 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   to `THIN_FILM`. OpenPBR's metal `specular_color` is its edge tint, `F82` with `color82` = mix(1, specular_color,
   base_metalness). Under an OpenPBR coat the base dielectric's IOR is relative to the coat's and its roughness rises
   (min(1, r^4 + 2 x rc^4)^(1/4)), both by the coat's weight; standard_surface's `coat_affect_roughness` and `coat_affect_color`
-  are MaterialX's. The coats' own anisotropy is not lowered (Materials_Cutover.md W166). Thin-walled subsurface (OP10.5)
+  are MaterialX's. The coats' own anisotropy (OpenPBR `coat_roughness_anisotropy` along `geometry_coat_tangent`,
+  standard_surface `coat_anisotropy` and `coat_rotation`) lowers to `ANISOTROPY` over the coat's closure in the same way; a
+  coat without it keeps its program. `orgm_slab` takes the same as `anisotropy`, `rotation` (turns) and `tangent`: absent or
+  0, it is the plain slab. Thin-walled subsurface (OP10.5)
   lowers to `DIFFUSE_TRANSMISSION` over the base: OpenPBR (`geometry_thin_walled` true, `subsurface_weight` w,
   `subsurface_color` S, `subsurface_scatter_anisotropy` g) transmits t = w (1 + g) / 2 of colour S and reflects the rest, the
   base colour rewritten so the reflection is (1 - w) base + w S (1 - g) / 2 (OpenPBR §7's thin lobe; the radius means nothing

@@ -63,10 +63,11 @@ public sealed class KindMix : Scenario
 
         // The content path binds the loaded materials to programs of their own: let those land first, or they replace the
         // bindings below.
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= Spheres.Length + 1) break;
-            if (frame > 1500) throw new TimeoutException("the content programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException("the content programs did not go live");
             await ctx.NextFrame();
         }
 
@@ -106,11 +107,12 @@ public sealed class KindMix : Scenario
         foreach (var s in Spheres) ctx.Commands.Invoke("material.program", new { material = s.Sphere, file, name = program(s) });
         // The bindings go live when their bins do (material.programs counts the pending rows).
         await ctx.Frames(10);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0) { ctx.Log($"kind-mix: {string.Join(", ", Spheres.Select(program))} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); break; }
-            if (frame > 1500) throw new TimeoutException($"the programs did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"the programs did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

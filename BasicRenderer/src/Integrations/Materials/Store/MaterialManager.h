@@ -79,6 +79,9 @@ public:
 	void DecrementMaterialUsageCount(const Material& material);
 	void InitializeTextureStreaming(TextureFactory& textureFactory, uint32_t framesInFlight);
 	void ShutdownTextureStreaming();
+	/** @brief Renderer shutdown: joins the acceptance tasks and accepts no more. They use the request service and the module
+	 * publications, which the renderer frees before this manager. */
+	void StopAcceptance();
 	void BeginTextureStreamingFeedbackFrame(uint64_t frameIndex);
 	void ProcessPendingMaterialUpdates(uint64_t frameIndex);
 	void AcknowledgePublishedTextureImageTable(

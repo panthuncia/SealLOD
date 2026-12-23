@@ -9,12 +9,12 @@
 namespace br::import {
 
 	// What an image file's header says about its pixels, read without decoding them (for UsdPreviewSurface's colour space rule and
-	// two-channel normals). PNG, JPEG, TGA, BMP, DDS, EXR and Radiance HDR; anything else is not known.
+	// two-channel normals). PNG, JPEG, TGA, BMP, DDS, KTX2, EXR and Radiance HDR; anything else is not known.
 	struct ImageHeaderInfo {
 		enum class Tag : uint8_t {
 			None,   // the file states no colour space
-			Srgb,   // PNG sRGB chunk or a gAMA of 1/2.2, a DDS *_SRGB format
-			Linear, // PNG gAMA of 1, floating-point formats (EXR, HDR, DDS float)
+			Srgb,   // PNG sRGB chunk or a gAMA of 1/2.2, a DDS *_SRGB format, a KTX2's sRGB transfer
+			Linear, // PNG gAMA of 1, floating-point formats (EXR, HDR, DDS float), signed ones, a KTX2's linear transfer
 		};
 		uint32_t channels = 0;        // stored channels: 1 grey, 2 grey and alpha (or BC5's two), 3 RGB, 4 RGBA
 		uint32_t bitsPerChannel = 0;  // 8 for 8-bit (and block-compressed 8-bit) formats, 16, 32 for float

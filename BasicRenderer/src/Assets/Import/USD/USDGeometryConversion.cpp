@@ -451,6 +451,7 @@ namespace USDLoader {
 		resolvedDesc.openPBRTextures.fuzzRoughness.uvSetIndex = ResolveUvSetIndexForBinding(resolvedDesc.openPBRTextures.fuzzRoughness, uvSets, materialPath, "fuzzRoughness");
         if (meshPrim) {
             ApplyBrniflyMaterialMetadata(resolvedDesc, meshPrim);
+            KeepCutOutCoverage(resolvedDesc, meshPrim.GetStage());
         }
 		if (!staticTextureOverrideSourceName.empty()) {
 			resolvedDesc.staticTextureOverrideSourceName = std::string(staticTextureOverrideSourceName);

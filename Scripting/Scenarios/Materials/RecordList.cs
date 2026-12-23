@@ -51,10 +51,11 @@ public sealed class RecordList : Scenario
         ctx.Camera.Fov(50).LookAt(eye: (0, 15, 11), target: (0, 0, 0.5));
         Directory.CreateDirectory(root);
         // The content path binds the floor's material to a program of its own: let it land first.
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= 1) break;
-            if (frame > 1500) throw new TimeoutException("the content programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException("the content programs did not go live");
             await ctx.NextFrame();
         }
         ctx.Commands.Invoke("material.program", new { material = "floor", file, name = "M_record_list" });
@@ -129,7 +130,8 @@ public sealed class RecordList : Scenario
     static async Task WaitUploaded(ScenarioContext ctx, bool available, int textures)
     {
         await ctx.Frames(5);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             var splats = ctx.Commands.Invoke("demo.splats");
             int pending = stats.GetProperty("pending_rows").GetInt32();
@@ -139,7 +141,7 @@ public sealed class RecordList : Scenario
                 ctx.Log($"record-list: live ({stats.GetProperty("live_rows").GetInt32()} rows, available {available}, {ready} textures)");
                 break;
             }
-            if (frame > 1500) throw new TimeoutException($"demo.splats did not settle: {pending} pending; {splats.GetRawText()}");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"demo.splats did not settle: {pending} pending; {splats.GetRawText()}");
             await ctx.NextFrame();
         }
     }

@@ -123,7 +123,7 @@ MaterialsForm ReadForm(StructuredBuffer<uint> b, uint at)
 #if MATERIALS_REGISTERED_EXTENSIONS
         c.extensions = 0u;
         [unroll]
-        for (uint k = 0; k < 2u * SLAB_EXTENSION_SLOT_UNITS; ++k)
+        for (uint k = 0; k < 2u * MATERIALS_EXTENSION_PARAMETER_VECTORS; ++k)
         {
             c.extensionParameters[k] = 0.0f.xxxx;
         }

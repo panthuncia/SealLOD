@@ -2,6 +2,7 @@
 // objects, each with KHR_materials_diffuse_transmission and as its opaque twin (the same object without it):
 //   leaf         an upright double-sided card, backlit by the sun (the sun is behind it, the camera in front)
 //   lampshade    an open double-sided tube with a point light inside: its outer wall lit through from within
+//   leaf_blend   the leaf blended at opacity 0.5 (the forward bucket), in the leaf's place
 // Under the black environment (the sun and the point light alone: direct light, which raster and a one-bounce path tracer both
 // have), per mode, steps:
 //   empty        no objects (the gate finds the objects as what the opaque step adds to it)
@@ -13,7 +14,8 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Translucency.cs --script-exit
 //
 // Environment: TRANSLUCENCY_DIR (default captures/translucency), TRANSLUCENCY_MODES (comma list of deferred_vsm, stochastic,
-// pathtraced; default deferred_vsm; ray traced sun shadows are the host's SARP_RT_SHADOWS), TRANSLUCENCY_PT_SPP (default 64).
+// pathtraced; default deferred_vsm; ray traced sun shadows are the host's SARP_RT_SHADOWS), TRANSLUCENCY_PT_SPP (default 64),
+// TRANSLUCENCY_OBJECTS (comma list, left to right; default leaf,lampshade).
 // Per mode and step: <dir>/<mode>/<step>/: raster surface and hdr at a deterministic frame, and the HDR before the upscaler;
 // path traced accumulation.dds.
 using System.IO;
@@ -22,8 +24,9 @@ using System.Linq;
 [Scenario("translucency", TimeoutSeconds = 60, Description = "Materials OP10.5: thin-walled diffuse transmission, a leaf and a lampshade.")]
 public sealed class Translucency : Scenario
 {
-    static readonly string[] Objects = { "leaf", "lampshade" };
-    static readonly Vec3[] Places = { (-1.15, 0.05, 0.0), (1.15, 0.05, 0.0) };
+    static readonly Dictionary<string, Vec3> Places = new() {
+        ["leaf"] = (-1.15, 0.05, 0.0), ["lampshade"] = (1.15, 0.05, 0.0), ["leaf_blend"] = (-1.15, 0.05, 0.0),
+    };
 
     public override async Task Run(ScenarioContext ctx)
     {
@@ -35,15 +38,20 @@ public sealed class Translucency : Scenario
         }
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("TRANSLUCENCY_PT_SPP"), out var n) && n > 0 ? n : 64u;
 
+        string[] objects = (Environment.GetEnvironmentVariable("TRANSLUCENCY_OBJECTS") ?? "leaf,lampshade").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var o in objects) {
+            if (!Places.ContainsKey(o)) throw new ArgumentException($"unknown TRANSLUCENCY_OBJECTS entry '{o}'");
+        }
+
         var scene = ctx.Scene;
         // From behind the objects towards the camera, and down: the leaves' backs face it.
         scene.DirectionalLight(direction: (0.25, -0.55, 1.0), intensity: 6f);
         scene.PointLight(position: (1.15, 0.33, 0.0), intensity: 2.5f, range: 4f, sourceRadius: 0.02f);
         var opaque = new Dictionary<string, Model>();
         var translucent = new Dictionary<string, Model>();
-        for (int i = 0; i < Objects.Length; i++) {
-            opaque[Objects[i]] = scene.Instantiate(Path.Combine(here, Objects[i] + "_opaque.glb"), position: Parked(2 * i), name: Objects[i] + "_opaque");
-            translucent[Objects[i]] = scene.Instantiate(Path.Combine(here, Objects[i] + ".glb"), position: Parked(2 * i + 1), name: Objects[i]);
+        for (int i = 0; i < objects.Length; i++) {
+            opaque[objects[i]] = scene.Instantiate(Path.Combine(here, objects[i] + "_opaque.glb"), position: Parked(2 * i), name: objects[i] + "_opaque");
+            translucent[objects[i]] = scene.Instantiate(Path.Combine(here, objects[i] + ".glb"), position: Parked(2 * i + 1), name: objects[i]);
         }
         await Task.WhenAll(opaque.Values.Concat(translucent.Values).Select(m => m.WhenReady()));
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.2, 3.8), target: (0, 0.4, 0.0));
@@ -58,9 +66,9 @@ public sealed class Translucency : Scenario
 
         void Show(string step)
         {
-            for (int i = 0; i < Objects.Length; i++) {
-                opaque[Objects[i]].Position = step == "opaque" ? Places[i] : Parked(2 * i);
-                translucent[Objects[i]].Position = step == "translucent" ? Places[i] : Parked(2 * i + 1);
+            for (int i = 0; i < objects.Length; i++) {
+                opaque[objects[i]].Position = step == "opaque" ? Places[objects[i]] : Parked(2 * i);
+                translucent[objects[i]].Position = step == "translucent" ? Places[objects[i]] : Parked(2 * i + 1);
             }
         }
 
@@ -92,11 +100,12 @@ public sealed class Translucency : Scenario
 
     static async Task WaitForPrograms(ScenarioContext ctx, string what)
     {
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0 && frame > 2) { ctx.Log($"translucency: {what} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); return; }
-            if (frame > 1500) throw new TimeoutException($"translucency: {what} did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"translucency: {what} did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

@@ -46,6 +46,10 @@ public sealed class ScenarioContext
     /// <summary>Scenario time in seconds: the sum of the host's frame times since the first frame.</summary>
     public double Time => _scheduler.Time;
 
+    /// <summary>The clock timeouts run on: <see cref="Time"/> without the frames that began with shader compiles pending. A wait for
+    /// something the renderer compiles on demand measures its limit with this, not with frames or wall time.</summary>
+    public double TimeoutTime => _scheduler.TimeoutTime;
+
     /// <summary>This frame's time step in seconds (0 during the first frame).</summary>
     public double DeltaTime => _scheduler.DeltaTime;
 

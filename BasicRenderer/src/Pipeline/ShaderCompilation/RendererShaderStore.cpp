@@ -253,7 +253,13 @@ org::services::ShaderStore& Store() { return OpenStore(); }
 
 const fs::path& SourceRoot()
 {
-    static const fs::path root = fs::path(GetExePath()).lexically_normal();
+    static const fs::path root = [] {
+        fs::path folder = GetExePath();
+        // SARP's scripts/materials_gate.py looks for this name in an executable to tell whether it reads the variable.
+        if (const char* chosen = std::getenv("BR_SHADER_ROOT"); chosen && *chosen) folder = fs::absolute(chosen);
+        folder = folder.lexically_normal();
+        return folder.has_filename() ? folder : folder.parent_path();
+    }();
     return root;
 }
 

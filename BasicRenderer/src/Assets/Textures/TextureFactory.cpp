@@ -491,28 +491,6 @@ namespace {
         }
     }
 
-    uint32_t CalcAlphaCoverageExportMipCount(uint32_t baseW, uint32_t baseH) noexcept
-    {
-        constexpr uint32_t kMinRepresentableAlphaMaskTexels = 16u;
-
-        uint32_t levels = 1u;
-        uint32_t w = baseW;
-        uint32_t h = baseH;
-        while (w > 1u || h > 1u) {
-            const uint32_t nextW = (std::max)(1u, w >> 1u);
-            const uint32_t nextH = (std::max)(1u, h >> 1u);
-            if (nextW * nextH < kMinRepresentableAlphaMaskTexels) {
-                break;
-            }
-
-            w = nextW;
-            h = nextH;
-            ++levels;
-        }
-
-        return levels;
-    }
-
     void ResizeDescriptionMipChain(org::TextureDescription& desc, uint32_t mipLevels)
     {
         if (desc.imageDimensions.empty() || mipLevels == 0u) {
@@ -545,23 +523,6 @@ namespace {
                     desc.imageDimensions[idx].slicePitch = desc.imageDimensions[idx].rowPitch * h;
                 }
             }
-        }
-    }
-
-    bool ShouldPreserveAlphaCoverage(const TextureFileMeta& meta, const org::TextureDescription& desc)
-    {
-        if (!meta.processing.isParticipatingMaterialTexture || meta.alphaIsAllOpaque) {
-            return false;
-        }
-        if (desc.isArray || desc.isCubemap || desc.channels != 4 || desc.imageDimensions.empty()) {
-            return false;
-        }
-
-        switch (rhi::helpers::stripSrgb(desc.format)) {
-        case rhi::Format::R8G8B8A8_UNorm:
-            return true;
-        default:
-            return false;
         }
     }
 
@@ -893,7 +854,6 @@ bool TextureFactory::SubmitBC7CompressionJob(
     job->inFlightBytes = m_bc7InFlightBytes;
     job->budgetBytes = jobBytes;
 
-    const bool preserveAlphaCoverage = ShouldPreserveAlphaCoverage(requestMeta, preparedSourceData->desc);
     const uint32_t preparedMipLevels = GetTextureMipLevelCount(preparedSourceData->desc);
 
     org::TextureDescription workingDesc = preparedSourceData->desc;
@@ -907,7 +867,7 @@ bool TextureFactory::SubmitBC7CompressionJob(
         workingDesc,
         TextureInitialData::FromBytes(preparedSourceData->subresources),
         jobName.empty() ? std::string_view("Texture[BC7Working]") : std::string_view(jobName),
-        preserveAlphaCoverage,
+        false,
         requestMeta.preferSRGB,
         requestMeta.processing.maxMipLevels);
 
@@ -928,14 +888,9 @@ bool TextureFactory::SubmitBC7CompressionJob(
         return false;
     }
 
-    const uint32_t requestedCompressedMipLevels = preserveAlphaCoverage && requestMeta.processing.requestMipChain
-        ? CalcAlphaCoverageExportMipCount(
-            preparedSourceData->desc.imageDimensions[0].width,
-            preparedSourceData->desc.imageDimensions[0].height)
-        : generatedMipLevels;
     const uint32_t compressedMipLevels = requestMeta.processing.maxMipLevels == 0u
-        ? requestedCompressedMipLevels
-        : (std::min)(requestedCompressedMipLevels, requestMeta.processing.maxMipLevels);
+        ? generatedMipLevels
+        : (std::min)(generatedMipLevels, requestMeta.processing.maxMipLevels);
 
     TextureSourceData compressionLayoutSource = *preparedSourceData;
     if (compressionLayoutSource.desc.imageDimensions.size() != compressedMipLevels) {
@@ -958,14 +913,6 @@ bool TextureFactory::SubmitBC7CompressionJob(
             compressedMipLevels,
             compressedTexture->GetMipLevels());
         return false;
-    }
-
-    if (preserveAlphaCoverage && compressedMipLevels < generatedMipLevels) {
-        spdlog::info(
-            "TextureFactory: alpha coverage BC7 export for '{}' trimmed mip chain from {} to {} levels",
-            jobName,
-            generatedMipLevels,
-            compressedMipLevels);
     }
 
     uint64_t outputByteSize = 0;

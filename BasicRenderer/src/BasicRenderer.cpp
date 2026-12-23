@@ -51,6 +51,7 @@
 #include <ORGTerrainRVT/Terrain.h>
 #include <ExampleContributor/ExampleContributor.h>
 #include <ORGMaterials/MaterialKinds.h>
+#include <ORGMaterials/Materials.h>
 #include <ORGMaterials/ProviderLibrary.h>
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include <BasicRenderer/Modules/BrModuleHost.h>
@@ -2182,7 +2183,7 @@ DemoLaunchDefaults ApplyDemoLaunchDefaults(std::string_view commandLine)
 std::shared_ptr<const ::org::materials::mtlx::Libraries> DemoMtlxLibraries();
 #endif
 
-int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path& exampleProvidersShaders)
+int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path& exampleProvidersShaders, org::modules::IModuleHost& moduleHost)
 {
     const auto start = std::chrono::steady_clock::now();
     spdlog::info("Demo preprocess: started (cache root {})", org::clod::GetCacheRootPath().string());
@@ -2199,6 +2200,17 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
 
     const br::assets::RecordedShaderArtifacts recorded = br::assets::PrecompileRecordedShaderArtifacts();
     spdlog::info("Demo preprocess: recorded shader bundles: {}", recorded.Describe());
+
+    // The contributors' passes: their shaders name their own material program and its block, which no program bin of the material
+    // preprocess covers and which change with the generator, so a recorded line may name an older one. From their descriptions,
+    // against the base registry (the opt-in provider libraries are registered below) as a launch without them compiles.
+    std::vector<org::modules::ComputePipelineDesc> contributors;
+    if (const auto* interfaces = moduleHost.GetService<org::modules::IShaderInterfaceService>())
+        contributors.push_back(org::hair::HairResolvePipelineDesc(*interfaces));
+    std::string contributorError;
+    std::ranges::move(br::example_contributor::BrExampleContributorPipelineDescs(moduleHost, &contributorError), std::back_inserter(contributors));
+    const std::size_t contributorFailures = br::assets::PrecompileComputePipelines(contributors) + (contributorError.empty() ? 0u : 1u);
+    spdlog::info("Demo preprocess: {} contributor pipelines ({} failed)", contributors.size(), contributorFailures);
 
     br::assets::MaterialProgramPreprocess request;
     std::size_t documents = 0, documentErrors = 0;
@@ -2232,8 +2244,8 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
 #endif
     // The scenarios' USD files, imported as a launch imports them (USDLoader::LoadImportedAssetFromFile under the runtime's
     // asset key, as CLodCacheTool does, device-free): their material manifests are written, so the first launch after a
-    // converter fingerprint move reads the cache instead of importing fresh.
-    std::size_t usdFiles = 0, usdFailures = 0;
+    // converter fingerprint move reads the cache instead of importing fresh. Their materials' programs are content.
+    std::size_t usdFiles = 0, usdFailures = 0, usdMaterials = 0, usdGaps = 0;
     if (const auto directory = FindCommandLinePath(commandLine, "--preprocess-documents")) {
         std::error_code error;
         std::vector<std::filesystem::path> files;
@@ -2247,12 +2259,19 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
         for (const auto& file : files) {
             ++usdFiles;
             std::string why;
-            if (!USDLoader::PreprocessImportUsdFile(file.string(), why)) {
+            std::vector<std::shared_ptr<Material>> materials;
+            if (!USDLoader::PreprocessImportUsdFile(file.string(), why, &materials)) {
                 ++usdFailures;
                 spdlog::error("Demo preprocess: USD import of {} failed: {}", file.string(), why);
+                continue;
             }
+            br::assets::LoweredMaterialDescriptions lowered = br::assets::LowerMaterials(materials);
+            usdMaterials += lowered.descriptions;
+            usdGaps += lowered.gaps;
+            for (auto& content : lowered.content) content.name = file.filename().string() + "#" + content.name;
+            std::ranges::move(lowered.content, std::back_inserter(request.content));
         }
-        spdlog::info("Demo preprocess: {} USD files imported ({} failed)", usdFiles, usdFailures);
+        spdlog::info("Demo preprocess: {} USD files imported ({} failed), {} materials ({} not covered)", usdFiles, usdFailures, usdMaterials, usdGaps);
     }
     // The scenarios' glTF files: each material's program as a launch builds it from its arguments (LowerGltfFileMaterials,
     // the current glTF builder). Known usage alone holds the graphs older builds made, so a change
@@ -2296,7 +2315,7 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     for (std::size_t i = 0; i < programs.derivedFailures.size() && i < 8u; ++i)
         spdlog::error("Demo preprocess: derived shader did not compile: {}", programs.derivedFailures[i]);
     spdlog::info("Demo preprocess: {}", br::assets::FinishShaderArtifactBatch("demo preprocess"));
-    const bool failed = !programs.derivedFailures.empty() || recorded.switchableFailed != 0u;
+    const bool failed = !programs.derivedFailures.empty() || recorded.switchableFailed != 0u || contributorFailures != 0u;
     if (completeContent) {
         // Stricter than the exit code: content that did not load gave no programs, so the set would lack them.
         if (!failed && documentErrors == 0u && usdFailures == 0u && gltfFailures == 0u && programs.failed == 0u) {
@@ -2457,7 +2476,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // The example module's slab kinds (Plugins/ExampleMaterialKinds: two closure kinds and a closure extension from outside the
     // materials module; P5b.5, OP8.1), registered through the module's own registration before the module host closes kind
     // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
-    example_kinds::RegisterExampleKinds(std::filesystem::current_path() / "ExampleKindsShaders");
+    example_kinds::RegisterExampleKinds(br::shaderstore::SourceRoot() / "ExampleKindsShaders");
     spdlog::info("registered the example material kinds");
     // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82, INTERIOR) are built in since OP10.1 (org::materials::RegisterShaderRoots
     // registers them for every host); registering them here as well makes them visible to anything the demo imports first.
@@ -2472,7 +2491,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // writes and a geometry stream), opt-in: BR_DEMO_EXAMPLE_PROVIDERS=startup registers its provider library now, =late only when
     // example.providers {register: true} asks (mid-run registration: the programs that named its providers unbound recompile and
     // rebind). Either adds its prefix (before anything compiles) and its wetness pass.
-    const std::filesystem::path exampleProvidersShaders = std::filesystem::current_path() / "ExampleProvidersShaders";
+    const std::filesystem::path exampleProvidersShaders = br::shaderstore::SourceRoot() / "ExampleProvidersShaders";
     const std::string exampleProvidersMode = [] {
         const char* mode = std::getenv("BR_DEMO_EXAMPLE_PROVIDERS");
         return std::string(mode ? mode : "");
@@ -2503,9 +2522,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         // set (CLodShaderInterfaceService).
         br::render::RegisterBrCLodShaderInterfaces(*interfaces);
     }
-    br::render::RegisterBrHairShaderInterfaces(moduleHost, std::filesystem::current_path() / "HairShaders",
+    br::render::RegisterBrHairShaderInterfaces(moduleHost, br::shaderstore::SourceRoot() / "HairShaders",
         br::shaderstore::SourceRoot() / "shaders" / "host" / "hair");
-    br::wind::RegisterBrWindShaderInterfaces(moduleHost, std::filesystem::current_path() / "WindShaders");
+    br::wind::RegisterBrWindShaderInterfaces(moduleHost, br::shaderstore::SourceRoot() / "WindShaders");
     // The example surface contributor (Plugins/ExampleContributor, OP8.4: analytic spheres written into the surface with a
     // material program, the coated variant storing records), opt-in: BR_DEMO_EXAMPLE_CONTRIBUTOR=1 adds its prefixes and view
     // interface (before anything compiles) and its pass; example.contributor switches it.
@@ -2515,10 +2534,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }();
     // Its shaders (prefixes and view interface) in every launch and the preprocess (OP9.7: one prefix table), its pass only when
     // switched on.
-    br::example_contributor::RegisterBrExampleContributorShaders(moduleHost, std::filesystem::current_path() / "ExampleContributorShaders",
+    br::example_contributor::RegisterBrExampleContributorShaders(moduleHost, br::shaderstore::SourceRoot() / "ExampleContributorShaders",
         br::shaderstore::SourceRoot() / "shaders" / "host" / "example_contributor");
     if (exampleContributor) spdlog::info("Demo: example surface contributor");
-    if (demoPreprocess) return RunDemoPreprocess(commandLine, exampleProvidersShaders);
+    if (demoPreprocess) return RunDemoPreprocess(commandLine, exampleProvidersShaders, moduleHost);
     const auto hairRuntime = std::make_shared<org::hair::HairRuntime>();
     // CLod's transparent geometry (deep visibility or AVBOIT, clodTransparencyMode): BR_DEMO_CLOD_ALPHA=1 from the start, =0 never;
     // unset, on demand: added when the scene first has blended CLod geometry (Renderer::SetCLodAlphaOnDemand; Materials_Cutover.md
@@ -3179,13 +3198,17 @@ ScriptProgramBindings& ScriptPrograms() {
 
 #if BASICRENDERER_DEMO_HAS_MTLX
 // The MaterialX libraries scripted documents load against: with the terrain module's libraries (its nodes and the land blend's
-// bodies, OP9.4), so documents may use them. Null when they do not load.
+// bodies, OP9.4), so documents may use them. Read from the staged module folders, as the renderer reads the terrain's document
+// (BrTerrain.cpp). Null when they do not load.
 std::shared_ptr<const ::org::materials::mtlx::Libraries> DemoMtlxLibraries() {
-    static const std::vector<std::filesystem::path> terrainLibraries{
-        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(org::terrain::kProviderLibrary),
-        std::filesystem::path(BASICRENDERER_DEMO_TERRAIN_SHADERS) / std::string(org::terrain::kLandLibrary) };
-    static const std::shared_ptr<const ::org::materials::mtlx::Libraries> libraries =
-        ::org::materials::mtlx::Libraries::Load(BASICRENDERER_DEMO_MTLX_LIBRARIES, BASICRENDERER_DEMO_MTLX_ORGMLIB, terrainLibraries);
+    static const std::shared_ptr<const ::org::materials::mtlx::Libraries> libraries = [] {
+        using ::org::materials::mtlx::Libraries;
+        const std::filesystem::path materials = br::shaderstore::SourceRoot() / ::org::materials::kShaderPrefix;
+        const std::filesystem::path terrain = br::shaderstore::SourceRoot() / org::terrain::kShaderPrefix;
+        const std::vector<std::filesystem::path> terrainLibraries{ terrain / std::string(org::terrain::kProviderLibrary),
+            terrain / std::string(org::terrain::kLandLibrary) };
+        return Libraries::Load(Libraries::StagedLibraries(materials), Libraries::StagedOrgmlib(materials), terrainLibraries);
+    }();
     return libraries;
 }
 #endif
@@ -3850,7 +3873,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             auto& runtime = ::example_providers::GetRuntime();
             if (request.args.value("register", false)) {
                 std::string error;
-                if (!br::example_providers::RegisterBrExampleProviders(std::filesystem::current_path() / "ExampleProvidersShaders", &error))
+                if (!br::example_providers::RegisterBrExampleProviders(br::shaderstore::SourceRoot() / "ExampleProvidersShaders", &error))
                     throw std::runtime_error("example.providers: the library does not register: " + error);
             }
             if (request.args.contains("wetness")) runtime.wetness.store(request.args.value("wetness", true));

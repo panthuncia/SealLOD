@@ -64,5 +64,7 @@ public sealed class ApiRoundTrip : Scenario
             ctx.Check(e.IsStaleHandle, "stale handle status");
         }
         await ctx.NextFrame();
+        // The host always reports pending shader compiles (above), so timeouts count none of the time.
+        ctx.Check(ctx.Time > 0 && ctx.TimeoutTime == 0, $"timeouts pause while shaders compile ({ctx.TimeoutTime} of {ctx.Time} s)");
     }
 }

@@ -230,27 +230,7 @@ namespace detail {
         const std::wstring& filePath,
         br::processed_texture_cache::FileHeader& header)
     {
-        if (br::processed_texture_cache::TryFindIndexedHeader(filePath, header)) return true;
-        std::ifstream file(filePath, std::ios::binary);
-        if (!file) {
-            return false;
-        }
-
-        file.read(reinterpret_cast<char*>(&header), sizeof(header));
-        if (!file || static_cast<size_t>(file.gcount()) != sizeof(header)) {
-            return false;
-        }
-
-        if (header.magic != br::processed_texture_cache::kMagic ||
-            header.version != br::processed_texture_cache::kVersion ||
-            header.headerSize != sizeof(header) ||
-            header.dataOffset < sizeof(header) ||
-            header.dataSizeBytes == 0) {
-            return false;
-        }
-
-        br::processed_texture_cache::RecordIndexedHeader(filePath, header);
-        return true;
+        return br::processed_texture_cache::ReadHeader(filePath, header);
     }
 
     std::optional<org::TextureDescription> TryBuildDeferredConditionedCacheDescription(

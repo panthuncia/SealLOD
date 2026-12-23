@@ -4,6 +4,7 @@
 //   slab      a thick box (mean free path a few millimetres): the path tracer's random walk carries the fallback's energy
 //   sphere    a sphere whose mean free path is a fifth of its radius: light spreads through it, and a point light behind it
 //             shows through (recorded)
+//   slab_blend  the slab blended at opacity 0.5 (the forward bucket), in the slab's place
 // Under the black environment (the sun and the point light alone), per mode, steps:
 //   empty       no objects (the gate finds the objects as what the fallback step adds to it)
 //   fallback    the fallback twins
@@ -22,13 +23,16 @@
 // SUBSURFACE_MOTION_DEGREES (default 2) about the vertical every frame, the HDR before the upscaler at two consecutive frames (a_ and
 // b_ prefixes): their change on the subsurface objects beyond the twins' is the pass's temporal instability.
 // check_subsurface_raster judges raster against the walk, the sweep and the motion.
+// SUBSURFACE_MIRROR=1 lays a metal mirror (mirror.glb) under the objects in every step and turns ray traced reflections on: a
+// reflected subsurface surface shades its local fallback, so the mirror shows the subsurface step's objects as the fallback step's.
+// check_subsurface_forward judges that and the blended slab.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/Subsurface.cs --script-exit
 //
 // Environment: SUBSURFACE_DIR (default captures/subsurface), SUBSURFACE_MODES (comma list of deferred_vsm, stochastic,
 // pathtraced; default deferred_vsm), SUBSURFACE_PT_SPP (default 64), SUBSURFACE_STEPS (comma list of the plain steps to take; default
-// empty,fallback,subsurface,local). Per mode and step: <dir>/<mode>/<step>/: raster surface and
+// empty,fallback,subsurface,local), SUBSURFACE_OBJECTS (comma list, left to right; default slab,sphere). Per mode and step: <dir>/<mode>/<step>/: raster surface and
 // hdr at a deterministic frame, and the HDR before the upscaler; path traced accumulation.dds.
 using System.IO;
 using System.Linq;
@@ -36,8 +40,9 @@ using System.Linq;
 [Scenario("subsurface", TimeoutSeconds = 60, Description = "Materials OP10.6: volumetric subsurface, a thick slab and a sphere, with their local fallbacks.")]
 public sealed class Subsurface : Scenario
 {
-    static readonly string[] Objects = { "slab", "sphere" };
-    static readonly Vec3[] Places = { (-0.75, 0.0, 0.0), (0.75, 0.3, 0.0) };
+    static readonly Dictionary<string, Vec3> Places = new() {
+        ["slab"] = (-0.75, 0.0, 0.0), ["sphere"] = (0.75, 0.3, 0.0), ["slab_blend"] = (-0.75, 0.0, 0.0),
+    };
 
     public override async Task Run(ScenarioContext ctx)
     {
@@ -59,17 +64,27 @@ public sealed class Subsurface : Scenario
             : Environment.GetEnvironmentVariable("SUBSURFACE_STEPS") is { Length: > 0 } only ? only.Split(',', StringSplitOptions.RemoveEmptyEntries)
             : new[] { "empty", "fallback", "subsurface", "local" };
 
+        string[] objects = (Environment.GetEnvironmentVariable("SUBSURFACE_OBJECTS") ?? "slab,sphere").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var o in objects) {
+            if (!Places.ContainsKey(o)) throw new ArgumentException($"unknown SUBSURFACE_OBJECTS entry '{o}'");
+        }
+        bool mirror = Environment.GetEnvironmentVariable("SUBSURFACE_MIRROR") == "1";
+
         var scene = ctx.Scene;
         // From above, to the side and in front of the objects (their lit faces toward the camera); a point light behind the sphere.
         scene.DirectionalLight(direction: (0.35, -0.75, -0.55), intensity: 4f);
         scene.PointLight(position: (0.75, 0.3, -0.55), intensity: 1.5f, range: 3f, sourceRadius: 0.02f);
         var fallback = new Dictionary<string, Model>();
         var subsurface = new Dictionary<string, Model>();
-        for (int i = 0; i < Objects.Length; i++) {
-            fallback[Objects[i]] = scene.Instantiate(Path.Combine(here, Objects[i] + "_fallback.glb"), position: Parked(2 * i), name: Objects[i] + "_fallback");
-            subsurface[Objects[i]] = scene.Instantiate(Path.Combine(here, Objects[i] + ".glb"), position: Parked(2 * i + 1), name: Objects[i]);
+        for (int i = 0; i < objects.Length; i++) {
+            fallback[objects[i]] = scene.Instantiate(Path.Combine(here, objects[i] + "_fallback.glb"), position: Parked(2 * i), name: objects[i] + "_fallback");
+            subsurface[objects[i]] = scene.Instantiate(Path.Combine(here, objects[i] + ".glb"), position: Parked(2 * i + 1), name: objects[i]);
         }
         await Task.WhenAll(fallback.Values.Concat(subsurface.Values).Select(m => m.WhenReady()));
+        if (mirror) {
+            await scene.Instantiate(Path.Combine(here, "mirror.glb"), position: (0.0, -0.02, 0.0), name: "mirror").WhenReady();
+            ctx.Settings.Set("enableRayTracedReflections", true);
+        }
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.2, 3.8), target: (0, 0.4, 0.0));
         Directory.CreateDirectory(root);
         await WaitForPrograms(ctx, "content programs");
@@ -85,10 +100,10 @@ public sealed class Subsurface : Scenario
             bool swept = step.StartsWith("sweep_");
             bool shown = step is "subsurface" or "local" or "motion_subsurface" || step.StartsWith("noise_");
             float scale = swept ? float.Parse(step.Substring(6), System.Globalization.CultureInfo.InvariantCulture) : 1f;
-            for (int i = 0; i < Objects.Length; i++) {
-                fallback[Objects[i]].Position = step is "fallback" or "motion_fallback" ? Places[i] : Parked(2 * i);
-                subsurface[Objects[i]].Position = shown || (swept && Objects[i] == "sphere") ? Places[i] : Parked(2 * i + 1);
-                subsurface[Objects[i]].Scaled(Objects[i] == "sphere" ? scale : 1f);
+            for (int i = 0; i < objects.Length; i++) {
+                fallback[objects[i]].Position = step is "fallback" or "motion_fallback" ? Places[objects[i]] : Parked(2 * i);
+                subsurface[objects[i]].Position = shown || (swept && objects[i] == "sphere") ? Places[objects[i]] : Parked(2 * i + 1);
+                subsurface[objects[i]].Scaled(objects[i] == "sphere" ? scale : 1f);
             }
         }
 
@@ -143,11 +158,12 @@ public sealed class Subsurface : Scenario
 
     static async Task WaitForPrograms(ScenarioContext ctx, string what)
     {
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0 && frame > 2) { ctx.Log($"subsurface: {what} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); return; }
-            if (frame > 1500) throw new TimeoutException($"subsurface: {what} did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"subsurface: {what} did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

@@ -19,7 +19,8 @@
 // stochastic, pathtraced; default deferred_vsm), GLTF_EXTENSIONS_PT_SPP (default 64), GLTF_EXTENSIONS_PT_BOUNCES (default the
 // setting; 1 with sun_only leaves the light the spheres get from the floor out, which raster does not have), GLTF_EXTENSIONS_LIGHTING (sky_sun, the
 // default: the sun and the default environment; sun_only: the sun under MaterialBaselines' black environment; sky: the
-// environment alone, no sun: the image-based terms alone in raster). Per mode and step: <dir>/<mode>/<step>/:
+// environment alone, no sun: the image-based terms alone in raster), GLTF_EXTENSIONS_ROWS (comma list of the rows to load and
+// step through, base among them; default every row). Per mode and step: <dir>/<mode>/<step>/:
 // raster surface and hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds.
 // <dir>/gltf_extensions.json lists the rows in step order.
 using System.IO;
@@ -52,16 +53,26 @@ public sealed class GltfExtensions : Scenario
         string lighting = Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_LIGHTING") is { Length: > 0 } l ? l : "sky_sun";
         if (lighting is not ("sky_sun" or "sun_only" or "sky")) throw new ArgumentException($"unknown GLTF_EXTENSIONS_LIGHTING '{lighting}'");
 
+        string[] used = Rows;
+        if (Environment.GetEnvironmentVariable("GLTF_EXTENSIONS_ROWS") is { Length: > 0 } chosen) {
+            string[] names = chosen.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var r in names) {
+                if (!Rows.Contains(r)) throw new ArgumentException($"unknown GLTF_EXTENSIONS_ROWS entry '{r}'");
+            }
+            used = Rows.Where(r => r == "base" || names.Contains(r)).ToArray();
+        }
+        string[] twinRows = TwinRows.Where(r => used.Contains(r)).ToArray();
+
         var scene = ctx.Scene;
         if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"));
         var rows = new Dictionary<string, Model>();
-        for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, Rows[i] + ".glb"), position: Parked(i), name: Rows[i]);
+        for (int i = 0; i < used.Length; i++) rows[used[i]] = scene.Instantiate(Path.Combine(here, used[i] + ".glb"), position: Parked(i), name: used[i]);
         await Task.WhenAll(rows.Values.Append(floor).Select(m => m.WhenReady()));
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.5, 5.4), target: (0, 0.45, 0.0));
         Directory.CreateDirectory(root);
         File.WriteAllText(Path.Combine(root, "gltf_extensions.json"),
-            "{\"spheres\": " + Spheres + ", \"rows\": [" + string.Join(", ", Rows.Select(r => $"\"{r}\"")) + "]}");
+            "{\"spheres\": " + Spheres + ", \"rows\": [" + string.Join(", ", used.Select(r => $"\"{r}\"")) + "]}");
         // Every row's content programs go live before the first capture.
         await WaitForPrograms(ctx, "content programs");
         if (lighting == "sun_only") {
@@ -77,7 +88,7 @@ public sealed class GltfExtensions : Scenario
         string? shown = null;
         Task Show(string? row)
         {
-            if (shown != null) rows[shown].Position = Parked(Array.IndexOf(Rows, shown));
+            if (shown != null) rows[shown].Position = Parked(Array.IndexOf(used, shown));
             shown = row;
             if (shown != null) rows[shown].Position = Stage;
             return Task.CompletedTask;
@@ -88,13 +99,13 @@ public sealed class GltfExtensions : Scenario
             string dir = Path.Combine(root, mode);
             await Show(null);
             await Capture(ctx, Path.Combine(dir, "empty"), $"{mode}: empty");
-            foreach (string row in Rows) {
+            foreach (string row in used) {
                 await Show(row);
                 await Capture(ctx, Path.Combine(dir, row), $"{mode}: {row}");
             }
         }
         // The twins: each procedural sphere's material bound to the same graph loaded from the .mtlx.
-        foreach (string row in TwinRows) {
+        foreach (string row in twinRows) {
             for (int k = 0; k < Spheres; k++) {
                 ctx.Commands.Invoke("material.program", new { material = $"{row}_{k}", file = Path.Combine(here, row + ".mtlx"), name = $"M_{row}_{k}" });
             }
@@ -103,7 +114,7 @@ public sealed class GltfExtensions : Scenario
         await WaitForPrograms(ctx, "twins");
         foreach (string mode in modes) {
             SetMode(ctx, mode, spp);
-            foreach (string row in TwinRows) {
+            foreach (string row in twinRows) {
                 await Show(row);
                 await Capture(ctx, Path.Combine(root, mode, row + "-mtlx"), $"{mode}: {row} bound to {row}.mtlx");
             }
@@ -129,11 +140,12 @@ public sealed class GltfExtensions : Scenario
 
     static async Task WaitForPrograms(ScenarioContext ctx, string what)
     {
+        double waitStart = ctx.TimeoutTime;
         for (int frame = 0; ; frame++) {
             var stats = ctx.Commands.Invoke("material.programs");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             if (pending == 0 && frame > 2) { ctx.Log($"gltf-extensions: {what} live ({stats.GetProperty("live_rows").GetInt32()} rows)"); return; }
-            if (frame > 1500) throw new TimeoutException($"gltf-extensions: {what} did not go live: {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"gltf-extensions: {what} did not go live: {pending} pending");
             await ctx.NextFrame();
         }
     }

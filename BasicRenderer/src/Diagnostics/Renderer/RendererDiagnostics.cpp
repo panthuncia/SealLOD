@@ -11,6 +11,7 @@
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "OpenRenderGraph/Runtime.h"
 #include "Pipeline/PipelineState/PipelineLibrary.h"
+#include "Lighting/PathTracing/PathTracePrograms.h"
 
 #include <BasicTelemetry/Tracy.h>
 #include <d3d12.h>
@@ -63,6 +64,7 @@ void Renderer::EditMaterialBaseColor(std::string name, DirectX::XMFLOAT3 color, 
 uint32_t Renderer::GetPendingShaderCompileCount() const {
     uint32_t pending = PSOManager::GetInstance().PendingAsyncPipelineCount();
     if (auto* library = PSOManager::GetInstance().GetPipelineLibrary()) pending += library->BuildsPending();
+    pending += br::render::PathTraceProgramsCompiling(); // they compile outside both, up to minutes each
     return pending;
 }
 

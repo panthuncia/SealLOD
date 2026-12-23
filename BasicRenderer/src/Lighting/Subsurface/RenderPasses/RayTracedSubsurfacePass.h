@@ -33,7 +33,7 @@
 //     visibility buffer's surface, ReSTIR on the refraction direction, written demodulated with its modulation;
 //   - Resolve: a 3x3 joint-bilateral mean and temporal accumulation of the demodulated estimate, multiplied back and added to the
 //     HDR target.
-// While the graph has these passes, lighting leaves the extension's local fallback out of the diffuse (PerFrameCB::
+// While the attached graph has these passes and the scene a BVH, lighting leaves the extension's local fallback out of the diffuse (PerFrameCB::
 // subsurfaceRayTraced, formSurface.hlsli FormSurfaceFoldSubsurface). The reservoirs and the history are two frames each, written
 // by the frame index's parity. BR_RT_SUBSURFACE_REUSE=0 turns the reuse off, BR_RT_SUBSURFACE_DENOISE=0 the accumulation.
 struct RayTracedSubsurfaceResources {
@@ -110,8 +110,7 @@ public:
 			}
 			builder.UnorderedAccess(Builtin::Color::HDRColorTarget);
 			builder.ShaderResource(Builtin::Surface::SlabHeader);
-			bindings.pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"Shaders/Lighting/rayTracedSubsurfaceResolve.hlsl",
-				L"RtSubsurfaceResolveCS", "RayTracing.SubsurfaceResolve.PSO"));
+			bindings.pipeline = br::render::DeclarePipeline(br::render::RayTracedSubsurfaceResolvePipeline());
 			return bindings;
 		}
 		// The surface (FormSurfaceLoad) and the closure tables; the lights and the environment the exits sample; CLod's scene for the
@@ -127,8 +126,7 @@ public:
 		builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 		org::clod::DeclareCLodRayTracing(builder);
 		if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
-		bindings.pipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Lighting/rayTracedSubsurface.hlsl",
-			L"RtSubsurfaceTraceCS", "CLod.RayTracing.SubsurfaceTrace.PSO"));
+		bindings.pipeline = br::render::DeclarePipeline(br::render::RayTracedSubsurfaceTracePipeline(br::render::CLodRtHitDefines()));
 		return bindings;
 	}
 

@@ -382,6 +382,8 @@ set(SOURCES
     "src/Pipeline/PipelineState/PipelineLibrary.cpp"
     "src/Pipeline/PipelineState/PSOManager.cpp"
     "src/Runtime/Resources/ResourceManager.cpp"
+    "src/Pipeline/ShaderCompilation/CompileCostReport.h"
+    "src/Pipeline/ShaderCompilation/DxcScalableMalloc.h"
     "src/Pipeline/ShaderCompilation/RendererShaderStore.h"
     "src/Pipeline/ShaderCompilation/RendererShaderStore.cpp"
     "src/Runtime/Scheduling/GraphSchedulerAdapter.cpp"
@@ -949,14 +951,10 @@ else()
     target_compile_definitions(${PROJECT_NAME} PRIVATE BASICRENDERER_HAS_MTLX=0)
 endif()
 if(BASICRENDERER_WITH_MATERIALX AND TARGET MaterialXCore)
-    get_target_property(_demo_mtlx_libraries MaterialXCore MATERIALX_LIBRARIES_DIR)
-    # The terrain module's libraries (its nodes and the land blend's bodies, OP9.4) load beside every program document: their
-    # names from its public header, its source tree's shaders.
+    # The MaterialX libraries, orgmlib and the terrain module's libraries (its nodes and the land blend's bodies, OP9.4) load
+    # beside every program document from the staged module folders (DemoMtlxLibraries, BasicRenderer.cpp).
     target_link_libraries(${BASICRENDERER_DEMO_TARGET} PRIVATE ORGMaterialsMtlx ORGTerrain::Terrain)
-    target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=1
-        "BASICRENDERER_DEMO_MTLX_LIBRARIES=\"${_demo_mtlx_libraries}\""
-        "BASICRENDERER_DEMO_MTLX_ORGMLIB=\"${BASICRENDERER_REPO_ROOT}/Plugins/Materials/libraries/orgmlib\""
-        "BASICRENDERER_DEMO_TERRAIN_SHADERS=\"$<TARGET_PROPERTY:ORGTerrain,SOURCE_DIR>/shaders\"")
+    target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=1)
 else()
     target_compile_definitions(${BASICRENDERER_DEMO_TARGET} PRIVATE BASICRENDERER_DEMO_HAS_MTLX=0)
 endif()

@@ -167,7 +167,8 @@ def translucency_fixtures(here):
     """OP10.5's thin-walled diffuse transmission (Translucency.cs): translucency/<object>.glb and <object>_opaque.glb, the same
     object without KHR_materials_diffuse_transmission. leaf: an upright double-sided card, green, diffuseTransmissionFactor 0.6
     of colour (0.6, 0.9, 0.25); lampshade: an open double-sided
-    tube, cream, 0.7 of colour (1, 0.8, 0.55)."""
+    tube, cream, 0.7 of colour (1, 0.8, 0.55); leaf_blend: the leaf with alphaMode BLEND at opacity 0.5 (its opaque twin is
+    blended too, without the transmission)."""
     out = here / "translucency"
     out.mkdir(exist_ok=True)
     written = []
@@ -175,6 +176,7 @@ def translucency_fixtures(here):
     objects = {
         "leaf": (quad(0.9, 0.9), pbr((0.25, 0.5, 0.1), 0.5, 0.0), None, (0.6, (0.6, 0.9, 0.25))),
         "lampshade": (open_cylinder(0.35, 0.55), pbr((0.9, 0.85, 0.75), 0.8, 0.0), None, (0.7, (1.0, 0.8, 0.55))),
+        "leaf_blend": (quad(0.9, 0.9), pbr((0.25, 0.5, 0.1), 0.5, 0.0, alpha=0.5), "BLEND", (0.6, (0.6, 0.9, 0.25))),
     }
     for name, (mesh, material, alpha, (factor, colour)) in objects.items():
         for opaque in (True, False):
@@ -312,7 +314,8 @@ def subsurface_fixtures(here):
     Closed, single-sided meshes (the path tracer's random walk runs inside them). slab: a thick box, 0.8 x 0.45 x 0.6 m, A (0.8,
     0.5, 0.3), mean free path (6, 3, 1.5) mm: thick against its mean free path, so the walk's energy is the fallback's (the
     stage's energy check); sphere: radius 0.3 m, A (0.9, 0.6, 0.4), mean free path (120, 60, 30) mm, g 0.3: light spreads through
-    it (recorded, not judged against the fallback)."""
+    it (recorded, not judged against the fallback). slab_blend: the slab and its fallback with alphaMode BLEND at opacity 0.5.
+    mirror: a flat 6 x 6 m metal quad, roughness 0.05, for the objects' reflections."""
     out = here / "subsurface"
     out.mkdir(exist_ok=True)
     written = []
@@ -320,10 +323,16 @@ def subsurface_fixtures(here):
     objects = {
         "slab": (box(0.8, 0.45, 0.6), (0.8, 0.5, 0.3), (0.006, 0.003, 0.0015), 0.0, 0.5),
         "sphere": (sphere(0.3), (0.9, 0.6, 0.4), (0.12, 0.06, 0.03), 0.3, 0.4),
+        "slab_blend": (box(0.8, 0.45, 0.6), (0.8, 0.5, 0.3), (0.006, 0.003, 0.0015), 0.0, 0.5),
     }
+    write_glb(out / "mirror.glb", "mirror", quad(6.0, 6.0, upright=False), pbr((0.9, 0.9, 0.9), 0.05, 1.0))
+    written.append("subsurface/mirror.glb")
     for name, (mesh, albedo, radius, g, roughness) in objects.items():
+        blended = name.endswith("_blend")
         for fallback in (True, False):
-            m = pbr(albedo if fallback else (0.5, 0.5, 0.5), roughness, 0.0)
+            m = pbr(albedo if fallback else (0.5, 0.5, 0.5), roughness, 0.0, alpha=0.5 if blended else 1.0)
+            if blended:
+                m["alphaMode"] = "BLEND"
             used = ()
             if not fallback:
                 m["extensions"] = {ext: {"weight": 1.0, "color": list(albedo), "radius": list(radius), "anisotropy": g}}

@@ -57,10 +57,11 @@ public sealed class Providers : Scenario
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.3, 3.4), target: (0, 0.45, 0.0));
         Directory.CreateDirectory(root);
         // The content path binds the loaded materials to programs of their own: let those land first.
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= Spheres.Length + 1) break;
-            if (frame > 1500) throw new TimeoutException("the content programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException("the content programs did not go live");
             await ctx.NextFrame();
         }
 
@@ -110,13 +111,14 @@ public sealed class Providers : Scenario
     static async Task WaitLive(ScenarioContext ctx, int rebinds)
     {
         await ctx.Frames(10);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             var providers = ctx.Commands.Invoke("example.providers");
             int pending = stats.GetProperty("pending_rows").GetInt32();
             ulong rebound = providers.GetProperty("script_rebinds").GetUInt64();
             if (pending == 0 && rebound >= (ulong)rebinds) { ctx.Log($"providers: live ({stats.GetProperty("live_rows").GetInt32()} rows, {rebound} rebinds)"); break; }
-            if (frame > 1500) throw new TimeoutException($"the programs did not go live: {pending} pending, {rebound} rebinds");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"the programs did not go live: {pending} pending, {rebound} rebinds");
             await ctx.NextFrame();
         }
     }

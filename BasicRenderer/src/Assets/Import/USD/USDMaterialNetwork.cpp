@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -28,6 +29,8 @@
 
 #include <ORGMaterials/Graph/MaterialNodeDefs.h>
 #include <ORGMaterials/Graph/MaterialSurfaceShaders.h>
+
+#include "BasicRenderer/Assets/Texture.h"
 
 namespace USDLoader {
 
@@ -478,6 +481,60 @@ namespace USDLoader {
 		return source;
 	}
 
+	namespace {
+		const ProceduralInput* FindInput(const ProceduralNode& node, std::string_view name) {
+			const auto in = std::find_if(node.inputs.begin(), node.inputs.end(), [&](const ProceduralInput& i) { return i.name == name; });
+			return in == node.inputs.end() ? nullptr : &*in;
+		}
+
+		// The channel an extract node takes; -1 for any other node.
+		int ExtractedChannel(const ProceduralNode& node) {
+			if (node.nodedef != "ND_extract_color4") return -1;
+			const ProceduralInput* index = FindInput(node, "index");
+			return index && index->hasValue && !index->value.empty() ? static_cast<int>(index->value[0]) : -1;
+		}
+
+		// Whether the network reads only the red channel of its node `image`.
+		bool ReadsRedOnly(const org::materials::graph::ProceduralGraph& network, size_t image) {
+			if (network.nodes[image].nodedef == "ND_image_float") return true;
+			const auto links = [&](const auto& link) { return link.node == static_cast<int32_t>(image); };
+			if (std::any_of(network.outputs.begin(), network.outputs.end(), links)) return false;
+			return std::all_of(network.nodes.begin(), network.nodes.end(), [&](const ProceduralNode& node) {
+				return std::none_of(node.inputs.begin(), node.inputs.end(), links) || ExtractedChannel(node) == 0;
+			});
+		}
+
+		// The image node whose alpha is the opacity a UsdPreviewSurface (node 0) tests against its threshold, times `factor` (the
+		// texture's alpha scale).
+		struct CutOutImage {
+			size_t node = 0;
+			float threshold = 0.0f;
+			float factor = 1.0f;
+		};
+		std::optional<CutOutImage> FindCutOutImage(const org::materials::graph::ProceduralGraph& network) {
+			if (network.nodes.empty() || network.nodes[0].nodedef != kPreviewSurfaceDef) return std::nullopt;
+			const ProceduralInput* threshold = FindInput(network.nodes[0], "opacityThreshold");
+			const ProceduralInput* opacity = FindInput(network.nodes[0], "opacity");
+			const auto linked = [&](const ProceduralInput* in) { return in && in->node >= 0 && static_cast<size_t>(in->node) < network.nodes.size(); };
+			if (!threshold || !threshold->hasValue || threshold->value.empty() || !linked(opacity)) return std::nullopt;
+			const ProceduralNode& extract = network.nodes[static_cast<size_t>(opacity->node)];
+			const ProceduralInput* image = ExtractedChannel(extract) == 3 ? FindInput(extract, "in") : nullptr;
+			CutOutImage result{ .threshold = static_cast<float>(threshold->value[0]) };
+			// The texture's scale and bias are nodes over the image. A bias on alpha is not followed.
+			for (size_t steps = 0; steps < network.nodes.size() && linked(image); ++steps) {
+				result.node = static_cast<size_t>(image->node);
+				const ProceduralNode& node = network.nodes[result.node];
+				const bool scale = node.nodedef == "ND_multiply_color4";
+				if (!scale && node.nodedef != "ND_add_color4") return node.nodedef == "ND_image_color4" ? std::optional(result) : std::nullopt;
+				const ProceduralInput* value = FindInput(node, "in2");
+				if (!value || !value->hasValue || value->value.size() != 4u || (!scale && value->value[3] != 0.0)) return std::nullopt;
+				if (scale) result.factor *= static_cast<float>(value->value[3]);
+				image = FindInput(node, "in1");
+			}
+			return std::nullopt;
+		}
+	} // namespace
+
 	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network) {
 		std::vector<MaterialNetworkImage> images;
 		ProceduralGraph files = network; // the visitor takes the graph to edit
@@ -485,8 +542,19 @@ namespace USDLoader {
 			if (in.text.empty()) return;
 			const bool srgb = Lower(in.colorspace).find("srgb") != std::string::npos;
 			const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
-			if (std::none_of(images.begin(), images.end(), same)) images.push_back({ in.text, srgb });
+			if (std::none_of(images.begin(), images.end(), same)) images.push_back({ .file = in.text, .srgb = srgb, .redOnly = true });
 		});
+		const std::optional<CutOutImage> cutOut = FindCutOutImage(network);
+		for (size_t i = 0; i < network.nodes.size(); ++i) {
+			const ProceduralInput* file = FindInput(network.nodes[i], "file");
+			if (!file || file->text.empty()) continue;
+			const bool redOnly = ReadsRedOnly(network, i);
+			for (MaterialNetworkImage& image : images) {
+				if (image.file != file->text) continue;
+				image.redOnly = image.redOnly && redOnly;
+				if (cutOut && cutOut->node == i) image.alphaCoverageReference = AlphaCoverageReference(true, cutOut->threshold, cutOut->factor);
+			}
+		}
 		return images;
 	}
 

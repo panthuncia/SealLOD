@@ -64,9 +64,9 @@ struct FileHeader {
 };
 #pragma pack(pop)
 
-// The header of a cache file without opening it, if an earlier run read it. Any thread.
-[[nodiscard]] bool TryFindIndexedHeader(const std::wstring& path, FileHeader& header);
-void RecordIndexedHeader(const std::wstring& path, const FileHeader& header);
+// A cache file's header, without opening the file if an earlier run read it. False, with `error`, when the file is missing, is
+// another version's or is shorter than its header says: the caller builds it again. Any thread.
+[[nodiscard]] bool ReadHeader(const std::wstring& path, FileHeader& header, std::string* error = nullptr);
 
 inline bool HasFlag(const FileHeader& header, HeaderFlags flag) {
 	return (header.flags & static_cast<uint32_t>(flag)) != 0;

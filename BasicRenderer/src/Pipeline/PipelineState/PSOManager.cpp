@@ -23,6 +23,7 @@
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 #include <ORGModuleServices/ShaderSlots/ShaderSlots.h>
 
+#include "Pipeline/ShaderCompilation/DxcScalableMalloc.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
 #include <ORGModuleServices/ShaderReflection.h>
 #include "Utilities/Utilities.h"
@@ -38,56 +39,6 @@
 #define WRITE_DEBUG_FILES BUILD_TYPE == BUILD_TYPE_DEBUG || BUILD_TYPE == BUILD_TYPE_RELEASE_DEBUG
 
 namespace {
-    // DXC's allocator (DxcCreateInstance2). DXC routes every allocation of a call (LLVM's included) through its instance's
-    // IMalloc; the default is the process heap, whose lock serialized concurrent compiles: in the demo preprocess 22 compiles
-    // in flight kept about 8 of 24 cores busy, the rest waiting in RtlEnterCriticalSection under RtlFreeHeap and
-    // RtlAllocateHeap. oneTBB's scalable allocator (tbbmalloc.dll, beside the renderer and SARP's host) has per-thread pools
-    // and frees across threads. 65 dumped preprocess compiles on 22 threads: 79-85 s on the process heap, 49 s on it, with
-    // byte-identical DXIL (per-thread HeapCreate heaps: 55 s). Without tbbmalloc.dll DXC keeps its default.
-    class DxcScalableMalloc final : public IMalloc {
-    public:
-        // Null when tbbmalloc.dll or one of its entry points is missing.
-        static DxcScalableMalloc* Instance() {
-            static DxcScalableMalloc instance;
-            return instance.m_alloc && instance.m_free && instance.m_realloc && instance.m_size ? &instance : nullptr;
-        }
-        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
-            if (!object) return E_POINTER;
-            if (riid == __uuidof(IUnknown) || riid == __uuidof(IMalloc)) {
-                *object = static_cast<IMalloc*>(this);
-                return S_OK;
-            }
-            *object = nullptr;
-            return E_NOINTERFACE;
-        }
-        ULONG STDMETHODCALLTYPE AddRef() override { return 2; }  // static lifetime
-        ULONG STDMETHODCALLTYPE Release() override { return 1; }
-        void* STDMETHODCALLTYPE Alloc(SIZE_T size) override { return m_alloc(size); }
-        void* STDMETHODCALLTYPE Realloc(void* block, SIZE_T size) override { return m_realloc(block, size); }
-        void STDMETHODCALLTYPE Free(void* block) override { m_free(block); }
-        SIZE_T STDMETHODCALLTYPE GetSize(void* block) override { return block ? m_size(block) : static_cast<SIZE_T>(-1); }
-        int STDMETHODCALLTYPE DidAlloc(void*) override { return -1; }
-        void STDMETHODCALLTYPE HeapMinimize() override {}
-    private:
-        DxcScalableMalloc() {
-            // Pinned: DXC objects made with it can outlive any one owner.
-            HMODULE module = nullptr;
-            if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"tbbmalloc.dll", &module)) {
-                module = LoadLibraryW(L"tbbmalloc.dll");
-                if (module) GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"tbbmalloc.dll", &module);
-            }
-            if (!module) return;
-            m_alloc = reinterpret_cast<void* (*)(size_t)>(GetProcAddress(module, "scalable_malloc"));
-            m_free = reinterpret_cast<void (*)(void*)>(GetProcAddress(module, "scalable_free"));
-            m_realloc = reinterpret_cast<void* (*)(void*, size_t)>(GetProcAddress(module, "scalable_realloc"));
-            m_size = reinterpret_cast<size_t (*)(void*)>(GetProcAddress(module, "scalable_msize"));
-        }
-        void* (*m_alloc)(size_t) = nullptr;
-        void (*m_free)(void*) = nullptr;
-        void* (*m_realloc)(void*, size_t) = nullptr;
-        size_t (*m_size)(void*) = nullptr;
-    };
-
     // Bump this whenever the shader compiler argument set changes in a way that affects
     // the generated shader bytecode container, especially debug payload availability.
     constexpr uint64_t kShaderCompilerArgumentFingerprint = 6u;
@@ -493,6 +444,9 @@ public:
         : m_manager(manager), m_slots(std::move(slots)), m_defines(defines), m_emitSpirv(emitSpirv), m_library(library),
           m_fixedSlots(std::move(fixedSlots)), m_roots(std::move(roots)) {}
 
+    // What the diagnostics call the shader. Empty (the default): a compile logs no start.
+    void SetLabel(std::string label) { m_label = std::move(label); }
+
     org::services::ShaderPreprocessOutput Preprocess(const std::string*, org::services::ShaderIncludeTracker& includes) override {
         org::services::ShaderPreprocessOutput output;
         try {
@@ -511,6 +465,9 @@ public:
     }
 
     org::services::ShaderCompileOutput Compile(const std::string*, const org::services::ShaderPreprocessOutput&, org::services::ShaderIncludeTracker&) override {
+        // Resolve's caller logs the end ("compiled in", "failed in"). A compile can take minutes: SARP's scripts/materials_gate.py
+        // tells a launch that compiles from one that hangs by the two lines.
+        if (!m_label.empty() && br::shaderstore::DiagnosticsEnabled()) spdlog::info("Shader store {}: compiling", m_label);
         org::services::ShaderCompileOutput output;
         try {
             m_artifact.stages.clear();
@@ -669,6 +626,7 @@ private:
     bool m_library;
     std::shared_ptr<const ShaderLibrarySlots> m_fixedSlots;
     std::vector<std::string> m_roots;
+    std::string m_label;
     br::shaderstore::BundleArtifact m_artifact;
 };
 
@@ -825,6 +783,7 @@ StoredShaders ResolveThroughShaderStore(const ShaderStoreKeys& keys, PSOManagerS
     request.rootBytes = std::as_bytes(std::span(keys.recipe));
     request.hasRootBytes = true;
     request.build = &build;
+    build.SetLabel(keys.label);
     const auto resolveStart = std::chrono::steady_clock::now();
     auto result = br::shaderstore::Store().Resolve(request);
     if (br::shaderstore::DiagnosticsEnabled() && result.outcome != org::services::ShaderStoreOutcome::Hit) {
@@ -999,14 +958,14 @@ void PSOManager::initializeShaderCompiler() {
     }
     // Create compiler and library instances, on the scalable allocator (DxcScalableMalloc) when it and DxcCreateInstance2 exist.
     auto DxcCreateInstance2 = reinterpret_cast<DxcCreateInstance2Proc>(GetProcAddress(dxcompiler, "DxcCreateInstance2"));
-    if (IMalloc* malloc = DxcScalableMalloc::Instance(); malloc && DxcCreateInstance2) {
+    if (IMalloc* malloc = br::DxcScalableMalloc::Instance(); malloc && DxcCreateInstance2) {
         DxcCreateInstance2(malloc, CLSID_DxcUtils, IID_PPV_ARGS(pUtils.GetAddressOf()));
         DxcCreateInstance2(malloc, CLSID_DxcCompiler, IID_PPV_ARGS(pCompiler.GetAddressOf()));
     }
     if (!pUtils || !pCompiler) {
         // Each compile then allocates on the process heap, whose lock serializes concurrent compiles (DxcScalableMalloc).
         spdlog::warn("Shader compiler: {}; DXC uses the process heap, and concurrent shader compiles run about 2-3x slower",
-            !DxcScalableMalloc::Instance() ? "tbbmalloc.dll was not found beside the executable"
+            !br::DxcScalableMalloc::Instance() ? "tbbmalloc.dll was not found beside the executable"
             : !DxcCreateInstance2 ? "dxcompiler.dll has no DxcCreateInstance2" : "DxcCreateInstance2 failed on the scalable allocator");
         pUtils.Reset();
         pCompiler.Reset();
@@ -2098,11 +2057,12 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
                 if (const auto source = RecordedSlotsLibrary(*recorded)) missing = MissingGeneratedInclude(*source);
             }
             if (!missing.empty()) {
-                // Generated by a runtime that did not leave its source here (a material program bound by an older build, before
-                // program sources were archived beside the manifest). Dropped; the runtime records the line again when it
-                // generates the file again.
+                // Generated by a runtime that did not leave its source here, or deleted since (an earlier dispatch over the
+                // programs). Kept: it may be the only line of its pass, and the offline compile's recompiles with a new dispatch
+                // or a renamed program read it; PruneRetiredRecordedShaderBundles drops it after them.
+                keep[index] = 1;
                 sourceMissing.fetch_add(1, std::memory_order_relaxed);
-                spdlog::info("Recorded shader bundle dropped: its generated source '{}' is not here (not archived)", missing);
+                spdlog::info("Recorded shader bundle not compiled: its generated source '{}' is not here (not archived)", missing);
             }
             else {
                 try {
@@ -2201,9 +2161,13 @@ std::size_t PSOManager::PruneRetiredRecordedShaderBundles(const std::vector<std:
     std::erase_if(lines, [&](const std::string& line) {
         const auto recorded = ParseShaderBundle(line);
         if (!recorded) return false;
-        bool retired = !retiredIncludes.Find(*recorded).empty();
+        // Names a file this build no longer makes or one that is not here (a runtime that generates it again records the line again).
+        const auto gone = [&](const RecordedShaderBundle& bundle) {
+            return !retiredIncludes.Find(bundle).empty() || !MissingGeneratedInclude(bundle).empty();
+        };
+        bool retired = gone(*recorded);
         if (!retired) {
-            if (const auto source = RecordedSlotsLibrary(*recorded)) retired = !retiredIncludes.Find(*source).empty();
+            if (const auto source = RecordedSlotsLibrary(*recorded)) retired = gone(*source);
         }
         pruned += retired ? 1u : 0u;
         return retired;
@@ -2216,7 +2180,7 @@ std::size_t PSOManager::PruneRetiredRecordedShaderBundles(const std::vector<std:
         out << line << '\n';
         manifest.lines.insert(line);
     }
-    spdlog::info("Compile manifest: {} recorded lines dropped: they name generated files this build no longer makes, or that nothing uses", pruned);
+    spdlog::info("Compile manifest: {} recorded lines dropped: they name generated files this build no longer makes, that nothing uses, or that are not here", pruned);
     return pruned;
 }
 
@@ -2452,9 +2416,7 @@ void PSOManager::CompileShader(
     bool emitSpirv,
     Microsoft::WRL::ComPtr<ID3DBlob>& outBlob)
 {
-    auto exePath = std::filesystem::path(GetExePath());
-    auto fullPath = exePath / filename;
-    auto shaderDir = exePath / L"shaders";
+    const auto shaderDir = br::shaderstore::SourceRoot() / L"shaders";
 
     ShaderCompileOptions opts;
     opts.entryPoint = entryPoint;

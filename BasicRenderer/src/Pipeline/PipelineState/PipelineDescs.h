@@ -53,6 +53,19 @@ inline br::ComputePipelineDesc CLodRtComputePipeline(std::wstring path, std::wst
 	return desc;
 }
 
+// The ray traced subsurface pass's two dispatches (RayTracedSubsurfacePass.h). A runtime adds the pass when content first has a
+// SUBSURFACE extension, so the preprocess compiles both from here, the trace with each ray hit variant's defines
+// (ShaderArtifactCompilation.cpp).
+inline br::ComputePipelineDesc RayTracedSubsurfaceTracePipeline(std::vector<br::PipelineShaderDefine> rayHitDefines) {
+	br::ComputePipelineDesc desc = ComputePipeline(L"Shaders/Lighting/rayTracedSubsurface.hlsl", L"RtSubsurfaceTraceCS",
+		"CLod.RayTracing.SubsurfaceTrace.PSO", std::move(rayHitDefines));
+	desc.shader.target = L"cs_6_10";
+	return desc;
+}
+inline br::ComputePipelineDesc RayTracedSubsurfaceResolvePipeline() {
+	return ComputePipeline(L"Shaders/Lighting/rayTracedSubsurfaceResolve.hlsl", L"RtSubsurfaceResolveCS", "RayTracing.SubsurfaceResolve.PSO");
+}
+
 inline br::CommandSignatureDesc RawDispatchCommandSignature() {
 	br::CommandSignatureDesc desc;
 	desc.args = {{.kind = rhi::IndirectArgKind::Dispatch}};

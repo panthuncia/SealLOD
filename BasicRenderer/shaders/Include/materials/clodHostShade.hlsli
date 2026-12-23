@@ -71,20 +71,20 @@ float3 ClodHostSurfaceThrough(ClodHostSurface surface)
 // D160's thick specular transmission (Materials_Overhaul_Plan.md §11.7, OP10.9; KHR's sample viewer's screen-space refraction): the
 // opaque background (Builtin::Color::TransmissionBackground, TransmissionBackgroundPass.h: the HDR image after deferred shading, a its
 // linear depth) at the point the refracted ray reaches. The ray refracts once, through the front interface at the closure's IOR,
-// and runs to the opaque depth behind the pixel (raster has no thickness: the depth behind stands for it, capped at
-// CLOD_HOST_REFRACTION_MAX_PATH; W239); Beer-Lambert along that path with the volume's sigma_a. The mip blurs a rough interface:
-// log2(width) x roughness x clamp(2 ior - 2, 0, 1), at most the 11 mips the pass writes. With dispersion (Q7) three taps, one IOR per
-// channel.
+// and runs through the object's thickness (glTF's thicknessFactor), at most to the opaque depth behind the pixel; without a
+// thickness, to that depth, capped at CLOD_HOST_REFRACTION_MAX_PATH. Beer-Lambert along that path with the volume's sigma_a. The
+// mip blurs a rough interface: log2(width) x roughness x clamp(2 ior - 2, 0, 1), at most the 11 mips the pass writes. With
+// dispersion (Q7) three taps, one IOR per channel.
 #define CLOD_HOST_REFRACTION_MAX_PATH 1.0f
 
-float3 ClodHostRefractionTap(ClodHostSurface surface, Camera camera, float3 n, float ior, float behind, float lod, uint2 size,
+float3 ClodHostRefractionTap(ClodHostSurface surface, Camera camera, float3 n, float ior, float thickness, float behind, float lod,
     out float path)
 {
     const float3 r0 = refract(-surface.viewWS, n, 1.0f / max(ior, 1.0f));
     const float3 r = dot(r0, r0) > 0.0f ? r0 : -surface.viewWS;
     // The camera's depth axis, signed so that the linear depth grows along it.
     const float3 forward = float3(camera.view._13, camera.view._23, camera.view._33) * (surface.positionVS.z < 0.0f ? -1.0f : 1.0f);
-    path = min(behind / max(dot(r, forward), 0.25f), CLOD_HOST_REFRACTION_MAX_PATH);
+    path = min(behind / max(dot(r, forward), 0.25f), thickness > 0.0f ? thickness : CLOD_HOST_REFRACTION_MAX_PATH);
     const float4 clip = mul(float4(surface.positionWS + r * path, 1.0f), camera.viewProjection);
     const float2 ndc = clip.xy / max(clip.w, 1.0e-6f);
     const float2 uv = saturate(float2(0.5f + 0.5f * ndc.x, 0.5f - 0.5f * ndc.y));
@@ -117,17 +117,17 @@ float3 ClodHostRefractedBackground(ClodHostSurface surface, Camera camera, uint2
                 // Three taps, the IOR at each channel's wavelength (slabDielectric.hlsli SlabDispersionIor, the Abbe number's definition).
                 float pathG;
                 float pathB;
-                seen.r = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 610.0f), behind, lod,
-                    uint2(width, height), path).r;
-                seen.g = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 550.0f), behind, lod,
-                    uint2(width, height), pathG).g;
-                seen.b = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 465.0f), behind, lod,
-                    uint2(width, height), pathB).b;
+                seen.r = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 610.0f), s.thickness, behind,
+                    lod, path).r;
+                seen.g = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 550.0f), s.thickness, behind,
+                    lod, pathG).g;
+                seen.b = ClodHostRefractionTap(surface, camera, s.normal, SlabDispersionIor(s.ior, s.dispersion, 465.0f), s.thickness, behind,
+                    lod, pathB).b;
                 path = pathG;
             }
             else
             {
-                seen = ClodHostRefractionTap(surface, camera, s.normal, s.ior, behind, lod, uint2(width, height), path);
+                seen = ClodHostRefractionTap(surface, camera, s.normal, s.ior, s.thickness, behind, lod, path);
             }
             sum += s.through * exp(-s.sigmaA * path) * seen;
         }

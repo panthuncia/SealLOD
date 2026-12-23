@@ -516,41 +516,7 @@ const char* ToString(ConditionedCacheResidencyClass value) {
 }
 
 bool ReadProcessedTextureCacheHeader(const std::wstring& filePath, br::processed_texture_cache::FileHeader& header, std::string* outError = nullptr) {
-	if (outError) {
-		outError->clear();
-	}
-
-	if (br::processed_texture_cache::TryFindIndexedHeader(filePath, header)) return true;
-
-	std::ifstream file(filePath, std::ios::binary);
-	if (!file) {
-		if (outError) {
-			*outError = "failed to open conditioned texture cache file";
-		}
-		return false;
-	}
-
-	file.read(reinterpret_cast<char*>(&header), sizeof(header));
-	if (!file || static_cast<size_t>(file.gcount()) != sizeof(header)) {
-		if (outError) {
-			*outError = "failed to read conditioned texture cache header";
-		}
-		return false;
-	}
-
-	if (header.magic != br::processed_texture_cache::kMagic ||
-		header.version != br::processed_texture_cache::kVersion ||
-		header.headerSize != sizeof(header) ||
-		header.dataOffset < sizeof(header) ||
-		header.dataSizeBytes == 0) {
-		if (outError) {
-			*outError = "conditioned texture cache header is invalid";
-		}
-		return false;
-	}
-
-	br::processed_texture_cache::RecordIndexedHeader(filePath, header);
-	return true;
+	return br::processed_texture_cache::ReadHeader(filePath, header, outError);
 }
 
 bool BuildProcessedTextureCacheLayouts(

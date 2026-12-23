@@ -297,6 +297,9 @@ namespace br::render {
 	// preprocessor running from another folder compiles the runtime's programs at the same logical path, under the same keys.
 	// Returns the files copied.
 	size_t RestoreArchivedMaterialProgramSources();
+	// At a renderer's shutdown, once no material binds any more: deletes the generated files of this process's own folder that
+	// nothing names (ProgramSourceStore::PruneScope::Generated). The offline compile prunes the archive, and only its own folder.
+	void PruneGeneratedMaterialProgramSources();
 	// The path tracer's hit groups (stage 9, above): the table's programs that are not retired, each with its index in the table
 	// (MaterialsInstanceRow::program), its bin's defines (BrMaterialProgramDefines) and whether it is the proxy. revision changes
 	// whenever the list does. Thread-safe; updated each commit.

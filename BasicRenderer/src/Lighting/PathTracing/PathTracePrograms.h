@@ -89,6 +89,10 @@ namespace br::render {
 	PathTracePrecompile PrecompilePathTraceProgramLibraries(const std::vector<PathTraceProgramUnion>& unions,
 		const std::vector<std::vector<std::pair<std::wstring, std::wstring>>>& mainDefineSets = {});
 
+	// The closest hits a path tracer asked for (PathTracePrograms::Select) that still compile. Until they are in, the rows of their
+	// programs shade through the proxy's hit group.
+	uint32_t PathTraceProgramsCompiling();
+
 	class PathTracePrograms {
 	public:
 		PathTracePrograms();

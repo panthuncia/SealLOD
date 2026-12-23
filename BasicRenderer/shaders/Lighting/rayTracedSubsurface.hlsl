@@ -163,7 +163,8 @@ void RtSubsurfaceTraceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 gro
     signal[id.xy] = 0.0f.xxxx;
     modulation[id.xy] = 0.0f.xxxx;
     reservoirs[index] = 0u.xxxx;
-    if (RT_SUBSURFACE_TRACED == 0u) {
+    // Without a BVH, or while lighting kept the local fallback in the diffuse (the BVH's first frame), nothing is added.
+    if (RT_SUBSURFACE_TRACED == 0u || perFrame.subsurfaceRayTraced == 0u) {
         return;
     }
     Texture2D<uint64_t> visibility = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PrimaryCamera::VisibilityTexture)];

@@ -41,20 +41,19 @@ namespace br::materials {
 			                               // the base renders as its Slab, as an unknown kind does
 			AdditionalTexturesIgnored = 1u << 1, // extra texture roles the library has no slot for (no importer fills them)
 			OpticalInputsIgnored = 1u << 2, // OpenPBR inputs the USD importer records and the description path does not lower (D131,
-			                               // OP10.1): subsurface, transmission (dispersion included), thin film, the roughness
-			                               // anisotropies. A network the surface mapping reads lowers them where it can.
+			                               // OP10.1): over a registered kind's base, or without their extension registered.
 		};
 	}
 
 	// BasicRenderer's host-named parallax inputs (ContentProgramProviders, materials_program_host.hlsli): the scale folds
 	// parallax on/off, the object parallax height scale and the height fade at the sample's distance; the fade sets the march's
 	// step cap, as the fixed path does.
-	inline constexpr const char* kParallaxScaleInput = "orgm.parallax_scale";
-	inline constexpr const char* kParallaxFadeInput = "orgm.parallax_fade";
+	inline constexpr const char* kParallaxScaleInput = org::materials::graph::library::kParallaxScaleInput;
+	inline constexpr const char* kParallaxFadeInput = org::materials::graph::library::kParallaxFadeInput;
 	// Its displacement scales, renderer settings the frame constants carry: the object scale (objectReyesDisplacementScale),
 	// which a description's displacement is multiplied by, and the terrain's (terrainReyesDisplacementGlobalScale), which the
 	// terrain module's document reads (terrain_material.mtlx). A document's own displacement is in scene units and reads neither.
-	inline constexpr const char* kDisplacementScaleInput = "orgm.displacement_scale";
+	inline constexpr const char* kDisplacementScaleInput = org::materials::graph::library::kDisplacementScaleInput;
 	inline constexpr const char* kTerrainDisplacementScaleInput = "terrain.displacement_scale";
 
 	// The terrain program's custom nodes (Materials_Overhaul_Plan.md OP7.2, OD28): the terrain module declares them

@@ -12,6 +12,8 @@
 struct ShaderVariantRequest;
 struct MaterialDescription;
 struct MaterialGraphSource;
+class Material;
+namespace org::modules { struct ComputePipelineDesc; }
 namespace org::materials::graph {
 	struct MaterialGraph;
 	class ProviderRegistry;
@@ -23,6 +25,9 @@ void RegisterHeadlessStaticImportSettings();
 void InitializeShaderArtifactCompiler();
 void PrecompileShaderArtifact(const ShaderVariantRequest& request);
 void PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle);
+// Compute pipelines by the descriptions their passes declare, for a host's own modules (a contributor's pass, whose shader names its
+// material program). Every one is tried; returns how many did not compile (logged by name).
+std::size_t PrecompileComputePipelines(std::span<const org::modules::ComputePipelineDesc> pipelines);
 // Every shader bundle the renderer has compiled for D3D12 (its compile manifest, beside the shader store), resolved through
 // the store again: after a shader edit, the variants only the runtime requests (terrain material evaluation, pass
 // pipelines) are ready before it starts. Generated material program sources archived beside the manifest are restored to
@@ -32,7 +37,9 @@ void PrecompileShaderBundleArtifact(const ShaderInfoBundle& shaderInfoBundle);
 struct RecordedShaderArtifacts {
 	std::size_t resolved = 0;
 	std::size_t restoredProgramSources = 0; // archived program files copied here before the replay
-	std::size_t sourceNotArchived = 0;      // lines dropped: their generated source was never archived (an older build's)
+	// Lines not compiled: their generated source is not here (never archived, or deleted since). They stay until the material
+	// programs' preprocess, whose recompiles read them as templates (a dispatch's or a renamed program's pipelines).
+	std::size_t sourceNotArchived = 0;
 	std::size_t failed = 0;                 // lines dropped: they no longer compile
 	std::size_t skippedPrograms = 0;        // lines not compiled: no launch is known to ask for their programs (kept)
 	std::size_t switchableVariants = 0;     // the fixed list's variants resolved
@@ -77,6 +84,8 @@ LoweredMaterialDescriptions LowerMaterialDescriptions(std::span<const std::share
 // with a normal read also in both decodes, as LowerMaterialDescriptions' twins (the bind sets the decode from the normal
 // texture's real format, MaterialManager::NormalizeContentNormalChannels). Graphs that do not build are counted as gaps.
 LoweredMaterialDescriptions LowerMaterialGraphSources(std::span<const std::shared_ptr<const MaterialGraphSource>> sources);
+// Imported materials as a bind lowers them: each one's graph source, or the description its program is built from.
+LoweredMaterialDescriptions LowerMaterials(std::span<const std::shared_ptr<Material>> materials);
 // Each material of a glTF file as a bind lowers it from its glTF arguments (GlTFLoader::MaterialGraphSourcesOfFile), so a
 // preprocess knows the programs of the current glTF builder. Throws when the file does not load.
 LoweredMaterialDescriptions LowerGltfFileMaterials(const std::string& filePath);
@@ -142,6 +151,8 @@ struct ContentMaterialPrograms {
 	std::string displacementDispatch;
 	std::size_t displacementCases = 0;
 	std::size_t displacingBundles = 0;
+	// Pipelines compiled from their passes' descriptions, recorded or not: CLod's Reyes patch rasters and the ray traced subsurface pass.
+	std::size_t describedPipelines = 0;
 	// Ray hits through programmable coverage (OP6.3c): the coverage dispatch written over the class 3 programs (the set a runtime
 	// starts with) and its cases, and the recorded ray tracing pipelines (CLodRtHitShader) compiled again with it.
 	std::string coverageDispatch;

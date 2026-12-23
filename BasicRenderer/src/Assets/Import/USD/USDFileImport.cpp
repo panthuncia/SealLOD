@@ -64,7 +64,7 @@ namespace USDLoader {
 		for (auto& entry : *manifest) {
 			MaterialDescription& material = entry.material;
 			RestoreSkyrimPbr(entry);
-			LoadSourcePathTextures(material, {}, true);
+			LoadSourcePathTextures(material, {}, true, entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
 			for (const TextureAndConstant* binding : {
 				&material.baseColor, &material.metallic, &material.roughness, &material.emissive, &material.opacity, &material.aoMap,
 				&material.heightMap, &material.normal, &material.openPBRTextures.coatColor, &material.openPBRTextures.coatWeight,
@@ -95,7 +95,7 @@ namespace USDLoader {
 		return stats;
 	}
 
-	bool PreprocessImportUsdFile(const std::string& file, std::string& error) {
+	bool PreprocessImportUsdFile(const std::string& file, std::string& error, std::vector<std::shared_ptr<Material>>* materials) {
 		// As CLodCacheTool imports a USD file: the runtime's key, options spelled as the runtime spells them.
 		const std::string runtimeKey = br::staticimport::ImportedAssetLibrary::MakeAssetKey(file);
 		InMemoryStageOptions options{};
@@ -106,7 +106,19 @@ namespace USDLoader {
 		std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 		options.isUsdPackage = extension == ".usdz";
 		try {
-			if (LoadImportedAssetFromFile(runtimeKey, options, ImportSettings{})) return true;
+			if (const auto payload = LoadImportedAssetFromFile(runtimeKey, options, ImportSettings{})) {
+				if (materials) {
+					std::unordered_set<const Material*> seen;
+					const auto collect = [&](const std::vector<std::shared_ptr<Mesh>>& meshes) {
+						for (const auto& mesh : meshes) {
+							if (mesh && mesh->material && seen.insert(mesh->material.get()).second) materials->push_back(mesh->material);
+						}
+					};
+					collect(payload->meshes);
+					for (const auto& part : payload->parts) collect(part.meshes);
+				}
+				return true;
+			}
 			error = "the import returned nothing";
 		} catch (const std::exception& e) {
 			error = e.what();
@@ -160,7 +172,8 @@ namespace USDLoader {
 					return std::nullopt;
 				}
 				RestoreSkyrimPbr(entry);
-				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures);
+				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures,
+					entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
 				std::shared_ptr<Material> material;
 				if (entry.source) {
 					// A network or document (OP9.6): the stored source, its sides with it, its row the stored description.

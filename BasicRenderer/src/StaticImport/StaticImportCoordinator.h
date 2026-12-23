@@ -137,6 +137,16 @@ namespace br::staticimport
 
 		std::optional<std::chrono::steady_clock::time_point> NextDependencyPollDue() const;
 
+		// When DrainGroupAcks next has scene publication work to do without an event: dirty pages to flush, a cut to retry
+		// for geometry, or an unfinished publication to check for a stall.
+		std::optional<std::chrono::steady_clock::time_point> NextScenePublicationDue() const;
+
+		// How long dirty pages gather changes before a checkpoint submits them.
+		std::chrono::milliseconds PageCheckpointCadence() const;
+
+		// The draw records need more geometry than the last scene covers, and no cut is in flight.
+		bool SceneGeometryBehind() const;
+
 		void RefreshBlockedStats();
 
 		void PublishStats(bool force = false);

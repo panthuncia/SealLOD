@@ -226,7 +226,8 @@ std::string BuildTextureResourceKey(
     bool preferSRGB,
     TextureSemantic semantic,
     bool preservePackedChannels,
-    NormalMapConvention normalConvention)
+    NormalMapConvention normalConvention,
+    std::uint8_t alphaCoverageReference)
 {
     const auto& textures = gltf.at("textures");
     if (textureIndex >= textures.size()) {
@@ -240,7 +241,8 @@ std::string BuildTextureResourceKey(
     return imageIdentity + "|" + samplerSignature + (preferSRGB ? "|srgb" : "|linear") +
         "|semantic:" + std::to_string(static_cast<uint32_t>(semantic)) +
         (preservePackedChannels ? "|packed" : "|unpadded") +
-        "|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention));
+        "|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention)) +
+        (alphaCoverageReference != 0u ? "|coverage:" + std::to_string(alphaCoverageReference) : std::string());
 }
 
 uint64_t GetFileSize(const std::filesystem::path& path) {
@@ -1141,9 +1143,10 @@ struct GltfSceneDescriber {
     }
 
     uint32_t Texture(size_t textureIndex, bool preferSRGB, TextureSemantic semantic, bool preservePackedChannels = false,
-        NormalMapConvention normalConvention = NormalMapConvention::DirectX)
+        NormalMapConvention normalConvention = NormalMapConvention::DirectX, std::uint8_t alphaCoverageReference = 0)
     {
-        const std::string key = BuildTextureResourceKey(gltf, sourcePath, cache, textureIndex, preferSRGB, semantic, preservePackedChannels, normalConvention);
+        const std::string key = BuildTextureResourceKey(gltf, sourcePath, cache, textureIndex, preferSRGB, semantic, preservePackedChannels, normalConvention,
+            alphaCoverageReference);
         if (const auto it = textures.find(key); it != textures.end()) return it->second;
         const auto& textureNode = gltf.at("textures").at(textureIndex);
         br::import::SceneCacheTexture record;
@@ -1153,6 +1156,7 @@ struct GltfSceneDescriber {
         record.semantic = semantic;
         record.preservePackedChannels = preservePackedChannels;
         record.normalConvention = normalConvention;
+        record.alphaCoverageReference = alphaCoverageReference;
         const auto index = static_cast<uint32_t>(scene.textures.size());
         scene.textures.push_back(record);
         textures.emplace(key, index);
@@ -1251,7 +1255,11 @@ struct GltfSceneDescriber {
             if (pbr.contains("roughnessFactor")) g.roughnessFactor = pbr["roughnessFactor"].get<float>();
             if (pbr.contains("baseColorTexture")) {
                 const auto& textureInfo = pbr["baseColorTexture"];
-                bind(g.baseColorTexture, textureInfo, Texture(textureInfo.at("index").get<size_t>(), true, TextureSemantic::BaseColor),
+                // A cut-out's mips keep its coverage at the texel alpha its material tests for: a texture record of its own per value.
+                const std::uint8_t coverage = AlphaCoverageReference(materialNode.value("alphaMode", std::string("OPAQUE")) == "MASK",
+                    materialNode.value("alphaCutoff", 0.5f), static_cast<float>(g.baseColorFactor[3]));
+                bind(g.baseColorTexture, textureInfo,
+                    Texture(textureInfo.at("index").get<size_t>(), true, TextureSemantic::BaseColor, false, NormalMapConvention::DirectX, coverage),
                     org::materials::graph::ColorSpace::SrgbRec709, { 0, 1, 2, 3 });
             }
             if (pbr.contains("metallicRoughnessTexture")) {
@@ -1473,7 +1481,7 @@ struct GltfSceneDescriber {
         // transmissionFactor x transmissionTexture.r. Transmission is never alpha: the surface keeps its coverage. Volume's
         // attenuationColor at attenuationDistance is the absorption sigma_a = -ln(color) / distance in metres; infinite distance
         // absorbs nothing. thicknessFactor 0 is a thin-walled surface. Volume without transmission does nothing, as the extension
-        // says. thicknessTexture is not read: the path tracer has the geometry, raster the depth behind the surface.
+        // says. thicknessTexture is not read: the path tracer has the geometry, raster takes thicknessFactor alone.
         if (const json* transmission = unlit ? nullptr : extension("KHR_materials_transmission")) {
             const float weight = std::clamp(transmission->value("transmissionFactor", 0.0f), 0.0f, 1.0f);
             if (weight > 0.0f || transmission->contains("transmissionTexture")) {
@@ -1642,6 +1650,7 @@ struct GltfSceneRealizer {
         request.source = ImageSource(texture.image);
         request.processing = MakeMaterialTextureProcessingSettings(
             texture.semantic, texture.preferSRGB, {}, texture.preservePackedChannels, texture.normalConvention);
+        request.processing.alphaCoverageReference = texture.alphaCoverageReference;
         request.preferSRGB = texture.preferSRGB;
         request.debugName = request.source.identity;
         return request;

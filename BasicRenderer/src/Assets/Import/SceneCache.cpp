@@ -328,6 +328,7 @@ namespace br::import
 				{ "semantic", static_cast<std::uint32_t>(texture.semantic) },
 				{ "packed", texture.preservePackedChannels },
 				{ "normalConvention", static_cast<std::uint32_t>(texture.normalConvention) },
+				{ "alphaCoverage", static_cast<std::uint32_t>(texture.alphaCoverageReference) },
 			});
 		}
 		out["textures"] = std::move(textures);
@@ -415,6 +416,7 @@ namespace br::import
 				texture.semantic = static_cast<TextureSemantic>(row.at("semantic").get<std::uint32_t>());
 				texture.preservePackedChannels = row.at("packed").get<bool>();
 				texture.normalConvention = static_cast<NormalMapConvention>(row.at("normalConvention").get<std::uint32_t>());
+				texture.alphaCoverageReference = static_cast<std::uint8_t>(row.value("alphaCoverage", 0u));
 				scene.textures.push_back(texture);
 			}
 			for (const auto& row : in.at("materials")) {

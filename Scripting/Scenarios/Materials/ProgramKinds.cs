@@ -45,13 +45,14 @@ public sealed class ProgramKinds : Scenario
             ctx.Commands.Invoke("material.program", new { material = b.Material, file = Path.Combine(here, "kind_programs.mtlx"), name = b.Program });
         }
         // The bindings go live when their bins do: wait for a new program and no pending rows (material.programs counts them).
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             int live = stats.GetProperty("live_rows").GetInt32(), pending = stats.GetProperty("pending_rows").GetInt32();
             int programs = stats.GetProperty("programs").GetInt32();
             bool content = before > 2; // the kind spheres were already bound by their descriptions
             if (pending == 0 && (content ? programs > programsBefore : live >= before + Bindings.Length)) { ctx.Log($"program-kinds: {live} rows live"); break; }
-            if (frame > 600) throw new TimeoutException($"the kind programs did not go live: {live} live, {pending} pending");
+            if (ctx.TimeoutTime - waitStart > 10.0) throw new TimeoutException($"the kind programs did not go live: {live} live, {pending} pending");
             await ctx.NextFrame();
         }
         await Capture(ctx, Path.Combine(root, "2"), "programs");

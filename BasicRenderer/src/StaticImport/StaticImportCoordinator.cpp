@@ -237,9 +237,17 @@ namespace br::staticimport
 			// genuinely non-notifying backend. Dormant variant producers cannot be
 			// relied on to wake unrelated groups that have not been submitted yet.
 			_drains->ScheduleCoordinatorDrain(std::chrono::milliseconds(2));
-		} else if (const auto nextPollDue = NextDependencyPollDue()) {
-			_drains->ScheduleCoordinatorDrain((std::max)(
-				std::chrono::steady_clock::duration::zero(), *nextPollDue - std::chrono::steady_clock::now()));
+		} else {
+			// Every drain rearms this wake: the pump keeps one timer, and a slice that ended on its deadline has not run the
+			// event-less pass that would find the publication work.
+			auto nextDue = NextDependencyPollDue();
+			if (const auto publicationDue = NextScenePublicationDue(); publicationDue && (!nextDue || *publicationDue < *nextDue)) {
+				nextDue = publicationDue;
+			}
+			if (nextDue) {
+				_drains->ScheduleCoordinatorDrain((std::max)(
+					std::chrono::steady_clock::duration::zero(), *nextDue - std::chrono::steady_clock::now()));
+			}
 		}
 		_drains->ScheduleWorkerDrains();
 	}
@@ -760,6 +768,39 @@ namespace br::staticimport
 		return nextDue;
 	}
 
+	std::chrono::milliseconds StaticImportCoordinator::PageCheckpointCadence() const
+	{
+		constexpr std::size_t kInteractiveCheckpointBacklog = 4096;
+		return _state.pendingGroups.size() > kInteractiveCheckpointBacklog ? std::chrono::milliseconds(250) : std::chrono::milliseconds(50);
+	}
+
+	bool StaticImportCoordinator::SceneGeometryBehind() const
+	{
+		const auto* objects = _shared->hasSceneIngestionServices ? _shared->sceneIngestionServices.objects : nullptr;
+		return objects && !_state.graphOwnedSceneInFlight &&
+			objects->RequiredGeometryCoverage() > _state.graphOwnedLastSceneGeometryCoverage;
+	}
+
+	std::optional<std::chrono::steady_clock::time_point> StaticImportCoordinator::NextScenePublicationDue() const
+	{
+		using TimePoint = std::chrono::steady_clock::time_point;
+		std::optional<TimePoint> nextDue;
+		if (!_shared->hasSceneIngestionServices || !_shared->sceneIngestionServices.execution.stateRequests) return nextDue;
+		const auto consider = [&nextDue](TimePoint due) {
+			if (!nextDue || due < *nextDue) nextDue = due;
+		};
+		if (!_state.graphOwnedDirtyPages.empty() && _state.graphOwnedDirtySince != TimePoint{}) {
+			consider(_state.graphOwnedDirtySince + PageCheckpointCadence());
+		}
+		if (SceneGeometryBehind()) consider(_state.graphOwnedGeometryRetryAt);
+		// A publication that stalled gives no event, so its report needs a wake of its own.
+		if (_state.graphOwnedSceneInFlight || _state.graphOwnedBlockedSuccessorSince != TimePoint{} ||
+			_state.graphOwnedNoPagesSince != TimePoint{} || _state.graphOwnedUnchangedDirtyCutSince != TimePoint{}) {
+			consider(_state.graphOwnedPublicationCheckAt);
+		}
+		return nextDue;
+	}
+
 	void StaticImportCoordinator::RefreshBlockedStats()
 	{
 		std::uint64_t blockedAssets = 0;
@@ -1262,21 +1303,24 @@ namespace br::staticimport
 			const auto snapshot = requests.Snapshot(_state.graphOwnedSceneInFlight.version);
 			basic_telemetry::SetGauge("SARP.StaticPublication.SceneInFlightReadiness",
 				static_cast<std::int64_t>(snapshot.readiness));
+			// Every cut is in flight for some frames: it waits for its geometry upload and for a frame to publish it.
 			const auto now = std::chrono::steady_clock::now();
-			if (_state.graphOwnedLastSceneDiagnostic == std::chrono::steady_clock::time_point{} ||
+			const auto inFlightFor = now - _state.graphOwnedSceneInFlightSince;
+			if (inFlightFor >= std::chrono::seconds(10) &&
 				now - _state.graphOwnedLastSceneDiagnostic >= std::chrono::seconds(10)) {
 				_state.graphOwnedLastSceneDiagnostic = now;
 				const auto diagnostic = requests.Diagnose(
 					{ br::render::ArtifactKind::StaticScene, 0, 0 });
 				spdlog::error(
-					"Static scene publication remains in flight: version={}:{}:{} readiness={} desiredRevision={} artifactRevision={} blockers={} chain='{}' ownedGroups={} desiredPlacements={}",
+					"Static scene publication remains in flight: elapsedMs={} version={}:{}:{} readiness={} desiredRevision={} artifactRevision={} blockers={} chain='{}' ownedGroups={} desiredPlacements={} dirtyPages={}",
+					std::chrono::duration_cast<std::chrono::milliseconds>(inFlightFor).count(),
 					static_cast<unsigned>(_state.graphOwnedSceneInFlight.version.address.kind),
 					_state.graphOwnedSceneInFlight.version.generation,
 					_state.graphOwnedSceneInFlight.version.revision,
 					static_cast<unsigned>(snapshot.readiness), diagnostic.desiredRevision,
 					diagnostic.artifact.revision, diagnostic.blockers.size(),
 					diagnostic.blockerChain, _state.graphOwnedGroupVersions.size(),
-					_state.graphOwnedDesiredPlacementCount);
+					_state.graphOwnedDesiredPlacementCount, _state.graphOwnedDirtyPages.size());
 			}
 			return false;
 		}
@@ -1363,9 +1407,16 @@ namespace br::staticimport
 			return false;
 		}
 		_state.graphOwnedBlockedSuccessorSince = {};
-		if (input->pages.empty() && !_state.graphOwnedGroupVersions.empty()) {
+		if (!input->pages.empty() || _state.graphOwnedGroupVersions.empty()) {
+			_state.graphOwnedNoPagesSince = {};
+		} else {
+			// Normal between accepting the first groups and submitting their pages, which the same or a later checkpoint does.
 			const auto now = std::chrono::steady_clock::now();
-			if (_state.graphOwnedLastSceneDiagnostic == std::chrono::steady_clock::time_point{} ||
+			if (_state.graphOwnedNoPagesSince == std::chrono::steady_clock::time_point{}) {
+				_state.graphOwnedNoPagesSince = now;
+			}
+			const auto withoutPagesFor = now - _state.graphOwnedNoPagesSince;
+			if (withoutPagesFor >= std::chrono::seconds(5) &&
 				now - _state.graphOwnedLastSceneDiagnostic >= std::chrono::seconds(10)) {
 				_state.graphOwnedLastSceneDiagnostic = now;
 				std::uint32_t samplePage = UINT32_MAX;
@@ -1377,7 +1428,8 @@ namespace br::staticimport
 					break;
 				}
 				spdlog::error(
-					"Static scene cut has owned groups but no selectable pages: groups={} placements={} dirty={} desiredPages={} readyDesiredPages={} samplePage={} sampleReadiness={} sampleRevision={}:{}:{}",
+					"Static scene cut has owned groups but no selectable pages: elapsedMs={} pendingGroups={} groups={} placements={} dirty={} desiredPages={} readyDesiredPages={} samplePage={} sampleReadiness={} sampleRevision={}:{}:{}",
+					std::chrono::duration_cast<std::chrono::milliseconds>(withoutPagesFor).count(), _state.pendingGroups.size(),
 					_state.graphOwnedGroupVersions.size(), _state.graphOwnedDesiredPlacementCount,
 					_state.graphOwnedDirtyPages.size(), desiredPageCount, readyDesiredPageCount,
 					samplePage, static_cast<unsigned>(sampleSnapshot.readiness),
@@ -1447,6 +1499,7 @@ namespace br::staticimport
 				std::move(input)), fingerprint == 0 ? 1u : fingerprint });
 		if (!result) return false;
 		_state.graphOwnedSceneInFlight = result.Handle();
+		_state.graphOwnedSceneInFlightSince = std::chrono::steady_clock::now();
 		_state.graphOwnedSceneAwaiter = requests.AwaitExact(result.Handle(),
 			br::render::ArtifactReadiness::Published, TaskLane::Streaming,
 			TaskDomain::StaticImportControl,
@@ -1510,30 +1563,18 @@ namespace br::staticimport
 		if (acks.empty() && readyTransactions.empty() && readyPages.empty() && publishedScenes.empty()) {
 			// Dirty pages are flushed by the checkpoint below once their cadence passes, and only a drain runs it. When the
 			// events stop (the groups still to come wait for a scene cut covering their geometry), nothing else wakes the
-			// coordinator: fall through to the checkpoint once the deadline passed, and wake for it otherwise.
-			const auto wakeNow = std::chrono::steady_clock::now();
-			const auto* objects = _shared->hasSceneIngestionServices ? _shared->sceneIngestionServices.objects : nullptr;
-			const bool geometryBehind = objects && !_state.graphOwnedSceneInFlight &&
-				objects->RequiredGeometryCoverage() > _state.graphOwnedLastSceneGeometryCoverage;
-			const bool dirtyPending = !_state.graphOwnedDirtyPages.empty() &&
-				_state.graphOwnedDirtySince != std::chrono::steady_clock::time_point{};
-			if (!dirtyPending && !geometryBehind) return false;
-			if (geometryBehind) {
-				// Retry the cut for geometry alone, at most every 50 ms.
-				constexpr auto kGeometryRetry = std::chrono::milliseconds(50);
-				if (wakeNow < _state.graphOwnedGeometryRetryAt) {
-					_drains->ScheduleCoordinatorDrain(_state.graphOwnedGeometryRetryAt - wakeNow);
-					return false;
-				}
-				_state.graphOwnedGeometryRetryAt = wakeNow + kGeometryRetry;
-				_drains->ScheduleCoordinatorDrain(kGeometryRetry);
-			} else {
-				const auto cadence = _state.pendingGroups.size() > 4096 ? std::chrono::milliseconds(250) : std::chrono::milliseconds(50);
-				const auto due = _state.graphOwnedDirtySince + cadence;
-				if (wakeNow < due) {
-					_drains->ScheduleCoordinatorDrain(due - wakeNow);
-					return false;
-				}
+			// coordinator: fall through to the checkpoint once its time passed. Drain arms the wake for it.
+			const auto due = NextScenePublicationDue();
+			if (!due || std::chrono::steady_clock::now() < *due) return false;
+		}
+		{
+			// The checkpoint below retries the cut for geometry alone and looks for a stalled publication, each at its own pace.
+			const auto passTime = std::chrono::steady_clock::now();
+			if (passTime >= _state.graphOwnedGeometryRetryAt && SceneGeometryBehind()) {
+				_state.graphOwnedGeometryRetryAt = passTime + std::chrono::milliseconds(50);
+			}
+			if (passTime >= _state.graphOwnedPublicationCheckAt) {
+				_state.graphOwnedPublicationCheckAt = passTime + std::chrono::seconds(1);
 			}
 		}
 		for (auto& event : publishedScenes) {
@@ -1938,7 +1979,7 @@ namespace br::staticimport
 			_state.graphOwnedDesiredGroupDigest, _state.graphOwnedDesiredPlacementCount,
 			_state.graphOwnedGroupVersions.size()), std::memory_order_release);
 		_state.graphOwnedMembershipChangesSinceCheckpoint += graphMembershipChanges;
-		if (graphMembershipChanges != 0 &&
+		if (!_state.graphOwnedDirtyPages.empty() &&
 			_state.graphOwnedDirtySince == std::chrono::steady_clock::time_point{}) {
 			_state.graphOwnedDirtySince = std::chrono::steady_clock::now();
 		}
@@ -1950,11 +1991,7 @@ namespace br::staticimport
 		// completion of the preceding scene cut rather than a membership mutation.
 		const auto now = std::chrono::steady_clock::now();
 		constexpr std::size_t kEarlyPageCheckpointMemberships = 4096;
-		constexpr std::size_t kInteractiveCheckpointBacklog = 4096;
-		const auto pageCheckpointCadence = _state.pendingGroups.size() >
-			kInteractiveCheckpointBacklog
-			? std::chrono::milliseconds(250)
-			: std::chrono::milliseconds(50);
+		const auto pageCheckpointCadence = PageCheckpointCadence();
 		const bool pageFlushDeadlineReached =
 			_state.graphOwnedDirtySince != std::chrono::steady_clock::time_point{} &&
 			now - _state.graphOwnedDirtySince >= pageCheckpointCadence;
@@ -1971,7 +2008,10 @@ namespace br::staticimport
 				if (graphSceneCheckpointDue) {
 					(void)SubmitDirtyStaticScenePages(*requests);
 					_state.graphOwnedMembershipChangesSinceCheckpoint = 0;
-					_state.graphOwnedDirtySince = {};
+					// A page whose previous version still builds stays dirty and takes another cadence. Clearing the time for it
+					// too would leave its groups unpublished until some later membership change.
+					_state.graphOwnedDirtySince = _state.graphOwnedDirtyPages.empty()
+						? std::chrono::steady_clock::time_point{} : now;
 				}
 				if (!sceneSubmitted) {
 					sceneSubmitted = TrySubmitReadyStaticScene(*requests);

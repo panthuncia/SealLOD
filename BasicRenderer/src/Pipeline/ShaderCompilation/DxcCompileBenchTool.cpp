@@ -9,6 +9,7 @@
 #include <Windows.h>
 #include <wrl/client.h>
 #include "ThirdParty/DirectX/dxcapi.h"
+#include "DxcScalableMalloc.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,39 +24,6 @@
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
-
-namespace {
-class TbbMalloc final : public IMalloc {
-public:
-	bool Load() {
-		HMODULE module = LoadLibraryW(L"tbbmalloc.dll");
-		if (!module) return false;
-		alloc_ = reinterpret_cast<void* (*)(size_t)>(GetProcAddress(module, "scalable_malloc"));
-		free_ = reinterpret_cast<void (*)(void*)>(GetProcAddress(module, "scalable_free"));
-		realloc_ = reinterpret_cast<void* (*)(void*, size_t)>(GetProcAddress(module, "scalable_realloc"));
-		size_ = reinterpret_cast<size_t (*)(void*)>(GetProcAddress(module, "scalable_msize"));
-		return alloc_ && free_ && realloc_ && size_;
-	}
-	HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
-		if (riid == __uuidof(IUnknown) || riid == __uuidof(IMalloc)) { *object = static_cast<IMalloc*>(this); return S_OK; }
-		*object = nullptr;
-		return E_NOINTERFACE;
-	}
-	ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
-	ULONG STDMETHODCALLTYPE Release() override { return 1; }
-	void* STDMETHODCALLTYPE Alloc(SIZE_T size) override { return alloc_(size); }
-	void* STDMETHODCALLTYPE Realloc(void* block, SIZE_T size) override { return realloc_(block, size); }
-	void STDMETHODCALLTYPE Free(void* block) override { free_(block); }
-	SIZE_T STDMETHODCALLTYPE GetSize(void* block) override { return block ? size_(block) : static_cast<SIZE_T>(-1); }
-	int STDMETHODCALLTYPE DidAlloc(void*) override { return -1; }
-	void STDMETHODCALLTYPE HeapMinimize() override {}
-private:
-	void* (*alloc_)(size_t) = nullptr;
-	void (*free_)(void*) = nullptr;
-	void* (*realloc_)(void*, size_t) = nullptr;
-	size_t (*size_)(void*) = nullptr;
-};
-} // namespace
 
 int main(int argc, char** argv)
 {
@@ -79,11 +47,11 @@ int main(int argc, char** argv)
 	if (!dxc) { std::fprintf(stderr, "no dxcompiler.dll\n"); return 2; }
 	auto create = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(dxc, "DxcCreateInstance"));
 	auto create2 = reinterpret_cast<DxcCreateInstance2Proc>(GetProcAddress(dxc, "DxcCreateInstance2"));
-	static TbbMalloc malloc;
-	const bool useTbb = tbb && malloc.Load() && create2;
+	IMalloc* const malloc = tbb ? br::DxcScalableMalloc::Instance() : nullptr;
+	const bool useTbb = malloc && create2;
 	auto makeCompiler = [&]() {
 		ComPtr<IDxcCompiler3> compiler;
-		if (useTbb) create2(&malloc, CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
+		if (useTbb) create2(malloc, CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
 		else create(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
 		return compiler;
 	};

@@ -116,6 +116,8 @@ namespace br::demo_splats {
 		};
 		std::mutex g_sharedMutex;
 		std::weak_ptr<Resources> g_shared;
+		// The textures demo.splats named before the first graph made the resources, which take them. Under g_sharedMutex.
+		std::vector<LoadedTexture> g_texturesBeforeGraph;
 
 		std::shared_ptr<Resources> SharedResources() {
 			std::scoped_lock lock(g_sharedMutex);
@@ -130,6 +132,7 @@ namespace br::demo_splats {
 			};
 			r->records = buffer(kGridX * kGridY + kRecordCount * RecordLayout().stride, "Demo splats records");
 			r->state = buffer(kStateRows, "Demo splats state");
+			r->textures = std::exchange(g_texturesBeforeGraph, {});
 			g_shared = r;
 			return r;
 		}
@@ -294,11 +297,6 @@ namespace br::demo_splats {
 
 	void SetBrDemoSplatsTextures(const std::vector<std::filesystem::path>& files) {
 		if (files.size() > kMaxTextures) throw std::invalid_argument("demo.splats: at most 3 textures");
-		const auto resources = [] {
-			std::scoped_lock lock(g_sharedMutex);
-			return g_shared.lock();
-		}();
-		if (!resources) throw std::runtime_error("demo.splats: the extensions are not live (BR_DEMO_SPLATS=1)");
 		static const std::shared_ptr<org::Sampler> sampler = [] {
 			rhi::SamplerDesc wrap{};
 			wrap.minFilter = rhi::Filter::Linear;
@@ -333,8 +331,14 @@ namespace br::demo_splats {
 			});
 			textures.push_back(std::move(loaded));
 		}
-		std::scoped_lock lock(resources->mutex);
-		resources->textures = std::move(textures);
+		// A script's first command can come before the first graph has made the extensions: the resources take the textures then.
+		std::scoped_lock sharedLock(g_sharedMutex);
+		if (const auto resources = g_shared.lock()) {
+			std::scoped_lock lock(resources->mutex);
+			resources->textures = std::move(textures);
+		} else {
+			g_texturesBeforeGraph = std::move(textures);
+		}
 	}
 
 	BrDemoSplatsStatus BrDemoSplatsState() {
@@ -345,9 +349,11 @@ namespace br::demo_splats {
 		for (uint32_t c : kTileCounts) s.emptyTiles += c == 0 ? 1u : 0u;
 		s.records = kRecordCount;
 		s.strideRows = RecordLayout().stride;
-		const auto resources = [] {
+		const auto resources = [&s] {
 			std::scoped_lock lock(g_sharedMutex);
-			return g_shared.lock();
+			auto held = g_shared.lock();
+			if (!held) s.textures = static_cast<uint32_t>(g_texturesBeforeGraph.size()); // none uploaded yet
+			return held;
 		}();
 		if (resources) {
 			std::scoped_lock lock(resources->mutex);

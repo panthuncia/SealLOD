@@ -120,9 +120,10 @@ closures and splits of weight 0, so a program has one shape. The test checks tha
   - 2: a fold;
   - 3: different kinds (through `ToSlab`).
   - A merge that touches an Interior extension (OP10.4: one closure's interior over the other's area, or two interiors joined
-    by `MergeExtensions`, the first's medium with the strengths area-weighted) costs 3 more, so every merge that keeps interiors apart is tried first. An
-    interior is never merged away: the union keeps it (`Push` makes room by dropping a non-interior extension) and the byte
-    cap's `DropExtension` last resort never picks it. The GPU runs the plan as it is (Materials_Cutover.md W178).
+    by `MergeExtensions`) costs 3 more, so every merge that keeps interiors apart is tried first. An interior is never merged
+    away: the union keeps it (`Push` makes room by dropping a non-interior extension) and the byte cap's `DropExtension` last
+    resort never picks it. Two media (INTERIOR, SUBSURFACE) average (`MergeMediumWords`, `SlabInteriorMergeWords`): sigma_a and
+    sigma_s by area times strength, g by the scattering, thin-walled only when both are; the strengths are area-weighted.
 - Only operations that reduce an over-budget dimension are candidates. When only covers are over, only merges of covers
   and folds are.
 - Depth prefers the innermost pair; distance prefers the nearest pair.

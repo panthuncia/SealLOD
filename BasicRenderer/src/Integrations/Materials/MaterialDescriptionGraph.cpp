@@ -246,14 +246,14 @@ namespace br::materials {
 				if (!m_desc.additionalTextures.empty()) {
 					approximations |= DescriptionGraphApproximation::AdditionalTexturesIgnored;
 				}
-				// OpenPBR inputs recorded from USD that this path does not lower: the coat's anisotropy (the open_pbr_surface mapping
-				// has none either), and every optical input over a registered kind's base or whose extension no host registered
-				// (OpticalArguments lowers the rest, D161). Reported per material, as glTF warns.
+				// OpenPBR inputs recorded from USD that this path does not lower: every optical input over a registered kind's base (the
+				// coat has its own closure) or whose extension no host registered (OpticalArguments lowers the rest, D161). Reported per
+				// material, as glTF warns.
 				if (m_desc.materialModel == MaterialModel::OpenPBR) {
 					const auto& o = m_desc.openPBR;
 					const bool kindBase = m_kindNodeBase; // a registered kind's closure as the base: no extensions over it
 					const auto dropped = [&](bool present, bool available) { return present && (kindBase || !available); };
-					if ((o.coatRoughnessAnisotropy > 0.0f && o.coatWeight > 0.0f)
+					if ((o.coatRoughnessAnisotropy > 0.0f && o.coatWeight > 0.0f && !library::GltfAnisotropyAvailable())
 						|| dropped(o.subsurfaceWeight > 0.0f,
 							o.geometryThinWalled ? library::DiffuseTransmissionAvailable() : library::SubsurfaceAvailable())
 						|| dropped(o.transmissionWeight > 0.0f, library::SpecularTransmissionAvailable())
@@ -427,6 +427,11 @@ namespace br::materials {
 					a.coatRoughnessTexture = ScalarSlot(pbrTextures.coatRoughness, 0);
 				}
 				a.coatIor = canonical.coatIor;
+				if (isOpenPBR && canonical.coatRoughnessAnisotropy > 0.0f) {
+					a.coatAnisotropy = true;
+					a.coatRoughnessAnisotropy = Clamp01(canonical.coatRoughnessAnisotropy);
+					a.coatAnisotropyRotationCosSin = { canonical.coatAnisotropyRotationCosSin.x, canonical.coatAnisotropyRotationCosSin.y };
+				}
 			}
 			a.fuzz = (isOpenPBR && canonical.fuzzWeight > 0.0f) || AnyBound({ &pbrTextures.fuzzColor, &pbrTextures.fuzzWeight, &pbrTextures.fuzzRoughness });
 			if (a.fuzz) {

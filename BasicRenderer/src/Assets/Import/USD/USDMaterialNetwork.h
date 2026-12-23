@@ -45,6 +45,10 @@ namespace USDLoader {
 	struct MaterialNetworkImage {
 		std::string file;
 		bool srgb = false;
+		bool redOnly = false; // every read takes the red channel alone
+		// The alpha a cut-out is tested against (AlphaCoverageReference, Assets/Texture.h), when a UsdPreviewSurface's opacity is this
+		// image's alpha under an opacityThreshold; 0 otherwise.
+		std::uint8_t alphaCoverageReference = 0;
 	};
 	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network);
 

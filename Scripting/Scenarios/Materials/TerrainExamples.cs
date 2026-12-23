@@ -89,11 +89,11 @@ public sealed class TerrainExamples : Scenario
     {
         // The sphere's program and the terrain's, none pending (a cold shader store compiles here: the demo is not preprocessed).
         await ctx.Frames(10);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double waitStart = ctx.TimeoutTime;
         while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= 2) return;
-            if (clock.Elapsed.TotalSeconds > 40) throw new TimeoutException($"the terrain's program did not go live: {stats}");
+            if (ctx.TimeoutTime - waitStart > 40.0) throw new TimeoutException($"the terrain's program did not go live: {stats}");
             await ctx.NextFrame();
         }
     }

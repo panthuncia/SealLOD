@@ -53,10 +53,11 @@ public sealed class Fold : Scenario
         await floor.WhenReady();
         ctx.Camera.Fov(50).LookAt(eye: (0, 15, 11), target: (0, 0, 0.5));
         Directory.CreateDirectory(root);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             if (stats.GetProperty("pending_rows").GetInt32() == 0 && stats.GetProperty("live_rows").GetInt32() >= 1) break;
-            if (frame > 1500) throw new TimeoutException("the content programs did not go live");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException("the content programs did not go live");
             await ctx.NextFrame();
         }
 
@@ -133,7 +134,8 @@ public sealed class Fold : Scenario
     static async Task WaitUploaded(ScenarioContext ctx, bool available, int textures)
     {
         await ctx.Frames(5);
-        for (int frame = 0; ; frame++) {
+        double waitStart = ctx.TimeoutTime;
+        while (true) {
             var stats = ctx.Commands.Invoke("material.programs");
             var splats = ctx.Commands.Invoke("demo.splats");
             int pending = stats.GetProperty("pending_rows").GetInt32();
@@ -142,7 +144,7 @@ public sealed class Fold : Scenario
             if (pending == 0 && uploadedAvailable == available && ready == textures) {
                 break;
             }
-            if (frame > 1500) throw new TimeoutException($"demo.splats did not settle: {pending} pending; {splats.GetRawText()}");
+            if (ctx.TimeoutTime - waitStart > 20.0) throw new TimeoutException($"demo.splats did not settle: {pending} pending; {splats.GetRawText()}");
             await ctx.NextFrame();
         }
     }

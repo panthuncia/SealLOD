@@ -638,7 +638,14 @@ void Renderer::Update(float elapsedSeconds) {
         if (const auto* textureStreaming = m_pMaterialManager ? m_pMaterialManager->GetTextureStreamingManager() : nullptr)
             resourceManager.SetTextureImageTableDescriptorIndex(
                 textureStreaming->PublishedImageTableDescriptorIndex(m_context.publishedRendererState));
-        resourceManager.SetSubsurfaceRayTraced(m_rayTracedSubsurfaceBuilt.load(std::memory_order_acquire));
+        // Lighting leaves the subsurface to the ray traced passes only while they can trace: until the scene has a BVH, its local
+        // fallback stays in the diffuse, and the trace writes nothing lit (it reads the same flag).
+        bool subsurfaceRayTraced = false;
+        if (m_rayTracedSubsurfaceAttached && m_clodRayTracingSystem) {
+            std::scoped_lock rayTracingLock(m_clodRayTracingSystem->FrameOperationMutex());
+            subsurfaceRayTraced = m_clodRayTracingSystem->HasTlas();
+        }
+        resourceManager.SetSubsurfaceRayTraced(subsurfaceRayTraced);
         const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(org::vsm::VsmDebugLightSettingName)();
         const uint32_t vsmDebugLightIndex =
             std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;

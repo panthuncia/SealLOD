@@ -408,7 +408,7 @@ namespace USDLoader {
 		}
 
 		// The optical inputs: the description path lowers them as the open_pbr_surface mapping does (MaterialDescriptionGraph's
-		// OpticalArguments, D161); what it cannot (the coat's anisotropy, or no registered extension) it reports as
+		// OpticalArguments, D161); what it cannot (over a registered kind's base, or no registered extension) it reports as
 		// optical_inputs_ignored (D131), so a material that needs them is visible as a fallback rather than silently plain.
 		struct Scalar { const char* name; float OpenPBRMaterialParameters::*field; };
 		static constexpr Scalar kRecordedScalars[] = {
@@ -1039,18 +1039,19 @@ namespace USDLoader {
 		if (!loadMaterialTextures) {
 			return;
 		}
-		const auto load = [&](const std::string& file, bool srgb) {
+		// Data keeps every channel (a normal map, a packed map) unless only red is read.
+		const auto load = [&](const std::string& file, bool srgb, bool redOnly, std::uint8_t alphaCoverageReference) {
 			if (source.textures.contains(file)) {
 				return;
 			}
 			if (auto texture = LoadUsdTextureAsset(file, stage, srgb ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, srgb,
-					NormalMapConvention::DirectX)) {
+					NormalMapConvention::DirectX, !srgb && !redOnly, false, alphaCoverageReference)) {
 				source.textures.emplace(file, std::move(texture));
 			}
 		};
 		if (source.kind == MaterialGraphSourceKind::Network) {
 			for (const MaterialNetworkImage& image : MaterialNetworkImages(source.network)) {
-				load(image.file, image.srgb);
+				load(image.file, image.srgb, image.redOnly, image.alphaCoverageReference);
 			}
 		}
 		else if (source.kind == MaterialGraphSourceKind::Document) {
@@ -1060,7 +1061,7 @@ namespace USDLoader {
 				return;
 			}
 			for (const br::materials::MaterialGraphImage& image : br::materials::MaterialGraphImages(*document.graph)) {
-				load(image.file, image.srgb);
+				load(image.file, image.srgb, false, 0u);
 			}
 		}
 	}
