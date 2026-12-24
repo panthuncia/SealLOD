@@ -763,7 +763,7 @@ keeps what depends on the material row, the geometry representation or a consume
 | Path-tracer program set (`PublishPathTracePrograms`, `BrMaterialPathTraceProgramSet`) and ray-hit bins | Host | Hit groups and the shader table. |
 | Per-program defines (`BrMaterialProgramDefines`) | Split | The module supplies the program's defines (`ProgramBinDefines`); the host adds its fetch and variant defines. |
 | `ContentProgramProviders` (`br.parallax_*`), `ContentProgramOptions` | Host provides, module consumes | Host inputs are the host's. |
-| `BrMaterialProgramsHaveFourClosures`, `GetStats` | Module | Program facts. |
+| `BrMaxStoredClosures`, `GetStats` | Module | Program facts. |
 | The program host's root constants (`VISBUF_VOXEL_MATERIAL_BIN_INDEX` 12, `MATERIALS_HOST_PROGRAM_BINDING_ROWS` 18, `MATERIALS_HOST_RAY_HITS_BUFFER` 19; formerly `kProgramBindingRowsConstant`, `kRayHitsConstant`) | Host | Its root-constant range, `shaders/PerPassRootConstants/materialsHostRootConstants.h` (OP5c.2). |
 | `OldPathCounters` and its readback | Host until deleted in OP7 | Diagnostics of the old path. |
 

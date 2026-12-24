@@ -44,6 +44,7 @@
 #include <BasicRenderer/Diagnostics/ControlCommandRegistry.h>
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
 #include "Integrations/Materials/BrSurfaceNames.h"
+#include "Integrations/Materials/Programs/BrMaterialPrograms.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "Pipeline/PipelineState/PipelineLibrary.h"
 #include "Pipeline/PipelineState/PSOManager.h"
@@ -556,6 +557,19 @@ private:
 };
 
 // Telemetry is the renderer's BasicTelemetry session, under the names the module gives.
+// The default service, noting a contributor that will store multi-closure records: the material system cannot know their size.
+class BrShaderInterfaceService final : public modules::IShaderInterfaceService {
+public:
+	const modules::ShaderInterface* FindInterface(std::string_view id) const override {
+		if (id == ::org::materials::surface::kRecordWriteInterface) br::render::NoteBrSurfaceRecordContributor();
+		return m_interfaces.FindInterface(id);
+	}
+	void RegisterInterface(modules::ShaderInterface shaderInterface) override { m_interfaces.RegisterInterface(std::move(shaderInterface)); }
+
+private:
+	modules::DefaultShaderInterfaceService m_interfaces;
+};
+
 class BrTelemetryService final : public modules::ITelemetryService {
 public:
 	void SetGauge(std::string_view name, int64_t value) override { basic_telemetry::SetGauge(name, value); }
@@ -705,7 +719,7 @@ struct BrModuleHost::Impl {
 	modules::DefaultDebugPanelService panels;
 	// The process-wide service (GetPipelineService), so CLod with and without a host shares one pipeline cache.
 	BrUpscalerHintsService upscaler;
-	modules::DefaultShaderInterfaceService shaderInterfaces;
+	BrShaderInterfaceService shaderInterfaces;
 	BrTelemetryService telemetry;
 	std::mutex deviceMutex;
 	std::unique_ptr<modules::DefaultDeviceInfoService> deviceInfo;

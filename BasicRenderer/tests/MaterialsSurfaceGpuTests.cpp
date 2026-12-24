@@ -111,7 +111,9 @@ namespace {
 			defines.push_back(std::wstring(extra, extra + std::strlen(extra)));
 		}
 		if (mode != kCost) {
-			defines.push_back(L"MATERIALS_FORM_MAX_CLOSURES=" + std::to_wstring(kMaxClosures));
+			if (std::ranges::none_of(defines, [](const std::wstring &d) { return d.starts_with(L"MATERIALS_FORM_MAX_CLOSURES="); })) {
+				defines.push_back(L"MATERIALS_FORM_MAX_CLOSURES=" + std::to_wstring(kMaxClosures));
+			}
 			defines.push_back(L"MATERIALS_FORM_MAX_SINKS=" + std::to_wstring(kMaxSinks));
 		}
 		const auto start = std::chrono::steady_clock::now();
@@ -895,6 +897,29 @@ namespace {
 		}
 		if (guide.value > 2.5 / 255.0) {
 			Fail(std::format("record decode: the re-encoded guide moved by {:.3g}", guide.value));
+		}
+
+		// The pixels whose header says no closure has an extension: the decoder without the extension code gives the same form. A
+		// kind that stored one without the header's bit would lose it here (D176).
+		const std::vector<uint32_t> bare = Run(Shader(kDecode, {L"MATERIALS_RECORD_EXTENSIONS=0"}), cases, pool, {}, n * stride + BinWords(n, kRecordCap), n);
+		uint32_t without = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const RecordHeader header = DecodeRecordHeader(cpu[i].header);
+			const bool extended = std::ranges::any_of(surfaces[i].extras, [](const RecordClosureExtras &x) { return !x.extensions.empty(); });
+			if (!header.simple && header.extensions != extended) {
+				Fail(std::format("record {}: the header's extensions bit is {}, a closure with one {}", i, header.extensions, extended));
+			}
+			if (header.simple || header.extensions) {
+				continue;
+			}
+			++without;
+			if (!std::equal(out.begin() + i * stride, out.begin() + i * stride + kFormWords, bare.begin() + i * stride)) {
+				Fail(std::format("record {}: decoded differently without the extension code", i));
+			}
+		}
+		std::printf("record decode without extensions: %u of %u pixels\n", without, n);
+		if (without == 0 || without == n) {
+			Fail("record decode without extensions: the cases have only one sort of pixel");
 		}
 
 		// GPU encode, CPU decode.
@@ -1747,6 +1772,29 @@ namespace {
 					stateSums, pairs, worst.value, worst.where.c_str());
 		if (worst.value > 3.0e-2) {
 			Fail(std::format("lighting: GPU vs NormalFormModel {:.3g} ({})", worst.value, worst.where));
+		}
+
+		// The deferred small class without extensions (deferred.hlsl DEFERRED_FORM_CLASS 3) lights its pixels as the general form does.
+		const std::vector<uint32_t> smallOut = Run(Shader(kLight, {L"MATERIALS_FORM_MAX_CLOSURES=2", L"MATERIALS_RECORD_EXTENSIONS=0",
+																L"MATERIALS_LIGHTING_EXTENSION_KINDS=0u"}),
+												cases, pool, dirs, n * pairs * 6, n);
+		Worst smallWorst;
+		uint32_t smallCount = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const RecordHeader header = DecodeRecordHeader(cases[size_t(i) * kStoredWords]);
+			if (header.simple || header.extensions || header.closureCount > 2) {
+				continue;
+			}
+			++smallCount;
+			for (uint32_t w = 0; w < pairs * 6; ++w) {
+				const double a = D(smallOut[(i * pairs * 6) + w]), b = D(out[(i * pairs * 6) + w]);
+				smallWorst.Add(std::abs(a - b) / (std::abs(b) + 0.02), surfaces[i].first);
+			}
+		}
+		std::printf("lighting, small class without extensions: %u surfaces, within %.3g of the general form (%s)\n", smallCount, smallWorst.value,
+					smallWorst.where.c_str());
+		if (smallCount == 0 || smallWorst.value > 1.0e-3) {
+			Fail(std::format("lighting: the small class without extensions differs by {:.3g} over {} surfaces ({})", smallWorst.value, smallCount, smallWorst.where));
 		}
 	}
 

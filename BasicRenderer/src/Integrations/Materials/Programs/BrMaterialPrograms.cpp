@@ -66,7 +66,8 @@ namespace br::render {
 		// The binding table's family (BrMaterialProgramBindingRows): 0 before a table registered it.
 		std::atomic<uint32_t> g_bindingsFamily{ 0 };
 		std::atomic<uint32_t> g_forwardShadingFlags{ 0 };
-		std::atomic<bool> g_fourClosures{ false };
+		std::atomic<uint32_t> g_storedClosures{ 0 };
+		std::atomic<bool> g_recordContributor{ false };
 		// The programs published for the path tracer (stage 9).
 		std::mutex g_pathTraceProgramsMutex;
 		std::shared_ptr<const BrMaterialPathTracePrograms> g_pathTracePrograms = std::make_shared<BrMaterialPathTracePrograms>();
@@ -691,7 +692,10 @@ namespace br::render {
 			if (voxels.rows.insert(row).second) voxels.fresh.push_back(row);
 		}
 	}
-	bool BrMaterialProgramsHaveFourClosures() { return g_fourClosures.load(std::memory_order_acquire); }
+	uint32_t BrMaxStoredClosures() {
+		return g_recordContributor.load(std::memory_order_acquire) ? UINT32_MAX : g_storedClosures.load(std::memory_order_acquire);
+	}
+	void NoteBrSurfaceRecordContributor() { g_recordContributor.store(true, std::memory_order_release); }
 
 	bool BrMaterialComposeRowsSeen() { return g_composeRowsSeen.load(std::memory_order_acquire); }
 
@@ -1344,8 +1348,8 @@ namespace br::render {
 		CommitCoverageBuckets(buckets);
 		// Program keys (OP6.5): rows whose program's raster flags differ from their material's.
 		CommitKeyBuckets(buckets);
-		// Whether a live program stores 4-closure pixels (the specular IBL's class 5 draw, stochastic's wide class).
-		g_fourClosures.store(m_runtime.HasFourClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
+		// The specular IBL's class 5 draw and stochastic's wide class run only while pixels for them can exist.
+		g_storedClosures.store(m_runtime.MaxStoredClosures([this](uint32_t q) { return ProgramLive(q); }), std::memory_order_release);
 		PublishPathTracePrograms();
 		// Meshes registering named attribute sets a bound program reads (BrMeshStreams.h) repost the stream table.
 		if (BrMeshStreamsRevision() != m_meshStreamsRevision) m_dirty = true;

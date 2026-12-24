@@ -127,7 +127,7 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 
 | Bits | Field | Notes |
 |---|---|---|
-| 0-3 | layout version | 9. 0 with all other bits 0 is background. |
+| 0-3 | layout version | 12. 0 with all other bits 0 is background. |
 | 4-6 | closure count `n` | 0-4 (0 only for domain pixels). Layout 8 stores at most 4 closures. |
 | 7-9 | cover count | Closures that lie in some `Layer`'s top (OD5's "covers"). |
 | 10-11 | extra bases | Bases stored in the record beyond basis 0, 0-3. |
@@ -138,7 +138,7 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 16 | kind: Slab closure | Any closure of kind Slab. |
 | 17 | kind: Fuzz closure | |
 | 18 | kind: registered closure | Any closure of kind 16-31. |
-| 19 | extensions | Any closure carries an extension (layout 7's glint bit). |
+| 19 | extensions | Any closure carries an extension of any kind, a glint included (layout 7's glint bit). Both encoders set it from the closures' extension lists, as the payloads' extension bits. A pixel without it can be decoded and lit by code compiled without extensions (`MATERIALS_RECORD_EXTENSIONS 0`, D176). |
 | 20 | cover: dielectric | A medium closure lies in a top. |
 | 21 | cover: fuzz | A Fuzz closure lies in a top. |
 | 22 | cover: opaque | An opaque closure lies in a top (it transmits nothing). |
@@ -158,12 +158,12 @@ A simple slab's header is `0x8001101C` (layout 12).
 | background | header 0 |
 | domain | bit 13 |
 | simple | bit 12 |
-| small | `n ≤ 2`, covers ≤ 1, no registered kind, extra bases ≤ 1, no extension table |
+| small | `n ≤ 2` |
 | general | everything else |
 
-A tile's class is the largest of its pixels'. The OR of bits 15-23 over a tile selects the lighting permutation within
-the class (for example, a small tile without bit 19 compiles out the glint). A glint alone (one per closure, no table) is
-allowed in small; a table makes the pixel general.
+A tile's class is the largest of its pixels'. Within small, bit 19 selects the lighting permutation of the deferred pixel
+lists: clear, the permutation without the extension code; set, one with it (one closure and two closures have their own).
+Registered kinds and extension tables stay in small.
 
 ## 4. Record
 
@@ -473,7 +473,7 @@ The coordinator folds these in.
   offset target holds the word address of word 0; word `k` is at `O + 32k`.
 - **§6.2.** Payload0, Payload1, SlabFuzz, SlabGlint and SlabExt are retired at the cutover. SARP's V1 contract loses the
   payload profile `SLAB_CLOSURE` (OD6 follow-up for SARP).
-- **§6.3.** The small class also requires no registered kind and at most one extra basis. Glints are allowed in small.
+- **§6.3.** The small class is every complex pixel of at most two closures (since 2026-12-23; it had excluded registered kinds and extension tables, D176).
 - **§6.4 / Materials_Fit.md §4 and §8.** The fit's byte model is section 7's formula. Add the two last-resort shape
   operations (drop variant, `ToSlab` of a registered kind).
 - **OD5.** 4 closures, 2 covers, 96 B at high; 2, 1, 48 B at medium; `SurfaceLite` (1, 0) with 36 B at low.

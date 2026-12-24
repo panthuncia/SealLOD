@@ -14,6 +14,9 @@
 // closures), 4 general. Undefined, the surface takes any pixel: a runtime branch between the simple closure and the general
 // form (the stochastic host, specular IBL and the unclassified deferred dispatches).
 //
+// FORM_SURFACE_EXTENSIONS 0 leaves out the closure extensions' decode and lighting (D176): for a permutation that is only given
+// pixels whose header has no extension (MaterialsHeaderHasExtensions).
+//
 // The light loop's interface (lighting.hlsli): LightingSurfaceFacesLight, LightingSurfaceEvaluate, LightingSurfaceIBL,
 // LightingSurfaceEmission. Image-based light is the split sum per closure (FormSurfaceClosureIBL): each closure's directional
 // albedo times its transfer, the generic lighting's terms with every present cover's transmission taken at the lobe's
@@ -29,6 +32,14 @@
 // that enters the medium to the camera's pixels alone, so such a surface keeps its local fallback while that pass runs.
 #ifndef FORM_SURFACE_SUBSURFACE_LOCAL
 #define FORM_SURFACE_SUBSURFACE_LOCAL 0
+#endif
+
+#ifndef FORM_SURFACE_EXTENSIONS
+#define FORM_SURFACE_EXTENSIONS 1
+#endif
+#if !FORM_SURFACE_EXTENSIONS
+#define MATERIALS_RECORD_EXTENSIONS 0
+#define MATERIALS_LIGHTING_EXTENSION_KINDS 0u
 #endif
 
 #if defined(FORM_SURFACE_CLASS) && FORM_SURFACE_CLASS == 2
@@ -62,7 +73,7 @@ uint FormSurfacePoolLoad(uint address)
 #define FORM_SURFACE_MAX_CLOSURES 1
 #endif
 
-#if MATERIALS_REGISTERED_EXTENSIONS && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
+#if FORM_SURFACE_EXTENSIONS && MATERIALS_REGISTERED_EXTENSIONS && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
 // OP10.8: a SUBSURFACE pixel of any class (layout 11's simple ones in every permutation).
 #define FORM_SURFACE_SUBSURFACE_ANY 1
 #include "MaterialsShaders/include/slabExtensionSubsurface.hlsli"

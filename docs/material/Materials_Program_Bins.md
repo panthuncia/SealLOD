@@ -244,9 +244,13 @@ pixels pay for it:
 | Pass | 4-closure pixels | Others |
 |---|---|---|
 | Deferred | Class 5 (`DEFERRED_FORM_CLASS 5`, variant 6): its own pixel list at `2 * GeneralPixelListBase`, arguments 14-17 | Classes as in stage 2 |
-| Specular IBL | Draw class 5, only while a live program has 4 closures (`BrMaterialProgramsHaveFourClosures`, root constant `MiscSpecularIblFourClosureDraw`) | Classes 2 and 4 |
-| Stochastic selection | Wide class 3 (`StochasticLighting::Options::wideSurfaceClass`), dispatched only while such a program is live (`STOCHASTIC_FLAG_WIDE_SURFACES`) | Classes 1 and 2 |
-| Stochastic guide | The complex class, by the simple projection | Classes 1 and 2 |
+| Specular IBL | Draw class 5, only while a pixel can have 4 closures (`BrMaxStoredClosures`, root constant `MiscSpecularIblFourClosureDraw`) | Classes 2 and 4 |
+| Stochastic selection | Wide class 3 (`StochasticLighting::Options::wideSurfaceClass`), sized for 4 | 3 closures: the wide class; others classes 1 and 2 |
+| Stochastic guide | Wide class 3, sized for 3, by the simple projection | As selection |
+
+Since 2026-12-23 stochastic's complex class holds 2 closures and its wide class takes 3 and 4 in both passes (D176). The wide
+dispatches run only while such pixels can exist: a live program's closures plus those a compose source can add on top, or a
+contributor that asked for the interface to store records (`BrMaxStoredClosures`).
 
 Why the guide keeps 3 and selection does not: selection's surface is the estimate's (`f V / p`), so a projection there
 changes the result. The guide only guides. Shading divides by the guide and the denoiser multiplies it back, so the guide's

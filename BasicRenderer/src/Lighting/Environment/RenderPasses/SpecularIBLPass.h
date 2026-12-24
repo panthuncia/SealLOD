@@ -28,7 +28,7 @@ struct SpecularIBLBindings {
 };
 struct SpecularIBLFrame {
     uint32_t width = 0, height = 0;
-    bool fourClosures = false; // BrMaterialProgramsHaveFourClosures: the third draw runs
+    bool fourClosures = false; // BrMaxStoredClosures: the third draw runs
     bool operator==(const SpecularIBLFrame&) const = default;
 };
 
@@ -75,7 +75,7 @@ public:
     SpecularIBLFrame Prepare(const SpecularIBLBindings& bindings,
         const org::PassPrepareContext& preparation) const {
         const auto& desc = preparation.Describe(bindings.target);
-        return {desc.texture.width, desc.texture.height, br::render::BrMaterialProgramsHaveFourClosures()};
+        return {desc.texture.width, desc.texture.height, br::render::BrMaxStoredClosures() > 3u};
     }
 
     static void Record(const SpecularIBLBindings& bindings, const SpecularIBLFrame& frame,

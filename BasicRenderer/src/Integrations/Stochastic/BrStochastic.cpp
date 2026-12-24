@@ -93,10 +93,10 @@ namespace br::render {
 		// and take the one-closure surface. BR_STOCHASTIC_SURFACE_CLASSES=0 runs one dispatch with the any-class surface (A/B).
 		const char* surfaceClasses = std::getenv("BR_STOCHASTIC_SURFACE_CLASSES");
 		options.surfaceClasses = !(surfaceClasses && surfaceClasses[0] == '0');
-		// Selection's wide class: compiled programs' 4-closure pixels (StochasticHostSurfaceWide), whose estimate needs every closure;
-		// the complex class holds 3. It runs only while a live program stores such pixels (docs/material/Materials_Program_Bins.md).
+		// The wide class: pixels of 3 and 4 closures (StochasticHostSurfaceWide); the complex class holds 2, which made haze and film
+		// half as expensive (D176). It runs only while such pixels can exist.
 		options.wideSurfaceClass = true;
-		options.wideSurfaceActive = [] { return br::render::BrMaterialProgramsHaveFourClosures(); };
+		options.wideSurfaceActive = [] { return br::render::BrMaxStoredClosures() > 2u; };
 
 		options.declareSurface = DeclareSurface;
 		options.declareLights = DeclareLights;

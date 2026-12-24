@@ -334,8 +334,11 @@ namespace br::render {
 	// Material table rows whose CLod geometry has voxels (a voxel's material is a palette entry of its mesh): a program bound to
 	// one gets its voxel variant at bind. Any thread; the mesh manager calls it when it registers a static template.
 	void NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t> materialRows);
-	// Whether a live program stores 4-closure pixels (the specular IBL pass draws them apart, with the 4-closure surface).
-	bool BrMaterialProgramsHaveFourClosures();
+	// The most closures a stored pixel can have now: the live programs' with what composes over them, or any number once a contributor
+	// asked for the interface that stores records. Specular IBL draws 4-closure pixels apart, and stochastic lighting those of 3 and 4.
+	uint32_t BrMaxStoredClosures();
+	// A contributor asked for materials.surface.write.records (BrModuleHost). Any thread.
+	void NoteBrSurfaceRecordContributor();
 	// Whether a bin had no pixels at the last pixel count readback (the evaluate pass's test switch BR_TEST_SKIP_EMPTY_BINS, which
 	// measures what empty steps cost). Thread-safe.
 	// BR_MATERIAL_PROGRAM_TABLE_MIN_CAPACITY: every published family of the materials starts at this capacity instead of its own

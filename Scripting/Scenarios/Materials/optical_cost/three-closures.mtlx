@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- D176: the optical cost case's card of three closures (SARP scripts/materials_gate.py COST_CASES "optical-three-closures"):
+       the thin-medium case's film over the haze case's slab. -->
+  <!-- The definition the materials module registers with THIN_MEDIUM (org::materials::RegisterThinMediumKind; RegisteredKindSchema):
+       orgm_slab's inputs FromBase starts from (only f0, f90, roughness and normal are read: the film's body replaces the diffuse),
+       then the kind's record. A document must declare it the same, defaults included. -->
+  <nodedef name="ND_orgm_thin_medium" node="orgm_thin_medium" nodegroup="pbr" doc="THIN_MEDIUM (kind id 19, D139): a film of a scattering medium behind a specular interface; albedo, thickness and mean free path as its record.">
+    <input name="diffuse_albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="f90" type="color3" value="1.0, 1.0, 1.0" />
+    <input name="roughness" type="float" value="0.5" />
+    <input name="diffuse_roughness" type="float" value="0.0" />
+    <input name="emission" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="albedo" type="color3" value="0.8, 0.8, 0.8" />
+    <input name="thickness" type="float" value="1.0" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+    <output name="out" type="orgmsurface" />
+  </nodedef>
+  <orgm_haze name="S" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.45, 0.3" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.35" />
+    <input name="specular_haze" type="float" value="0.5" />
+    <input name="specular_haze_spread" type="float" value="0.6" />
+  </orgm_haze>
+  <orgm_thin_medium name="F" type="orgmsurface">
+    <input name="roughness" type="float" value="0.35" />
+    <input name="albedo" type="color3" value="0.95, 0.75, 0.35" />
+    <input name="thickness" type="float" value="0.5" />
+    <input name="mean_free_path" type="vector3" value="1.0, 1.0, 1.0" />
+  </orgm_thin_medium>
+  <orgm_layer name="L" type="orgmsurface">
+    <input name="top" type="orgmsurface" nodename="F" />
+    <input name="base" type="orgmsurface" nodename="S" />
+  </orgm_layer>
+  <orgm_material name="M_optical_cost_three_closures" type="material">
+    <input name="surface" type="orgmsurface" nodename="L" />
+  </orgm_material>
+</materialx>

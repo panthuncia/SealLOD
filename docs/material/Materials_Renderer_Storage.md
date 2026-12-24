@@ -94,16 +94,20 @@ Deferred dispatches (`DeferredShadingPass.h`, `SlabTileClassificationPasses.h`):
 | 0 | screen grid | any |
 | 1 | complex tiles | any |
 | 2 | simple tiles | simple |
-| 3 | small pixel list | small |
+| 3 | small pixel list | small, no closure extension: compiled without the extension code (D176) |
 | 4 | screen grid | simple |
 | 5 | general pixel list | general |
 | 6 | general4 pixel list | general, 4 closures |
-| 7 | single pixel list | small or general, 1 closure (the general surface sized for one closure; D133) |
+| 7 | single pixel list | small or general, 1 closure with extensions (the general surface sized for one closure; D133) |
+| 8 | small extended pixel list | small, 2 closures with extensions |
 
-The tile args hold 22 uints: small pixels at word 6, general pixels at word 10 (byte 40), general4 at word 14 (byte 56),
-single at word 18 (byte 72). The pixel list is four times `GeneralPixelListBase(tiles)`: the small, general, general4 and
-single lists. A complex pixel of one closure (an extension, a lone glint or fuzz) goes to the single list in the pixels modes
-whatever its class: sized for 3 closures, such a pixel cost 3.4x in stochastic mode's deferred shading (D133, OP10.3).
+The tile args hold 30 uints: small pixels at word 6, general at word 10 (byte 40), general4 at word 14 (byte 56), single at
+word 18 (byte 72), subsurface at word 22 (byte 88) and small extended at word 26 (byte 104). The pixel list is five times
+`GeneralPixelListBase(tiles)`: the small, general, general4, single and subsurface lists. The small extended list shares the
+small list's region and runs down from its end, since a pixel is on one of the two. The header's extensions bit
+(`MATERIALS_HEADER_EXTENSIONS`, glints included) decides: a pixel of one closure with an extension goes to the single list
+whatever its class (sized for 3 closures, such a pixel cost 3.4x in stochastic mode's deferred shading: D133), and a pixel of two
+closures with extensions to the small extended list.
 
 **Closure cap.** The general class and the any-class surface hold 3 closures, not the format's 4. The transitional writer
 stores at most 3. A pixel with more closures than the surface holds is lit by its simple projection. The writer's form

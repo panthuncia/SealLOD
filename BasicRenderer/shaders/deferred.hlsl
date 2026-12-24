@@ -6,10 +6,10 @@
 #define LIGHTING_FORM_SURFACES 1
 // Dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the tiles
 // listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList
-// from GetRootDeferredTileListBase() (the small class's list, then the general class's).
+// from GetRootDeferredTileListBase() (class 7's list runs down from it).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
-// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures, 6 a complex pixel of one closure (small or
-// general, D133). Undefined, any pixel (the grid and complex-tile
+// skipped: the pixel lists shade them), 3 small without closure extensions, 4 general, 5 general with 4 closures, 6 a pixel of one
+// closure with extensions (D133), 7 small with extensions. Undefined, any pixel (the grid and complex-tile
 // dispatches; the complex tiles skip 4-closure pixels, which the general4 pixel list shades in the tiles mode too).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
@@ -20,12 +20,18 @@
 #define FORM_SURFACE_CLASS 4
 #define MATERIALS_FORM_MAX_CLOSURES 4
 #elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 6
-// The complex pixels of one closure (slabTileClassify.hlsl's single list; D133): the general surface sized for one closure. Sized
+// The pixels of one closure with extensions (slabTileClassify.hlsl's single list; D133): the general surface sized for one closure. Sized
 // for 3, an anisotropic or F82 metal's deferred shading cost 3.4x (stochastic mode) on a full-screen card.
 #define FORM_SURFACE_CLASS 4
 #define MATERIALS_FORM_MAX_CLOSURES 1
+#elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 7
+#define FORM_SURFACE_CLASS 3
 #elif defined(DEFERRED_FORM_CLASS)
 #define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
+#if DEFERRED_FORM_CLASS == 3
+// Most layered pixels have no extension, and code they cannot reach was half their shading (D176).
+#define FORM_SURFACE_EXTENSIONS 0
+#endif
 #if DEFERRED_FORM_CLASS == 2
 #define SLAB_SURFACE_MAX_CLOSURES 1
 // The simple class's closure comes from the guide targets, which hold no transmission (OP10.5).
@@ -262,7 +268,12 @@ bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, o
     return true;
 #elif DEFERRED_DISPATCH == 2
     StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
-    const uint packed = pixels[GetRootDeferredTileListBase() + groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
+    const uint index = groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x;
+#if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 7
+    const uint packed = pixels[GetRootDeferredTileListBase() - 1u - index];
+#else
+    const uint packed = pixels[GetRootDeferredTileListBase() + index];
+#endif
     pixel = uint2(packed & 0xFFFFu, packed >> 16u);
     return packed != 0xFFFFFFFFu;
 #else
