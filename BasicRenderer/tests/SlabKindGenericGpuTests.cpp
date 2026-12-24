@@ -456,9 +456,7 @@ int main() {
 
 		const std::vector<std::wstring> includes = { generated.wstring(), SLAB_GPU_TEST_INCLUDE_DIR };
 		const auto shader = CompileComputeShader(SLAB_KIND_GENERIC_TEST_SHADER, includes, {});
-		// The dielectric texels with the thin medium's GPU blocks after them, as org::materials::LookupTables uploads them (SLAB_TABLE_DIELECTRIC).
-		std::vector<std::array<float, 2>> dielectric = DielectricTableTexels(BakedDielectricTables());
-		dielectric.insert(dielectric.end(), ThinMediumGpuTexels().begin(), ThinMediumGpuTexels().end());
+		const std::vector<std::array<float, 2>> dielectric = DielectricTableTexels(BakedDielectricTables());
 		const std::vector<uint8_t> bytes = RunOnGpu(shader, { Bytes(cases), Bytes(tables.ggx), Bytes(tables.fon), Bytes(tables.average), Bytes(tables.fuzz),
 			Bytes(dielectric) },
 			cases.size() * kOutputs * sizeof(float) * 4, static_cast<uint32_t>((cases.size() + 63) / 64));

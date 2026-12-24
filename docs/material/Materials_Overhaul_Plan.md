@@ -3050,6 +3050,8 @@ Fixes the owner asked for before OP11, each with its own gate profile (`scripts/
   build after a shader change (D177): the gate runs a launch per mode.
 - *Open.* D176, D177, D178.
 
+(Since 2026-12-23 the medium is a closed form without a GPU table; the table below is the tests' reference. See D176 and W256.)
+
 **4. D176 and D178: the thin medium's table and cover cheaper; D178 was D175** (profile `pre11_thin_medium`,
 runs 20261220_024837, 20261220_025257, 20261220_025326, 20261220_025756, 20261220_025915, 20261220_030423, 20261220_030801).
 - *Thin medium (D176).* The GPU table stores node pairs along each lookup's last axis (`ThinMediumGpuTexels`, 108800 texels,

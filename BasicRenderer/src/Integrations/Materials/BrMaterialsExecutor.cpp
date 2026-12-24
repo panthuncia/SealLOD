@@ -7,9 +7,9 @@
 
 namespace br::render {
 
-	// In the calling thread's own arena, not the scheduler's (TaskSchedulerManager): the module may be asked for its tables before the
-	// scheduler starts, and the frame arena is for frame work. Isolated: the caller can hold the guard of a function-local static
-	// (org::materials::slab::ThinMediumTexels), so while it waits it must not pick up an unrelated task that asks for the same static.
+	// In the calling thread's own arena, not the scheduler's (TaskSchedulerManager): the module may be used before the scheduler
+	// starts, and the frame arena is for frame work. Isolated: the caller can hold the guard of a function-local static, so while it
+	// waits it must not pick up an unrelated task that asks for the same static.
 	void BrMaterialsParallelFor(std::size_t count, void (*run)(void* context, std::size_t index), void* context) {
 		oneapi::tbb::this_task_arena::isolate([&] {
 			oneapi::tbb::parallel_for(std::size_t{ 0 }, count, [&](std::size_t i) { run(context, i); });
