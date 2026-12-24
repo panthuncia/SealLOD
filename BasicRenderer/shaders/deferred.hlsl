@@ -15,6 +15,7 @@
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
 #endif
+#define MATERIALS_STORED_LAYER_SCALES 1 // every pixel is a stored one (layout 13)
 #if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 5
 // The general class's 4-closure pixels (compiled programs; docs/material/Materials_Program_Bins.md): the general surface sized
 // for the format's 4 closures.

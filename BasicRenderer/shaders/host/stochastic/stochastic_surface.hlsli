@@ -40,6 +40,7 @@
 #ifndef LIGHTING_SLAB_SURFACES
 #define LIGHTING_SLAB_SURFACES 1
 #endif
+#define MATERIALS_STORED_LAYER_SCALES 1 // every pixel is a stored one (layout 13)
 #ifndef LIGHTING_FORM_SURFACES
 #define LIGHTING_FORM_SURFACES 1
 #endif

@@ -950,6 +950,37 @@ namespace {
 			}
 			encode.Add(SurfaceDifference(a, b), std::to_string(i));
 		}
+		// Layout 13: the layer scales of a layered record, against the CPU encoder's.
+		Worst scale;
+		uint32_t scales = 0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const EncodedSurface got = GetEncoded(enc.data() + i * kStoredWords, encPool, i);
+			const RecordHeader header = DecodeRecordHeader(cpu[i].header);
+			const size_t count = cpu[i].record.size();
+			if (got.record.size() != count || header.simple) {
+				continue;
+			}
+			size_t payload = header.closureCount + header.extraBases;
+			for (uint32_t k = 0; k < header.closureCount; ++k) {
+				payload += RecordClosureWords(static_cast<ClosureKind>((cpu[i].record[0] >> (10 + 5 * k)) & 31u));
+			}
+			size_t scaleWords = 0;
+			if (header.closureCount == 2 || header.closureCount == 3) {
+				const bool layered = std::ranges::any_of(CanonicalSurface(surfaces[i]).form.splits, [](const NormalFormSplit &x) { return x.kind == SplitKind::Layer; });
+				scaleWords = !layered ? 0 : header.closureCount == 2 ? 2 : 4; // three may have eight
+			}
+			for (size_t w = payload; w < (std::min)(payload + scaleWords, count); ++w) {
+				for (uint32_t shift : { 0u, 10u, 20u }) {
+					const uint32_t a = (got.record[w] >> shift) & 1023u, b = (cpu[i].record[w] >> shift) & 1023u;
+					scale.Add(std::abs(double(a) - double(b)) / 1023.0, std::format("{} word {}", i, w - payload));
+					++scales;
+				}
+			}
+		}
+		std::printf("record encode: %u layer scale channels, within %.3g (%s)\n", scales, scale.value, scale.where.c_str());
+		if (scales == 0 || scale.value > 4.0e-3) {
+			Fail(std::format("record encode: a layer scale differs by {:.3g} ({})", scale.value, scale.where));
+		}
 		std::printf("record encode: %u pixels, headers equal %u/%u, records bit-equal %u/%u, decoded values within %.3g (%s)\n", n, headers, n, words, n,
 					encode.value, encode.where.c_str());
 		// One quantum of the coarsest field (10-bit sqrt space near 1: 2/1023) where float and double round differently.
@@ -1835,6 +1866,44 @@ namespace {
 					smallWorst.where.c_str());
 		if (smallCount == 0 || smallWorst.value > 1.0e-3) {
 			Fail(std::format("lighting: the small class without extensions differs by {:.3g} over {} surfaces ({})", smallWorst.value, smallCount, smallWorst.where));
+		}
+
+		// Deferred's classes as they run, with and without the extension code: with the record's layer scales (layout 13) in place of computed ones. The
+		// records are encoded again from their decoded surfaces, so both sides start from the same rounded closures: an F0 near 1 leaves so
+		// little for the diffuse that its rounding alone moves a scale by more than the scale's own.
+		std::vector<uint32_t> storedCases, storedPool;
+		for (uint32_t i = 0; i < n; ++i) {
+			const EncodedSurface e = EncodeSurface(surfaces[i].second);
+			PutStored(storedCases, storedPool, EncodeSurface(DecodeSurface(e.header, e.guide, e.record)), i);
+		}
+		for (const auto &[closures, extensions] : std::initializer_list<std::pair<const wchar_t *, bool>>{{L"MATERIALS_FORM_MAX_CLOSURES=2", false},
+				 {L"MATERIALS_FORM_MAX_CLOSURES=3", false}, {L"MATERIALS_FORM_MAX_CLOSURES=4", false}, {L"MATERIALS_FORM_MAX_CLOSURES=3", true}}) {
+			const uint32_t most = static_cast<uint32_t>(closures[std::wstring_view(closures).size() - 1] - L'0');
+			std::vector<std::wstring> defines{closures, L"MATERIALS_STORED_LAYER_SCALES=1"};
+			if (!extensions) {
+				defines.insert(defines.end(), {L"MATERIALS_RECORD_EXTENSIONS=0", L"MATERIALS_LIGHTING_EXTENSION_KINDS=0u"});
+			}
+			const std::vector<uint32_t> stored = Run(Shader(kLight, defines),
+													 storedCases, storedPool, dirs, n * pairs * 6, n);
+			Worst storedWorst;
+			uint32_t storedCount = 0;
+			for (uint32_t i = 0; i < n; ++i) {
+				const RecordHeader header = DecodeRecordHeader(cases[size_t(i) * kStoredWords]);
+				if (header.simple || (header.extensions && !extensions) || header.closureCount > most) {
+					continue;
+				}
+				++storedCount;
+				for (uint32_t w = 0; w < pairs * 6; ++w) {
+					const double a = D(stored[(i * pairs * 6) + w]), b = D(out[(i * pairs * 6) + w]);
+					storedWorst.Add(std::abs(a - b) / (std::abs(b) + 0.02), surfaces[i].first);
+				}
+			}
+			std::printf("lighting with stored layer scales, up to %u closures%s: %u surfaces, within %.3g of the general form (%s)\n", most,
+						extensions ? " and extensions" : "", storedCount,
+						storedWorst.value, storedWorst.where.c_str());
+			if (storedCount == 0 || storedWorst.value > 1.0e-2) {
+				Fail(std::format("lighting: stored layer scales differ by {:.3g} over {} surfaces ({})", storedWorst.value, storedCount, storedWorst.where));
+			}
 		}
 	}
 

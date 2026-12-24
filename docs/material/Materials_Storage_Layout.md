@@ -1,4 +1,4 @@
-# Storage layout 12: guide targets, header and record
+# Storage layout 13: guide targets, header and record
 
 Status: normative for OP4, 2026-12-09. It settles [overhaul plan](Materials_Overhaul_Plan.md) §16 items 7 and 17 and
 gives OD5 its byte numbers (section 7). Section 9 lists the plan changes. It stores the
@@ -36,6 +36,10 @@ Layout 10 (OP10.6, 2026-12-18) adds header bit 25, set when some closure carries
 Layout 12 (2026-12-23) adds header bit 26, set when some closure carries a `DIFFUSE_TRANSMISSION` or `SPECULAR_TRANSMISSION`
 extension (ids 30 and 17, section 5.6): light from behind the surface reaches the viewer. Ray traced sun shadows trace a pixel that
 faces away from the sun only with this bit; an interior alone does not transmit. Nothing else moved.
+
+Layout 13 (2026-12-24) adds a layered pixel's **layer scales** to its record, after the extra bases (section 5.7): the
+interreflection between a cover and what lies beneath it, which every lighting pass computed again though it depends on the material
+alone. Nothing else changed; a record of four closures or without a Layer has none.
 
 Layout 11 (OP10.8, 2026-12-19; D149) lets a **simple subsurface** pixel stay simple: one Slab closure that is simple but for
 exactly one extension, `SUBSURFACE` (an Interior, which surface lighting skips). Its header is a simple pixel's with bits 24
@@ -149,7 +153,7 @@ A simple pixel's texels are bit-identical to what `materialSurfaceWrite.hlsli` w
 | 27-30 | reserved | 0. |
 | 31 | written | As today. |
 
-A simple slab's header is `0x8001101C` (layout 12).
+A simple slab's header is `0x8001101D` (layout 13).
 
 **Classification** (plan §6.3), per pixel, from the header alone:
 
@@ -194,9 +198,10 @@ address inside its bin, and word `k` of neighbouring records is adjacent.
 | Fraction words | `n − 1`, one per split in preorder |
 | Closure payloads | per closure in preorder, at its kind's size (section 5) |
 | Extra bases | header bits 10-11, 1 word each |
+| Layer scales | 2 words per scale (section 5.7), 0 to 4 scales by the shape word |
 | Extensions | header bit 23 clear: one glint payload (4 words) per closure whose payload has the extension bit, in closure order. Bit 23 set: the table word (section 4.4), then each listed extension's payload, `4 · Units()` words, in table order. |
 
-So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · Σ units (+ 1 with the table)` words.
+So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · Σ units (+ 1 with the table) + 2 · layer scales` words.
 A reader knows each part's position after reading the shape word, the closure payloads' first words and the table.
 
 ### 4.3 Structure
@@ -333,6 +338,26 @@ albedo alpha = (1 - s^2) / (1 - g s^2) (the similarity relation), sigma_t = 1 / 
 sigma_a = sigma_t - sigma_s. The strength scales the weight (`ScaledInterior`). It sets header bits 24 and 25. Raster reads no
 word of it (the fallback is in the base colour, Language Reference §1.10); the path tracer decodes the medium and walks it.
 
+### 5.7 Layer scales (2 words, 8 B each)
+
+Only in a record of two or three closures that has a Layer. Each scale is a diffuse word, then a specular word:
+`g / (1 + g)` per channel in 10 bits (red low), so no scale is too large and one near 1 is within 0.2%. `g` is what a present cover does
+to the light of a closure beneath it on top of its two crossings (`SlabCompose.h` `CoverInterreflection`), by which covers are present
+(normal form N4). The scales, in order:
+
+| Closures | Shape | Scales |
+|---|---|---|
+| 2 | Layer | closure 0 over 1 |
+| 3 | no Layer puts closure 1 over 2 | 0 over 1; 0 over 2 |
+| 3 | a Layer puts closure 1 over 2 | 0 over 1 (with 2 beneath 1 at its fraction); 0 over 2 alone; 1 over 2; 0 over 2 with 1 between |
+| 4 | any | none: lighting computes them |
+
+A scale the shape has no state for is written and not used. The encoder computes them (`surfaceLayerScales.hlsli`; CPU:
+`NormalFormModel::LayerScale`), after it takes the share an Interior extension transmits from its closure's diffuse albedo, and the shaders
+that light stored pixels read them (`MATERIALS_STORED_LAYER_SCALES`). A
+budget's byte cap does not count them (`FitCounts::scaleBytes`): they change no plan. A record's size does, at the most a pixel of the
+form can have (`RecordLayerScaleBound`).
+
 ## 6. Precision bounds
 
 Rounded to nearest. "Bound" is the analytic bound; `SlabRecordTests` checks every field against it over 2000 simple and
@@ -386,6 +411,8 @@ coat reflection. (The fixtures use one normal; normals do not enter `NormalFormM
 Record bytes = `4n` (structure) + 16 per Slab closure + 8 per Fuzz + 16 + 8, 16 or 32 per registered kind (its record) + 4
 per extra basis + 16 per unit per extension (a glint is one unit) + 4 for the extension table when it is present (an
 extension that is not a glint, or a closure with two). A complex pixel adds 4 B of offset. The header is not part of the record (it is the existing header target).
+A layered record has 8, 16 or 32 B of layer scales besides
+(section 5.7), which the table below and the budgets leave out.
 This replaces Materials_Fit.md §8's provisional model (4 B header, 16 B per closure, 2 B per split, 1 B path per closure).
 
 | Budget | Shape | Record bytes |

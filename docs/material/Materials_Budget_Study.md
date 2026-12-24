@@ -76,8 +76,6 @@ covers 4.5; with covers but the interreflection scales set to 1, 6.0; without im
 Measured and not taken:
 
 - The directional albedo table (two bilinear reads a closure and light) replaced by free arithmetic: about 0.2 ms a closure at most.
-- The interreflection scales depend on the material alone, so evaluation could store them. Removing them entirely would save 1.9 to 2.7
-  ms in deferred and about 1 ms in stochastic. Storing them takes a new storage layout with 16 bytes more for a coat over two slabs.
 
 The other passes over the screen are small: under 48 lights, classifying tiles takes 0.09 ms, listing a material's pixels 0.15, the
 material histogram 0.08 (`QUALITY_PASSES=1` logs every pass). They sort pixels by what is visible, which no compiler knows.
@@ -99,6 +97,16 @@ A third pass moved work into the compiler. Material evaluation in ms, full scree
 - **One closure with an F90 of its own has its own lighting class.** The guide targets hold a slab whose F90 follows from its F0; a merge
   solves F90 for the energy at grazing angles, so its slab is a stored record, and was lit by the shader sized for two closures. Three
   slabs mixed at low: deferred 3.1 to 2.7 ms, stochastic 3.4 to 2.7 (one simple slab: 1.8 and 1.9).
+- **Evaluation stores the interreflection scales** (storage layout 13, Materials_Storage_Layout.md section 5.7). They depend on the material
+  alone, but every lighting pass computed them. The code they need costs lighting more in registers than in work. At high, ms:
+
+| Card | Evaluation | Deferred | Stochastic, total |
+|---|---|---|---|
+| Coat over two mixed slabs | 1.39 to 1.67 | 7.9 to 6.4 | 11.6 to 8.2 |
+| Two coats | 1.43 to 1.90 | 10.2 to 7.4 | 13.6 to 8.9 |
+| Anisotropic coat over a mix | 1.75 to 1.97 | 12.5 to 11.4 | 16.1 to 14.5 |
+
+- Tried without a gain: fixing the stored tree's shape and normal bases when no weight can be 0 (evaluation unchanged, 1.42).
 
 ## 3. Layering: a linear form is accurate enough
 

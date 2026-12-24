@@ -4,6 +4,7 @@
 // such pixels (GetRootSpecularIblFourClosureDraw), and 4 leaves them to it then; otherwise 4 lights them by their simple
 // projection. A 4-closure surface in draw 4 made it 1.7x slower on full-screen complex pixels (docs/material/
 // Materials_Program_Bins.md). Each pixel adds once. Undefined: one draw lights every pixel.
+#define MATERIALS_STORED_LAYER_SCALES 1 // every pixel is a stored one (storage layout 13)
 #if defined(SPECULAR_IBL_CLASS) && SPECULAR_IBL_CLASS == 2
 #define FORM_SURFACE_CLASS 2
 #define SLAB_SURFACE_TRANSMISSION 0
