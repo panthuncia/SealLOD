@@ -409,13 +409,23 @@ namespace USDLoader {
 			return true;
 		}
 
-		// orgm_transmission_thickness, this library's: a length in the stage's units, stored as the points are, in metres.
-		if (normalized == "orgmtransmissionthickness") {
-			if (const auto value = ReadFloatInputValue(input)) {
-				result.openPBR.transmissionThickness = std::max(*value, 0.0f) *
-					static_cast<float>(pxr::UsdGeomGetStageMetersPerUnit(input.GetPrim().GetStage()));
+		// Lengths in the stage's units, stored as the points are, in metres (orgm_transmission_thickness is this library's input).
+		struct Length { const char* name; float OpenPBRMaterialParameters::*field; };
+		static constexpr Length kLengths[] = {
+			{ "orgmtransmissionthickness", &OpenPBRMaterialParameters::transmissionThickness },
+			{ "transmissiondepth", &OpenPBRMaterialParameters::transmissionDepth },
+			{ "subsurfaceradius", &OpenPBRMaterialParameters::subsurfaceRadius },
+		};
+		const float metres = static_cast<float>(pxr::UsdGeomGetStageMetersPerUnit(input.GetPrim().GetStage()));
+		for (const Length& length : kLengths) {
+			if (normalized == length.name) {
+				if (const auto value = ReadFloatInputValue(input)) result.openPBR.*(length.field) = std::max(*value, 0.0f) * metres;
+				return true;
 			}
-			return true;
+		}
+		// The radius's default is one unit of the stage.
+		if (normalized == "subsurfaceweight" && !pxr::UsdShadeShader(input.GetPrim()).GetInput(TfToken("subsurface_radius"))) {
+			result.openPBR.subsurfaceRadius = metres;
 		}
 
 		// The optical inputs: the description path lowers them as the open_pbr_surface mapping does (MaterialDescriptionGraph's
@@ -424,10 +434,8 @@ namespace USDLoader {
 		struct Scalar { const char* name; float OpenPBRMaterialParameters::*field; };
 		static constexpr Scalar kRecordedScalars[] = {
 			{ "subsurfaceweight", &OpenPBRMaterialParameters::subsurfaceWeight },
-			{ "subsurfaceradius", &OpenPBRMaterialParameters::subsurfaceRadius },
 			{ "subsurfacescatteranisotropy", &OpenPBRMaterialParameters::subsurfaceScatterAnisotropy },
 			{ "transmissionweight", &OpenPBRMaterialParameters::transmissionWeight },
-			{ "transmissiondepth", &OpenPBRMaterialParameters::transmissionDepth },
 			{ "transmissionscatteranisotropy", &OpenPBRMaterialParameters::transmissionScatterAnisotropy },
 			{ "transmissiondispersionscale", &OpenPBRMaterialParameters::transmissionDispersionScale },
 			{ "transmissiondispersionabbenumber", &OpenPBRMaterialParameters::transmissionDispersionAbbeNumber },

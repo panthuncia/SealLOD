@@ -1283,8 +1283,8 @@ def Xform "W"
 			Compare(read[1], 1.0 - t1, "UsdTransform2d's t (D3D)");
 		}
 
-		// orgm_transmission_thickness (this library's input, D235) is a length in the stage's units: a value and a link in metres, as
-		// the points are stored; a stage in metres adds no node; the other inputs keep their values.
+		// A surface's lengths (orgm_transmission_thickness, transmission_depth, subsurface_radius) are in the stage's units: a value
+		// and a link in metres, as the points are stored; a stage in metres adds no node; the other inputs keep their values.
 		for (const double metres : { 0.01, 1.0 }) {
 			const pxr::UsdStageRefPtr lengths = pxr::UsdStage::CreateInMemory();
 			Require(lengths->GetRootLayer()->ImportFromString("#usda 1.0\n(\n    metersPerUnit = " + std::to_string(metres) + "\n)\n" + R"(
@@ -1296,6 +1296,8 @@ def Material "Value"
         uniform token info:id = "ND_open_pbr_surface_surfaceshader"
         float inputs:transmission_weight = 1
         float inputs:orgm_transmission_thickness = 40
+        float inputs:transmission_depth = 20
+        float inputs:subsurface_weight = 1
         token outputs:surface
     }
 }
@@ -1331,6 +1333,10 @@ def Material "Link"
 			const auto valued = read("/Value");
 			const Input thickness = inputOf(valued.nodes[0], "orgm_transmission_thickness");
 			Require(thickness.value.size() == 1u && std::abs(thickness.value[0] - 40.0 * metres) < 1.0e-9, "a thickness is in metres");
+			Require(std::abs(inputOf(valued.nodes[0], "transmission_depth").value[0] - 20.0 * metres) < 1.0e-9, "a depth is in metres");
+			const auto radius = std::ranges::count_if(valued.nodes[0].inputs, [](const Input& i) { return i.name == "subsurface_radius"; });
+			Require(radius == (metres == 1.0 ? 0 : 1), "an unauthored radius is said where the stage's unit is not a metre");
+			if (radius) Require(std::abs(inputOf(valued.nodes[0], "subsurface_radius").value[0] - metres) < 1.0e-9, "the radius's default is one unit");
 			Require(inputOf(valued.nodes[0], "transmission_weight").value == std::vector<double>{ 1.0 }, "a weight is not a length");
 			const auto linked = read("/Link");
 			const Input link = inputOf(linked.nodes[0], "orgm_transmission_thickness");

@@ -148,18 +148,28 @@ namespace USDLoader {
 					if (displaced && name == "displacement") continue;
 					const org::materials::graph::SurfaceShaderInputDef* def = org::materials::graph::FindSurfaceShaderInput(kind, name, nodedef);
 					if (std::optional<ProceduralInput> in = Input(input, name, def ? def->type : BaseType::Invalid, node.name)) {
-						if (name == kTransmissionThickness) ToMetres(*in, shader.GetPrim());
+						if (IsLength(name)) ToMetres(*in, shader.GetPrim(), def && def->type == BaseType::Color3);
 						node.inputs.push_back(std::move(*in));
 					}
 				}
+				// open_pbr_surface's own radius is one unit of the stage: said where it is not a metre and subsurface is on.
+				const auto authored = [&](std::string_view name) {
+					return std::ranges::any_of(node.inputs, [&](const ProceduralInput& in) { return in.name == name; });
+				};
+				const double metres = pxr::UsdGeomGetStageMetersPerUnit(shader.GetPrim().GetStage());
+				if (metres != 1.0 && nodedef.starts_with("ND_open_pbr_surface") && authored("subsurface_weight") && !authored("subsurface_radius"))
+					node.inputs.push_back(ValueInput("subsurface_radius", { metres }));
 				m_g.nodes[0] = std::move(node);
 			}
 
 		private:
-			static constexpr std::string_view kTransmissionThickness = "orgm_transmission_thickness";
+			// The surface inputs that are lengths in the scene's units (thin film thicknesses have units of their own).
+			static bool IsLength(std::string_view name) {
+				return name == "orgm_transmission_thickness" || name == "transmission_depth" || name == "subsurface_radius";
+			}
 
 			// A length in the stage's units as the mesh's points are stored: metres, before the prim's scale.
-			void ToMetres(ProceduralInput& in, const pxr::UsdPrim& prim) {
+			void ToMetres(ProceduralInput& in, const pxr::UsdPrim& prim, bool colour) {
 				const double metres = pxr::UsdGeomGetStageMetersPerUnit(prim.GetStage());
 				if (metres == 1.0) return;
 				if (in.node < 0) {
@@ -168,7 +178,7 @@ namespace USDLoader {
 				}
 				ProceduralInput length = in;
 				length.name = "in1";
-				in = LinkInput(in.name, Add(Node(prim.GetName().GetString() + "_" + in.name + "_metres", "ND_multiply_float",
+				in = LinkInput(in.name, Add(Node(prim.GetName().GetString() + "_" + in.name + "_metres", colour ? "ND_multiply_color3FA" : "ND_multiply_float",
 					{ std::move(length), ValueInput("in2", { metres }) })));
 			}
 

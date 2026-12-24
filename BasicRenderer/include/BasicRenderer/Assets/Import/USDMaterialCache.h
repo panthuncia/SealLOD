@@ -44,7 +44,8 @@ namespace USDMaterialCache {
 // Version 23: a network's displacement (MaterialGraphSource::displacement); its height map and range are the row's.
 // Version 24: OpenPBRMaterialParameters::transmissionThickness; the Skyrim source's argument block is version 6 (a Community
 // Shaders record's subsurface).
-inline constexpr std::uint32_t kManifestVersion = 24;
+// Version 25: transmissionDepth and subsurfaceRadius are in metres; same layout.
+inline constexpr std::uint32_t kManifestVersion = 25;
 
 struct AssemblyMaterialEntry {
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity;
