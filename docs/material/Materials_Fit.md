@@ -25,12 +25,13 @@ it is folded before the fit (normal form N8).
 **`Merge(a, b, wa, wb)`**, `a` and `b` in one Mix cluster. The result has weight `wa + wb` and `a`'s path.
 
 1. Different kinds: `ToSlab` each, then as Slab.
-2. Slab + Slab: area-weighted parameters. Roughness is averaged in `α² = r⁴`.
-3. Then the averages are matched to the area-weighted means of the inputs' own averages (each input's average
-   from its own parameters, not the merged roughness's). The specular average is set by F90, so F0 (normal
-   incidence) is kept. Where F90 would leave [0, 1] it is clamped and F0 is solved instead. The diffuse albedo is found by
-   bisection so the diffuse average matches. Without this step a dielectric + metal merge lost 22% of its albedo; with
-   it, 0.7%.
+2. Slab + Slab: the two specular lobes become one by the rule `Fold` uses (its four steps below, `MergeRule::DominantLobe`, the
+   default and the only rule the GPU has), with `E_a` and `E_b` the inputs' own specular averages (before `ToSlab`) times their
+   share of the area. So a rough paint does not blur the copper it is mixed with. The averages of specular and diffuse
+   light together are the area-weighted means of the inputs'.
+3. Until 2026-12-24 the roughness was the area mean of `α² = r⁴` and F0 the area mean, with F90 solved for the average
+   (`MergeRule::AreaRoughness`, kept on the CPU for comparison). On mixes of two coloured bases the filtered error fell from 0.260 to
+   0.072 and the albedo error from 0.067 to 0.037 (`SlabCore/studies/README.md`).
 4. Fuzz + Fuzz: roughness by bisection so the normal-incidence albedo `A(1)` of the reciprocal sheen is the mean (so
    `U` is kept, `T = 1 - A`; `A(1)` is monotone in roughness, which the test checks). Then the colour that matches the mean average albedo.
 5. Medium flag: the OR of the inputs. Leaf transmittance: the area-weighted mean, set by crossing the medium over the
@@ -93,14 +94,14 @@ directional albedo can exceed the weighted mean, because matching the average mo
 
 | Pair | Directional, max above the weighted mean | Average, max above the mean | Normal incidence, max \|difference\| |
 |---|---|---|---|
-| dielectric + dielectric | 0.0172 | 4.1e-14 | 0.0166 |
-| dielectric + metal | 0.0572 | 3.7e-13 | 0.0247 |
-| metal + metal | 0.0244 | 1.8e-14 | 0.0244 |
-| coat + coat | 0.0165 | 6.2e-13 | 0.0158 |
-| dielectric + coat (opaque + medium) | 0.0291 | 1.2e-13 | 0.0291 |
-| fuzz + fuzz | 0.1087 | 2.8e-17 | 0.0418 |
-| fuzz + coat (ToSlab) | 0.0311 | 1.9e-15 | 0.0311 |
-| fuzz + dielectric (ToSlab) | 0.0263 | 1.7e-15 | 0.0263 |
+| dielectric + dielectric | 0.1202 | 1.8e-15 | 0.0143 |
+| dielectric + metal | 0.0550 | 1.6e-15 | 0.0186 |
+| metal + metal | 0.0213 | 1.4e-15 | 0.0213 |
+| coat + coat | 0.0310 | 1.7e-15 | 0.0078 |
+| dielectric + coat (opaque + medium) | 0.0871 | 1.8e-15 | 0.0126 |
+| fuzz + fuzz | 0.1274 | 2.8e-17 | 0.0412 |
+| fuzz + coat (ToSlab) | 0.1059 | 1.7e-15 | 0.1059 |
+| fuzz + dielectric (ToSlab) | 0.1051 | 2.0e-15 | 0.1032 |
 
 For `ToSlab(fuzz)` over 100 random fuzzes, the normal-incidence difference is 2.6e-5. Its average is not above the
 fuzz's, and its directional albedo is at most 0.0077 above.
@@ -158,19 +159,20 @@ the source, exactly.
 2. **Claim.** The endpoints are exact.
    - **Why.** A zero weight makes each rule a branch that returns the other input. Source-first overlay plans touch
      only source closures, so they leave the program alone at `w = 0` and leave the source alone at `w = 1`.
-3. **Remark.** The α² merge behaves like a square root near a weight of 0. It is steep but continuous.
+3. **Remark.** The old α² merge behaved like a square root near a weight of 0. The new rule's roughness weights are squares of the
+   shares, so it leaves an endpoint gently (last row below: largest step 1.64 before, 0.25 now).
 
 `SlabFitTests` sweeps `w` in 32 steps, cuts the worst interval into 16, and requires the largest piece to be under half
 the largest step (a jump would not shrink). It also measures the gap to each endpoint at `w = 1e-6`:
 
 | Case | Plan | Largest step (32) | Largest piece of it (16) | Gap at 0 | Gap at 1 | Generic plan's gap at 0 |
 |---|---|---|---|---|---|---|
-| MixOver(Mix(rock, moss), soil) | merge 0,2 | 0.0126 | 0.0008 | 4.1e-07 | 2.8e-07 | 0.066 |
-| MixOver(Layer(coat, dielectric), soil) | sink 2,4; merge 1,2 | 0.0968 | 0.0097 | 5.2e-06 | 1.0e-06 | 0.541 |
+| MixOver(Mix(rock, moss), soil) | merge 0,2 | 0.0119 | 0.0007 | 2.8e-07 | 2.9e-07 | 0.020 |
+| MixOver(Layer(coat, dielectric), soil) | sink 2,4; merge 1,2 | 0.0863 | 0.0056 | 9.9e-07 | 1.0e-06 | 0.519 |
 | LayerOver(dielectric, water) | fold 2 | 0.2607 | 0.0164 | 3.5e-07 | 2.1e-06 | 0.000 |
 | LayerOver(Layer(coat, dielectric), water) | fold 3 | 0.0618 | 0.0039 | 5.8e-07 | 2.0e-06 | 0.541 |
-| Mix(dielectric, gold) (own weight) | merge 0,1 | 0.0543 | 0.0035 | 0.0e+00 | 0.0e+00 | 0.000 |
-| Layer(Mix(coat A, coat B), wood) (own weight) | merge 0,1; fold 3 | 1.6405 | 0.3287 | 0.0e+00 | 0.0e+00 | 0.000 |
+| Mix(dielectric, gold) (own weight) | merge 0,1 | 0.0348 | 0.0022 | 0.0e+00 | 0.0e+00 | 0.000 |
+| Layer(Mix(coat A, coat B), wood) (own weight) | merge 0,1; fold 3 | 0.2473 | 0.0157 | 0.0e+00 | 0.0e+00 | 0.000 |
 
 The last column is why overlay plans are source-first. The generic plan is continuous too, but it misses the program at
 `w = 0` by up to 0.97.
@@ -191,45 +193,43 @@ Coverage and `U` are exact (below 1e-9) in every row. The fitted anchor stays wi
 
 | Fixture | Budget | Plan | Albedo error | Gain | BSDF L1 | Filtered L1 | Old rule |
 |---|---|---|---|---|---|---|---|
-| Mix(dielectric A, dielectric B) | 1/0 | merge 0,1 | 0.087 | +0.015 | 0.651 | 0.180 | |
-| Mix(dielectric, gold) | 1/0 | merge 0,1 | 0.008 | +0.002 | 0.221 | 0.168 | |
-| Mix(gold, silver) | 1/0 | merge 0,1 | 0.099 | +0.014 | 0.837 | 0.428 | |
-| Mix(r 0.15, r 0.85) | 1/0 | merge 0,1 | 0.200 | +0.023 | 0.999 | 0.581 | |
-| Layer(Mix(coat A, coat B), wood) | 2/1 | merge 0,1 | 0.253 | +0.053 | 0.993 | 0.434 | |
-| Layer(Mix(coat A, coat B), wood) | 1/0 | merge 0,1; fold 3 | 0.280 | +0.077 | 0.994 | 0.433 | 0.428, 0.997, 0.571 |
-| Layer(Mix(W(fuzz, 0.7), coat), wood) | 2/1 | merge 0,1 | 0.650 | +0.144 | 1.000 | 0.739 | |
-| Layer(Mix(W(fuzz, 0.7), coat), wood) | 1/0 | merge 0,1; fold 3 | 0.677 | +0.167 | 1.000 | 0.765 | 0.677, 1.000, 0.760 |
+| Mix(dielectric A, dielectric B) | 1/0 | merge 0,1 | 0.046 | +0.024 | 0.301 | 0.052 | |
+| Mix(dielectric, gold) | 1/0 | merge 0,1 | 0.020 | +0.011 | 0.412 | 0.063 | |
+| Mix(gold, silver) | 1/0 | merge 0,1 | 0.038 | +0.006 | 0.569 | 0.369 | |
+| Mix(r 0.15, r 0.85) | 1/0 | merge 0,1 | 0.018 | +0.004 | 0.138 | 0.031 | |
+| Layer(Mix(coat A, coat B), wood) | 2/1 | merge 0,1 | 0.110 | +0.083 | 0.943 | 0.468 | |
+| Layer(Mix(coat A, coat B), wood) | 1/0 | merge 0,1; fold 3 | 0.127 | +0.096 | 0.942 | 0.594 | 0.412, 0.997, 0.448 |
+| Layer(Mix(W(fuzz, 0.7), coat), wood) | 2/1 | merge 0,1 | 0.288 | +0.024 | 0.224 | 0.357 | |
+| Layer(Mix(W(fuzz, 0.7), coat), wood) | 1/0 | merge 0,1; fold 3 | 0.318 | +0.041 | 0.641 | 0.432 | 0.509, 0.998, 0.717 |
 | Layer(Mix(fuzz A, fuzz B), wood) | 2/1 | merge 0,1 | 0.127 | +0.052 | 0.186 | 0.102 | |
-| Layer(Mix(coat, opaque decal), wood) | 2/1 | merge 0,1 | 0.384 | +0.044 | 0.998 | 0.649 | |
+| Layer(Mix(coat, opaque decal), wood) | 2/1 | merge 0,1 | 0.335 | +0.016 | 0.568 | 0.395 | |
 | Layer(W(coat), dielectric) | 1/0 | fold 2 | 0.073 | +0.036 | 0.880 | 0.200 | 0.288, 0.991, 0.408 |
 | Layer(W(coat), gold) | 1/0 | fold 2 | 0.248 | +0.066 | 0.990 | 0.327 | 0.312, 0.995, 0.335 |
 | Layer(W(fuzz), dielectric) | 1/0 | fold 2 | 0.259 | +0.177 | 0.731 | 0.396 | 0.526, 0.872, 0.561 |
 | Layer(W(opaque decal), wood) | 1/0 | fold 2 | 0.000 | +0.000 | 0.000 | 0.000 | 0.000, 0.000, 0.000 |
 | Layer(coat, Mix(white, dark metal)) | 2/0 | fold 3 | 0.050 | +0.026 | 0.493 | 0.173 | 0.395, 0.995, 0.747 |
-| Layer(coat, Mix(white, dark metal)) | 1/0 | fold 3; merge 1,2 | 0.050 | +0.026 | 0.513 | 0.175 | 0.413, 0.997, 0.807 |
-| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | merge 0,1 | 0.005 | +0.001 | 0.179 | 0.124 | |
-| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | merge 0,1; merge 0,2 | 0.078 | +0.013 | 0.870 | 0.426 | |
+| Layer(coat, Mix(white, dark metal)) | 1/0 | fold 3; merge 1,2 | 0.050 | +0.026 | 0.464 | 0.174 | 0.412, 0.997, 0.699 |
+| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | merge 0,1 | 0.009 | +0.004 | 0.385 | 0.047 | |
+| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | merge 0,1; merge 0,2 | 0.056 | +0.013 | 0.552 | 0.092 | |
 | Layer(varnish, Layer(W(decal), wood)) | 2/1 | fold 4 | 0.005 | +0.000 | 0.005 | 0.005 | 0.005, 0.005, 0.005 |
 | Layer(varnish, Layer(W(decal), wood)) | 1/0 | fold 4; fold 3 | 0.099 | +0.044 | 0.083 | 0.117 | 0.132, 0.255, 0.163 |
 | Layer(Layer(coat A, W(coat B)), dielectric) | 2/1 | fold 4 | 0.173 | +0.173 | 0.510 | 0.222 | 0.379, 0.995, 0.644 |
 | Layer(Layer(coat A, W(coat B)), dielectric) | 1/0 | fold 4; fold 3 | 0.199 | +0.199 | 0.710 | 0.355 | 0.417, 0.995, 0.679 |
-| MixOver(Mix(rock, moss), soil) | 2/1 | merge 0,2 | 0.002 | +0.000 | 0.015 | 0.021 | |
-| MixOver(Layer(coat, dielectric), soil) | 2/1 | sink 2,4; merge 1,2 | 0.144 | +0.144 | 0.038 | 0.163 | |
+| MixOver(Mix(rock, moss), soil) | 2/1 | merge 0,2 | 0.004 | +0.001 | 0.015 | 0.017 | |
+| MixOver(Layer(coat, dielectric), soil) | 2/1 | sink 2,4; merge 1,2 | 0.170 | +0.170 | 0.036 | 0.171 | |
 | LayerOver(dielectric, water) | 1/0 | fold 2 | 0.067 | +0.038 | 0.982 | 0.242 | 0.313, 0.999, 0.434 |
 | LayerOver(Layer(coat, dielectric), water) | 2/1 | fold 3 | 0.238 | +0.238 | 0.645 | 0.156 | 0.239, 0.784, 0.158 |
 
 What it says:
 
-- Merges within a Mix of opaque closures are cheap in albedo (0.002 to 0.10). Their BSDF error comes from the lobe
-  shape: one GGX lobe cannot be two (smooth + rough: L1 near 1).
-- Merging two different covers is expensive. It is 0.25 for coat + coat, 0.38 for coat + opaque, and 0.64 for
-  fuzz + coat.
+- Merges within a Mix of opaque closures are cheap in albedo (0.002 to 0.06) and, except for two metals of different roughness
+  (0.37), in filtered light (0.02 to 0.09; 0.17 to 0.58 with the old merge).
+- Merging two different covers is the expensive case in albedo: 0.11 for coat + coat, 0.29 for fuzz + coat, 0.34 for coat + opaque (0.25,
+  0.65 and 0.38 with the old merge).
 - Folds cost 0.05 to 0.26 in albedo, from 0.13 to 0.53 with the old rule. Worst are a fuzz (0.26, which one GGX lobe cannot
   follow at grazing views), a coat over gold (0.25) and water over a coat (0.24, unchanged). A fold of an opaque top, or of a cover whose
   base is the same kind (nested varnish), is near exact.
 - Where a cover merge comes first (the two `Layer(Mix(...), wood)` rows at 1/0), the merge is what costs.
-- A fold now keeps a sharp highlight, so a coat's own roughness shows. When two coats of different roughness are merged and
-  folded, the highlight changes fastest at small weights (the last continuity row). It is continuous.
 
 ## 7. Heuristic regret (measured)
 
@@ -238,15 +238,16 @@ by BSDF L1 (maximum over `w = 0.25, 0.75`):
 
 | Fixture | Budget | Plans | Heuristic | Best | Worst | Best plan |
 |---|---|---|---|---|---|---|
-| Layer(coat, Mix(white, dark metal)) | 2/0 | 2 | 0.493 | 0.493 | 0.664 | fold 3 |
-| Layer(coat, Mix(white, dark metal)) | 1/0 | 2 | 0.513 | 0.513 | 0.664 | fold 3; merge 1,2 |
-| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | 3 | 0.147 | 0.147 | 0.842 | merge 0,1 |
-| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | 3 | 0.870 | 0.870 | 0.870 | merge 0,1; merge 0,2 |
+| Layer(coat, Mix(white, dark metal)) | 2/0 | 2 | 0.493 | 0.493 | 0.613 | fold 3 |
+| Layer(coat, Mix(white, dark metal)) | 1/0 | 2 | 0.464 | 0.464 | 0.613 | fold 3; merge 1,2 |
+| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | 3 | 0.385 | 0.044 | 0.385 | merge 0,2 |
+| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | 3 | 0.552 | 0.501 | 0.554 | merge 0,2; merge 0,1 |
 | Layer(varnish, Layer(W(decal), wood)) | 2/1 | 2 | 0.004 | 0.004 | 0.127 | fold 4 |
 | Layer(varnish, Layer(W(decal), wood)) | 1/0 | 2 | 0.083 | 0.083 | 0.134 | fold 4; fold 3 |
 
-The heuristic finds the best plan in 5 of 6 cases and comes within 0.03 in the sixth. The fixtures are small, so this
-is evidence, not proof.
+The heuristic finds the best plan in 4 of 6 cases. In the three-way Mix it merges the dielectric with the gold where the two dielectrics
+are nearly the same surface: 0.385 against 0.044. The shape alone cannot tell them apart. The cost-aware planner
+is to use the values it knows at compile time.
 
 ## 8. What this means for OD5
 

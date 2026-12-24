@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- The cost model's card (SARP scripts/materials_gate.py COST_CASES "optical-shape-coat2"; docs/material/Materials_Budget_Study.md
+       section 9): two coats over a slab (3 closures, 2 covers). -->
+  <orgm_slab name="A" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.45, 0.3" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.35" />
+  </orgm_slab>
+  <orgm_slab name="T" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.2" />
+    <input name="medium" type="boolean" value="true" />
+    <input name="medium_transmittance" type="color3" value="0.95, 0.85, 0.7" />
+    <input name="medium_distance" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_slab name="U" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.05, 0.05, 0.05" />
+    <input name="roughness" type="float" value="0.3" />
+    <input name="medium" type="boolean" value="true" />
+    <input name="medium_transmittance" type="color3" value="0.8, 0.9, 0.95" />
+    <input name="medium_distance" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_layer name="Y" type="orgmsurface">
+    <input name="top" type="orgmsurface" nodename="U" />
+    <input name="base" type="orgmsurface" nodename="A" />
+  </orgm_layer>
+  <orgm_layer name="X" type="orgmsurface">
+    <input name="top" type="orgmsurface" nodename="T" />
+    <input name="base" type="orgmsurface" nodename="Y" />
+  </orgm_layer>
+  <orgm_material name="M_optical_cost_shape_coat2" type="material">
+    <input name="surface" type="orgmsurface" nodename="X" />
+  </orgm_material>
+</materialx>

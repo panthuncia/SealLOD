@@ -178,9 +178,12 @@ follows the lobe that shows, light a broader lobe spreads goes to the diffuse lo
 | mix | EnergyWeighted | 0.236 / 0.535 | 0.390 / 0.971 |
 | mix | TopRoughness | 0.201 / 0.476 | 0.400 / 0.934 |
 | mix | DominantLobe | 0.110 / 0.238 | 0.231 / 0.665 |
+| mix | DominantLobe, and the merges too | 0.108 / 0.219 | 0.185 / 0.505 |
 | fuzz | EnergyWeighted | 0.253 / 0.617 | 0.251 / 0.843 |
 | fuzz | TopRoughness | 0.280 / 0.592 | 0.557 / 1.624 |
 | fuzz | DominantLobe | 0.180 / 0.397 | 0.126 / 0.297 |
+| blend (a mix, no coat) | merge AreaRoughness | 0.067 / 0.217 | 0.260 / 0.992 |
+| blend (a mix, no coat) | merge DominantLobe | 0.037 / 0.096 | 0.072 / 0.272 |
 
 - `EnergyWeighted` was the rule until 2026-12-24. The new one has the lower mean error in all five families, 1.4 to 3.1 times lower in
   albedo.
@@ -188,6 +191,7 @@ follows the lobe that shows, light a broader lobe spreads goes to the diffuse lo
   they stay.
 - Fuzz stays the worst in albedo: one GGX lobe cannot follow it at grazing views. Registered kinds fold through `ToSlab` as before and were
   not measured.
+- **`Merge` follows the same rule now** (last rows): it had the same fault, a rough paint blurring the metal it is mixed with.
 - Section 5's table was measured with the old rule, before the corrections above.
 
 The programs are kept in the Materials module: `SlabCore/studies` (`SlabFoldStudy`, `SlabLayerStudy`, and a README with these results).
@@ -207,11 +211,24 @@ One slab has the same program at every tier. The three-closure card (a film over
 because its film's record passes medium's 48 bytes: both plans leave one closure, with an albedo error of 0.54 and 0.53. The cap
 holds the cost; for this material the image pays for it.
 
-`quality-tiers` (coated paint and copper) against path tracing, mean error of the floor: high 0.061, medium 0.246, low 0.207.
-Medium keeps two closures there and is still the worst, since its merge blurs the copper's highlight (D265). A closure cap alone does
-not order the tiers by error, which is what the cost-aware planner (decision 5) is for.
+`quality-tiers` (coated paint and copper) against path tracing, mean error of the floor: high 0.061, medium 0.116, low 0.092 (0.246
+and 0.207 before the merge followed the dominant lobe, D265). Medium keeps two closures there and is still a little worse than low. On
+random surfaces of the same shape it is the other way around, 0.09 against 0.23 (section 9).
 
-## 9. Not covered
+## 9. The planner: what to gain
+
+`SlabPlanStudy` scores every plan of nine shapes on 32 random surfaces each (error: albedo plus filtered light). A plan is one for all
+of a program's instances, so its mean error is what counts.
+
+- **The order of the operations is already right.** The planner's fixed order (nearest merges first, then folds from the inside) is the plan of
+  least mean error in 18 of 22 cases, and within 4% of it in the other four. A search by error would gain nothing there.
+- **The number of closures kept is what matters.** Three closures to two: 0.08 to 0.16. Three to one: 0.20 to 0.53. Four to three: 0.04
+  to 0.10.
+- **The values would help a little.** Choosing per surface gains a further 0 to 0.06, but instances of one program share one plan.
+
+So the planner needs a better place to stop, not a better order: a cost cap in place of the closure count.
+
+## 10. Not covered
 
 Separate normals per layer, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.

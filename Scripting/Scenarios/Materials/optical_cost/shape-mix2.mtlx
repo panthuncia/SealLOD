@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- The cost model's card (SARP scripts/materials_gate.py COST_CASES "optical-shape-mix2"; docs/material/Materials_Budget_Study.md
+       section 9): two slabs mixed (2 closures, no cover). -->
+  <orgm_slab name="A" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.6, 0.45, 0.3" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.35" />
+  </orgm_slab>
+  <orgm_slab name="B" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.95, 0.64, 0.54" />
+    <input name="roughness" type="float" value="0.4" />
+  </orgm_slab>
+  <orgm_mix name="X" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="A" />
+    <input name="fg" type="orgmsurface" nodename="B" />
+    <input name="mix" type="float" value="0.5" />
+  </orgm_mix>
+  <orgm_material name="M_optical_cost_shape_mix2" type="material">
+    <input name="surface" type="orgmsurface" nodename="X" />
+  </orgm_material>
+</materialx>
