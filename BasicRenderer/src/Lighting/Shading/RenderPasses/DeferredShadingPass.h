@@ -46,6 +46,8 @@ struct DeferredShadingFrame {
 	br::PipelineState general4Pipeline; // the general class's 4-closure pixels (compiled programs; Materials_Program_Bins.md)
 	br::PipelineState singlePipeline;   // the pixels of one closure with extensions, pixels modes (D133)
 	br::PipelineState smallExtendedPipeline; // the pixels of two closures with extensions, pixels modes (D176)
+	br::PipelineState generalExtendedPipeline;  // the pixels of 3 closures with extensions, pixels modes
+	br::PipelineState general4ExtendedPipeline; // the pixels of 4 closures with extensions
 	uint32_t tileCount = 0;
 	ShadowingMode shadowingMode = ShadowingMode::None;
 	bool punctualLights = true;
@@ -64,7 +66,11 @@ struct DeferredShadingFrame {
 			&& singlePipeline.PeekPayload() == other.singlePipeline.PeekPayload()
 			&& singlePipeline.GetGeneration() == other.singlePipeline.GetGeneration()
 			&& smallExtendedPipeline.PeekPayload() == other.smallExtendedPipeline.PeekPayload()
-			&& smallExtendedPipeline.GetGeneration() == other.smallExtendedPipeline.GetGeneration() && tileCount == other.tileCount
+			&& smallExtendedPipeline.GetGeneration() == other.smallExtendedPipeline.GetGeneration()
+			&& generalExtendedPipeline.PeekPayload() == other.generalExtendedPipeline.PeekPayload()
+			&& generalExtendedPipeline.GetGeneration() == other.generalExtendedPipeline.GetGeneration()
+			&& general4ExtendedPipeline.PeekPayload() == other.general4ExtendedPipeline.PeekPayload()
+			&& general4ExtendedPipeline.GetGeneration() == other.general4ExtendedPipeline.GetGeneration() && tileCount == other.tileCount
 			&& shadowingMode == other.shadowingMode && punctualLights == other.punctualLights && screenSpaceAO == other.screenSpaceAO
 			&& skybox == other.skybox && groupsX == other.groupsX && groupsY == other.groupsY
 			&& rayTracedSunShadow == other.rayTracedSunShadow;
@@ -186,8 +192,10 @@ public:
 				br::render::AppendPipelineRevision(out, m_frame.generalPipeline);
 				br::render::AppendPipelineRevision(out, m_frame.singlePipeline);
 				br::render::AppendPipelineRevision(out, m_frame.smallExtendedPipeline);
+				br::render::AppendPipelineRevision(out, m_frame.generalExtendedPipeline);
 			}
 			br::render::AppendPipelineRevision(out, m_frame.general4Pipeline);
+			br::render::AppendPipelineRevision(out, m_frame.general4ExtendedPipeline);
 		}
 	}
 
@@ -212,6 +220,8 @@ private:
 		frame.general4Pipeline = m_pipelines[3];
 		frame.singlePipeline = m_pipelines[4];
 		frame.smallExtendedPipeline = m_pipelines[5];
+		frame.generalExtendedPipeline = m_pipelines[6];
+		frame.general4ExtendedPipeline = m_pipelines[7];
 		frame.punctualLights = lighting.punctualLightingEnabled;
 		// Until the graph is rebuilt for a changed setting, only what was declared is read.
 		frame.screenSpaceAO = lighting.screenSpaceAOMode == m_screenSpaceAOMode ? m_screenSpaceAOMode : ScreenSpaceAOMode::Off;
@@ -239,6 +249,10 @@ public:
 		}
 		// The complex classes first (the longer groups start earliest): the general4 and general pixels, then the small ones (or
 		// the complex tiles); then the simple class. The tiles mode lists the general4 pixels too (OP5 stage 3g).
+		// The extended lists run down from the end of the region they share (GeneralPixelListBase); their shaders read them so.
+		constants[MiscDeferredTileListBase] = 4u * GeneralPixelListBase(frame.tileCount);
+		br::render::DispatchComputeIndirect(context, frame.general4ExtendedPipeline, constants, bindings.signature, bindings.tileArgs,
+			kGeneral4ExtendedPixelsArgsOffset);
 		constants[MiscDeferredTileListBase] = 2u * GeneralPixelListBase(frame.tileCount);
 		br::render::DispatchComputeIndirect(context, frame.general4Pipeline, constants, bindings.signature, bindings.tileArgs,
 			kGeneral4PixelsArgsOffset);
@@ -249,7 +263,9 @@ public:
 			constants[MiscDeferredTileListBase] = 3u * GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.singlePipeline, constants, bindings.signature, bindings.tileArgs,
 				kSinglePixelsArgsOffset);
-			// Listed down from the general list's base (GeneralPixelListBase); its shader reads it so.
+			constants[MiscDeferredTileListBase] = 3u * GeneralPixelListBase(frame.tileCount);
+			br::render::DispatchComputeIndirect(context, frame.generalExtendedPipeline, constants, bindings.signature, bindings.tileArgs,
+				kGeneralExtendedPixelsArgsOffset);
 			constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.smallExtendedPipeline, constants, bindings.signature, bindings.tileArgs,
 				kSmallExtendedPixelsArgsOffset);
@@ -268,18 +284,18 @@ public:
 
 private:
 	static constexpr uint32_t kNoVariant = UINT32_MAX;
-	// The variants the dispatch runs, in DeferredShadingFrame's order (pipeline, simple, general, general4, single, small
-	// extended). Variants (PSOManager::DeferredPipelineDesc): 0 grid, 1 tile list, 2 tile list simple, 3 pixel list small, 4 grid
-	// simple, 5 pixel list general, 6 pixel list general4, 7 pixel list single, 8 pixel list small extended. Every classified mode
-	// lists the 4-closure pixels (the tiles mode too, OP5 stage 3g); the pixels modes list the pixels of one and of two
-	// closures with extensions apart (D133, D176).
-	std::array<uint32_t, 6> Variants() const {
+	// The variants the dispatch runs, in DeferredShadingFrame's order (PSOManager::DeferredPipelineDesc lists them): the pipeline,
+	// simple, general, general4, single, small extended, general extended, general4 extended. Every classified mode lists the
+	// 4-closure pixels (the tiles mode too, OP5 stage 3g); the pixels modes also list the others by closures and extensions (D133,
+	// D176).
+	std::array<uint32_t, 8> Variants() const {
 		using br::render::slab_tiles::DeferredDispatch;
 		const bool grid = m_dispatch == DeferredDispatch::Grid;
 		const bool pixels = m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid;
 		return { m_dispatch == DeferredDispatch::Tiles ? 1u : grid ? 0u : 3u,
 			grid ? kNoVariant : m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u, pixels ? 5u : kNoVariant, grid ? kNoVariant : 6u,
-			pixels ? 7u : kNoVariant, pixels ? 8u : kNoVariant };
+			pixels ? 7u : kNoVariant, pixels ? 8u : kNoVariant,
+			pixels ? 9u : kNoVariant, grid ? kNoVariant : 10u };
 	}
 	// The mode the graph was built for: what Declare declared resources for.
 	ShadowingMode BuiltShadowingMode() const {
@@ -298,7 +314,7 @@ private:
 			flags |= PSOFlags::PSO_SCREENSPACE_REFLECTIONS;
 		return flags;
 	}
-	std::array<br::PipelineState, 6> m_pipelines; // the declared variants, in Variants()' order
+	std::array<br::PipelineState, 8> m_pipelines; // the declared variants, in Variants()' order
 	std::shared_ptr<ScreenSpaceSubsurfaceResources> m_screenSpaceSubsurface; // OP10.8: the split's targets, when the graph has the pass
 	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 

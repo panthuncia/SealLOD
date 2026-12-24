@@ -6,7 +6,9 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/QualityTiers.cs --script-exit
 //
 // Environment: QUALITY_DIR (default captures/quality_tiers), QUALITY_MODES (comma list of deferred_vsm, stochastic, pathtraced;
-// default deferred_vsm), QUALITY_PT_SPP (default 64).
+// default deferred_vsm), QUALITY_PT_SPP (default 64), QUALITY_LIGHTS (default 0: instead of the sun, that many coloured point lights
+// without shadows over the floor, which stochastic lighting has to choose between; deferred is then the noise-free image to compare with),
+// QUALITY_PASSES (1: log every pass's GPU time at each step, passes.timing).
 using System.IO;
 using System.Linq;
 
@@ -30,7 +32,15 @@ public sealed class QualityTiers : Scenario
         }
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("QUALITY_PT_SPP"), out var n) && n > 0 ? n : 64u;
         var scene = ctx.Scene;
-        scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        int lights = int.TryParse(Environment.GetEnvironmentVariable("QUALITY_LIGHTS"), out var count) ? count : 0;
+        if (lights == 0) scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        for (int i = 0; i < lights; i++) {
+            // A golden-angle spiral over the visible floor, at heights from 0.6 to 2.2.
+            double radius = 7.0 * Math.Sqrt((i + 0.5) / lights), angle = i * 2.399963;
+            double hue = i * 0.618034 % 1.0 * 2.0 * Math.PI;
+            scene.PointLight((radius * Math.Cos(angle), 0.6 + 1.6 * (i * 0.7549 % 1.0), radius * Math.Sin(angle)), intensity: 60f,
+                color: (0.6 + 0.4 * Math.Cos(hue), 0.6 + 0.4 * Math.Cos(hue - 2.0944), 0.6 + 0.4 * Math.Cos(hue + 2.0944)), shadows: false);
+        }
         var floor = scene.Instantiate(Path.Combine(here, "floor.glb"), name: "quality_floor");
         await floor.WhenReady();
         ctx.Camera.Fov(50).LookAt(eye: (0, 15, 11), target: (0, 0, 0.5));
@@ -43,6 +53,10 @@ public sealed class QualityTiers : Scenario
                 await ctx.Frames(5);
                 await WaitLive(ctx);
                 await Capture(ctx, Path.Combine(root, mode, step), $"{mode}: {step}");
+                if (Environment.GetEnvironmentVariable("QUALITY_PASSES") == "1") {
+                    await ctx.Frames(120);
+                    ctx.Log($"quality tiers: passes {mode} {step} {ctx.Commands.Invoke("passes.timing").GetRawText()}");
+                }
             }
         }
         ctx.Log($"quality tiers: captured ({string.Join(",", modes)})");

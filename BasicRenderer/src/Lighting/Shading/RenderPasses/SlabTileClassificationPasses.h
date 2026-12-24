@@ -41,7 +41,7 @@ namespace br::render::slab_tiles {
 	}
 
 	inline constexpr uint32_t kTileSize = 8;
-	inline constexpr uint32_t kArgsUints = 30;
+	inline constexpr uint32_t kArgsUints = 38;
 	// Byte offsets of the dispatches in Builtin::SlabTiles::TileArgs.
 	inline constexpr uint64_t kComplexTilesArgsOffset = 0;
 	inline constexpr uint64_t kSimpleTilesArgsOffset = 12;
@@ -51,6 +51,8 @@ namespace br::render::slab_tiles {
 	inline constexpr uint64_t kSinglePixelsArgsOffset = 72; // the pixels of one closure with extensions (D133)
 	inline constexpr uint64_t kSubsurfacePixelsArgsOffset = 88; // every SUBSURFACE pixel, any class (OP10.8)
 	inline constexpr uint64_t kSmallExtendedPixelsArgsOffset = 104; // the pixels of two closures with extensions (D176)
+	inline constexpr uint64_t kGeneralExtendedPixelsArgsOffset = 120; // the pixels of 3 closures with extensions
+	inline constexpr uint64_t kGeneral4ExtendedPixelsArgsOffset = 136; // the pixels of 4 closures with extensions
 
 	inline DirectX::XMUINT2 TileGrid(DirectX::XMUINT2 resolution) {
 		return { (resolution.x + kTileSize - 1) / kTileSize, (resolution.y + kTileSize - 1) / kTileSize };
@@ -59,7 +61,8 @@ namespace br::render::slab_tiles {
 	// Each pixel list holds every pixel, rounded up to the 64-pixel groups it is padded to: the small list from 0, the general
 	// list from this base, the general4 list from twice it, the single list from three times it, the subsurface list (OP10.8: the
 	// subsurface passes' pixels, any class) from four times it. The small extended list fills the small list's region down from this
-	// base: no pixel is in both, and the 64 extra entries hold the second list's padding.
+	// base: no pixel is in both, and the 64 extra entries hold the second list's padding. The general extended
+	// list fills the general4 list's region in the same way, and the general4 extended list the single list's.
 	inline uint32_t GeneralPixelListBase(uint32_t tiles) {
 		return tiles * kTileSize * kTileSize + 64;
 	}

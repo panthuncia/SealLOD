@@ -364,20 +364,6 @@ SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i
     return r;
 }
 
-// Closure i's transfer for the split sum: the specular lobe's at its reflection direction, the diffuse lobe's with each cover's
-// cosine-weighted mean transmission, tauMean (MaterialsLightingCoverMeanTransmission, once per surface: the transmission
-// at the normal kept nearly all of a fuzz's, which brightened what a sheen covers). A run-time i selects.
-SlabSurfaceResponse FormSurfaceImageTransfer(MaterialsLightingSurface s, uint i, float3 v, float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES])
-{
-    const float3 n = MaterialsLightingClosureAt(s, i).normal;
-    float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
-    SlabSurfaceResponse r;
-    MaterialsLightingCoverTransmission(s, reflect(-v, n), tauL);
-    r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
-    r.diffuse = MaterialsLightingTransfer(s, i, tauMean).diffuse;
-    r.transmission = 0.0f.xxx;
-    return r;
-}
 #endif
 
 bool LightingSurfaceFacesLight(FormSurface s, float3 l, float3 v)
@@ -566,6 +552,14 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
         // Each cover's mean transmission for the diffuse lobes, once.
         float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES];
         MaterialsLightingCoverMeanTransmission(s.lit, tauMean);
+        // Every closure's transfer first, over its own terms alone: the terms and the covers are not needed past here, and holding them
+        // through the lookups below spilled registers (3 closures: Materials_Budget_Study.md section 2).
+        SlabSurfaceResponse through[MATERIALS_LIGHTING_MAX_CLOSURES];
+        [unroll]
+        for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
+        {
+            through[c] = MaterialsLightingImageTransfer(s.lit, c, v, tauMean);
+        }
         // One call site in a loop (the closure body is large); the closure's inputs are selected.
         [loop]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
@@ -606,7 +600,16 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
                     * MaterialsLightingTransmissionTransfer(s.lit, i);
             }
 #endif
-            FormSurfaceClosureIBL(closure, imageAlbedo, FormSurfaceImageTransfer(s.lit, i, v, tauMean), (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
+            SlabSurfaceResponse transfer = through[0];
+            [unroll]
+            for (uint k = 1; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
+            {
+                if (i == k)
+                {
+                    transfer = through[k];
+                }
+            }
+            FormSurfaceClosureIBL(closure, imageAlbedo, transfer, (s.baseMask & (1u << i)) != 0u, i == s.traced, v,
                 bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, shaped, lobeFrame, lobeAlphas, glint, result);
         }
         return result;

@@ -96,18 +96,22 @@ Deferred dispatches (`DeferredShadingPass.h`, `SlabTileClassificationPasses.h`):
 | 2 | simple tiles | simple |
 | 3 | small pixel list | small, no closure extension: compiled without the extension code (D176) |
 | 4 | screen grid | simple |
-| 5 | general pixel list | general |
-| 6 | general4 pixel list | general, 4 closures |
+| 5 | general pixel list | general, 3 closures, no closure extension |
+| 6 | general4 pixel list | general, 4 closures, no closure extension |
 | 7 | single pixel list | small or general, 1 closure with extensions (the general surface sized for one closure; D133) |
 | 8 | small extended pixel list | small, 2 closures with extensions |
+| 9 | general extended pixel list | general, 3 closures with extensions |
+| 10 | general4 extended pixel list | general, 4 closures with extensions |
 
-The tile args hold 30 uints: small pixels at word 6, general at word 10 (byte 40), general4 at word 14 (byte 56), single at
-word 18 (byte 72), subsurface at word 22 (byte 88) and small extended at word 26 (byte 104). The pixel list is five times
-`GeneralPixelListBase(tiles)`: the small, general, general4, single and subsurface lists. The small extended list shares the
-small list's region and runs down from its end, since a pixel is on one of the two. The header's extensions bit
+The tile args hold 38 uints: pixel list i's at word 6 + 4i, in `slabTileClassify.hlsl`'s order (`SLAB_LIST_*`: small, general,
+general4, single, subsurface, small extended, general extended, general4 extended). The pixel list is five times
+`GeneralPixelListBase(tiles)`: the small, general, general4, single and subsurface lists. The small, general and general4 extended
+lists share the small, general4 and single lists' regions and run down from their ends, since a pixel is on one of the two. The
+header's extensions bit
 (`MATERIALS_HEADER_EXTENSIONS`, glints included) decides: a pixel of one closure with an extension goes to the single list
-whatever its class (sized for 3 closures, such a pixel cost 3.4x in stochastic mode's deferred shading: D133), and a pixel of two
-closures with extensions to the small extended list.
+whatever its class (sized for 3 closures, such a pixel cost 3.4x in stochastic mode's deferred shading: D133), and one of
+two, three or four closures with extensions to the small, general or general4 extended list. The other lists' shaders have no
+extension code (Materials_Budget_Study.md section 2).
 
 **Closure cap.** The general class and the any-class surface hold 3 closures, not the format's 4. The transitional writer
 stores at most 3. A pixel with more closures than the surface holds is lit by its simple projection. The writer's form
@@ -246,10 +250,11 @@ Allocas in the DXIL (`BR_SHADER_DUMP_DIR`, then recompiled offline):
 | stochastic guide, simple and complex | yes | 0 |
 | stochastic select | yes | 1 (the module's `[4 x float]` weights, older than layout 7) |
 
-**Class split.** Stochastic guide and select run twice: a simple permutation (`STOCHASTIC_SURFACE_CLASS` 1, the
-`FORM_SURFACE_CLASS` 2 surface) and a complex one (2), named `.Complex.PSO`. The guide splits per 8x8 group: a group
-with any complex pixel runs the complex permutation. Select splits per pixel. Each group or pixel runs once, so the result
-equals one dispatch. `BR_STOCHASTIC_SURFACE_CLASSES=0` turns it off (`StochasticLighting::Options::surfaceClasses`).
+**Class split.** Stochastic select runs once per surface class (`STOCHASTIC_SURFACE_CLASS`): 1 simple (the
+`FORM_SURFACE_CLASS` 2 surface), 2 up to 2 closures, 3 the same with closure extensions, 4 up to 4 closures, 5 the same with
+extensions; the last two only while such pixels can exist. It splits per pixel, so the result equals one dispatch. The guide
+runs class 1 alone for every pixel: a layered pixel is guided by the one-slab projection in the guide targets, which changes
+only the noise. The paired ratio needs the exact guide, so with it the guide runs per class too, split per 8x8 group. `BR_STOCHASTIC_SURFACE_CLASSES=0` turns it off (`StochasticLighting::Options::surfaceClasses`).
 Specular IBL draws twice the same way (`SPECULAR_IBL_CLASS` 2 and 4); each draw discards the other class's pixels and
 the blend adds. DXIL size: guide 6.2k (simple) against 39k (complex) instructions, select 12k against 69k.
 

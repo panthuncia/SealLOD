@@ -100,7 +100,7 @@ public:
     // 8 the small extended pixel list (two closures with extensions, D176) (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
     // As a description for the pipeline library: DeferredShadingPass declares its graph's variants, and the preprocess compiles
     // every switchable one (br::assets::PrecompileRecordedShaderArtifacts; docs/material/Materials_Cutover.md stage 5b).
-    static constexpr uint32_t kDeferredVariantCount = 9;
+    static constexpr uint32_t kDeferredVariantCount = 11;
     br::ComputePipelineDesc DeferredPipelineDesc(UINT psoFlags, uint32_t shadowingMode, uint32_t variant);
     // Pipeline cache entries live until Cleanup(); passes may cache references
     // to them keyed on this generation.

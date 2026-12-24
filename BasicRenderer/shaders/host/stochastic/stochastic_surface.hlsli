@@ -16,9 +16,8 @@
 //
 //   StochasticHostSurface                                 FragmentInfo, the slab surface and its importance proxy
 //   bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS, float3 viewDirWS, out surface)
-//   bool StochasticHostSurfaceComplex(uint2 pixel)        the header's lighting class is small or general (surface classes:
-//                                                         STOCHASTIC_SURFACE_CLASS 1 compiles the simple class's surface)
-//   bool StochasticHostSurfaceWide(uint2 pixel)           a complex pixel with 3 or 4 closures (STOCHASTIC_SURFACE_CLASS 3)
+//   uint StochasticHostSurfaceClass(uint2 pixel)          STOCHASTIC_SURFACE_CLASS: 1 simple; without closure extensions, 2 up to
+//                                                         2 closures and 4 up to 4; with them, 3 up to 2 and 5 up to 4
 //   float3 StochasticHostSurfaceNormal(surface)           the shading normal (world space, unit)
 //   void StochasticHostSurfaceAlbedo(surface, out float3 diffuse, out float3 specular)   equal to the DiffuseAlbedo and
 //                                                         SpecularAlbedo inputs (BaseColorOpacity.rgb, SpecularAo.rgb)
@@ -50,15 +49,21 @@
 // The simple class's closure holds no transmission (OP10.5).
 #define SLAB_SURFACE_TRANSMISSION 0
 #endif
-// The complex class holds 2 closures: sized for 3, the guide and selection cost twice as much on full-screen haze or film (D176).
-// Pixels of 3 and 4 closures are the wide class's (STOCHASTIC_SURFACE_CLASS 3). Selection's holds 4: its surface is the estimate's
-// (f V / p), so a projection there changes the result. The guide's holds 3 and takes 4 by their simple projection, which changes
-// only the noise: shading divides by the guide and the denoiser multiplies it back (docs/material/Materials_Program_Bins.md).
-#if defined(STOCHASTIC_WIDE_SURFACE_CLASS) && !defined(MATERIALS_FORM_MAX_CLOSURES)
-#if STOCHASTIC_SURFACE_CLASS == 2
+// Classes 2 and 3 hold 2 closures: sized for 3, selection cost twice as much on full-screen haze or film (D176). Classes 4 and 5
+// are the wide ones. Selection's hold 4: its surface is the estimate's (f V / p), so a projection there changes the result. The
+// guide's (the paired ratio's alone: Options::simpleSurfaceGuides) hold 3 and take 4 by their simple projection
+// (docs/material/Materials_Program_Bins.md). Classes 2 and 4 get no pixel with a closure extension, so selection leaves the
+// extension code out: about a quarter of a layered pixel's selection. The guide keeps it, as its groups mix classes.
+#if defined(STOCHASTIC_SURFACE_CLASS) && !defined(MATERIALS_FORM_MAX_CLOSURES)
+#if STOCHASTIC_SURFACE_CLASS == 2 || STOCHASTIC_SURFACE_CLASS == 3
 #define MATERIALS_FORM_MAX_CLOSURES 2
-#elif STOCHASTIC_SURFACE_CLASS == 3 && !defined(STOCHASTIC_SURFACE_GUIDES)
+#elif STOCHASTIC_SURFACE_CLASS >= 4 && !defined(STOCHASTIC_SURFACE_GUIDES)
 #define MATERIALS_FORM_MAX_CLOSURES 4
+#endif
+#endif
+#if defined(STOCHASTIC_SURFACE_CLASS) && !defined(STOCHASTIC_SURFACE_GUIDES) && !defined(FORM_SURFACE_EXTENSIONS)
+#if STOCHASTIC_SURFACE_CLASS == 2 || STOCHASTIC_SURFACE_CLASS == 4
+#define FORM_SURFACE_EXTENSIONS 0
 #endif
 #endif
 
@@ -92,14 +97,14 @@ bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS
     return true;
 }
 
-bool StochasticHostSurfaceComplex(uint2 pixel)
+uint StochasticHostSurfaceClass(uint2 pixel)
 {
-    return MaterialsClassifyHeader(FormSurfaceHeader(pixel)) > MATERIALS_LIGHTING_SIMPLE;
-}
-
-bool StochasticHostSurfaceWide(uint2 pixel)
-{
-    return MaterialsHeaderClosures(FormSurfaceHeader(pixel)) > 2u;
+    const uint header = FormSurfaceHeader(pixel);
+    if (MaterialsClassifyHeader(header) <= MATERIALS_LIGHTING_SIMPLE)
+    {
+        return 1u;
+    }
+    return (MaterialsHeaderClosures(header) > 2u ? 4u : 2u) + (MaterialsHeaderHasExtensions(header) ? 1u : 0u);
 }
 
 float3 StochasticHostSurfaceNormal(StochasticHostSurface surface)

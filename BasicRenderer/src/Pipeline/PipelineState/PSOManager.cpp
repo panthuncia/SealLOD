@@ -1013,9 +1013,10 @@ br::ComputePipelineDesc PSOManager::DeferredPipelineDesc(UINT psoFlags, uint32_t
     // small, 4 grid simple, 5 pixel list general, 6 pixel list general4 (deferred.hlsl's class 5: the general class with 4
     // closures, for compiled programs; docs/material/Materials_Program_Bins.md), 7 pixel list single (class 6: the general
     // class sized for one closure, for the complex pixels of one closure with extensions; D133), 8 pixel list small extended (class
-    // 7: the small class with the extension code, which variant 3 leaves out; D176).
-    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2", L"2" };
-    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6", L"7" };
+    // 7: the small class with the extension code, which variant 3 leaves out; D176), 9 and 10 pixel list general and general4
+    // extended (classes 8 and 9: 3 and 4 closures with the extension code, which variants 5 and 6 leave out).
+    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2", L"2", L"2", L"2" };
+    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6", L"7", L"8", L"9" };
     static_assert(std::size(dispatchValues) == kDeferredVariantCount && std::size(classValues) == kDeferredVariantCount);
     const uint32_t clamped = std::min<uint32_t>(variant, kDeferredVariantCount - 1u);
     defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[clamped] });

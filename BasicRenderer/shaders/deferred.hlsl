@@ -6,10 +6,10 @@
 #define LIGHTING_FORM_SURFACES 1
 // Dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the tiles
 // listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList
-// from GetRootDeferredTileListBase() (class 7's list runs down from it).
+// from GetRootDeferredTileListBase() (the lists of classes 7 to 9 run down from it).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
-// skipped: the pixel lists shade them), 3 small without closure extensions, 4 general, 5 general with 4 closures, 6 a pixel of one
-// closure with extensions (D133), 7 small with extensions. Undefined, any pixel (the grid and complex-tile
+// skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures, these three without closure
+// extensions; with extensions: 6 a pixel of one closure (D133), 7 small, 8 and 9 a pixel of 3 and of 4 closures. Undefined, any pixel (the grid and complex-tile
 // dispatches; the complex tiles skip 4-closure pixels, which the general4 pixel list shades in the tiles mode too).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
@@ -17,6 +17,12 @@
 #if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 5
 // The general class's 4-closure pixels (compiled programs; docs/material/Materials_Program_Bins.md): the general surface sized
 // for the format's 4 closures.
+#define FORM_SURFACE_CLASS 4
+#define MATERIALS_FORM_MAX_CLOSURES 4
+#define FORM_SURFACE_EXTENSIONS 0
+#elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 8
+#define FORM_SURFACE_CLASS 4
+#elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 9
 #define FORM_SURFACE_CLASS 4
 #define MATERIALS_FORM_MAX_CLOSURES 4
 #elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 6
@@ -28,7 +34,7 @@
 #define FORM_SURFACE_CLASS 3
 #elif defined(DEFERRED_FORM_CLASS)
 #define FORM_SURFACE_CLASS DEFERRED_FORM_CLASS
-#if DEFERRED_FORM_CLASS == 3
+#if DEFERRED_FORM_CLASS == 3 || DEFERRED_FORM_CLASS == 4
 // Most layered pixels have no extension, and code they cannot reach was half their shading (D176).
 #define FORM_SURFACE_EXTENSIONS 0
 #endif
@@ -269,7 +275,7 @@ bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, o
 #elif DEFERRED_DISPATCH == 2
     StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
     const uint index = groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x;
-#if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 7
+#if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS >= 7
     const uint packed = pixels[GetRootDeferredTileListBase() - 1u - index];
 #else
     const uint packed = pixels[GetRootDeferredTileListBase() + index];

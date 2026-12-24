@@ -23,7 +23,37 @@ Full-screen card, a film over a two-lobe haze, 2560x1600, GPU ms. The lower of t
 
 - The written-out terms (`MaterialsLightingTripleTerms`) are the same values as the general loop's: the GPU test's worst error against
   the CPU reference is 0.00145 before and after, on 204 surfaces that include partly covering layers.
-- If each layer simply added its own cost, the card would take about 7.5 ms in deferred. Where the remaining 3.7 ms goes is not measured.
+- If each layer simply added its own cost, the card would take about 7.5 ms in deferred.
+
+The rest of the cost of 3 and 4 closures was shader size, not arithmetic a pixel needs: the deferred kernel is at the 256-register
+limit and spills. 2026-12-24, the cost cards at the high tier, 2560x1600, GPU ms, one launch each:
+
+| Card | Deferred: before, after | Stochastic guide + select + deferred: before, after |
+|---|---|---|
+| Two slabs mixed | 3.64, 3.51 | 6.93, 4.04 |
+| Three slabs mixed | 11.98, 5.20 | 23.49, 8.72 |
+| Four slabs mixed | 28.93, 9.35 | 30.89, 10.75 |
+| A coat over two slabs mixed | 12.66, 8.98 | 25.32, 12.39 |
+| The same, the metal anisotropic (an extension) | 16.82 in a shader for 4 closures, 13.03 in its own | 20.74, 17.38 |
+| One slab | 1.66, 1.66 | 2.34, 2.06 |
+
+"Before" for stochastic already has the first change below. What changed:
+
+- **Transfers before the loop.** Image-based light computes every closure's transfer first, unrolled, and the loop over closures
+  selects one (`LightingSurfaceIBL`, `MaterialsLightingImageTransfer`). The triple layer terms compute only the half the pixel's
+  layering uses. A surface without layers returns early. The values are the same.
+- **No extension code where no pixel has one.** The header says so, so pixels are listed by closures and extensions
+  (`slabTileClassify.hlsl` `kLists`), and selection has a class per combination (`StochasticHostSurfaceClass`).
+- **The guide uses the stored one-slab projection.** It takes 0.65 ms on every card, where it took 3 to 8. The guide only guides:
+  shading divides by it and the denoiser multiplies it back. A coat over two mixed slabs, lit by 48 point lights and nothing else
+  (`QUALITY_LIGHTS=48`), against noise-free deferred light:
+
+| Guide | One frame: mean pixel error, 99th percentile | 16 frames: the same | Bias, one frame |
+|---|---|---|---|
+| Full surface | 0.0070, 0.052 | 0.0055, 0.039 | +0.05% |
+| One-slab projection | 0.0070, 0.053 | 0.0056, 0.041 | +0.04% |
+
+  The paired ratio (`stochasticLightingPaired`, off by default) needs the exact guide, so it keeps the full surface.
 
 ## 3. Layering: a linear form is accurate enough
 

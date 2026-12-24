@@ -243,19 +243,20 @@ pixels pay for it:
 
 | Pass | 4-closure pixels | Others |
 |---|---|---|
-| Deferred | Class 5 (`DEFERRED_FORM_CLASS 5`, variant 6): its own pixel list at `2 * GeneralPixelListBase`, arguments 14-17 | Classes as in stage 2 |
+| Deferred | Class 5 (`DEFERRED_FORM_CLASS 5`, variant 6): its own pixel list at `2 * GeneralPixelListBase`, arguments 14-17; with closure extensions, class 9, variant 10, listed down from `4 * GeneralPixelListBase`, arguments 34-37 | Classes as in stage 2 |
 | Specular IBL | Draw class 5, only while a pixel can have 4 closures (`BrMaxStoredClosures`, root constant `MiscSpecularIblFourClosureDraw`) | Classes 2 and 4 |
-| Stochastic selection | Wide class 3 (`StochasticLighting::Options::wideSurfaceClass`), sized for 4 | 3 closures: the wide class; others classes 1 and 2 |
-| Stochastic guide | Wide class 3, sized for 3, by the simple projection | As selection |
+| Stochastic selection | Classes 4 and 5 (without and with closure extensions; `StochasticHostSurfaceClass`), sized for 4 | 3 closures: the same classes; others classes 1 to 3 |
+| Stochastic guide | Class 1, by the simple projection | The same |
 
-Since 2026-12-23 stochastic's complex class holds 2 closures and its wide class takes 3 and 4 in both passes (D176). The wide
+Stochastic selection's classes 2 and 3 hold 2 closures, and 4 and 5 take 3 and 4 (D176). The wide
 dispatches run only while such pixels can exist: a live program's closures plus those a compose source can add on top, or a
 contributor that asked for the interface to store records (`BrMaxStoredClosures`).
 
-Why the guide keeps 3 and selection does not: selection's surface is the estimate's (`f V / p`), so a projection there
+Why the guide takes a projection and selection does not: selection's surface is the estimate's (`f V / p`), so a projection there
 changes the result. The guide only guides. Shading divides by the guide and the denoiser multiplies it back, so the guide's
 surface changes only the noise. Measured: with the projection in selection, the 4-closure sphere was 5% brighter in
-stochastic than in deferred. With the wide class, they match within 0.02%.
+stochastic than in deferred. With the wide class, they match within 0.02%. Since 2026-12-24 the guide takes every pixel by its
+one-slab projection (`Options::simpleSurfaceGuides`; measurements in Materials_Budget_Study.md section 2).
 
 Why not raise the complex classes to 4: on the stress scene (full-screen complex pixels) that doubled the guide
 (6.85 → 13.78 ms), made selection 1.6x slower (3.11 → 4.95 ms) and specular IBL 1.7x slower (6.11 → 10.12 ms).
