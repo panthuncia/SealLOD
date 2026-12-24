@@ -55,6 +55,33 @@ limit and spills. 2026-12-24, the cost cards at the high tier, 2560x1600, GPU ms
 
   The paired ratio (`stochasticLightingPaired`, off by default) needs the exact guide, so it keeps the full surface.
 
+A second pass the same day, on where a layered pixel's remaining time goes. A coat over two mixed slabs, deferred: 8.7 ms; without
+covers 4.5; with covers but the interreflection scales set to 1, 6.0; without image-based light's lookups 7.0. What came of it:
+
+- **The averages of the albedo table are a rational function** (`SlabLookupGgxAverage`, and the CPU's
+  `LookupGgxAverage` with the same coefficients), within 0.3% of the integral for the energy a lobe loses, which
+  the compensation lobe divides by. The gain is in material
+  evaluation, which reads them for every fit: 2.23 to 1.75 ms for a coat over two mixed slabs and 2.10 to 1.60 for two coats at high;
+  4.13 to 2.99 and 3.06 to 2.29 at low.
+- **The albedo table has twice the roughness rows and a finer quadrature** (128 rows, grid 256; baked offline, the same work per
+  lookup, 128 KB more). The exact average showed that the lost energy read from the table was up to 0.4% high between rows at
+  roughness 0.3 and 3% at 0.1, and its quadrature 40% high at 0.06. The old average had the same bias, which hid part of it. Two
+  independent evaluations of fuzz over varnished gold now agree to 0.0002 instead of 0.0009.
+- **Selection's importance folds what does not depend on the light** into its closures (`FormSurfaceGuideClosure`). The value is the
+  same but for image-based light's cover transmission in place of the one at the closure's normal. Selection under 48 point lights
+  went from 7.8 to 6.5 ms, with the noise unchanged; three slabs mixed, from 3.5 to 2.7.
+- **The scales that only a cover in the middle needs share one call site** (`MaterialsLightingTripleTerms`). Deferred: 8.8 to 8.0 ms for
+  a coat over a mix, 10.8 to 10.1 for two coats. Stochastic's total: 14.7 to 13.3 for two coats, 11.1 to 11.5 for a coat over a mix.
+
+Measured and not taken:
+
+- The directional albedo table (two bilinear reads a closure and light) replaced by free arithmetic: about 0.2 ms a closure at most.
+- The interreflection scales depend on the material alone, so evaluation could store them. Removing them entirely would save 1.9 to 2.7
+  ms in deferred and about 1 ms in stochastic. Storing them takes a new storage layout with 16 bytes more for a coat over two slabs.
+
+The other passes over the screen are small: under 48 lights, classifying tiles takes 0.09 ms, listing a material's pixels 0.15, the
+material histogram 0.08 (`QUALITY_PASSES=1` logs every pass). They sort pixels by what is visible, which no compiler knows.
+
 ## 3. Layering: a linear form is accurate enough
 
 The exact form sums over every combination of present covers: 1, 3, 7 and 15 terms for one to four closures. The alternative keeps

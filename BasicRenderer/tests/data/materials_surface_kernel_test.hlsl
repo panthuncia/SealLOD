@@ -8,7 +8,6 @@ StructuredBuffer<float> fonTable : register(t10);
 StructuredBuffer<float2> averageTable : register(t11);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FON(i) fonTable[i]
-#define SLAB_TABLE_AVERAGE(i) averageTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
 
 // The test's program host (data/MaterialsCodegen/MaterialsHost/materials_program_host.hlsli).

@@ -348,24 +348,6 @@ FormSurface FormSurfaceWithNormal(FormSurface s, float3 normal)
     return result;
 }
 
-#if FORM_SURFACE_COMPLEX
-// Closure i's transfer at its lobes' dominant directions (MaterialsLightingTransfer): the specular lobe's at its reflection
-// direction, the diffuse lobe's at its normal. The stochastic guide's proxy. A run-time i selects.
-SlabSurfaceResponse FormSurfaceAlbedoTransfer(MaterialsLightingSurface s, uint i, float3 v)
-{
-    const float3 n = MaterialsLightingClosureAt(s, i).normal;
-    float3 tauL[MATERIALS_LIGHTING_MAX_CLOSURES];
-    SlabSurfaceResponse r;
-    MaterialsLightingCoverTransmission(s, reflect(-v, n), tauL);
-    r.specular = MaterialsLightingTransfer(s, i, tauL).specular;
-    MaterialsLightingCoverTransmission(s, n, tauL);
-    r.diffuse = MaterialsLightingTransfer(s, i, tauL).diffuse;
-    r.transmission = 0.0f.xxx;
-    return r;
-}
-
-#endif
-
 bool LightingSurfaceFacesLight(FormSurface s, float3 l, float3 v)
 {
 #if FORM_SURFACE_COMPLEX
@@ -624,32 +606,44 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     return result;
 }
 
-// The stochastic guide's importance proxy (SlabSurfaceMakeGuide's, per closure: directional albedos at V with the transfer). A closure
-// with Fresnel or Frame extensions is read baked (MaterialsLightingImageClosure, OP10.1): an anisotropic lobe at its RMS roughness.
+// The stochastic selection's importance proxy (SlabSurfaceMakeGuide's, per closure: directional albedos at V with the transfer). A
+// closure with Fresnel or Frame extensions is read baked (MaterialsLightingImageClosure, OP10.1): an anisotropic lobe at its RMS
+// roughness. It is evaluated per candidate light, so everything that does not depend on the light is folded into it here.
+struct FormSurfaceGuideClosure
+{
+    float3 normal;
+    float alpha2;       // the GGX lobe's alpha squared
+    float maskingV;     // 1 + Smith lambda at V
+    float diffuse;      // the Lambert lobes' luminance over pi: above the horizon,
+    float transmission; // and below it (OP10.5)
+    float specular;     // the specular lobe's luminance over Ess(mu_v), times alpha^2 / (4 pi mu_v)
+};
+
 struct FormSurfaceGuide
 {
-    SlabSurfaceGuideClosure closures[FORM_SURFACE_MAX_CLOSURES];
+    FormSurfaceGuideClosure closures[FORM_SURFACE_MAX_CLOSURES];
     uint closureCount;
 };
 
-SlabSurfaceGuideClosure FormSurfaceGuideClosure(SlabSurfaceClosure closure, SlabSurfaceResponse through, float3 v)
+// All zero for a closure that faces away: it adds nothing.
+FormSurfaceGuideClosure FormSurfaceMakeGuideClosure(SlabSurfaceClosure closure, SlabSurfaceResponse through, float3 v)
 {
-    SlabSurfaceGuideClosure g;
+    FormSurfaceGuideClosure g = (FormSurfaceGuideClosure)0;
     g.normal = closure.normal;
-    g.roughness = SlabClosureKindShape(closure).roughness;
-    g.diffuse = 0.0f.xxx;
-    g.specular = 0.0f.xxx;
-    g.inverseEss = 1.0f;
-    g.transmission = 0.0f;
+    g.alpha2 = 1.0f;
+    g.maskingV = 1.0f;
     const float muV = dot(closure.normal, v);
     if (muV > 0.0f && closure.weight > 0.0f)
     {
         const SlabSurfaceResponse a = SlabClosureKindAlbedo(closure, muV);
-        g.diffuse = a.diffuse * through.diffuse;
-        g.specular = a.specular * through.specular;
-        g.inverseEss = SlabClosureKindGuideInverseEss(closure, muV);
+        const float roughness = SlabClosureKindShape(closure).roughness;
+        const float alpha = roughness * roughness;
+        g.alpha2 = alpha * alpha;
+        g.maskingV = 1.0f + SlabSmithLambda(alpha, muV);
+        g.diffuse = SlabLuminance(a.diffuse * through.diffuse) * SLAB_INV_PI;
+        g.specular = SlabLuminance(a.specular * through.specular) * SlabClosureKindGuideInverseEss(closure, muV) * g.alpha2 * SLAB_INV_PI / (4.0f * muV);
 #if SLAB_SURFACE_TRANSMISSION
-        g.transmission = SlabLuminance(a.transmission * through.transmission);
+        g.transmission = SlabLuminance(a.transmission * through.transmission) * SLAB_INV_PI;
 #endif
     }
     return g;
@@ -663,19 +657,36 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
     if (FormSurfaceIsComplex(s))
     {
         guide.closureCount = MATERIALS_LIGHTING_MAX_CLOSURES;
-        [loop]
-        for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
+        // Image-based light's transfers, first and unrolled for the same reason (LightingSurfaceIBL).
+        float3 tauMean[MATERIALS_LIGHTING_MAX_CLOSURES];
+        MaterialsLightingCoverMeanTransmission(s.lit, tauMean);
+        SlabSurfaceResponse through[MATERIALS_LIGHTING_MAX_CLOSURES];
+        [unroll]
+        for (uint c = 0; c < MATERIALS_LIGHTING_MAX_CLOSURES; ++c)
         {
-            SlabSurfaceResponse through = FormSurfaceAlbedoTransfer(s.lit, i, v);
+            through[c] = MaterialsLightingImageTransfer(s.lit, c, v, tauMean);
 #if SLAB_SURFACE_TRANSMISSION
             // The transmission lobe's view-side attenuation (OP10.5), for the closures that have one.
             [branch]
-            if ((s.lit.transmitting & (1u << i)) != 0u)
+            if ((s.lit.transmitting & (1u << c)) != 0u)
             {
-                through.transmission = MaterialsLightingTransmissionTransfer(s.lit, i);
+                through[c].transmission = MaterialsLightingTransmissionTransfer(s.lit, c);
             }
 #endif
-            const SlabSurfaceGuideClosure g = FormSurfaceGuideClosure(MaterialsLightingImageClosure(s.lit, i), through, v);
+        }
+        [loop]
+        for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
+        {
+            SlabSurfaceResponse transfer = through[0];
+            [unroll]
+            for (uint j = 1; j < MATERIALS_LIGHTING_MAX_CLOSURES; ++j)
+            {
+                if (i == j)
+                {
+                    transfer = through[j];
+                }
+            }
+            const FormSurfaceGuideClosure g = FormSurfaceMakeGuideClosure(MaterialsLightingImageClosure(s.lit, i), transfer, v);
             [unroll]
             for (uint k = 0; k < MATERIALS_LIGHTING_MAX_CLOSURES; ++k)
             {
@@ -693,13 +704,14 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
     one.specular = 1.0f.xxx;
     one.transmission = 1.0f.xxx;
     guide.closureCount = 1u;
-    guide.closures[0] = FormSurfaceGuideClosure(s.simple, one, v);
+    guide.closures[0] = FormSurfaceMakeGuideClosure(s.simple, one, v);
     return guide;
 }
 
-// SlabSurfaceGuideImportance over a FormSurfaceGuide.
+// SlabSurfaceGuideImportance's value over a FormSurfaceGuide.
 float FormSurfaceGuideImportance(FormSurfaceGuide guide, float3 l, float3 v)
 {
+    const float3 h = normalize(l + v);
     float importance = 0.0f;
     [unroll]
     for (uint i = 0; i < FORM_SURFACE_MAX_CLOSURES; ++i)
@@ -708,22 +720,20 @@ float FormSurfaceGuideImportance(FormSurfaceGuide guide, float3 l, float3 v)
         {
             break;
         }
-        const SlabSurfaceGuideClosure g = guide.closures[i];
-        const SlabFrame frame = SlabMakeFrame(g.normal);
-        const float3 ll = SlabToLocal(frame, l);
-        const float3 vl = SlabToLocal(frame, v);
-#if SLAB_SURFACE_TRANSMISSION
-        // Below the horizon, the transmission lobe's Lambert (OP10.5): the stochastic selection weighs lights behind it.
-        importance += vl.z > 0.0f && ll.z < 0.0f ? g.transmission * -ll.z * SLAB_INV_PI : 0.0f;
-#endif
-        if (ll.z <= 0.0f || vl.z <= 0.0f)
+        const FormSurfaceGuideClosure g = guide.closures[i];
+        const float muL = dot(g.normal, l);
+        if (muL <= 0.0f)
         {
+            importance += g.transmission * -muL; // the stochastic selection weighs lights behind it (OP10.5)
             continue;
         }
-        const float alpha = g.roughness * g.roughness;
-        const float3 h = normalize(ll + vl);
-        const float shape = SlabGgxD(alpha, h) / (1.0f + SlabSmithLambda(alpha, ll.z) + SlabSmithLambda(alpha, vl.z)) / (4.0f * vl.z);
-        importance += SlabLuminance(g.diffuse) * ll.z * SLAB_INV_PI + SlabLuminance(g.specular) * shape * g.inverseEss;
+        // GGX with h's part across the normal taken as a vector: 1 - muH^2 loses a smooth lobe's peak.
+        const float muH = dot(g.normal, h);
+        const float3 across = h - g.normal * muH;
+        const float d = dot(across, across) + muH * muH * g.alpha2;
+        const float muL2 = max(muL * muL, 1.0e-12f);
+        const float lambdaL = 0.5f * (-1.0f + sqrt(1.0f + g.alpha2 * max(1.0f - muL2, 0.0f) / muL2));
+        importance += g.diffuse * muL + g.specular / (d * d * (g.maskingV + lambdaL));
     }
     return importance;
 }

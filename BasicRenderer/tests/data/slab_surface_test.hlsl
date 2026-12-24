@@ -8,7 +8,6 @@ StructuredBuffer<float4> fuzzTable : register(t4);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
 #define SLAB_TABLE_FON(i) fonTable[i]
-#define SLAB_TABLE_AVERAGE(i) averageTable[i]
 
 #include "MaterialsShaders/include/slabSurface.hlsli"
 

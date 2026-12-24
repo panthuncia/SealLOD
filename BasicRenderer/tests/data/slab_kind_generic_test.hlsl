@@ -10,7 +10,6 @@ StructuredBuffer<float2> dielectricTable : register(t5);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
 #define SLAB_TABLE_FON(i) fonTable[i]
-#define SLAB_TABLE_AVERAGE(i) averageTable[i]
 #define SLAB_TABLE_DIELECTRIC(i) dielectricTable[i]
 
 #include "MaterialsShaders/include/slabSurface.hlsli"

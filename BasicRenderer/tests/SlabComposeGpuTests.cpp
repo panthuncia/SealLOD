@@ -5,7 +5,7 @@
 // coverage-weighted emissive slab.
 //
 // Unlike SlabGpuTests, the GPU reads its directional albedos from slabTables.hlsli's bilinear tables
-// (org::materials::slab::BuildSlabTables), while the reference uses the quadratures directly: the tolerance covers table resolution, and
+// (org::materials::slab::BakedSlabTables), while the reference uses the quadratures directly: the tolerance covers table resolution, and
 // the measured worst error is printed.
 
 #include <algorithm>
@@ -240,7 +240,7 @@ int main() {
 			}
 		}
 		stage("reference");
-		const SlabTables tables = BuildSlabTables();
+		const SlabTables& tables = BakedSlabTables();
 		stage("tables");
 
 		// Every variant compiles and runs on its own WARP device, concurrently.

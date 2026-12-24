@@ -27,7 +27,6 @@ RWStructuredBuffer<uint> results : register(u0);
 #define SLAB_TABLE_GGX(i) ggxTable[i]
 #define SLAB_TABLE_FUZZ(i) fuzzTable[i]
 #define SLAB_TABLE_FON(i) fonTable[i]
-#define SLAB_TABLE_AVERAGE(i) averageTable[i]
 
 // MATERIALS_SURFACE_FIT_TRACE_CASE: the fit's trace values (MATERIALS_FIT_TRACE, surfaceFit.hlsli) of that case, after the
 // forms: a count, then the values.
