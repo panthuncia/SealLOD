@@ -119,7 +119,7 @@ closures and splits of weight 0, so a program has one shape. The test checks tha
 (−reduces, cost class, −depth, tree distance, first id, second id)
 ```
 
-- `reduces` is the number of over-budget dimensions the operation reduces (closures, covers, bytes). Without it a
+- `reduces` is the number of over-budget dimensions the operation reduces (closures, covers, and bytes or cost). Without it a
   2-closure, 0-cover budget over-reduced to 1 closure.
 - The cost classes:
   - 0: same kind, same medium flag;
@@ -264,6 +264,24 @@ and 1 B of path per closure. A pixel with one Slab closure costs 0 B.
   That is acceptable only as an explicit low setting, as OD5 has it.
 - **Overlays.** At 2/1, a `MixOver` of compatible kinds costs at most 0.14. A `LayerOver` water fold costs 0.07 to 0.24.
   At 4/2 the overlay fixtures fit without any operation.
+
+### The cost cap
+
+A budget also has a cost, in percent of one Slab closure's lighting (`FitCostModel`, `SlabFit.h`; measured in
+Materials_Budget_Study.md section 9). `PlanFit` treats it as it treats the byte cap: a merge or a fold lowers it, and with none left, the
+last resorts do (`DropExtension`, then `ToSlab`).
+
+| Part | Cost |
+|---|---|
+| 1, 2, 3, 4 closures | 100, 250, 880, 1500 |
+| a cover | 60 |
+| a registered closure kind, over a Slab | 40 |
+| an extension | 120 |
+
+Only medium has one: 450, which two closures, a cover and one extension fit (430). Its byte cap was 48 until 2026-12-24, which merged
+closures away to save bytes that cost next to no time. It is now high's 96.
+
+Overlay composition on the GPU checks closures, covers and bytes, not the cost.
 
 ### Quality tiers
 

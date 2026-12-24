@@ -117,7 +117,7 @@ MaterialsForm ReadForm(StructuredBuffer<uint> b, uint at)
         c.glintUv = 0.0f.xx;
         c.glintGrad = 0.0f.xxxx;
         c.record = ReadFloat4(b, o + 29u);
-#if SLAB_REGISTERED_RECORD_WORDS > 4
+#if SLAB_REGISTERED_RECORD_FLOATS > 4
         c.record1 = ReadFloat4(b, o + 33u);
 #endif
 #if MATERIALS_REGISTERED_EXTENSIONS
@@ -199,7 +199,7 @@ void WriteForm(uint at, MaterialsForm f)
         results[o + 24u] = asuint(c.mediumDistance);
         Write4(o + 25u, c.glint);
         Write4(o + 29u, c.record);
-#if SLAB_REGISTERED_RECORD_WORDS > 4
+#if SLAB_REGISTERED_RECORD_FLOATS > 4
         Write4(o + 33u, c.record1);
 #else
         Write4(o + 33u, 0.0f.xxxx);

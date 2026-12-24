@@ -56,6 +56,7 @@
 #include <ORGMaterials/Slab/SlabRecord.h>
 #include <ORGMaterials/Slab/SlabStorage.h>
 #include <ORGMaterials/Slab/SlabTables.h>
+#include <ORGMaterials/Slab/SlabThinMedium.h>
 
 using namespace slab_gpu_test;
 using namespace org::materials::slab;
@@ -489,10 +490,12 @@ namespace {
 		SlabParameters p;
 		const uint32_t pick = r.I(10);
 		if (o.registered && pick >= 7) {
-			// A registered kind of either record size, its record from random parameters.
-			const ClosureKindModel &kind = pick == 9 ? static_cast<const ClosureKindModel &>(test_kinds::kTestVeil) : KindOf(example_kinds::kExternalDiffuseId);
+			// A registered kind of each record size (2, 4 and 8 words), its record from random parameters.
+			const ClosureKindModel &kind = pick == 9 ? static_cast<const ClosureKindModel &>(test_kinds::kTestVeil)
+										 : pick == 7 ? ThinMediumKind()
+													 : KindOf(example_kinds::kExternalDiffuseId);
 			p.kind = kind.Id();
-			const std::vector<double> parameters{Round(r.U()), Round(r.U()), Round(r.U()), Round(r.U())};
+			const std::vector<double> parameters{Round(r.U()), Round(r.U()), Round(r.U()), Round(r.U()), Round(r.U()), Round(r.U()), Round(r.U())};
 			p.kindRecord = kind.EncodeRecord(std::span(parameters).first(kind.RecordInputs().empty() ? 0 : 1 + r.I(static_cast<uint32_t>(kind.RecordInputs().size()))));
 		}
 		if (o.fuzz && pick < 2) {
@@ -2074,6 +2077,7 @@ int main(int argc, char **argv) {
 			// The kinds, then the generated dispatch and their HLSL under the prefixes it includes them by.
 			example_kinds::RegisterExampleKinds({});
 			test_kinds::RegisterTestKinds();
+			RegisterClosureKind(ThinMediumKind(), kind_modules::kMaterials);
 			CloseKindRegistration();
 			generated = std::filesystem::temp_directory_path() / std::format("MaterialsSurfaceGpuTests-{}", GetCurrentProcessId());
 			const auto write = [](const std::filesystem::path &path, const std::string &text) {

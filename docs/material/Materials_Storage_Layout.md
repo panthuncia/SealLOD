@@ -13,7 +13,7 @@ Layout 7 replaced layout 6 (`SlabStorage.h`) at the OP5 cutover. The two are nev
 
 Layout 8 (OP8.1, 2026-12-15) replaces layout 7. Closure extensions replace the glint variant. A closure carries up to two
 extensions, the glint (built-in kind 0) or a registered extension kind (16-31). A record lists them in an extension
-table (section 4.4) when one is not a glint or a closure has two. Registered closure kinds store records of 16 or 32 B.
+table (section 4.4) when one is not a glint or a closure has two. Registered closure kinds store records of 16 or 32 B (8 B too since 2026-12-24: a kind's size is its own, so no version changed).
 A record without the table has layout 7's bytes; only the version field differs.
 
 The GPU twin of layout 8 is `surfaceRecord.hlsli` (OP8.1b): `MaterialsEncodeSurface` and `MaterialsDecodeSurface` write and
@@ -275,13 +275,17 @@ returns a medium of transmittance `T(1)` over distance 1, crossed over 1 when th
 | 1 | 16-17 | basis index | |
 | 1 | 18-31 | reserved, 0 | |
 
-### 5.3 Registered closure kind (8 or 12 words, 32 or 48 B)
+### 5.3 Registered closure kind (6, 8 or 12 words, 24, 32 or 48 B)
 
 A Slab payload (the base the kind is built from, `ClosureKindModel::FromBase`; its word 0 bit 31 is the extended bit),
-then the kind's record (`EncodeRecord`), `RecordWords()` words (4 or 8), unchanged. A material program's record is
+then the kind's record (`EncodeRecord`), `RecordWords()` words (2, 4 or 8), unchanged. A material program's record is
 encoded on the GPU by the kind's HLSL `EncodeRecord` (`SlabRegisteredClosureKindEncodeRecord`, in the kernel), bit for bit
 as the CPU's, into `MaterialsClosure.record` and, for an 8-word record, `record1`. The kind id is in the shape word; the
 record size is the registered kind's, so a reader looks it up by id (`SlabRegisteredClosureKindRecordWords`).
+
+A kind may have more inputs (at most 8 floats) than its record has words: it packs them. `THIN_MEDIUM` does: its seven inputs are a 3 x 10-bit
+albedo and a 3 x 10-bit optical thickness, 8 B (32 B of floats until 2026-12-24). A film over a slab is now 48 B, not 72, so medium keeps
+both. Bit 31 of the first word is free in a thin sheet's record (`kThinSheetAloneBit`).
 
 ### 5.4 Extra basis (1 word, 4 B)
 
@@ -379,7 +383,7 @@ coat reflection. (The fixtures use one normal; normals do not enter `NormalFormM
 
 ## 7. Budget arithmetic (§16 item 17) and OD5
 
-Record bytes = `4n` (structure) + 16 per Slab closure + 8 per Fuzz + 16 + 16 or 32 per registered kind (its record) + 4
+Record bytes = `4n` (structure) + 16 per Slab closure + 8 per Fuzz + 16 + 8, 16 or 32 per registered kind (its record) + 4
 per extra basis + 16 per unit per extension (a glint is one unit) + 4 for the extension table when it is present (an
 extension that is not a glint, or a closure with two). A complex pixel adds 4 B of offset. The header is not part of the record (it is the existing header target).
 This replaces Materials_Fit.md §8's provisional model (4 B header, 16 B per closure, 2 B per split, 1 B path per closure).
@@ -392,6 +396,7 @@ This replaces Materials_Fit.md §8's provisional model (4 B header, 16 B per clo
 | 1/0 | one registered kind | 36 |
 | 1/0 | worst: registered kind + glint | 52 |
 | 2/1 | fuzz over slab | 32 |
+| 2/1 | `THIN_MEDIUM` film over slab | 48 |
 | 2/1 | Mix(slab, slab), one normal | 40 |
 | 2/1 | coat over slab, two normals (today's coat keeps the geometric normal) | 44 |
 | 2/1 | coat over slab + glint | 60 |
@@ -416,7 +421,7 @@ a cover is its closure's interface. So 4 closures cost 80 B with one normal.
 | Setting | Closures / covers | Record cap | What it holds without a fit |
 |---|---|---|---|
 | High | 4 / 2 | **96 B** | Any 4 built-in closures with up to 4 normals (92), or with 1 normal and a glint (96). Four blended terrain layers with their own normal maps. |
-| Medium | 2 / 1 | **48 B** | A coat over a base with two normals (44); two blended layers with two normals (44); one slab with a glint (36). |
+| Medium | 2 / 1 | **96 B** (48 until 2026-12-24) | Any two closures with one extension. Its cost cap, not its bytes, limits it (Materials_Fit.md section 8). |
 | Low | 1 / 0 (`SurfaceLite`) | **36 B** | One slab with a glint, or one registered kind. |
 
 Why not 80 B at high: today's coat keeps the geometric normal while the base is normal-mapped, so any coated 4-closure
@@ -476,7 +481,7 @@ The coordinator folds these in.
 - **§6.3.** The small class is every complex pixel of at most two closures (since 2026-12-23; it had excluded registered kinds and extension tables, D176).
 - **§6.4 / Materials_Fit.md §4 and §8.** The fit's byte model is section 7's formula. Add the two last-resort shape
   operations (drop variant, `ToSlab` of a registered kind).
-- **OD5.** 4 closures, 2 covers, 96 B at high; 2, 1, 48 B at medium; `SurfaceLite` (1, 0) with 36 B at low.
+- **OD5.** 4 closures, 2 covers, 96 B at high; 2, 1, 96 B at medium (48 until 2026-12-24); `SurfaceLite` (1, 0) with 36 B at low.
 - **§16 items 7 and 17.** Settled by this document.
 - **§14.** Add: coated pixels cost 32 B more than today (section 7). Mitigation if it shows in a coat-heavy scene: the
   compact interface payload below.

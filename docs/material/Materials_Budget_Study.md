@@ -198,6 +198,8 @@ The programs are kept in the Materials module: `SlabCore/studies` (`SlabFoldStud
 
 ## 8. The tiers, measured
 
+(Before the cost cap of section 9, and without the evaluation pass, whose fit costs section 9 has.)
+
 Full-screen cards, 2560x1600, GPU ms, 2026-12-24 (high: one launch; medium and low: the lower of two):
 
 | Card, tier | Deferred | Stochastic: guide, select, deferred | Path traced (always high) |
@@ -226,7 +228,45 @@ of a program's instances, so its mean error is what counts.
   to 0.10.
 - **The values would help a little.** Choosing per surface gains a further 0 to 0.06, but instances of one program share one plan.
 
-So the planner needs a better place to stop, not a better order: a cost cap in place of the closure count.
+So the planner needs a better place to stop, not a better order: a cost cap beside the closure count.
+
+**What a shape costs.** Full-screen cards, 2560x1600, high, GPU ms, 2026-12-24, one launch each. The last column is deferred plus the stochastic
+passes, over one slab's:
+
+| Card | Evaluation | Deferred | Stochastic: guide, select, deferred | Lighting over one slab |
+|---|---|---|---|---|
+| one slab | 0.79 | 1.77 | 0.89, 0.69, 0.70 | 1 |
+| one slab with a glint | 1.11 | 3.26 | 2.91, 1.36, 1.74 | 2.3 |
+| two mixed | 1.02 | 3.64 | 3.12, 1.48, 1.98 | 2.5 |
+| three mixed | 1.23 | 11.98 | 8.57, 5.20, 9.76 | 8.8 |
+| four mixed | 1.43 | 28.93 | 1.96, 9.02, 20.88 | 15.0 |
+| coat over one | 1.39 | 4.53 | 3.62, 1.91, 2.40 | 3.1 |
+| coat over one with a glint | 1.56 | 6.93 | 4.14, 2.06, 3.60 | 4.1 |
+| film over one | 1.37 | 5.07 | 3.83, 2.13, 2.90 | 3.4 |
+| fuzz over one | 1.09 | 5.38 | 3.36, 1.71, 2.64 | 3.2 |
+| coat over two mixed | 2.19 | 12.62 | 9.12, 5.56, 11.05 | 9.5 |
+| two coats over one | 2.03 | 14.04 | 9.85, 6.05, 12.36 | 10.4 |
+| coat over three mixed | 2.65 | 31.82 | 1.97, 8.90, 24.96 | 16.7 |
+
+- **The closure count decides, and not linearly.** Three and four closures cost far more than three and four times one. That is not
+  their work (section 2), so it can be won back.
+- **The record's bytes cost next to nothing.** Medium's 48-byte cap merged closures away to save 0.05 ms.
+
+**Done:** `FitCostModel` has these numbers, medium caps the cost at 450 (Materials_Fit.md section 8) and its bytes at high's 96. A film's record
+is 8 bytes, not 32. Medium now keeps two closures of the film over the haze: deferred 5.1 ms, against 13.8 at high.
+
+**What the fit itself costs**, evaluation ms over the unfitted card:
+
+| Plan | Before | Now |
+|---|---|---|
+| one merge (coat over two mixed, medium) | | +0.5 |
+| one fold (coat over one, low) | +5.4 | +0.9 |
+| two folds (two coats, low) | | +7.9 |
+| a merge and a fold (coat over two mixed, low) | | +11.6 |
+
+- A fold averaged its lobes over 32 views; four Gauss points give the same errors to three digits.
+- **Two operations cost about ten times one** (D266, open). At low the coat over two mixed takes 13.8 + 1.8 ms in evaluation and deferred,
+  more than high's 2.2 + 12.6.
 
 ## 10. Not covered
 
