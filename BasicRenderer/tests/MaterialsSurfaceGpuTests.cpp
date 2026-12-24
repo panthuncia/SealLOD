@@ -1,11 +1,11 @@
 // OP4 stage 1 of the materials overhaul (Materials_Overhaul_Plan.md §11 OP4; docs/material/Materials_Surface_Gpu.md): the GPU
-// surface files (surfaceRecord, surfaceFit, surfaceCompose, surfaceLighting .hlsli) on WARP against their SlabCore twins, on
+// surface files (surfaceRecord, surfaceFit, surfaceBlend, surfaceLighting .hlsli) on WARP against their SlabCore twins, on
 // random forms and on every fixture material's surface:
 //   record    CPU-encoded pixels decoded on the GPU (values, structure) and re-encoded (the same bits); GPU-encoded forms decoded
 //             on the CPU (the same pixel as the CPU encoder's)
 //   fit       GPU plans applied against SlabFit ApplyFitPlan, per preset and on random plans
-//   compose   MixOver and LayerOver with a synthetic overlay source then the overlay plan, against ComposeOverlay, MixOver,
-//             LayerOver; the endpoints exact, the plan continuous in the weight
+//   compose   the runtime blend of a one-slab source into stored records, in place: the endpoints, and near the exact mix between them;
+//             the overlay weight policies
 //   lighting  the N4 state sum over decoded records against NormalFormModel (ChainStates) over many directions, Layer over Mix
 //             included; N8 emission against NormalFormModel::Emission
 //   sampling  the path tracer's sampling (surfaceSampling.hlsli, Materials_Cutover.md C7) over decoded records: the sampled
@@ -88,7 +88,7 @@ namespace {
 	constexpr uint32_t kRecordCap = 128; // materials_surface_test.hlsl RECORD_CAP
 	constexpr uint32_t kOpsPerCase = 16;
 
-	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kCompose = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9, kPolicy = 10, kComposeClosure = 11 };
+	enum Mode : uint32_t { kDecode = 1, kEncode = 2, kFit = 3, kBlend = 4, kLight = 5, kEmission = 6, kCost = 7, kMerge = 8, kSample = 9, kPolicy = 10 };
 
 	std::vector<std::string> g_failures;
 	void Fail(std::string message) {
@@ -1327,249 +1327,105 @@ namespace {
 		return Rounded(s);
 	}
 
-	void TestCompose(const std::vector<Fixture> &fixtures) {
-		struct Case {
-			std::string name;
-			RecordSurface program, source;
-			OverlayOperator op;
-			double weight, thickness;
-			FitPlan programPlan, overlayPlan;
-			bool endpointExact;
-			int sweep = -1; // the dense sweep's group (OP7.1), after the main cases
-		};
-		std::vector<Case> cases;
-		const double weights[] = {0.0, 1.0e-4, 0.5, 1.0 - 1.0e-4, 1.0};
-		const BudgetPreset presets[] = {{"high", {4, 2, 96}}, {"medium", {2, 1, 48}}};
-		uint32_t fixtureIndex = 0;
+	// The runtime blend (surfaceBlend.hlsli; Materials_Runtime_Blend.md) over stored records, in place: lit by the GPU, the blended record is
+	// the surface it was at weight 0 and the source alone at weight 1 whatever its shape, with the layer scales it stores and with
+	// computed ones, and it leaves both ends smoothly. How near it is in between is SlabBlendStudy's to measure.
+	void TestBlend(const std::vector<Fixture> &fixtures) {
+		std::vector<std::pair<std::string, RecordSurface>> surfaces;
+		Rng r(47);
+		for (uint32_t k = 0; k < 200; ++k) {
+			RandomOptions o;
+			o.fullTops = k % 5 == 0;
+			o.normals = k % 2 == 0;
+			o.glints = k % 3 == 0;
+			surfaces.push_back({"random " + std::to_string(k), RandomSurface(r, o, 1 + k % 4)});
+		}
+		for (const double c : {1.0, 0.6}) {
+			for (const double m : {0.2, 0.5, 0.8}) surfaces.push_back({std::format("coat over mix c={} m={}", c, m), CoatOverMix(c, m)});
+		}
 		for (const Fixture &f : fixtures) {
-			if (f.registered || f.form.closures.size() + 1 > kMaxClosures) {
-				continue;
-			}
-			// The source kind alternates over the fixtures (WARP time: each case composes and fits up to 8 closures).
-			++fixtureIndex;
-			for (const bool fuzz : {(fixtureIndex & 1u) != 0u}) {
-				const RecordSurface source = OverlaySource(fuzz);
-				for (const OverlayOperator op : {OverlayOperator::MixOver, OverlayOperator::LayerOver}) {
-					for (const BudgetPreset &preset : presets) {
-						const FitPlan programPlan = PlanFit(f.form, preset.budget);
-						const FitPlan overlayPlan = PlanOverlayFit(f.form, source.form, op, preset.budget);
-						if (programPlan.ops.size() > kOpsPerCase || overlayPlan.ops.size() > kOpsPerCase) {
-							continue;
-						}
-						for (double w : weights) {
-							cases.push_back({std::format("{} {} {} {} w={}", f.name, fuzz ? "fuzz" : "slab", op == OverlayOperator::MixOver ? "MixOver" : "LayerOver",
-														 preset.name, w),
-											 AsSurface(f.form), source, op, w, 0.3, programPlan, overlayPlan, overlayPlan.endpointExact});
-						}
-					}
-				}
-			}
+			if (f.registered) continue;
+			surfaces.push_back({f.name, AsSurface(f.form.closures.size() > kRecordMaxClosures ? ApplyFitPlan(BakedSlabTables(), f.form, f.program->fits.front().plan) : f.form)});
 		}
-		// The dense sweep (OP7.1, §7.1 continuity): a few fixtures' high-preset plans at w = k / 16, both operators.
-		const uint32_t mainCount = static_cast<uint32_t>(cases.size());
-		constexpr uint32_t kSweepSteps = 16;
-		int sweeps = 0;
-		for (uint32_t i = 0; i < mainCount && sweeps < 6; i += static_cast<uint32_t>(std::size(weights))) {
-			const Case &c = cases[i];
-			if (c.name.find(" high ") == std::string::npos) {
-				continue;
-			}
-			for (uint32_t k = 0; k <= kSweepSteps; ++k) {
-				Case step = c;
-				step.weight = static_cast<double>(k) / kSweepSteps;
-				step.name = std::format("{} sweep {}/{}", c.name.substr(0, c.name.rfind(" w=")), k, kSweepSteps);
-				step.sweep = sweeps;
-				cases.push_back(std::move(step));
-			}
-			++sweeps;
-		}
-		std::vector<uint32_t> programs, sources, aux;
-		for (const Case &c : cases) {
-			PutForm(programs, c.program);
-			PutForm(sources, c.source);
-			aux.push_back(static_cast<uint32_t>(c.op));
-			aux.push_back(F(c.weight));
-			aux.push_back(F(c.thickness));
-			PutOps(aux, c.programPlan);
-			PutOps(aux, c.overlayPlan);
-		}
-		const uint32_t n = static_cast<uint32_t>(cases.size());
-		const std::vector<uint32_t> out = Run(Shader(kCompose), programs, aux, sources, n * kFormWords, n);
-		Worst params, endpoints, continuity;
-		uint32_t exactPlans = 0, inexactPlans = 0;
-		std::vector<NormalForm> got(n), cpu(n);
+		const double weights[] = {0.0, 1.0, 0.01, 0.99};
+		const uint32_t count = static_cast<uint32_t>(surfaces.size()), n = 4 * count;
+		std::vector<uint32_t> cases, pool, sourceCases, sourcePool, second, dirs;
+		uint32_t shapes[5] = {}; // by closures
+		std::vector<bool> smooth(count, true); // no lobe so sharp that a direction pair on its peak sees the normal turn by a hundredth
 		for (uint32_t i = 0; i < n; ++i) {
-			const Case &c = cases[i];
-			const NormalForm program = WithoutAnnotations(c.program.form);
-			NormalForm expect;
-			const bool both = c.weight > 0.0 && !(c.op == OverlayOperator::MixOver && c.weight >= 1.0);
-			if (!both) {
-				// The runtime operators' branches (N10, N11): the side left whole, fitted with its own plan.
-				const NormalForm whole = c.op == OverlayOperator::MixOver ? MixOver(program, c.source.form, c.weight)
-																		  : LayerOver(program, c.source.form, c.weight, c.thickness);
-				expect = c.weight <= 0.0 ? ApplyFitPlan(BakedSlabTables(), whole, c.programPlan) : whole;
-			} else {
-				expect = ApplyFitPlan(BakedSlabTables(), ComposeOverlay(program, c.source.form, c.op, c.weight, c.thickness), c.overlayPlan);
+			// Encoded again from the decoded surface, so the stored layer scales are the stored closures'.
+			const EncodedSurface first = EncodeSurface(surfaces[i % count].second);
+			const EncodedSurface e = EncodeSurface(DecodeSurface(first.header, first.guide, first.record));
+			PutStored(cases, pool, e, i);
+			const RecordSurface held = DecodeSurface(e.header, e.guide, e.record);
+			for (const NormalFormClosure &c : held.form.closures) {
+				if (c.parameters.kind == ClosureKind::Slab && c.parameters.roughness < 0.2) smooth[i % count] = false;
 			}
-			cpu[i] = expect;
-			got[i] = GetForm(out.data() + i * kFormWords).form;
-			if (!SameStructure(expect, got[i])) {
-				Fail(std::format("compose {}: another structure ({} closures vs {})", c.name, got[i].closures.size(), expect.closures.size()));
-				continue;
-			}
-			const double e = FormDifference(got[i], expect);
-			(both ? params : endpoints).Add(e, c.name);
+			++shapes[(std::min)(DecodeRecordHeader(e.header).closureCount, 4u)];
+			// The source: a slab of its own per surface, dielectric or metal, with a normal of its own. Read back from its stored pixel.
+			Rng q(1000 + i % count);
+			RecordSurface s = OverlaySource(false);
+			SlabParameters &p = s.form.closures[0].parameters;
+			const bool metal = i % 3 == 0;
+			p.diffuseAlbedo = metal ? Splat(0.0) : Vec3{0.05 + 0.7 * q.U(), 0.05 + 0.7 * q.U(), 0.05 + 0.7 * q.U()};
+			p.f0 = metal ? Vec3{0.6, 0.5, 0.3} : Splat(0.04);
+			p.roughness = 0.2 + 0.7 * q.U();
+			s.extras[0].normal = Normalize(Vec3{0.6 * q.U() - 0.3, 0.6 * q.U() - 0.3, 1.0});
+			const EncodedSurface source = EncodeSurface(Rounded(s));
+			PutStored(sourceCases, sourcePool, source, i);
+			const RecordSurface read = DecodeSurface(source.header, source.guide, source.record);
+			const SlabParameters &stored = read.form.closures[0].parameters;
+			const Vec3 &normal = read.extras[0].normal;
+			for (const Vec3 &v : {stored.diffuseAlbedo, stored.f0}) second.insert(second.end(), {F(v.x), F(v.y), F(v.z)});
+			second.insert(second.end(), {F(stored.roughness), F(stored.diffuseRoughness), F(normal.x), F(normal.y), F(normal.z), F(weights[i / count])});
 		}
-		// Continuity at the endpoints: w = 1e-4 against w = 0 (and 1 - 1e-4 against 1 for MixOver), where the plan says it is exact.
-		// The GPU's jump is judged against the CPU's own jump there (a CPU plan may jump; the GPU must not add to it).
-		Worst cpuJump;
-		constexpr uint32_t kWeights = static_cast<uint32_t>(std::size(weights));
-		for (uint32_t i = 0; i + kWeights - 1 < mainCount; i += kWeights) {
-			if (!cases[i].endpointExact) {
-				++inexactPlans;
-				continue;
-			}
-			++exactPlans;
-			const auto jump = [&](uint32_t a, uint32_t b, const std::string &where) {
-				const double reference = ResponseDifference(cpu[a], cpu[b]);
-				cpuJump.Add(reference, where);
-				continuity.Add((std::max)(0.0, ResponseDifference(got[a], got[b]) - reference), where);
-			};
-			jump(i + 1, i, cases[i].name);
-			if (cases[i].op == OverlayOperator::MixOver) {
-				jump(i + kWeights - 2, i + kWeights - 1, cases[i].name + " (w = 1)");
-			}
+		const uint32_t poolWords = BinWords(n, kRecordCap);
+		pool.resize(poolWords, 0u);
+		sourcePool.resize(poolWords, 0u);
+		const std::vector<uint32_t> out = Run(Shader(kBlend), cases, pool, second, size_t(n) * kStoredWords + poolWords, n);
+		const std::vector<uint32_t> blended(out.begin(), out.begin() + size_t(n) * kStoredWords), blendedPool(out.begin() + size_t(n) * kStoredWords, out.end());
+		uint32_t picked = 0; // the surfaces that do not blend in place
+		for (uint32_t i = 0; i < count; ++i) picked += blended[size_t(i) * kStoredWords] == 0u ? 1u : 0u;
+		for (const auto &d : Directions()) {
+			for (const Vec3 &v : d) dirs.insert(dirs.end(), {F(v.x), F(v.y), F(v.z), 0u});
 		}
-		std::printf("compose: the CPU's own largest endpoint jump on endpoint-exact plans %.3g (%s)\n", cpuJump.value, cpuJump.where.c_str());
-		std::printf("compose: %u cases, endpoints within %.3g, interior within %.3g (%s), GPU jump beyond the CPU's at the endpoints %.3g over %u endpoint-exact plans "
-					"(%u plans are not)\n",
-					n, endpoints.value, params.value, params.where.c_str(), continuity.value, exactPlans, inexactPlans);
-		if (endpoints.value > 1.0e-4) {
-			Fail(std::format("compose: endpoints differ by {:.3g} ({})", endpoints.value, endpoints.where));
-		}
-		if (params.value > 1.0e-2) {
-			Fail(std::format("compose: interior differs by {:.3g} ({})", params.value, params.where));
-		}
-		if (continuity.value > 2.0e-2) {
-			Fail(std::format("compose: not continuous at an endpoint: {:.3g} ({})", continuity.value, continuity.where));
-		}
-
-		// Continuity over the sweep: each step's change, the GPU's beyond the CPU's (the plan is fixed per source, operator and
-		// preset, so a step changes weights only). The CPU's own largest step is reported. A step to an endpoint counts only for
-		// an endpoint-exact plan (the others jump there by construction: the endpoint is the side left whole).
-		Worst sweepCpu, sweepCpuEndpoint, sweepGpu;
-		for (uint32_t i = mainCount; i + 1 < n; ++i) {
-			if (cases[i + 1].sweep != cases[i].sweep) {
-				continue;
-			}
-			const bool endpoint = cases[i].weight <= 0.0 || cases[i + 1].weight >= 1.0;
-			if (endpoint && !cases[i].endpointExact) {
-				continue;
-			}
-			const double reference = AbsoluteResponseDifference(cpu[i], cpu[i + 1]);
-			(endpoint ? sweepCpuEndpoint : sweepCpu).Add(reference, cases[i + 1].name);
-			sweepGpu.Add((std::max)(0.0, AbsoluteResponseDifference(got[i], got[i + 1]) - reference), cases[i + 1].name);
-		}
-		std::printf("compose: sweep over %d plans (%u steps; |f cos| over the test directions): the CPU's largest interior step %.3g (%s), "
-					"endpoint step %.3g (%s); the GPU's beyond the CPU's %.3g (%s)\n",
-					sweeps, kSweepSteps, sweepCpu.value, sweepCpu.where.c_str(), sweepCpuEndpoint.value, sweepCpuEndpoint.where.c_str(), sweepGpu.value,
-					sweepGpu.where.c_str());
-		if (sweeps == 0) {
-			Fail("compose: no sweep plan");
-		}
-		if (sweepGpu.value > 2.0e-2) {
-			Fail(std::format("compose: a sweep step jumps beyond the CPU's by {:.3g} ({})", sweepGpu.value, sweepGpu.where));
-		}
-
-		// Energy (§7.1), at the interior weight (w = 0.5): the albedo of the composed and fitted surface (the GPU's) against MixOver's
-		// weighted mean of its inputs' (the unfitted program and the source), or for LayerOver min(1, c A_source + A_program). The
-		// average albedo (2 ∫ A(μ) μ dμ, 6-point Gauss-Legendre in μ) is at most the bound: the fit matches averages
-		// (Materials_Fit.md §3). The directional albedo may exceed it by the fit's tested bound (§3's table, at most 0.109).
-		Worst average, directional;
-		const double nodes[] = {0.0337652429, 0.1693953068, 0.3806904070, 0.6193095930, 0.8306046932, 0.9662347571};
-		const double gauss[] = {0.0856622462, 0.1803807865, 0.2339569673, 0.2339569673, 0.1803807865, 0.0856622462};
-		const auto channel = [](Vec3 v, int k) { return k == 0 ? v.x : (k == 1 ? v.y : v.z); };
-		std::vector<uint32_t> interior;
-		for (uint32_t i = 0; i < mainCount; ++i) {
-			if (cases[i].weight == 0.5 && SameStructure(cpu[i], got[i])) {
-				interior.push_back(i);
-			}
-		}
-		std::vector<std::array<double, 3>> excess(interior.size());
-		const uint32_t kEnergyGrid = std::getenv("MATERIALS_SURFACE_ENERGY_GRID") ? static_cast<uint32_t>(std::atoi(std::getenv("MATERIALS_SURFACE_ENERGY_GRID"))) : 24u;
-		org::materials::slab::ParallelFor(interior.size(), [&](size_t j) {
-			const Case &c = cases[interior[j]];
-			const NormalForm programForm = WithoutAnnotations(c.program.form);
-			const NormalFormModel program(programForm), source(c.source.form), composed(got[interior[j]]),
-				unfitted(ComposeOverlay(programForm, c.source.form, c.op, c.weight, c.thickness));
-			double averages[4][3] = {}; // program, source, composed, composed before the fit; per channel
-			double worstDirectional = -1.0;
-			for (size_t q = 0; q < std::size(nodes); ++q) {
-				const double mu = nodes[q];
-				const Vec3 v = {std::sqrt(1.0 - mu * mu), 0.0, mu};
-				const Vec3 a[4] = {program.DirectionalAlbedo(v, kEnergyGrid), source.DirectionalAlbedo(v, kEnergyGrid), composed.DirectionalAlbedo(v, kEnergyGrid),
-								   unfitted.DirectionalAlbedo(v, kEnergyGrid)};
-				for (int k = 0; k < 3; ++k) {
-					for (int m = 0; m < 4; ++m) {
-						averages[m][k] += 2.0 * gauss[q] * mu * channel(a[m], k);
-					}
-					const double bound = c.op == OverlayOperator::MixOver ? (1.0 - c.weight) * channel(a[0], k) + c.weight * channel(a[1], k)
-																		  : (std::min)(1.0, c.weight * channel(a[1], k) + channel(a[0], k));
-					worstDirectional = (std::max)(worstDirectional, channel(a[2], k) - bound);
+		const uint32_t pairs = static_cast<uint32_t>(Directions().size());
+		for (const bool stored : {false, true}) {
+			std::vector<std::wstring> defines{L"MATERIALS_FORM_MAX_CLOSURES=4"};
+			if (stored) defines.push_back(L"MATERIALS_STORED_LAYER_SCALES=1");
+			const std::vector<uint8_t> shader = Shader(kLight, defines);
+			const std::vector<uint32_t> before = Run(shader, cases, pool, dirs, size_t(n) * pairs * 6, n);
+			const std::vector<uint32_t> source = Run(shader, sourceCases, sourcePool, dirs, size_t(n) * pairs * 6, n);
+			const std::vector<uint32_t> after = Run(shader, blended, blendedPool, dirs, size_t(n) * pairs * 6, n);
+			Worst worst[4];
+			for (uint32_t i = 0; i < n; ++i) {
+				if (blended[size_t(i) * kStoredWords] == 0u) continue;
+				const uint32_t k = i / count;
+				double difference = 0.0, brightness = 0.0;
+				for (uint32_t d = 0; d < pairs; ++d) {
+					const auto light = [&](const std::vector<uint32_t> &v) {
+						const uint32_t *w = v.data() + (size_t(i) * pairs + d) * 6;
+						return Vec3{D(w[0]) + D(w[3]), D(w[1]) + D(w[4]), D(w[2]) + D(w[5])};
+					};
+					const Vec3 expect = weights[k] < 0.5 ? light(before) : light(source), got = light(after); // the nearest end
+					const double brightest = (std::max)({expect.x, expect.y, expect.z}), e = Diff(got, expect);
+					if (k < 2 || !std::isfinite(e)) worst[k].Add(std::isfinite(e) ? e / (brightest + 0.02) : 1.0e9, std::format("{} pair {}", surfaces[i % count].first, d));
+					difference += e;
+					brightness += brightest;
 				}
+				if (k >= 2 && smooth[i % count]) worst[k].Add(difference / (brightness + 0.02 * pairs), surfaces[i % count].first); // over the pairs
 			}
-			double worstAverage = -1.0, worstUnfitted = -1.0;
-			for (int k = 0; k < 3; ++k) {
-				const double bound = c.op == OverlayOperator::MixOver ? (1.0 - c.weight) * averages[0][k] + c.weight * averages[1][k]
-																	  : (std::min)(1.0, c.weight * averages[1][k] + averages[0][k]);
-				worstAverage = (std::max)(worstAverage, averages[2][k] - bound);
-				worstUnfitted = (std::max)(worstUnfitted, averages[3][k] - bound);
+			std::printf("blend: %u surfaces (%u/%u/%u/%u of one to four closures; %u do not blend in place) x %u direction pairs, %s layer scales: weight 0 within "
+						"%.3g (%s), weight 1 within %.3g (%s), 0.01 within %.3g (%s), 0.99 within %.3g (%s)\n",
+						count, shapes[1] / 4, shapes[2] / 4, shapes[3] / 4, shapes[4] / 4, picked, pairs, stored ? "stored" : "computed", worst[0].value, worst[0].where.c_str(),
+						worst[1].value, worst[1].where.c_str(), worst[2].value, worst[2].where.c_str(), worst[3].value, worst[3].where.c_str());
+			if (worst[0].value > 2.0e-2) Fail(std::format("blend: weight 0 changes the surface by {:.3g} ({})", worst[0].value, worst[0].where));
+			if (worst[1].value > 2.0e-2) Fail(std::format("blend: weight 1 is not the source by {:.3g} ({})", worst[1].value, worst[1].where));
+			for (const uint32_t k : {2u, 3u}) {
+				if (worst[k].value > 0.1) Fail(std::format("blend: weight {} is {:.3g} from the end beside it ({}): a band's edge would show", weights[k], worst[k].value, worst[k].where));
 			}
-			excess[j] = {worstAverage, worstDirectional, worstUnfitted};
-			if (std::getenv("MATERIALS_SURFACE_DEBUG") && worstAverage > 0.01) {
-				std::string ops;
-				for (const FitOp &op : c.overlayPlan.ops) {
-					ops += std::format(" {} {},{}", FitOpKindName(op.kind), op.first, op.second);
-				}
-				std::printf("  energy %s: plan%s; average program %.4f source %.4f unfitted %.4f fitted %.4f (green)\n", c.name.c_str(), ops.c_str(),
-							averages[0][1], averages[1][1], averages[3][1], averages[2][1]);
-			}
-		});
-		// A plan that moves a closure across a cover (Sink, Fold) is not average-preserving: Materials_Fit.md §6 measures a sink
-		// plan's albedo gain at +0.142 (MixOver(Layer(coat, dielectric), soil)) and folds at up to +0.31, against 0.002-0.1 for
-		// merges. The 0.02 average bound holds for merge-only plans (the fit matches averages, §3); a plan with a cover move is held
-		// to the fit's tested bound, as the directional albedo is (D46, OP7.6b: over_budget's fuzz MixOver plan sinks the source
-		// under both covers and gains 0.063).
-		Worst unfittedAverage, coverAverage;
-		for (size_t j = 0; j < interior.size(); ++j) {
-			const bool coverMove = std::ranges::any_of(cases[interior[j]].overlayPlan.ops, [](const FitOp &op) {
-				return op.kind == FitOpKind::Sink || op.kind == FitOpKind::Fold;
-			});
-			(coverMove ? coverAverage : average).Add(excess[j][0], cases[interior[j]].name);
-			directional.Add(excess[j][1], cases[interior[j]].name);
-			unfittedAverage.Add(excess[j][2], cases[interior[j]].name);
 		}
-		std::printf("compose: energy: the unfitted composition's average albedo above the bound by at most %.3g (%s): the quadrature's floor\n",
-					unfittedAverage.value, unfittedAverage.where.c_str());
-		std::printf("compose: energy over %zu interior cases: average albedo above its bound by at most %.3g with merge-only plans (%s), %.3g with a "
-					"cover move (%s); directional by %.3g (%s)\n",
-					interior.size(), average.value, average.where.c_str(), coverAverage.value, coverAverage.where.c_str(), directional.value,
-					directional.where.c_str());
-		// The composition itself is exact (linear in w); a merge-only plan adds at most 0.011 on these fixtures (measured 2026-12-12,
-		// OP7.1: a drop renormalizing the remaining weights), hence 0.02.
-		if (unfittedAverage.value > 1.0e-9) {
-			Fail(std::format("compose: the unfitted composition's average albedo is above its bound by {:.3g} ({})", unfittedAverage.value, unfittedAverage.where));
-		}
-		if (average.value > 2.0e-2) {
-			Fail(std::format("compose: the average albedo is above its bound by {:.3g} ({})", average.value, average.where));
-		}
-		if (coverAverage.value > 0.11) {
-			Fail(std::format("compose: the average albedo of a plan with a cover move is above its bound by {:.3g}, beyond the fit's tested bound ({})",
-							 coverAverage.value, coverAverage.where));
-		}
-		if (directional.value > 0.11) {
-			Fail(std::format("compose: the directional albedo is above its bound by {:.3g}, beyond the fit's tested bound ({})", directional.value, directional.where));
-		}
+		if (shapes[2] == 0 || shapes[3] == 0 || shapes[4] == 0 || picked == 0 || picked > count / 2) Fail("blend: the surfaces do not cover the shapes");
 	}
 
 	// Overlay weight policies (OP7.1; ORGMaterials/OverlaySources.h): surfaceOverlayPolicy.hlsli against OverlayWeight over sweeps of
@@ -1642,133 +1498,6 @@ namespace {
 		std::printf("policy: %u cases, %u bit-equal, within %.3g (%s)\n", n, exact, e.value, e.where.c_str());
 		if (e.value > 1.0e-6) {
 			Fail(std::format("policy: the GPU's weight differs from OverlayWeight by {:.3g} ({})", e.value, e.where));
-		}
-	}
-
-	// Transmission through composition (Materials_Cutover.md stage 6b): a blended program's coverage C and occupied
-	// transmittance U survive MaterialsComposeOverlay by slabCompose's rules, so an overlaid blended surface is not opaque. Mix
-	// lerps C and U; a Layer of top t (the source, weighted w) over bottom b has C = Ct + Cb (1 - Ct) and
-	// U = Ut (1 - Cb) + Ub (1 - Ct) + Ut Ub (SlabCompose.h CoverageStatistics).
-	void TestComposeTransmission(const std::vector<Fixture> &fixtures) {
-		const Fixture *base = nullptr;
-		for (const Fixture &f : fixtures) {
-			if (!f.registered && f.form.closures.size() + 1 <= kMaxClosures) {
-				base = &f;
-				break;
-			}
-		}
-		if (!base) {
-			Fail("compose transmission: no fixture");
-			return;
-		}
-		struct Case {
-			double programC;
-			Vec3 programU;
-			double sourceC;
-			Vec3 sourceU;
-			OverlayOperator op;
-			double weight;
-		};
-		std::vector<Case> cases;
-		for (const OverlayOperator op : {OverlayOperator::MixOver, OverlayOperator::LayerOver}) {
-			for (const double w : {0.25, 0.5}) {
-				cases.push_back({0.5, {0.1, 0.2, 0.3}, 1.0, Splat(0.0), op, w});  // an opaque overlay on a blended surface
-				cases.push_back({0.4, Splat(0.0), 0.6, {0.3, 0.2, 0.1}, op, w}); // a tinted overlay on a plain blended surface
-			}
-		}
-		std::vector<uint32_t> programs, sources, aux;
-		const auto put = [](std::vector<uint32_t> &words, size_t at, double c, Vec3 u) {
-			words[at + 4] = F(c);
-			words[at + 9] = F(u.x), words[at + 10] = F(u.y), words[at + 11] = F(u.z);
-		};
-		for (const Case &c : cases) {
-			const size_t at = programs.size();
-			PutForm(programs, AsSurface(base->form));
-			put(programs, at, c.programC, c.programU);
-			PutForm(sources, OverlaySource(false));
-			put(sources, at, c.sourceC, c.sourceU);
-			aux.push_back(static_cast<uint32_t>(c.op));
-			aux.push_back(F(c.weight));
-			aux.push_back(F(0.3));
-			PutOps(aux, FitPlan{});
-			PutOps(aux, FitPlan{});
-		}
-		const uint32_t n = static_cast<uint32_t>(cases.size());
-		const std::vector<uint32_t> out = Run(Shader(kCompose), programs, aux, sources, n * kFormWords, n);
-		double worst = 0.0, mostCovered = 0.0;
-		for (uint32_t i = 0; i < n; ++i) {
-			const Case &c = cases[i];
-			double C;
-			Vec3 U;
-			if (c.op == OverlayOperator::MixOver) {
-				C = c.programC * (1.0 - c.weight) + c.sourceC * c.weight;
-				U = c.programU * (1.0 - c.weight) + c.sourceU * c.weight;
-			} else {
-				const double ct = c.sourceC * c.weight, cb = c.programC;
-				const Vec3 ut = c.sourceU * c.weight, ub = c.programU;
-				C = ct + cb * (1.0 - ct);
-				U = ut * (1.0 - cb) + ub * (1.0 - ct) + Vec3{ut.x * ub.x, ut.y * ub.y, ut.z * ub.z};
-			}
-			const uint32_t *w = out.data() + i * kFormWords;
-			const double gotC = D(w[4]);
-			const Vec3 gotU{D(w[9]), D(w[10]), D(w[11])};
-			worst = (std::max)({worst, std::abs(gotC - C), std::abs(gotU.x - U.x), std::abs(gotU.y - U.y), std::abs(gotU.z - U.z)});
-			mostCovered = (std::max)(mostCovered, gotC);
-		}
-		std::printf("compose transmission: %u cases, C and U within %.3g of slabCompose's rules, coverage at most %.3f\n", n, worst, mostCovered);
-		if (worst > 1.0e-5) {
-			Fail(std::format("compose transmission: C or U differs by {:.3g}", worst));
-		}
-		if (mostCovered >= 1.0) {
-			Fail("compose transmission: an overlaid blended surface came out opaque");
-		}
-	}
-
-	// MaterialsComposeOverlayClosure (the overlay form pass's, in place; Materials_Cutover.md D198) gives MaterialsComposeOverlay's form
-	// word for word: node ids, links, weights, closures and transmission, for a source of one closure.
-	void TestComposeClosure(const std::vector<Fixture> &fixtures) {
-		std::vector<uint32_t> programs, sources, aux;
-		uint32_t n = 0;
-		size_t most = 0;
-		const auto add = [&](const NormalForm &form) {
-			if (form.closures.empty() || form.closures.size() + 1 > kMaxClosures) return;
-			most = (std::max)(most, form.closures.size());
-			for (const OverlayOperator op : {OverlayOperator::MixOver, OverlayOperator::LayerOver}) {
-				for (const double w : {0.25, 0.5, 1.0}) {
-					PutForm(programs, AsSurface(form));
-					PutForm(sources, OverlaySource(false));
-					aux.push_back(static_cast<uint32_t>(op));
-					aux.push_back(F(w));
-					aux.push_back(F(0.3));
-					PutOps(aux, FitPlan{});
-					PutOps(aux, FitPlan{});
-					++n;
-				}
-			}
-		};
-		for (const Fixture &f : fixtures) {
-			if (!f.registered) add(f.form);
-		}
-		if (n == 0) {
-			Fail("compose closure: no fixture");
-			return;
-		}
-		const std::vector<uint32_t> out = Run(Shader(kComposeClosure), programs, aux, sources, 2 * n * kFormWords, n);
-		uint32_t different = 0;
-		std::string first;
-		for (uint32_t i = 0; i < n; ++i) {
-			const uint32_t *general = out.data() + 2 * i * kFormWords;
-			const uint32_t closures = kFormHead + kFormNode * kMaxNodes; // the first closure's word
-			for (uint32_t k = 0; k < kFormWords; ++k) {
-				// The nodes and closures past the form's are what the input held there (zeros here, the empty form in the pass).
-				const bool used = k < kFormHead || (k < closures ? (k - kFormHead) / kFormNode < general[1] : (k - closures) / kFormClosure < general[0]);
-				if (!used || general[k] == general[kFormWords + k]) continue;
-				if (different++ == 0) first = std::format("case {} word {}: {:08x} vs {:08x}", i, k, general[k], general[kFormWords + k]);
-			}
-		}
-		std::printf("compose closure: %u cases (programs of up to %zu closures), %u words differ %s\n", n, most, different, first.c_str());
-		if (different != 0) {
-			Fail(std::format("compose closure: {} words differ from MaterialsComposeOverlay's ({})", different, first));
 		}
 	}
 
@@ -2230,9 +1959,7 @@ int main(int argc, char **argv) {
 			TestFit(fixtures);
 			TestPendingMerge();
 		}
-		if (run("compose")) TestCompose(fixtures);
-		if (run("compose")) TestComposeTransmission(fixtures);
-		if (run("compose") && !g_registered) TestComposeClosure(fixtures);
+		if (run("compose") && !g_registered) TestBlend(fixtures);
 		if (run("compose")) TestPolicy();
 		if (run("lighting")) TestLighting(fixtures);
 		if (run("sampling")) TestSampling(fixtures);

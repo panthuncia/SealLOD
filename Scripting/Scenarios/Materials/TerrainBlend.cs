@@ -44,6 +44,8 @@ public sealed class TerrainBlend : Scenario
     const double TerrainHeightScale = 0.1;
     // The cs step's depth push and view-depth band (world units).
     const float CsBand = 0.25f;
+    // TB_PICK=1: the band picks one of the two surfaces per pixel (kOverlayFlagPick) instead of blending their parameters.
+    static readonly bool Pick = Environment.GetEnvironmentVariable("TB_PICK") == "1";
 
     // demo.terrain's heightfield (BasicRenderer.cpp).
     static double Height(double x, double z) => HeightScale * (Math.Sin(0.9 * x) * Math.Cos(0.7 * z) + 0.4 * Math.Sin(2.3 * x + 1.1 * z));
@@ -109,7 +111,7 @@ public sealed class TerrainBlend : Scenario
         new[] { "rock", "layered" }.Select(name => (object)new
         {
             @object = name, source = "terrain", policy = "height", offset, band,
-            source_a = new[] { 0.0, terrainHeight },
+            source_a = new[] { 0.0, terrainHeight }, pick = Pick,
         });
 
     // Both spheres: the view-depth policy over the band below the terrain along the view, lit at the terrain's surface.
@@ -117,7 +119,7 @@ public sealed class TerrainBlend : Scenario
         new[] { "rock", "layered" }.Select(name => (object)new
         {
             @object = name, source = "terrain", policy = "view_depth", offset = 0.0, band, light_at_source = true,
-            source_a = new[] { 0.0, 0.0 },
+            source_a = new[] { 0.0, 0.0 }, pick = Pick,
         });
 
     static void Overlay(ScenarioContext ctx, IEnumerable<object> requests)

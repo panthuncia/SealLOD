@@ -6,14 +6,13 @@
 #define MATERIALS_SURFACE_TEST_DECODE 1   // CPU-encoded records: decode, re-encode
 #define MATERIALS_SURFACE_TEST_ENCODE 2   // forms: encode
 #define MATERIALS_SURFACE_TEST_FIT 3      // forms and op lists: apply
-#define MATERIALS_SURFACE_TEST_COMPOSE 4  // program and source forms, operator, weight, plans: compose, fit
+#define MATERIALS_SURFACE_TEST_BLEND 4    // CPU-encoded records, sources and weights: the runtime blend, in place
 #define MATERIALS_SURFACE_TEST_LIGHT 5    // CPU-encoded records and directions: decode, prepare, evaluate
 #define MATERIALS_SURFACE_TEST_EMISSION 6 // forms and views: N8 emission
 #define MATERIALS_SURFACE_TEST_COST 7     // instruction counts only: one decode, prepare and MATERIALS_SURFACE_TEST_LIGHTS lights
 #define MATERIALS_SURFACE_TEST_MERGE 8    // one-closure forms (target, source) and a weight: the pending Parameter-mode merge
 #define MATERIALS_SURFACE_TEST_SAMPLE 9   // CPU-encoded records and views: the path tracer's sampling (surfaceSampling.hlsli)
 #define MATERIALS_SURFACE_TEST_POLICY 10  // overlay weight policies (surfaceOverlayPolicy.hlsli) against OverlayWeight
-#define MATERIALS_SURFACE_TEST_COMPOSE_CLOSURE 11 // MaterialsComposeOverlayClosure against MaterialsComposeOverlay
 
 StructuredBuffer<uint> cases : register(t0);
 StructuredBuffer<uint> aux : register(t1);
@@ -52,8 +51,11 @@ static uint g_poolBase = 0u;
 
 #include "MaterialsShaders/include/surfaceRecord.hlsli"
 #include "MaterialsShaders/include/surfaceFit.hlsli"
-#include "MaterialsShaders/include/surfaceCompose.hlsli"
-#include "MaterialsShaders/include/surfaceComposeClosure.hlsli"
+#if MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_BLEND
+#define MATERIALS_BLEND_POOL_LOAD(address) results[g_poolBase + (address)]
+#define MATERIALS_BLEND_POOL_STORE(address, value) results[g_poolBase + (address)] = (value)
+#include "MaterialsShaders/include/surfaceBlend.hlsli"
+#endif
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
 #include "MaterialsShaders/include/surfaceOverlayPolicy.hlsli"
@@ -325,64 +327,42 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     ApplyOps(f, i * 17u);
 #endif
     WriteForm(i * FORM_WORDS, f);
-#elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COMPOSE
-    // cases: program forms; second: source forms; aux per case: operator, weight, thickness, then the program's plan (count,
-    // 16 ops), then the overlay plan (count, 16 ops). The kernel's order: compose (endpoints branch), fit.
-    if (i >= CaseCount())
+#elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_BLEND
+    // second per case: the source's diffuse, F0, roughness, diffuse roughness, normal, and the weight (12 words). Output per case: the
+    // stored pixel (a header of 0: it does not blend in place); the pool after every case.
+    const uint n = CaseCount();
+    if (i >= n)
     {
         return;
     }
-    const MaterialsForm program = ReadForm(cases, i * FORM_WORDS);
-    const MaterialsForm source = ReadForm(second, i * FORM_WORDS);
-    const uint at = i * 37u;
-    const uint op = aux[at];
-    const float weight = asfloat(aux[at + 1u]);
-    const float thickness = asfloat(aux[at + 2u]);
-    // One fit call site: the plan is chosen by the branch (inlining ApplyOps per branch doubles the shader; WARP's JIT time
-    // follows its size).
-    MaterialsForm f;
-    uint plan = at + 3u;
-    const uint endpoint = MaterialsComposeEndpoint(op, weight, program, source);
-    if (endpoint == MATERIALS_COMPOSE_PROGRAM)
+    g_poolBase = n * 18u;
+    [loop]
+    for (uint k = 0; k < RECORD_CAP; ++k)
     {
-        f = program;
+        const uint address = MaterialsRecordAddress(cases[i * 18u + 17u], k);
+        results[g_poolBase + address] = aux[address];
     }
-    else if (endpoint == MATERIALS_COMPOSE_SOURCE)
+    const uint header = cases[i * 18u];
+    MaterialsBlendLobe source;
+    source.diffuse = ReadFloat3(second, i * 12u);
+    source.f0 = ReadFloat3(second, i * 12u + 3u);
+    source.roughness = asfloat(second[i * 12u + 6u]);
+    const float sigma = asfloat(second[i * 12u + 7u]);
+    const float3 normal = ReadFloat3(second, i * 12u + 8u);
+    const float w = asfloat(second[i * 12u + 11u]);
+    MaterialsEncodedSurface e;
+    e.header = MaterialsBlendsInPlace(header, cases[i * 18u + 17u]) ? header : 0u;
+    e.baseColorOpacity = ReadFloat4(cases, i * 18u + 1u);
+    e.normalRoughness = ReadFloat4(cases, i * 18u + 5u);
+    e.specularAo = ReadFloat4(cases, i * 18u + 9u);
+    e.emissive = ReadFloat4(cases, i * 18u + 13u);
+    e.recordWords = cases[i * 18u + 17u]; // the record's offset, as ReadStored takes it
+    if (e.header != 0u)
     {
-        f = source;
-        plan = ~0u;
+        MaterialsBlendGuides(e.baseColorOpacity, e.normalRoughness, e.specularAo, e.emissive, source, normal, float4(0.0f.xxx, sigma), 1.0f, 1.0f, w);
+        MaterialsBlendRecord(header, e.recordWords, source, sigma, normal, w);
     }
-    else
-    {
-        f = MaterialsComposeOverlay(program, source, op, weight, thickness);
-        plan = at + 20u;
-    }
-    if (plan != ~0u)
-    {
-        ApplyOps(f, plan);
-    }
-    WriteForm(i * FORM_WORDS, f);
-#elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COMPOSE_CLOSURE
-    // The compose mode's inputs, each source cut to its first closure alone. Output per case: the general function's form, then the
-    // in-place one's.
-    if (i >= CaseCount())
-    {
-        return;
-    }
-    const uint at = i * 37u;
-    MaterialsForm f = ReadForm(cases, i * FORM_WORDS);
-    MaterialsForm source = MaterialsFormEmpty();
-    source.closures[0] = ReadForm(second, i * FORM_WORDS).closures[0];
-    source.weight[0] = 1.0f;
-    source.alive[0] = true;
-    source.closureCount = 1u;
-    source.nodeCount = 1u;
-    source.root = 0;
-    MaterialsForm general = MaterialsComposeOverlay(f, source, aux[at], asfloat(aux[at + 1u]), asfloat(aux[at + 2u]));
-    general.emission = f.emission; // the pass sets it after
-    WriteForm(2u * i * FORM_WORDS, general);
-    MaterialsComposeOverlayClosure(f, source.closures[0], aux[at], asfloat(aux[at + 1u]), asfloat(aux[at + 2u]));
-    WriteForm((2u * i + 1u) * FORM_WORDS, f);
+    WriteEncoded(i * 18u, e);
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_LIGHT
     // aux: the pool; second: direction pairs (L, V) as float4 pairs, shared by every case. Output per case and pair: f cos
     // diffuse, specular (6 words).

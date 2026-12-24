@@ -48,7 +48,11 @@ bool BrTerrainOverlayDistance(MaterialsOverlayQuery q, MaterialsOverlayRecord r,
         return false;
     }
     float terrainBlendHeight = 0.0f;
-    if (r.a.y != 0.0f)
+    if (q.bound)
+    {
+        terrainBlendHeight = max(r.a.y, 0.0f); // the layers' height is in [0, 1]
+    }
+    else if (r.a.y != 0.0f)
     {
         const float3 position = float3(q.positionWS.x, surfaceHeight, q.positionWS.z);
         terrainBlendHeight = r.a.y * TerrainSampleGeometricHeightRvtOnlyOrDirectFallback(terrainSet, position, q.dpdxWS, q.dpdyWS);

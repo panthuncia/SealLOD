@@ -540,7 +540,6 @@ namespace br::render {
 		};
 		std::unordered_map<uint64_t, ObjectOverlay> m_objectOverlayRows; // opted-in object -> its source and rows
 		std::unordered_map<uint32_t, std::map<std::string, uint32_t>> m_composeRows; // material row -> per source, opted-in objects drawing it
-		std::shared_ptr<const ::org::materials::OverlaySourceSet> m_composeSourceSet; // the sources the runtime's compose plans are for
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::org::materials::ProgramRuntime::Values> m_dynamicValues; // per material row

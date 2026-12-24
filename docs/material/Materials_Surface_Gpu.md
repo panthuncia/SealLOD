@@ -16,8 +16,7 @@ Today's slab files stay as they are until stage 2.
 | `surfaceRecord.hlsli` | Layout 7 encode and decode, the lighting class (§3) | `SlabRecord.cpp` |
 | `surfaceKinds.hlsli` | A form closure as a slab closure and as a cover | `SlabNormalForm.cpp` LeafCover |
 | `surfaceFit.hlsli` | Fit operations and pending merges (§4) | `SlabFit.cpp` ApplyFitPlan |
-| `surfaceCompose.hlsli` | MixOver and LayerOver (§5) | `SlabFit.cpp` ComposeOverlay |
-| `surfaceComposeClosure.hlsli` | The same for a source of one closure, in place (the overlay form pass; Cutover W307) | `SlabFit.cpp` ComposeOverlay |
+| `surfaceBlend.hlsli` | An overlay source blended into a stored surface in place ([Materials_Runtime_Blend.md](Materials_Runtime_Blend.md)) | `studies/SlabBlendStudy.cpp` |
 | `surfaceLighting.hlsli` | The N4 state sum, the N8 emission, the simple class (§6) | `SlabNormalForm.cpp` NormalFormModel |
 | `materialKernel.hlsli` | The fitted kernel (§7) | `MaterialCompiler` FitForm |
 
@@ -89,10 +88,9 @@ A form with no closure left is stored as a black simple pixel.
 
 ## 4. The fit
 
-Two ways run a plan, over the same closure math (`MaterialsFitMergeLeaves`, `MaterialsFitFoldLeaf`):
-- the kernel runs steps the compiler resolved (`MaterialsFitApplyStep`): it knows the shape and the plan, so every closure id is a
-  constant, every array stays in registers and nothing walks the tree;
-- the compose pass gets its plan at run time and runs `MaterialsFitApplyOp` over the form's links.
+The kernel runs steps the compiler resolved (`MaterialsFitApplyStep`): it knows the shape and the plan, so every closure id is a
+constant, every array stays in registers and nothing walks the tree. `MaterialsFitApplyOp` runs an op over the form's links instead, by
+the same closure math (`MaterialsFitMergeLeaves`, `MaterialsFitFoldLeaf`); only the tests use it since the compose pass stopped fitting.
 
 `MaterialsFitApplyOp(form, op)` runs one plan op. The op word is `kind | first << 8 | second << 16`, and the kinds are
 `MATERIALS_FIT_*`: Merge, Fold (with the rotate), Sink, DropVariant and ToSlab.
@@ -142,18 +140,8 @@ All 27 fixture programs match.
 
 ## 5. Composition
 
-`MaterialsComposeOverlay(program, source, op, weight, thickness)` lays the result out as `ComposeOverlay` does:
-
-| Operator | Root | Closures | Splits |
-|---|---|---|---|
-| MixOver | a new Mix of weight 1 | the program's first (scaled 1 - w), then the source's (scaled w) | the root, the program's, the source's |
-| LayerOver | a new Layer of weight 1 | the source's first (the top, scaled c, crossing d where it had none), then the program's | the root, the source's, the program's |
-
-Both inputs must be fresh forms. `MaterialsComposeEndpoint` takes the N10 and N11 branches:
-- w ≤ 0 (either operator) gives the program alone, fitted with its own preset plan;
-- MixOver at w ≥ 1 gives the source alone, with no plan.
-
-Every other weight composes the two forms and fits the result with the overlay plan.
+Overlay sources (the terrain) blend into the stored surface after evaluation, in place: [Materials_Runtime_Blend.md](Materials_Runtime_Blend.md). Until 2026-12-24 the
+compose pass decoded the surface, added the source's closure and fitted the result by a plan (`surfaceCompose.hlsli`, `ComposePlans.h`).
 
 ## 6. Lighting and emission
 
@@ -197,7 +185,7 @@ program's presets; `kFitPresetCount` selects SurfaceLite. Raster paths pass `kFi
 1. `MaterialsEvaluateKernel` produces the generated `Surface`.
 2. `MaterialsKernelForm` applies the pending merges and builds the tree from `kClosurePaths` and `kSplitKinds`.
 3. (Compose was a kernel step here until OP7.6; it is now the module's compose pass after evaluation,
-   `materialOverlayCompose.hlsl`, with plans as data, `ComposePlans.h`.)
+   `materialOverlayCompose.hlsl`.)
 4. `MaterialsFormFoldEmission(form, v)` folds the emission.
 5. The kernel runs the chosen plan's steps, unrolled (section 4), and takes the tree they leave from the program's constants. The preset
    must be a compile-time constant.
@@ -230,7 +218,7 @@ DXIL instructions across the fixtures (cs_6_2):
 |---|---|---|
 | record | CPU encode → GPU decode → GPU re-encode; GPU encode → CPU decode. 400 random surfaces (glints, normals) and the fixtures. | Decoded values within 1.6e-7. Re-encoded records bit-exact 427/427. GPU encode: headers 427/427, records bit-equal 423/427 (the other 4 differ by rounding), decoded values within 4.7e-5. |
 | fit | GPU plans vs `ApplyFitPlan`: 118 random plans and 26 fixture presets with SurfaceLite. Pending merges vs MergeClosures (192 pairs). | Parameters within 9.8e-4; response within 1e-4 relative. Merges within 1.1e-5. |
-| compose | Compose and fit vs `ComposeOverlay` + `ApplyFitPlan`, and the endpoint branches. Fixtures × {slab, fuzz} source × operator × {high, medium} × w ∈ {0, 1e-4, 0.5, 1-1e-4, 1}. | 540 cases. Endpoints within 2.2e-5, interior within 2.4e-4. The GPU adds at most 7.9e-4 to the CPU's own jump at an endpoint. |
+| compose | The blend over 244 stored surfaces (one to four closures) with a source of its own each, lit by the GPU with stored and computed layer scales, at w = 0, 0.01, 0.99 and 1; the weight policies. | w = 0 is the surface (3.5e-7), w = 1 the source (0.0021), and 0.01 and 0.99 are within 0.092 of the end beside them. |
 | lighting | Decode + prepare + evaluate vs NormalFormModel. 160 random surfaces (a quarter with full tops), coat-over-mix sweeps and the fixtures; 24 direction pairs. | Within 0.0064 relative (+0.02 floor). 65 surfaces carry the state-sum flag. |
 | emission | `MaterialsFormEmissionAt` vs `NormalFormModel::Emission`. 120 forms with up to 6 closures, 24 views. | Within 1.2e-4. |
 | cost | DXIL instruction counts for each lighting class (§6) | Reported only |
@@ -259,7 +247,6 @@ Test traps:
 | G6 | Each plan runs from one op-loop call site | The op body is large; a second call site doubled the compose shader and its WARP time (27 s to 12 s) |
 | G7 | The glint variant has one call site per light | About 4.9k instructions less per extra closure |
 | G8 | N8's emission is folded before the fit | The fit's merges would otherwise move emission through covers |
-| G9 | An overlay with no plan is ignored | Composing without a plan can exceed the record's 4 closures |
 | G10 | The kernel drops glints without a host hook | The glint context needs the host's UV footprint |
 | G11 | The form's capacity comes from preprocessor macros in the program file | The surface files size arrays and test sizes with `#if` |
 | G12 | A shape mismatch replans on the generated shape and warns | Plan ids must name the generated nodes; no fixture triggers it |

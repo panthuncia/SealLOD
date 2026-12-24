@@ -3802,12 +3802,12 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 else if (policy == "view_depth") binding->policy = ::org::materials::OverlayPolicy::ViewDepth;
                 else throw std::runtime_error("material.overlay: policy is 'constant', 'height' or 'view_depth'");
                 if (request.args.value("light_at_source", false)) binding->flags |= ::org::materials::kOverlayFlagLightAtSource;
+                if (request.args.value("pick", false)) binding->flags |= ::org::materials::kOverlayFlagPick;
                 binding->weight = request.args.value("weight", 1.0f);
                 binding->offset = request.args.value("offset", 0.0f);
                 binding->band = request.args.value("band", 0.0f);
                 if (request.args.contains("height_scale"))
                     throw std::runtime_error("material.overlay: height_scale is gone (blend.height is not read; OP7.6)");
-                binding->thickness = request.args.value("thickness", 0.0f);
                 const auto four = [&](const char* name, std::array<float, 4>& out) {
                     if (!request.args.contains(name)) return;
                     const auto& v = request.args.at(name);

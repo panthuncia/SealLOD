@@ -71,8 +71,7 @@ includes `materialKernel.hlsli`.
   `ResolveFitPlan`): `kFitStepStart` and `kFitSteps` (merges and folds on fixed closure ids), `kFitNodes` and `kFitRoots` (the tree the
   plan leaves). `kFitMaxSteps` is the longest plan, a scalar the kernel tests so a program with none compiles no fit step. Before the namespace, the macros
   `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form; a program with a fold defines them before its includes
-  (generator 23), since `materialFold.hlsli` includes the surface files ahead of the kernel and sizes the form by them. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
-  composition's plans are data, `ComposePlans.h`.)
+  (generator 23), since `materialFold.hlsli` includes the surface files ahead of the kernel and sizes the form by them. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12.)
   `mp_<key>_FORM_SINGLE_COVER 1` is there when the form has four or more closures of which one lies in a Layer's top, and no overlay
   plans (generator 29): the record's encoder then compiles the closed form of the layer scales alone (Materials_Storage_Layout.md section 5.7).
   `mp_<key>_EXTENSION_KINDS` (generator 24, every program) is the mask of the extension kinds the closures can hold, bit n for
@@ -317,8 +316,8 @@ occupancy and capture): the surface slice's C and U as `float4(U, C)`, without t
 feedback. The fit and the fold keep C and U, so they equal the fitted tree's.
 
 Compose (OP7.1-OP7.5) was a kernel step under `MATERIALS_KERNEL_COMPOSE`, with overlay plans generated into the program.
-OP7.6 deleted it: composition runs after evaluation in the module's compose pass (`materialOverlayCompose.hlsl`; the Materials
-README, "Composition"), and the kernel knows no source. The `height` policy reads the source's signed distance alone
+OP7.6 deleted it: composition runs after evaluation in the module's compose pass (`materialOverlayCompose.hlsl`;
+[Materials_Runtime_Blend.md](Materials_Runtime_Blend.md)), and the kernel knows no source. The `height` policy reads the source's signed distance alone
 (`blend.height` went with the kernel step).
 
 The host implements the file `MATERIALS_PROGRAM_HOST_FILE` names (BasicRenderer's is `MaterialsHost/materials_program_host.hlsli`).

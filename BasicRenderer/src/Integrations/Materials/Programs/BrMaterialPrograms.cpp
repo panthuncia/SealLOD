@@ -742,8 +742,7 @@ namespace br::render {
 
 	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<BrModulePublicationService> publication,
 		std::shared_ptr<::org::materials::Module> module)
-		: m_runtime(::org::materials::ProgramRuntime::Config{ .retireIdleCommits = RetireIdleCommits(), .hostFreesInstances = true,
-			.composeBudget = MaterialQualityTier().budget }), m_publication(std::move(publication)),
+		: m_runtime(::org::materials::ProgramRuntime::Config{ .retireIdleCommits = RetireIdleCommits(), .hostFreesInstances = true }), m_publication(std::move(publication)),
 		  m_module(std::move(module)) {
 		if (!m_publication) throw std::runtime_error("the material program table needs the renderer's module publication service");
 		if (!m_module) throw std::runtime_error("the material program table needs the materials module");
@@ -1159,15 +1158,6 @@ namespace br::render {
 		// until it is in.
 		EnsureProxyProgram();
 		UpdateHostValueRanges();
-		// The compose pass's plans (OP7.6): every program's for each registered Field source, remade when a source registers.
-		if (auto sources = MaterialOverlaySources(); sources != m_composeSourceSet) {
-			std::vector<::org::materials::ProgramRuntime::ComposeSource> compose;
-			for (const ::org::materials::OverlaySourceDesc& source : sources->Sources())
-				compose.push_back({ ::org::materials::OverlaySourceId(source.name), source.shape });
-			m_runtime.SetComposeSources(std::move(compose));
-			m_composeSourceSet = std::move(sources);
-			m_dirty = true;
-		}
 		m_runtime.FreeReleased(m_publication->CompletedRootRevision());
 		for (const uint32_t index : m_runtime.Tick()) {
 			auto& program = m_programs[index];

@@ -1,5 +1,9 @@
 # Mesh-into-terrain blending: is the current design the right one?
 
+**Superseded in part, 2026-12-24.** The compose pass no longer adds a closure and refits: it blends in place
+([Materials_Runtime_Blend.md](Materials_Runtime_Blend.md)). Community Shaders has changed too: its objects now read the terrain's virtual texture in their own shader and
+lerp parameters above the ground, so §1's description of its depth-pushed alpha blend is of an older version.
+
 Written 2026-12-14, during OP7.5, as a read-only study: nothing was built or run. The owner answered §8 the same day,
 accepting every recommendation (§9); R0 was built in OP7.5, R1-R3 in OP7.6a and R4-R5 in OP7.6b (Materials_Overhaul_Plan.md §11.2, §17; the opt-out default of answer 2 is not built, W74). It
 answers the owner's question of 2026-12-14:

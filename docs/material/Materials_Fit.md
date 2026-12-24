@@ -139,7 +139,8 @@ closures and splits of weight 0, so a program has one shape. The test checks tha
   and folds are.
 - Depth prefers the innermost pair; distance prefers the nearest pair.
 
-**Overlay plans (OD19).** `PlanOverlayFit(program, source, op, budget)` plans the composed shape. `ComposeOverlay`
+**Overlay plans (OD19).** No pass runs them since 2026-12-24 ([Materials_Runtime_Blend.md](Materials_Runtime_Blend.md)); the compiler still makes them for `CompileOptions::overlays`.
+`PlanOverlayFit(program, source, op, budget)` plans the composed shape. `ComposeOverlay`
 builds that shape without the endpoint branches, so it does not depend on `w`. The policy is **source-first**: use only
 operations that touch a source closure and vanish at both endpoints. Then `w → 0` gives the program and `w → 1` gives
 the source, exactly.
@@ -286,7 +287,7 @@ Only medium has one: 350, which two closures, a cover and one extension fit (310
 and the model was measured again; the plans are the same). Its byte cap was 48 until 2026-12-24, which merged
 closures away to save bytes that cost next to no time. It is now high's 96.
 
-Overlay composition on the GPU checks closures, covers and bytes, not the cost.
+Overlay sources need no budget: they blend into the stored surface in place ([Materials_Runtime_Blend.md](Materials_Runtime_Blend.md)).
 
 ### Quality tiers
 
@@ -306,10 +307,6 @@ still runs on any parent.
 
 A changed tier needs a restart, and a preprocess run with the same setting. The archive's known programs are compiled again for the
 tier the preprocess runs with; without that, programs the tier changes compile on first use.
-
-Overlay composition refits to the host's tier for every pixel, including pixels of materials with their own. The compose pass
-finds a plan by the stored shape, which programs of several tiers share. That budget is at least 2 closures, 1 cover and 48 bytes
-(`kMinComposeBudget`): simple pixels have no compose plan, so under low's one closure an overlay on them would not show.
 
 The gate's `quality-tiers` scenes hold this: one layered material at each tier in raster, against path tracing.
 

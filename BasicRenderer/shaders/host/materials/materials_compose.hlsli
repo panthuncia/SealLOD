@@ -52,6 +52,34 @@ bool MaterialsHostComposeObject(uint2 pixel, out uint2 stableSceneId, out float 
     return true;
 }
 
+// The pixel's point from its view depth alone, for the band test (the position as deferred lighting reconstructs it).
+MaterialsOverlayQuery MaterialsHostComposePoint(uint2 pixel, float linearDepth)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    StructuredBuffer<ClodCamera> cameras = ClodHostCameras();
+    const uint camera = perFrame.mainCameraIndex;
+    const float2 uv = (float2(pixel) + 0.5f) / float2(perFrame.screenResX, perFrame.screenResY);
+    const float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+    const row_major float4x4 projectionInverse = cameras[camera].projectionInverse;
+    const float3 positionVS = float3(ndc.x * projectionInverse[0][0], ndc.y * projectionInverse[1][1], -1.0f) * linearDepth;
+    MaterialsOverlayQuery q = (MaterialsOverlayQuery)0;
+    q.positionWS = mul(float4(positionVS, 1.0f), cameras[camera].viewInverse).xyz;
+    q.viewWS = normalize(cameras[camera].positionWorldSpace.xyz - q.positionWS);
+    q.normalWS = q.viewWS;
+    q.pixel = pixel;
+    q.linearDepth = linearDepth;
+    q.bound = true;
+    return q;
+}
+
+// Interleaved gradient noise, moved each frame.
+float MaterialsHostComposeNoise(uint2 pixel)
+{
+    ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+    const float2 p = float2(pixel) + 5.588238f * float(perFrame.frameIndex % 64u);
+    return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
+}
+
 bool MaterialsHostComposeQuery(uint2 pixel, out MaterialsOverlayQuery q)
 {
     q = (MaterialsOverlayQuery)0;
@@ -79,6 +107,7 @@ bool MaterialsHostComposeQuery(uint2 pixel, out MaterialsOverlayQuery q)
     q.viewWS = toViewerLengthSq > 1.0e-12f ? toViewer * rsqrt(toViewerLengthSq) : geo.normalWS;
     q.pixel = pixel;
     q.linearDepth = geo.linearDepth;
+    q.bound = false;
     return true;
 }
 
