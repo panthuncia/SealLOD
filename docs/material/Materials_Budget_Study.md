@@ -335,7 +335,29 @@ passes, over one slab's:
   their work (section 2), so it can be won back.
 - **The record's bytes cost next to nothing.** Medium's 48-byte cap merged closures away to save 0.05 ms.
 
-**Done:** `FitCostModel` has these numbers, medium caps the cost at 450 (Materials_Fit.md section 8) and its bytes at high's 96. A film's record
+**The same after the lighting work** (fewer spills, a one-closure class, layer scales stored in the record; 2026-12-24, one launch each):
+
+| Card | Evaluation | Deferred | Stochastic: guide, select, deferred | Lighting over one slab |
+|---|---|---|---|---|
+| one slab | 0.78 | 1.83 | 0.62, 0.76, 0.54 | 1 |
+| one slab with a glint | 1.12 | 3.27 | 0.64, 1.44, 1.77 | 1.9 |
+| two mixed | 1.00 | 3.38 | 0.65, 1.51, 1.92 | 2.0 |
+| three mixed | 1.26 | 5.32 | 0.64, 2.67, 3.32 | 3.2 |
+| four mixed | 1.67 | 8.57 | 0.65, 2.92, 6.20 | 4.9 |
+| coat over one | 1.12 | 3.97 | 0.65, 1.69, 2.19 | 2.3 |
+| coat over one with a glint | 1.56 | 5.70 | 0.64, 1.91, 3.06 | 3.0 |
+| film over one | 1.21 | 4.49 | 0.66, 1.86, 2.81 | 2.6 |
+| fuzz over one | 1.17 | 5.23 | 0.66, 1.72, 2.67 | 2.8 |
+| coat over two mixed | 1.68 | 6.56 | 0.66, 3.58, 3.88 | 3.9 |
+| coat over two mixed, anisotropic | 1.98 | 11.43 | 0.67, 4.53, 9.60 | 7.0 |
+| two coats over one | 1.91 | 7.62 | 0.66, 3.87, 4.25 | 4.4 |
+| coat over three mixed | 2.31 | 13.44 | 0.66, 4.55, 10.64 | 7.8 |
+
+Mixed closures now cost about what their number says. A Layer over three closures and an extension on three are what is left above that.
+Four closures store each state's whole factor: coat over three mixed was 23.2 ms deferred and 28.8 in select and deferred without it.
+`FitCostModel` has these numbers, by closure count since one price per cover or extension no longer fits.
+
+**Done:** Medium caps the cost (Materials_Fit.md section 8) and its bytes at high's 96. A film's record
 is 8 bytes, not 32. Medium now keeps two closures of the film over the haze: deferred 5.1 ms, against 13.8 at high.
 
 **What the fit itself costs**, evaluation ms over the unfitted card:

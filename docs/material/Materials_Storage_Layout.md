@@ -39,7 +39,7 @@ faces away from the sun only with this bit; an interior alone does not transmit.
 
 Layout 13 (2026-12-24) adds a layered pixel's **layer scales** to its record, after the extra bases (section 5.7): the
 interreflection between a cover and what lies beneath it, which every lighting pass computed again though it depends on the material
-alone. Nothing else changed; a record of four closures or without a Layer has none.
+alone. Nothing else changed; a record without a Layer has none.
 
 Layout 11 (OP10.8, 2026-12-19; D149) lets a **simple subsurface** pixel stay simple: one Slab closure that is simple but for
 exactly one extension, `SUBSURFACE` (an Interior, which surface lighting skips). Its header is a simple pixel's with bits 24
@@ -198,10 +198,10 @@ address inside its bin, and word `k` of neighbouring records is adjacent.
 | Fraction words | `n − 1`, one per split in preorder |
 | Closure payloads | per closure in preorder, at its kind's size (section 5) |
 | Extra bases | header bits 10-11, 1 word each |
-| Layer scales | 2 words per scale (section 5.7), 0 to 4 scales by the shape word |
+| Layer scales | 0 to 23 words by the shape word (section 5.7) |
 | Extensions | header bit 23 clear: one glint payload (4 words) per closure whose payload has the extension bit, in closure order. Bit 23 set: the table word (section 4.4), then each listed extension's payload, `4 · Units()` words, in table order. |
 
-So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · Σ units (+ 1 with the table) + 2 · layer scales` words.
+So the structure is `n` words, and the record is `n + Σ payload + extra bases + 4 · Σ units (+ 1 with the table) + layer scales` words.
 A reader knows each part's position after reading the shape word, the closure payloads' first words and the table.
 
 ### 4.3 Structure
@@ -338,9 +338,9 @@ albedo alpha = (1 - s^2) / (1 - g s^2) (the similarity relation), sigma_t = 1 / 
 sigma_a = sigma_t - sigma_s. The strength scales the weight (`ScaledInterior`). It sets header bits 24 and 25. Raster reads no
 word of it (the fallback is in the base colour, Language Reference §1.10); the path tracer decodes the medium and walks it.
 
-### 5.7 Layer scales (2 words, 8 B each)
+### 5.7 Layer scales
 
-Only in a record of two or three closures that has a Layer. Each scale is a diffuse word, then a specular word:
+Only in a record that has a Layer. Each scale is a diffuse word, then a specular word:
 `g / (1 + g)` per channel in 10 bits (red low), so no scale is too large and one near 1 is within 0.2%. `g` is what a present cover does
 to the light of a closure beneath it on top of its two crossings (`SlabCompose.h` `CoverInterreflection`), by which covers are present
 (normal form N4). The scales, in order:
@@ -350,10 +350,17 @@ to the light of a closure beneath it on top of its two crossings (`SlabCompose.h
 | 2 | Layer | closure 0 over 1 |
 | 3 | no Layer puts closure 1 over 2 | 0 over 1; 0 over 2 |
 | 3 | a Layer puts closure 1 over 2 | 0 over 1 (with 2 beneath 1 at its fraction); 0 over 2 alone; 1 over 2; 0 over 2 with 1 between |
-| 4 | any | none: lighting computes them |
+| 4 | any | one word, then a factor per state (below) |
+
+**Four closures** have too many shapes to name each scale, so their record has the whole factor of each state. The first word is the
+probability that no cover is present over closures 1, 2 and 3 (10-bit unorm each, closure 1 low; 1 for a closure under no Layer). Then,
+for closure 1, 2, 3 in turn and for each set of its possible covers that is not empty (as a bit mask, ascending), a diffuse and a
+specular word: the set's probability times every present cover's `g`, encoded as a scale is. That is 7 words with one cover over the
+other three, and at most 15 with two covers and 23 with three. With one cover the encoder has a closed form, since a closure beneath it
+is alone there; a program's file says so where it is the only case (`mp_<key>_FORM_SINGLE_COVER`).
 
 A scale the shape has no state for is written and not used. The encoder computes them (`surfaceLayerScales.hlsli`; CPU:
-`NormalFormModel::LayerScale`), after it takes the share an Interior extension transmits from its closure's diffuse albedo, and the shaders
+`NormalFormModel::LayerScale`, `StateFactor`), after it takes the share an Interior extension transmits from its closure's diffuse albedo, and the shaders
 that light stored pixels read them (`MATERIALS_STORED_LAYER_SCALES`). A
 budget's byte cap does not count them (`FitCounts::scaleBytes`): they change no plan. A record's size does, at the most a pixel of the
 form can have (`RecordLayerScaleBound`).

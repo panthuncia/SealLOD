@@ -952,7 +952,7 @@ namespace {
 		}
 		// Layout 13: the layer scales of a layered record, against the CPU encoder's.
 		Worst scale;
-		uint32_t scales = 0;
+		uint32_t scales = 0, fours = 0, foursOneCover = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			const EncodedSurface got = GetEncoded(enc.data() + i * kStoredWords, encPool, i);
 			const RecordHeader header = DecodeRecordHeader(cpu[i].header);
@@ -965,7 +965,11 @@ namespace {
 				payload += RecordClosureWords(static_cast<ClosureKind>((cpu[i].record[0] >> (10 + 5 * k)) & 31u));
 			}
 			size_t scaleWords = 0;
-			if (header.closureCount == 2 || header.closureCount == 3) {
+			if (!header.extensions) {
+				scaleWords = count - payload; // they end the record
+				fours += header.closureCount == 4 && scaleWords > 0 ? 1u : 0u;
+				foursOneCover += header.closureCount == 4 && scaleWords == 7 ? 1u : 0u;
+			} else if (header.closureCount == 2 || header.closureCount == 3) {
 				const bool layered = std::ranges::any_of(CanonicalSurface(surfaces[i]).form.splits, [](const NormalFormSplit &x) { return x.kind == SplitKind::Layer; });
 				scaleWords = !layered ? 0 : header.closureCount == 2 ? 2 : 4; // three may have eight
 			}
@@ -977,8 +981,8 @@ namespace {
 				}
 			}
 		}
-		std::printf("record encode: %u layer scale channels, within %.3g (%s)\n", scales, scale.value, scale.where.c_str());
-		if (scales == 0 || scale.value > 4.0e-3) {
+		std::printf("record encode: %u layer scale channels (%u records of four closures, %u with one cover), within %.3g (%s)\n", scales, fours, foursOneCover, scale.value, scale.where.c_str());
+		if (scales == 0 || fours == 0 || scale.value > 4.0e-3) {
 			Fail(std::format("record encode: a layer scale differs by {:.3g} ({})", scale.value, scale.where));
 		}
 		std::printf("record encode: %u pixels, headers equal %u/%u, records bit-equal %u/%u, decoded values within %.3g (%s)\n", n, headers, n, words, n,

@@ -273,12 +273,13 @@ last resorts do (`DropExtension`, then `ToSlab`).
 
 | Part | Cost |
 |---|---|
-| 1, 2, 3, 4 closures | 100, 250, 880, 1500 |
-| a cover | 60 |
+| 1, 2, 3, 4 closures | 100, 200, 320, 490 |
+| a cover, of 2, 3, 4 closures | 30, 60, 290 |
+| an extension, of 1, 2, 3, 4 closures | 90, 80, 300, 300 |
 | a registered closure kind, over a Slab | 40 |
-| an extension | 120 |
 
-Only medium has one: 450, which two closures, a cover and one extension fit (430). Its byte cap was 48 until 2026-12-24, which merged
+Only medium has one: 350, which two closures, a cover and one extension fit (310) and two extensions do not (450 until the layer scales were stored
+and the model was measured again; the plans are the same). Its byte cap was 48 until 2026-12-24, which merged
 closures away to save bytes that cost next to no time. It is now high's 96.
 
 Overlay composition on the GPU checks closures, covers and bytes, not the cost.
