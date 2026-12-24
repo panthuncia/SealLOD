@@ -104,8 +104,7 @@ The surfaces are grey and the optimiser weighs filtered response and albedo equa
 
 ## 6. Decisions
 
-1. **Fold rule.** Replace it with one that follows the dominant specular lobe and keeps F90 high. It must stay continuous in the weights and
-   keep coverage and transmittance (Materials_Fit.md section 2). **Prototyped (section 7); not yet in the planner.**
+1. **Fold rule.** Replace it with one that follows the dominant specular lobe and keeps F90 high. **Done (section 7), CPU and GPU.**
 2. **Coated metals' energy.** Correct the return reflectance. **Done (section 7).** It darkens every coated metal in every tier.
 3. **Blur under rough coats in `Layer`.** **Done (section 7)** for graphs that do not bring their own rule.
 4. **Tiers.** A global setting (default high) and a per-material override. The path traced reference always runs high. A cap of two means
@@ -159,31 +158,41 @@ card's deferred pass is unchanged at 4.1.
   set 0, because their base brings its own formula. The glTF and UsdPreviewSurface clearcoats set 0, because those standards have none.
 - A top laid over a surface at run time (`LayerOver`) does not blur it (W316).
 
-**Fold rule (prototype, CPU study only).** For a top over a base, with E the average specular albedo of each lobe as seen from outside, D the
-diffuse average, and a = roughness squared:
+**Fold rule (done, every tier that folds).** `FoldCover` fits one slab to the covered and uncovered parts together: the roughness
+follows the lobe that shows, light a broader lobe spreads goes to the diffuse lobe, and F0 and F90 match the average and a grazing albedo
+(Materials_Fit.md section 2). On 96 random surfaces a family that it was not fitted to:
 
-1. Weights `w_i ~ (E_i / (a_i + 0.075))^2`, normalised; the roughness is their mean in log space. It follows the dominant lobe, and is
-   continuous in the coat's coverage.
-2. A lobe broader than that roughness keeps `(a + 0.36) / (a_i + 0.36)` of its energy as specular. The rest goes to the diffuse lobe.
-3. F0 and F90 are solved together: for the specular average, and for the specular albedo at view cosine 0.2. Today's rule fixes F0 first and
-   pays with F90, which is what darkened grazing views.
-4. The diffuse albedo is solved for the diffuse average, as today.
+| Surfaces | Rule | Albedo error, mean / 95% | Filtered error, mean / 95% |
+|---|---|---|---|
+| grey | EnergyWeighted | 0.168 / 0.536 | 0.214 / 0.703 |
+| grey | TopRoughness | 0.118 / 0.421 | 0.284 / 1.047 |
+| grey | DominantLobe | 0.062 / 0.180 | 0.079 / 0.231 |
+| grey | DominantLobe, first 16 | 0.073 / 0.248 | 0.073 / 0.183 |
+| grey | best slab, first 16 | 0.029 / 0.099 | 0.064 / 0.150 |
+| colour | EnergyWeighted | 0.243 / 0.583 | 0.269 / 0.849 |
+| colour | TopRoughness | 0.218 / 0.628 | 0.356 / 1.228 |
+| colour | DominantLobe | 0.095 / 0.237 | 0.127 / 0.405 |
+| stack | EnergyWeighted | 0.369 / 0.675 | 0.480 / 1.155 |
+| stack | TopRoughness | 0.261 / 0.501 | 0.394 / 0.921 |
+| stack | DominantLobe | 0.119 / 0.238 | 0.228 / 0.511 |
+| mix | EnergyWeighted | 0.236 / 0.535 | 0.390 / 0.971 |
+| mix | TopRoughness | 0.201 / 0.476 | 0.400 / 0.934 |
+| mix | DominantLobe | 0.110 / 0.238 | 0.231 / 0.665 |
+| fuzz | EnergyWeighted | 0.253 / 0.617 | 0.251 / 0.843 |
+| fuzz | TopRoughness | 0.280 / 0.592 | 0.557 / 1.624 |
+| fuzz | DominantLobe | 0.180 / 0.397 | 0.126 / 0.297 |
 
-On 96 random surfaces it was not fitted to (dielectric and metal bases, half of them partly covered); mean / 95th percentile:
+- `EnergyWeighted` was the rule until 2026-12-24. The new one has the lower mean error in all five families, 1.4 to 3.1 times lower in
+  albedo.
+- The constants were fitted on grey surfaces. Fitting them again on all five families gains 1.5% and trades albedo for highlight error, so
+  they stay.
+- Fuzz stays the worst in albedo: one GGX lobe cannot follow it at grazing views. Registered kinds fold through `ToSlab` as before and were
+  not measured.
+- Section 5's table was measured with the old rule, before the corrections above.
 
-| | Largest albedo error | Filtered response error |
-|---|---|---|
-| Today's rule | 0.156 / 0.469 | 0.221 / 0.589 |
-| Top's roughness | 0.141 / 0.562 | 0.328 / 1.052 |
-| New rule | 0.049 / 0.142 | 0.129 / 0.295 |
-| Best single slab (32 of them) | 0.022 / 0.064 | 0.093 / 0.149 |
-
-It has not been tried on colours, folds of folds, fuzz or registered kinds, and the GPU has no version of it. Section 5's table was measured
-before the corrections above; the comparison here was made after them.
-
-The study programs are in `build/budget_study` (not in git).
+The programs are kept in the Materials module: `SlabCore/studies` (`SlabFoldStudy`, `SlabLayerStudy`, and a README with these results).
 
 ## 8. Not covered
 
-Coloured layers, separate normals per layer, fuzz, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
+Separate normals per layer, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.

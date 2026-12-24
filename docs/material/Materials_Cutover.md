@@ -3784,7 +3784,7 @@ Open for stage 2:
 
 ## 7. Open defects
 
-Rows leave this table once fixed or closed (CS5 removed every fixed and closed row); an ID is never reused. **Next free numbers: D263 and W316.**
+Rows leave this table once fixed or closed (CS5 removed every fixed and closed row); an ID is never reused. **Next free numbers: D265 and W317.**
 
 SARP renders static content only (owner, 2026-12-23). These rows concern dynamic (in-game) materials and wait until that
 changes: D193, W270, W272, W275, W283, W284, W286, W289, W292. Their program set is not compiled by default
@@ -3845,6 +3845,7 @@ changes: D193, W270, W272, W275, W283, W284, W286, W289, W292. Their program set
 | D260 | Rigid whole-asset assemblies were missing from path tracing in SARP: rock piles that raster drew were absent in the SaveLab path traced references until 2026-12-23. | Open (2026-12-23), cause not looked for | NIFs no longer import as assemblies (`InMemoryStageOptions::allowWholeAssetAssembly`), which hides it. USD overrides still do. Reproduce with a USD asset of several rigid meshes in path tracing, then follow its instances into the acceleration structure build. Unconfirmed lead: `CLodRtGroupBuildable` refuses voxel and assembly-voxel groups, whose parent is then used, and an assembly's coarsest groups are voxels, so a distant one may have nothing to build. |
 | D262 | SARP's preprocessor stalled once after `Static scene recipe plans: 74010/74010`: no log line from 20:04 to 20:20 on 2026-12-23, when a time limit ended it. The next run, with the models cached, passed the same point and finished in 5 minutes with the same counts. | Open (2026-12-23) | Not seen again. Attach a debugger while it stalls; an idle CPU for a minute is the sign. |
 | D263 | A parallel build can fail with "Access is denied" while several targets copy the same DLL (`nvperf_grfx_host.dll`, the D3D folder) into one directory after linking (seen twice on 2026-12-23; the exe was linked and a rerun passes). | Open (2026-12-23) | One copy target the executables depend on, instead of a `POST_BUILD` copy on each (`BasicRenderer/CMakeLists.txt`). |
+| D264 | Raster's highlights take the sun as a point; the path tracer's is a disc (the light's `sourceHalfAngleDegrees`, which raster's shadows read). On a glossy surface the same light covers a small bright spot in raster and the sun's disc in path tracing (`M_fold_exact_budget`, roughness 0.08: tile peak 141 against 2.9, equal in total). | Open (2026-12-24), found by the fold rule, which keeps a coat's gloss | A disc-light term in the specular lobe would close it. The gate's fold check compares the reflection's total light meanwhile (`FOLD_SUN_RATIO`) |
 
 **Workarounds.** Each row is something done to get past an obstacle rather than the design the plan wants, kept so it can
 be addressed later. A stage that adds one adds its row in the same commit. Design choices the owner accepted are not listed.

@@ -59,13 +59,19 @@ Registered kinds go through `FromBase`, then the same.
   - `t` over `b`;
   - `b` alone;
   - its share of `t` alone. The share is `1/n` over the `n` base leaves. It is shape-only by design.
-- The state `t` over `b` is the layer fit (`SlabCompiler.h`): `ρ = ρ_t + ρ_b·τ(1)²·g_d`, and F0 and F90 likewise with
-  `g_s`. Its averages are then matched by quadrature over μ (weight `2μ dμ`):
-  - specular: `E_t,avg + g_s ∫ τ² E_b,spec 2μ dμ`;
-  - diffuse: `g_d τ̄ ∫ τ D_b 2μ dμ`.
-- An opaque top gives `t`.
-- Roughness is `EnergyWeighted` (the default: α² weighted by each specular contribution's albedo at normal
-  incidence) or `Top` (the compiler's rule). Which should be the default is open (section 10).
+- One slab is fitted to the three states at once (`FoldRule::DominantLobe`, the default and the only rule the GPU has). `E_t` and
+  `E_b` are the specular averages of the top and of the base as seen from outside, summed over the states by area. The base's
+  is `g_s ∫ τ² E_b,spec 2μ dμ` where `t` covers it. The diffuse averages are summed likewise (`g_d τ̄ ∫ τ D_b 2μ dμ` where covered).
+  1. **Roughness**: the log-mean of the two, each weighted by `(E_i / (α_i + 0.075))²`, the square of the lobe's brightness at
+     its peak. So it follows the lobe that shows.
+  2. **Spread light**: a lobe broader than the result keeps `(α + 0.36) / (α_i + 0.36)` of `E_i`. The rest goes to the diffuse
+     average.
+  3. **F0 and F90**: solved together, for the specular average and for the specular albedo at μ = 0.2.
+  4. **Diffuse albedo**: solved for the diffuse average.
+- Emission and transmittance are area means, so `U` is kept. The covered base's emission carries the cover's `g`.
+- An opaque top gives `t`; a top of weight 0 gives `b`.
+- The CPU keeps two older rules for comparison (`FoldRule::EnergyWeighted`, the default until 2026-12-24, and `TopRoughness`).
+  The constants and how they were measured: `SlabCore/studies/README.md` in the Materials module.
 
 **`Sink(s, L)`**, a leaf `s` and a `Layer` `L` of one Mix cluster. `s` moves into `L`'s bottom under a new `Mix`. It
 keeps every absolute weight and dilutes the top's presence fraction. It is exact at both endpoints. It is used only by
@@ -159,12 +165,12 @@ the largest step (a jump would not shrink). It also measures the gap to each end
 
 | Case | Plan | Largest step (32) | Largest piece of it (16) | Gap at 0 | Gap at 1 | Generic plan's gap at 0 |
 |---|---|---|---|---|---|---|
-| MixOver(Mix(rock, moss), soil) | merge 0,2 | 0.0126 | 0.0008 | 4.1e-07 | 2.8e-07 | 0.065 |
-| MixOver(Layer(coat, dielectric), soil) | sink 2,4; merge 1,2 | 0.1173 | 0.0130 | 7.0e-06 | 9.9e-07 | 0.969 |
-| LayerOver(dielectric, water) | fold 2 | 0.0315 | 0.0020 | 4.2e-07 | 1.0e-06 | 0.000 |
-| LayerOver(Layer(coat, dielectric), water) | fold 3 | 0.0295 | 0.0019 | 4.9e-07 | 9.6e-07 | 0.744 |
-| Mix(dielectric, gold) (own weight) | merge 0,1 | 0.0543 | 0.0035 | 0 | 0 | 0 |
-| Layer(Mix(coat A, coat B), wood) (own weight) | merge 0,1; fold 3 | 0.0570 | 0.0042 | 0 | 0 | 0 |
+| MixOver(Mix(rock, moss), soil) | merge 0,2 | 0.0126 | 0.0008 | 4.1e-07 | 2.8e-07 | 0.066 |
+| MixOver(Layer(coat, dielectric), soil) | sink 2,4; merge 1,2 | 0.0968 | 0.0097 | 5.2e-06 | 1.0e-06 | 0.541 |
+| LayerOver(dielectric, water) | fold 2 | 0.2607 | 0.0164 | 3.5e-07 | 2.1e-06 | 0.000 |
+| LayerOver(Layer(coat, dielectric), water) | fold 3 | 0.0618 | 0.0039 | 5.8e-07 | 2.0e-06 | 0.541 |
+| Mix(dielectric, gold) (own weight) | merge 0,1 | 0.0543 | 0.0035 | 0.0e+00 | 0.0e+00 | 0.000 |
+| Layer(Mix(coat A, coat B), wood) (own weight) | merge 0,1; fold 3 | 1.6405 | 0.3287 | 0.0e+00 | 0.0e+00 | 0.000 |
 
 The last column is why overlay plans are source-first. The generic plan is continuous too, but it misses the program at
 `w = 0` by up to 0.97.
@@ -179,38 +185,38 @@ measures:
 - **BSDF L1**: the cosine-weighted L1 per view against `EnumeratedSurfaceReference`, relative. It saturates near 1
   whenever two sharp lobes become one.
 - **Filtered L1**: energy in 8×8 importance-sampled cells per view. It shows what a filtered, rough view sees.
-- **Top roughness**: the albedo error and BSDF L1 with `FoldRoughness::Top`.
+- **Old rule**: albedo error, BSDF L1 and filtered L1 with `FoldRule::EnergyWeighted`.
 
 Coverage and `U` are exact (below 1e-9) in every row. The fitted anchor stays within 0.02.
 
-| Fixture | Budget | Plan | Albedo error | Gain | BSDF L1 | Filtered L1 | Top roughness |
+| Fixture | Budget | Plan | Albedo error | Gain | BSDF L1 | Filtered L1 | Old rule |
 |---|---|---|---|---|---|---|---|
-| Mix(dielectric A, dielectric B) | 1/0 | merge 0,1 | 0.087 | +0.015 | 0.652 | 0.180 | |
-| Mix(dielectric, gold) | 1/0 | merge 0,1 | 0.007 | +0.001 | 0.226 | 0.156 | |
-| Mix(gold, silver) | 1/0 | merge 0,1 | 0.100 | +0.013 | 0.858 | 0.417 | |
-| Mix(r 0.15, r 0.85) | 1/0 | merge 0,1 | 0.199 | +0.023 | 0.999 | 0.581 | |
-| Layer(Mix(coat A, coat B), wood) | 2/1 | merge 0,1 | 0.246 | +0.044 | 0.993 | 0.413 | |
-| Layer(Mix(coat A, coat B), wood) | 1/0 | merge 0,1; fold 3 | 0.460 | +0.187 | 0.998 | 0.576 | 0.291, 0.993 |
-| Layer(Mix(W(fuzz), coat), wood) | 2/1 | merge 0,1 | 0.639 | +0.044 | 1.000 | 0.750 | |
-| Layer(Mix(W(fuzz), coat), wood) | 1/0 | merge 0,1; fold 3 | 0.681 | +0.080 | 1.000 | 0.765 | 0.689, 1.000 |
-| Layer(Mix(fuzz A, fuzz B), wood) | 2/1 | merge 0,1 | 0.149 | +0.022 | 0.199 | 0.115 | |
-| Layer(Mix(coat, opaque decal), wood) | 2/1 | merge 0,1 | 0.378 | +0.033 | 0.998 | 0.643 | |
-| Layer(W(coat), dielectric) | 1/0 | fold 2 | 0.298 | +0.094 | 0.992 | 0.402 | 0.193, 0.986 |
-| Layer(W(coat), gold) | 1/0 | fold 2 | 0.338 | +0.072 | 0.995 | 0.338 | 0.412, 0.976 |
-| Layer(W(fuzz), dielectric) | 1/0 | fold 2 | 0.520 | +0.023 | 0.879 | 0.562 | 0.527, 0.924 |
-| Layer(W(opaque decal), wood) | 1/0 | fold 2 | 0.000 | +0.000 | 0.000 | 0.000 | 0.000, 0.000 |
-| Layer(coat, Mix(white, dark metal)) | 2/0 | fold 3 | 0.415 | +0.133 | 0.996 | 0.774 | 0.063, 1.884 |
-| Layer(coat, Mix(white, dark metal)) | 1/0 | fold 3; merge 1,2 | 0.439 | +0.150 | 0.998 | 0.861 | 0.063, 1.884 |
-| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | merge 0,1 | 0.004 | +0.001 | 0.193 | 0.105 | |
-| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | merge 0,1; merge 0,2 | 0.081 | +0.014 | 0.890 | 0.451 | |
-| Layer(varnish, Layer(W(decal), wood)) | 2/1 | fold 4 | 0.005 | +0.000 | 0.005 | 0.005 | 0.005, 0.005 |
-| Layer(varnish, Layer(W(decal), wood)) | 1/0 | fold 4; fold 3 | 0.189 | +0.085 | 0.344 | 0.230 | 0.145, 0.137 |
-| Layer(Layer(coat A, W(coat B)), dielectric) | 2/1 | fold 4 | 0.384 | +0.256 | 0.995 | 0.639 | 0.202, 1.157 |
-| Layer(Layer(coat A, W(coat B)), dielectric) | 1/0 | fold 4; fold 3 | 0.430 | +0.311 | 0.996 | 0.716 | 0.208, 1.553 |
+| Mix(dielectric A, dielectric B) | 1/0 | merge 0,1 | 0.087 | +0.015 | 0.651 | 0.180 | |
+| Mix(dielectric, gold) | 1/0 | merge 0,1 | 0.008 | +0.002 | 0.221 | 0.168 | |
+| Mix(gold, silver) | 1/0 | merge 0,1 | 0.099 | +0.014 | 0.837 | 0.428 | |
+| Mix(r 0.15, r 0.85) | 1/0 | merge 0,1 | 0.200 | +0.023 | 0.999 | 0.581 | |
+| Layer(Mix(coat A, coat B), wood) | 2/1 | merge 0,1 | 0.253 | +0.053 | 0.993 | 0.434 | |
+| Layer(Mix(coat A, coat B), wood) | 1/0 | merge 0,1; fold 3 | 0.280 | +0.077 | 0.994 | 0.433 | 0.428, 0.997, 0.571 |
+| Layer(Mix(W(fuzz, 0.7), coat), wood) | 2/1 | merge 0,1 | 0.650 | +0.144 | 1.000 | 0.739 | |
+| Layer(Mix(W(fuzz, 0.7), coat), wood) | 1/0 | merge 0,1; fold 3 | 0.677 | +0.167 | 1.000 | 0.765 | 0.677, 1.000, 0.760 |
+| Layer(Mix(fuzz A, fuzz B), wood) | 2/1 | merge 0,1 | 0.127 | +0.052 | 0.186 | 0.102 | |
+| Layer(Mix(coat, opaque decal), wood) | 2/1 | merge 0,1 | 0.384 | +0.044 | 0.998 | 0.649 | |
+| Layer(W(coat), dielectric) | 1/0 | fold 2 | 0.073 | +0.036 | 0.880 | 0.200 | 0.288, 0.991, 0.408 |
+| Layer(W(coat), gold) | 1/0 | fold 2 | 0.248 | +0.066 | 0.990 | 0.327 | 0.312, 0.995, 0.335 |
+| Layer(W(fuzz), dielectric) | 1/0 | fold 2 | 0.259 | +0.177 | 0.731 | 0.396 | 0.526, 0.872, 0.561 |
+| Layer(W(opaque decal), wood) | 1/0 | fold 2 | 0.000 | +0.000 | 0.000 | 0.000 | 0.000, 0.000, 0.000 |
+| Layer(coat, Mix(white, dark metal)) | 2/0 | fold 3 | 0.050 | +0.026 | 0.493 | 0.173 | 0.395, 0.995, 0.747 |
+| Layer(coat, Mix(white, dark metal)) | 1/0 | fold 3; merge 1,2 | 0.050 | +0.026 | 0.513 | 0.175 | 0.413, 0.997, 0.807 |
+| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | merge 0,1 | 0.005 | +0.001 | 0.179 | 0.124 | |
+| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | merge 0,1; merge 0,2 | 0.078 | +0.013 | 0.870 | 0.426 | |
+| Layer(varnish, Layer(W(decal), wood)) | 2/1 | fold 4 | 0.005 | +0.000 | 0.005 | 0.005 | 0.005, 0.005, 0.005 |
+| Layer(varnish, Layer(W(decal), wood)) | 1/0 | fold 4; fold 3 | 0.099 | +0.044 | 0.083 | 0.117 | 0.132, 0.255, 0.163 |
+| Layer(Layer(coat A, W(coat B)), dielectric) | 2/1 | fold 4 | 0.173 | +0.173 | 0.510 | 0.222 | 0.379, 0.995, 0.644 |
+| Layer(Layer(coat A, W(coat B)), dielectric) | 1/0 | fold 4; fold 3 | 0.199 | +0.199 | 0.710 | 0.355 | 0.417, 0.995, 0.679 |
 | MixOver(Mix(rock, moss), soil) | 2/1 | merge 0,2 | 0.002 | +0.000 | 0.015 | 0.021 | |
-| MixOver(Layer(coat, dielectric), soil) | 2/1 | sink 2,4; merge 1,2 | 0.142 | +0.142 | 0.039 | 0.171 | |
-| LayerOver(dielectric, water) | 1/0 | fold 2 | 0.320 | +0.106 | 0.999 | 0.434 | 0.196, 0.998 |
-| LayerOver(Layer(coat, dielectric), water) | 2/1 | fold 3 | 0.224 | +0.224 | 0.785 | 0.160 | 0.222, 0.594 |
+| MixOver(Layer(coat, dielectric), soil) | 2/1 | sink 2,4; merge 1,2 | 0.144 | +0.144 | 0.038 | 0.163 | |
+| LayerOver(dielectric, water) | 1/0 | fold 2 | 0.067 | +0.038 | 0.982 | 0.242 | 0.313, 0.999, 0.434 |
+| LayerOver(Layer(coat, dielectric), water) | 2/1 | fold 3 | 0.238 | +0.238 | 0.645 | 0.156 | 0.239, 0.784, 0.158 |
 
 What it says:
 
@@ -218,8 +224,12 @@ What it says:
   shape: one GGX lobe cannot be two (smooth + rough: L1 near 1).
 - Merging two different covers is expensive. It is 0.25 for coat + coat, 0.38 for coat + opaque, and 0.64 for
   fuzz + coat.
-- Folds cost 0.2 to 0.5 in albedo. A fuzz fold is the worst (0.52). A fold of an opaque top, or of a cover whose base
-  is the same kind (nested varnish), is near exact.
+- Folds cost 0.05 to 0.26 in albedo, from 0.13 to 0.53 with the old rule. Worst are a fuzz (0.26, which one GGX lobe cannot
+  follow at grazing views), a coat over gold (0.25) and water over a coat (0.24, unchanged). A fold of an opaque top, or of a cover whose
+  base is the same kind (nested varnish), is near exact.
+- Where a cover merge comes first (the two `Layer(Mix(...), wood)` rows at 1/0), the merge is what costs.
+- A fold now keeps a sharp highlight, so a coat's own roughness shows. When two coats of different roughness are merged and
+  folded, the highlight changes fastest at small weights (the last continuity row). It is continuous.
 
 ## 7. Heuristic regret (measured)
 
@@ -228,12 +238,12 @@ by BSDF L1 (maximum over `w = 0.25, 0.75`):
 
 | Fixture | Budget | Plans | Heuristic | Best | Worst | Best plan |
 |---|---|---|---|---|---|---|
-| Layer(coat, Mix(white, dark metal)) | 2/0 | 2 | 0.996 | 0.996 | 0.999 | fold 3 |
-| Layer(coat, Mix(white, dark metal)) | 1/0 | 2 | 0.998 | 0.998 | 0.999 | fold 3; merge 1,2 |
-| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | 3 | 0.167 | 0.167 | 0.848 | merge 0,1 |
-| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | 3 | 0.890 | 0.890 | 0.890 | merge 0,1; merge 0,2 |
-| Layer(varnish, Layer(W(decal), wood)) | 2/1 | 2 | 0.004 | 0.004 | 0.290 | fold 4 |
-| Layer(varnish, Layer(W(decal), wood)) | 1/0 | 2 | 0.344 | 0.312 | 0.344 | fold 3; fold 4 |
+| Layer(coat, Mix(white, dark metal)) | 2/0 | 2 | 0.493 | 0.493 | 0.664 | fold 3 |
+| Layer(coat, Mix(white, dark metal)) | 1/0 | 2 | 0.513 | 0.513 | 0.664 | fold 3; merge 1,2 |
+| Mix(Mix(dielectric, gold), dielectric B) | 2/1 | 3 | 0.147 | 0.147 | 0.842 | merge 0,1 |
+| Mix(Mix(dielectric, gold), dielectric B) | 1/0 | 3 | 0.870 | 0.870 | 0.870 | merge 0,1; merge 0,2 |
+| Layer(varnish, Layer(W(decal), wood)) | 2/1 | 2 | 0.004 | 0.004 | 0.127 | fold 4 |
+| Layer(varnish, Layer(W(decal), wood)) | 1/0 | 2 | 0.083 | 0.083 | 0.134 | fold 4; fold 3 |
 
 The heuristic finds the best plan in 5 of 6 cases and comes within 0.03 in the sixth. The fixtures are small, so this
 is evidence, not proof.
@@ -248,10 +258,10 @@ and 1 B of path per closure. A pixel with one Slab closure costs 0 B.
   (item 17), so 80 B is not yet confirmed.
 - **Medium, 2 closures and 1 cover.** This is fine for Mix-of-opaque materials and for one cover over anything (albedo
   error 0.002 to 0.10; nested varnish 0.005). It is poor where two different covers share a cluster (0.25 to 0.64).
-  Keep 1 cover at medium: dropping to 0 covers forces folds, and every fold costs 0.2 to 0.5. Provisional size: 40 B.
+  Keep 1 cover at medium: dropping to 0 covers forces folds, which cost 0.05 to 0.26. Provisional size: 40 B.
 - **Low, `SurfaceLite`.** One closure and no cover is the 1/0 rows: albedo errors of 0.2 to 0.7 on layered materials.
   That is acceptable only as an explicit low setting, as OD5 has it.
-- **Overlays.** At 2/1, a `MixOver` of compatible kinds costs at most 0.14. A `LayerOver` water fold costs 0.22 to 0.32.
+- **Overlays.** At 2/1, a `MixOver` of compatible kinds costs at most 0.14. A `LayerOver` water fold costs 0.07 to 0.24.
   At 4/2 the overlay fixtures fit without any operation.
 
 ## 9. Coalescing (§16 item 10; settled except where marked)
@@ -298,9 +308,6 @@ is open.
 
 ## 10. Open
 
-- The fold roughness default. `Top` has the lower albedo error in 9 of the 14 fold rows (3 worse, 2 equal; fold over a
-  Mix: 0.063 against 0.415), but it nearly doubles the BSDF L1 there (1.88 against 1.00). `EnergyWeighted` stays the default until a filtered
-  comparison of both exists.
 - Cover merges across kinds (fuzz + coat: 0.64) are the worst rows. A better `ToSlab(fuzz)` as a cover, or a rule that
   prefers folding a fuzz to merging it, is open.
 - The glint strength field in the variant payload (`p2.z` is free). Per-closure normals in the normal form.
