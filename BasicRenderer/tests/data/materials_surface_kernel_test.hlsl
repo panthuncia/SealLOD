@@ -25,7 +25,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 {
     MaterialsHostKernelInput input;
     input.index = id.x;
-    const MaterialsForm f = MaterialsEvaluateFittedKernel(input, g_rows[0], float3(0.0f, 0.0f, 1.0f), g_params[0].y);
+    const MaterialsForm f = MaterialsEvaluateFittedKernel(input, g_rows[0], float3(0.0f, 0.0f, 1.0f), MATERIAL_PROGRAM::kFitPresetCount);
     const uint base = id.x * 64u;
     g_out[base] = (float)f.closureCount;
     g_out[base + 1u] = (float)f.root;

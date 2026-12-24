@@ -1041,6 +1041,43 @@ namespace {
 				std::printf("T %u %.9g\n", k, D(out[n * kFormWords + 1u + k]));
 			}
 		}
+		// The same plans as a compiler resolves them, the way the kernel runs them: the leaf functions are shared, so the forms agree.
+		constexpr uint32_t kFitSteps = 32, kFitNodes = 32;
+		std::vector<uint32_t> resolved;
+		for (const FitCase &c : cases) {
+			const ResolvedFit fit = ResolveFitPlan(c.surface.form, c.plan);
+			if (fit.steps.size() > kFitSteps || fit.nodes.size() > kFitNodes) {
+				Fail(std::format("fit {}: {} steps, {} nodes", c.name, fit.steps.size(), fit.nodes.size()));
+				return;
+			}
+			resolved.push_back(static_cast<uint32_t>(fit.steps.size()));
+			resolved.push_back(static_cast<uint32_t>(fit.root + 1));
+			resolved.push_back(static_cast<uint32_t>(fit.nodes.size()));
+			for (uint32_t k = 0; k < kFitNodes; ++k) {
+				resolved.push_back(FitNodeWord(k < fit.nodes.size() ? fit.nodes[k] : FitNode{}));
+			}
+			for (uint32_t k = 0; k < kFitSteps; ++k) {
+				const auto words = FitStepWords(k < fit.steps.size() ? fit.steps[k] : FitStep{});
+				resolved.insert(resolved.end(), words.begin(), words.end());
+			}
+		}
+		const std::vector<uint32_t> stepped =
+			Run(Shader(kFit, {L"MATERIALS_SURFACE_FIT_STEPS=" + std::to_wstring(kFitSteps), L"MATERIALS_SURFACE_FIT_NODES=" + std::to_wstring(kFitNodes)}), forms,
+				resolved, {}, n * kFormWords, n);
+		double worstStep = 0.0;
+		for (uint32_t i = 0; i < n; ++i) {
+			const RecordSurface a = GetForm(out.data() + i * kFormWords), b = GetForm(stepped.data() + i * kFormWords);
+			if (!SameStructure(a.form, b.form)) {
+				Fail(std::format("fit {}: the resolved steps leave another structure", cases[i].name));
+				continue;
+			}
+			const double d = SurfaceDifference(a, b);
+			worstStep = std::max(worstStep, d);
+			if (!(d <= 1.0e-4)) {
+				Fail(std::format("fit {}: the resolved steps differ from the plan by {:.3g}", cases[i].name, d));
+			}
+		}
+		std::printf("fit: %u plans as resolved steps within %.3g of the plans run over the form\n", n, worstStep);
 		// The reference per case on all threads (org::materials::slab::ParallelFor); failures and the worst values are reduced in order.
 		struct FitResult {
 			NormalForm expect;

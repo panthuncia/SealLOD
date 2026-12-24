@@ -67,8 +67,9 @@ includes `materialKernel.hlsli`.
   `kBlendCount`, `kAlphaMode`, `kTwoSided`, `kCoverageClass`, `kDisplacementComponents`, `kMaxPath`.
 - Arrays: `kClosureKinds`, `kClosurePathLength`, `kClosurePaths` (`split << 1 | side`, root first) and `kSplitKinds`.
 - The fit (generator 2, Materials_Surface_Gpu.md §4): `kMergeTargets`; `kFitPresetCount`, `kFitPlanCount`,
-  `kFitPlanStart`, `kFitOps` (each preset's plan, then SurfaceLite's); `kFitOpCount` (generator 21), every plan's ops, a scalar the
-  kernel tests so a program with none compiles no fit step. Before the namespace, the macros
+  and each preset's plan, then SurfaceLite's, resolved against the program's shape (generator 27, D266; `SlabFit.h`
+  `ResolveFitPlan`): `kFitStepStart` and `kFitSteps` (merges and folds on fixed closure ids), `kFitNodes` and `kFitRoots` (the tree the
+  plan leaves). `kFitMaxSteps` is the longest plan, a scalar the kernel tests so a program with none compiles no fit step. Before the namespace, the macros
   `mp_<key>_FORM_CLOSURES` and `_FORM_SINKS` size the kernel's form; a program with a fold defines them before its includes
   (generator 23), since `materialFold.hlsli` includes the surface files ahead of the kernel and sizes the form by them. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12:
   composition's plans are data, `ComposePlans.h`.)

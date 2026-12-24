@@ -302,7 +302,29 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 #if defined(MATERIALS_SURFACE_FIT_TRACE_CASE)
     g_fitTrace = i == MATERIALS_SURFACE_FIT_TRACE_CASE;
 #endif
+#if defined(MATERIALS_SURFACE_FIT_STEPS)
+    // The plan as a compiler resolves it (SlabFit.h ResolveFitPlan), aux per case: step count, root + 1, node count, the node words
+    // (MATERIALS_SURFACE_FIT_NODES), then the steps.
+    const uint at = i * (3u + MATERIALS_SURFACE_FIT_NODES + 4u * MATERIALS_SURFACE_FIT_STEPS);
+    MaterialsFitState s = MaterialsFitBegin(f);
+    const uint count = aux[at];
+    [loop]
+    for (uint k = 0; k < count; ++k)
+    {
+        const uint word = at + 3u + MATERIALS_SURFACE_FIT_NODES + 4u * k;
+        MaterialsFitApplyStep(s, uint4(aux[word], aux[word + 1u], aux[word + 2u], aux[word + 3u]));
+    }
+    MaterialsFitEnd(f, s);
+    f.root = (int)aux[at + 1u] - 1;
+    f.nodeCount = aux[at + 2u];
+    [loop]
+    for (uint n = 0; n < f.nodeCount; ++n)
+    {
+        MaterialsFormSetNode(f, n, aux[at + 3u + n]);
+    }
+#else
     ApplyOps(f, i * 17u);
+#endif
     WriteForm(i * FORM_WORDS, f);
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COMPOSE
     // cases: program forms; second: source forms; aux per case: operator, weight, thickness, then the program's plan (count,

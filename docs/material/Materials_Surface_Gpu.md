@@ -89,6 +89,11 @@ A form with no closure left is stored as a black simple pixel.
 
 ## 4. The fit
 
+Two ways run a plan, over the same closure math (`MaterialsFitMergeLeaves`, `MaterialsFitFoldLeaf`):
+- the kernel runs steps the compiler resolved (`MaterialsFitApplyStep`): it knows the shape and the plan, so every closure id is a
+  constant, every array stays in registers and nothing walks the tree;
+- the compose pass gets its plan at run time and runs `MaterialsFitApplyOp` over the form's links.
+
 `MaterialsFitApplyOp(form, op)` runs one plan op. The op word is `kind | first << 8 | second << 16`, and the kinds are
 `MATERIALS_FIT_*`: Merge, Fold (with the rotate), Sink, DropVariant and ToSlab.
 
@@ -119,8 +124,9 @@ rules apply afterwards.
 |---|---|
 | `kMergeTargets` | Merge m's target slot |
 | `kFitPresetCount`, `kFitPlanCount` | The plan counts: `kFitPlanCount` is `kFitPresetCount + 1`, or 0 when the program is not fitted |
-| `kFitPlanStart`, `kFitOps` | One plan per preset in `Program::fits` order, then SurfaceLite's |
-| `kFitOpCount` | Every plan's ops (generator 21). 0: the kernel's fit loop is not compiled (a front-end constant, unlike the arrays) |
+| `kFitStepStart`, `kFitSteps` | The resolved steps, one plan per preset in `Program::fits` order, then SurfaceLite's |
+| `kFitNodes`, `kFitRoots`, `kFitNodeCount` | The tree each plan leaves |
+| `kFitMaxSteps` | The longest plan's steps. 0: the kernel's fit is not compiled (a front-end constant, unlike the arrays) |
 | `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` | Macros before the namespace. They size the kernel's form; the surface files test them with `#if`. |
 | `mp_<key>_EXTENSION_KINDS` | The extension kinds the closures can hold, bit n for kind n (0 the glint). Lighting compiles only their interfaces' dispatch (`MATERIALS_LIGHTING_EXTENSION_KINDS`). |
 
@@ -193,8 +199,8 @@ program's presets; `kFitPresetCount` selects SurfaceLite. Raster paths pass `kFi
 3. (Compose was a kernel step here until OP7.6; it is now the module's compose pass after evaluation,
    `materialOverlayCompose.hlsl`, with plans as data, `ComposePlans.h`.)
 4. `MaterialsFormFoldEmission(form, v)` folds the emission.
-5. The kernel applies the chosen plan. `MaterialsFitApplyOp` has a single call site; a call site per branch doubled
-   the shader.
+5. The kernel runs the chosen plan's steps, unrolled (section 4), and takes the tree they leave from the program's constants. The preset
+   must be a compile-time constant.
 
 Without `MATERIALS_PROGRAM_GLINTS` from the host, the kernel drops each glint variant and keeps the smooth lobe. With it,
 the kernel encodes a glint closure's storage words from its glint inputs and the UV footprint (`MaterialsKernelGlintWords`;

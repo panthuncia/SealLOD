@@ -261,12 +261,19 @@ is 8 bytes, not 32. Medium now keeps two closures of the film over the haze: def
 |---|---|---|
 | one merge (coat over two mixed, medium) | | +0.5 |
 | one fold (coat over one, low) | +5.4 | +0.9 |
-| two folds (two coats, low) | | +7.9 |
-| a merge and a fold (coat over two mixed, low) | | +11.6 |
+| two folds (two coats, low) | +7.9 | +1.5 |
+| two folds and a merge (coat over two mixed, low) | +11.6 | +2.1 |
 
-- A fold averaged its lobes over 32 views; four Gauss points give the same errors to three digits.
-- **Two operations cost about ten times one** (D266, open). At low the coat over two mixed takes 13.8 + 1.8 ms in evaluation and deferred,
-  more than high's 2.2 + 12.6.
+(The last two rows' "before" already has the four-point rule; "now" is over the same card with folds that do nothing.)
+
+- **The structure moved into the compiler** (D266, fixed). The shader used to walk the layer tree per pixel to find what each operation
+  touches. The compiler now writes the steps with fixed closure ids: evaluation 13.8 to 5.1 ms for the coat over two mixed, 10.0 to
+  3.8 for two coats.
+- **The average takes two views, not four.** One is the grazing view the match samples anyway; the other makes the pair exact for
+  quadratics; the result is scaled by the base's known average. Errors are as before (SlabCore/studies/README.md). Evaluation: 5.1 to
+  4.1 ms and 3.8 to 3.1 ms.
+- **Precomputing the coat's half of a fold is not worth it**: with all of a coat's own values as constants, a fold gets 0.1 ms faster.
+  The cost is the lookups of the closure beneath, which texture inputs change per pixel.
 
 ## 10. Not covered
 
