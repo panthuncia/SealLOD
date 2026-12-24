@@ -581,11 +581,18 @@ namespace br::render {
 		return tier;
 	}
 
+	// BR_MATERIAL_BAKE_FITS=0: the kernel runs every fit itself (a check of the baked fits, Program::bakedFit).
+	static bool BakeMaterialFits() {
+		static const bool bake = br::runtime::renderer_settings::ReadEnvironmentString("BR_MATERIAL_BAKE_FITS").value_or("1") != "0";
+		return bake;
+	}
+
 	const org::materials::graph::CompileOptions& MaterialProgramPlainOptions() {
 		static const org::materials::graph::CompileOptions options = [] {
 			org::materials::graph::CompileOptions o;
 			o.tables = &org::materials::slab::BakedSlabTables();
 			o.quality = MaterialQualityTier().name;
+			o.bakeFits = BakeMaterialFits();
 			return o;
 		}();
 		return options;
@@ -597,6 +604,7 @@ namespace br::render {
 			o.families.push_back(org::materials::graph::library::OpenPBRSurfaceFamily());
 			o.families.push_back(org::materials::graph::library::GltfMaterialFamily());
 			o.quality = MaterialQualityTier().name;
+			o.bakeFits = BakeMaterialFits();
 			// No overlay shapes: a program's compose plans are the runtime's, per registered source (ProgramRuntime; OP7.6).
 			return o;
 		}();

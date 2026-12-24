@@ -308,6 +308,26 @@ finds a plan by the stored shape, which programs of several tiers share. That bu
 
 The gate's `quality-tiers` scenes hold this: one layered material at each tier in raster, against path tracing.
 
+### Fits the compiler makes
+
+A fit does not depend on the view, so a surface whose fit reads only material constants has the same fitted form at every pixel. For
+such a program the compiler runs `ApplyFitPlan` itself and puts the result into the instance's constant block (`BakeFit`,
+`Program::bakedFit`); the kernel loads it instead of running the plan's steps (`MaterialsLoadBakedFit`).
+
+- **When.** The tier's plan has steps; every closure is Slab or Fuzz without an extension, and all share one normal; nothing emits
+  (its emission is exactly 0); the alpha mode is not blend; and every parameter, weight and thickness is a literal or arithmetic on
+  literals. Normal maps and textured occlusion or opacity stay per pixel and do not prevent it.
+- **What it holds.** Three rows for each closure the plan leaves, five when one is a cover or has a medium, and a row for each split's
+  weight. They are ordinary slots after the graph's own, so uploads and instance edits work as before. A value edit keeps the program
+  and recomputes the rows.
+- **Families.** A baked program leaves its family, since a family parent would run the steps the rows replace.
+- **Path tracing** takes preset 0 whatever the tier, so it runs that preset's steps unless preset 0 is the tier's own plan.
+- **Check.** `BR_MATERIAL_BAKE_FITS=0` turns it off. The `quality-tiers` scene then gives the same headers, and colours equal to the
+  difference between two launches (mean 0.04%).
+
+Not covered: a closure with an extension, a fit with one textured input, and materials whose textures all read one coordinate, which
+could be fitted per texel when the textures are made.
+
 ## 9. Coalescing (§16 item 10; settled except where marked)
 
 **Family.** A library function declares which of its inputs are optional, and each optional input's neutral default.

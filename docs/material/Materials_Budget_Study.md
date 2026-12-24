@@ -82,6 +82,21 @@ Measured and not taken:
 The other passes over the screen are small: under 48 lights, classifying tiles takes 0.09 ms, listing a material's pixels 0.15, the
 material histogram 0.08 (`QUALITY_PASSES=1` logs every pass). They sort pixels by what is visible, which no compiler knows.
 
+A third pass moved work into the compiler. Material evaluation in ms, full screen at 2560x1600:
+
+| Card | Tier | Before | Zero emission static | Fit baked |
+|---|---|---|---|---|
+| Coat over two mixed slabs | low | 3.98 | 2.53 | 0.80 |
+| Two coats | low | 2.95 | 1.99 | 0.80 |
+| Three slabs mixed | low | | 1.67 | 0.91 |
+| Coat over two mixed slabs | high | 2.25 | 1.39 | (no fit) |
+| Two coats | high | 2.04 | 1.43 | (no fit) |
+| One slab | any | 0.79 | 0.78 | (no fit) |
+
+- **An emission of exactly 0 is static.** The kernel folded every closure's emission through its covers behind a branch on the emission.
+  The branch was never taken, but it kept the whole form alive in registers.
+- **A fit fed only by constants is the compiler's** (Materials_Fit.md section 8). It then costs what one slab costs.
+
 ## 3. Layering: a linear form is accurate enough
 
 The exact form sums over every combination of present covers: 1, 3, 7 and 15 terms for one to four closures. The alternative keeps

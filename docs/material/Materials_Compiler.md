@@ -317,8 +317,9 @@ It compiles with the host providers and the baked slab tables. `MaterialsCompile
 3. **Sampler strings are bindings,** except `constant` addressing, which is code (the border colour path).
 4. **Alpha mode and two-sidedness are static.**
 5. **The endpoint rule is narrow:** surface Mix 0/1, Weight 0, value mix 0/1 and literal-selector conditionals, each only
-   when a side with a fetch, closure, surface operator, custom node or non-geometric value is dropped. No multiply-by-zero
-   or empty-filename endpoints: the reference has no empty-filename rule, so an empty name is an ordinary binding.
+   when a side with a fetch, closure, surface operator, custom node or non-geometric value is dropped; and a closure's
+   emission of 0 (a literal, a product with 0, or a mix or sum of zeros). No other multiply-by-zero, and no
+   empty-filename endpoint: the reference has no empty-filename rule, so an empty name is an ordinary binding.
 6. **Mask identity wins over merging.** Weight-read nodes are pinned; endpoints and folds that would merge them are
    skipped. This keeps compile-evaluate exact under N6.
 7. **Endpoints do not mark shared literals static.** The endpoint node is removed, so the structure records the endpoint.
