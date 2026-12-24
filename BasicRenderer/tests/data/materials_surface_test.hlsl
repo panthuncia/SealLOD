@@ -12,7 +12,7 @@
 #define MATERIALS_SURFACE_TEST_COST 7     // instruction counts only: one decode, prepare and MATERIALS_SURFACE_TEST_LIGHTS lights
 #define MATERIALS_SURFACE_TEST_MERGE 8    // one-closure forms (target, source) and a weight: the pending Parameter-mode merge
 #define MATERIALS_SURFACE_TEST_SAMPLE 9   // CPU-encoded records and views: the path tracer's sampling (surfaceSampling.hlsli)
-#define MATERIALS_SURFACE_TEST_POLICY 10  // overlay weight policies (surfaceOverlayPolicy.hlsli) against OverlayWeight
+#define MATERIALS_SURFACE_TEST_POLICY 10  // overlay ramps (overlayWeights.hlsli) against their CPU twins, and an edge's band test against its weight
 
 StructuredBuffer<uint> cases : register(t0);
 StructuredBuffer<uint> aux : register(t1);
@@ -58,7 +58,7 @@ static uint g_poolBase = 0u;
 #endif
 #include "MaterialsShaders/include/surfaceLighting.hlsli"
 #include "MaterialsShaders/include/surfaceSampling.hlsli"
-#include "MaterialsShaders/include/surfaceOverlayPolicy.hlsli"
+#include "MaterialsShaders/include/overlayWeights.hlsli"
 
 #define FORM_HEAD 12u // closure count, nodes, root, overlay, coverage, occlusion, emission (3), occupied (3)
 #define FORM_NODE 7u
@@ -496,15 +496,33 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     results[i * 12u + 9u] = asuint(pdfIntegral);
     results[i * 12u + 10u] = missed;
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_POLICY
-    // cases per case: policy, then (weight, offset, band, unused), distance, the source's normal, the view (12 words).
+    // cases per case: mode, then (weight, offset, band, relief), distance, the source's normal, the view, the edge (noise, wavelength, flatten,
+    // relief) and the sample's normal and position (22 words). results per case: the ramp's weight, the edge's, the edge's band test.
     if (i >= CaseCount())
     {
         return;
     }
-    const uint at = i * 12u;
-    const float4 params = float4(asfloat(cases[at + 1u]), asfloat(cases[at + 2u]), asfloat(cases[at + 3u]), asfloat(cases[at + 4u]));
-    const float distance = MaterialsOverlayPolicyDistance(cases[at], asfloat(cases[at + 5u]), ReadFloat3(cases, at + 6u), ReadFloat3(cases, at + 9u));
-    results[i] = asuint(MaterialsOverlayWeight(cases[at], params, distance));
+    const uint at = i * 22u;
+    const uint mode = cases[at];
+    const float3 params = ReadFloat3(cases, at + 1u);
+    const float distance = asfloat(cases[at + 5u]);
+    const float3 normal = ReadFloat3(cases, at + 6u);
+    MaterialsOverlayQuery q = (MaterialsOverlayQuery)0;
+    q.viewWS = ReadFloat3(cases, at + 9u);
+    q.normalWS = ReadFloat3(cases, at + 16u);
+    q.positionWS = ReadFloat3(cases, at + 19u);
+    q.relief = asfloat(cases[at + 4u]);
+    MaterialsOverlayEdge edge;
+    edge.noise = asfloat(cases[at + 12u]);
+    edge.wavelength = asfloat(cases[at + 13u]);
+    edge.flatten = asfloat(cases[at + 14u]);
+    edge.relief = asfloat(cases[at + 15u]);
+    results[3u * i] = asuint(MaterialsOverlayRampWeight(mode, params, MaterialsOverlayRampDistance(mode, distance, normal, q.viewWS)));
+    results[3u * i + 1u] = asuint(MaterialsOverlayEdgeBlend(q, mode, params, edge, distance, normal).weight);
+    q.normalWS = q.viewWS; // the band test has no normal and no relief
+    q.relief = 0.0f;
+    q.bound = true;
+    results[3u * i + 2u] = asuint(MaterialsOverlayEdgeBlend(q, mode, params, edge, distance, normal).weight);
 #elif MATERIALS_SURFACE_TEST == MATERIALS_SURFACE_TEST_COST
     const float3 v = normalize(ReadFloat3(second, 4u));
     SlabSurfaceResponse sum = (SlabSurfaceResponse)0;

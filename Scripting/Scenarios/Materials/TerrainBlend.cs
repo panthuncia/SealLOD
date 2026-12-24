@@ -8,7 +8,7 @@
 // Only these two objects opt in: their rows' pixels list for the compose pass (OP7.6), every other row (the terrain's) does not.
 // Steps (TB_STEPS=main, the default):
 //   none      no overlay
-//   blend     height policy over the band above the terrain: offset -0.25, band 0.25, and the terrain's own blend height (its
+//   blend     height ramp over the band above the terrain: offset -0.25, band 0.25, and the terrain's own blend height (its
 //             layers' height, source_a.y 0.1): the spheres take the terrain's surface where they meet it, fading out 0.25
 //             above it, the edge waving with the terrain's height (the programs' blend.height is not read: OP7.6, owner answer 4)
 // TB_STEPS=sweep (terrain-blend-animated): the blend with band 0.05, 0.15, 0.25, 0.35, 0.45 (offset -band; raster).
@@ -19,9 +19,14 @@
 //     none    push off (offset 0), no overlay
 //     above   push off: the band above the terrain, no terrain height (offset -0.25, band 0.25: w = 1 at the terrain's surface, 0
 //             a band above it)
-//     cs      Community Shaders' look: push on (CsBand), the view-depth policy (offset 0, band CsBand) lit at the source: the
+//     cs      Community Shaders' look: push on (CsBand), the view-depth ramp (offset 0, band CsBand) lit at the source: the
 //             sphere's surface above the terrain is untouched, the terrain fades in over its buried skirt along the view, and
 //             the composed pixels light at the terrain's surface
+//
+// TB_STEPS=look (terrain-blend-look): the band's edge as Community Shaders shapes it (overlayWeights.hlsli MaterialsOverlayEdge), one
+//   feature a step: the rock is M_blend_stone (light ridges, dark cracks), the other sphere is flattened to a slab half sunk in the ground.
+//   Steps: none, plain (a smooth band of LookBand above the terrain), noise, flat (the narrower band on faces parallel to the ground),
+//   unfold (the ground climbing steep faces), relief (the cracks fill first), all.
 //
 //   set BASICRENDERER_DEMO_DEFAULT_LIGHT=0
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/TerrainBlend.cs --script-exit
@@ -44,6 +49,7 @@ public sealed class TerrainBlend : Scenario
     const double TerrainHeightScale = 0.1;
     // The cs step's depth push and view-depth band (world units).
     const float CsBand = 0.25f;
+    const double LookBand = 0.35;
     // TB_PICK=1: the band picks one of the two surfaces per pixel (kOverlayFlagPick) instead of blending their parameters.
     static readonly bool Pick = Environment.GetEnvironmentVariable("TB_PICK") == "1";
 
@@ -59,18 +65,19 @@ public sealed class TerrainBlend : Scenario
         foreach (string mode in modes)
             if (mode is not ("deferred_vsm" or "stochastic" or "pathtraced")) throw new ArgumentException($"unknown mode '{mode}' in TB_MODES");
         string steps = Environment.GetEnvironmentVariable("TB_STEPS") ?? "main";
-        if (steps is not ("main" or "sweep" or "cs")) throw new ArgumentException($"unknown TB_STEPS '{steps}'");
+        if (steps is not ("main" or "sweep" or "cs" or "look")) throw new ArgumentException($"unknown TB_STEPS '{steps}'");
         uint spp = uint.TryParse(Environment.GetEnvironmentVariable("TB_PT_SPP"), out var n) && n > 0 ? n : 64u;
         SetMode(ctx, modes[0], spp);
 
         var scene = ctx.Scene;
-        scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
+        scene.DirectionalLight(direction: steps == "look" ? (0.6, -1.0, -0.2) : (-0.4, -1.0, 0.6), intensity: 6f);
         (double x, double z) rockAt = (-0.9, 0.3), layeredAt = (0.9, 0.3);
         var models = new List<Model> {
             scene.Instantiate(Path.Combine(here, Rock + ".glb"), position: (rockAt.x, Height(rockAt.x, rockAt.z) + 0.2, rockAt.z), name: "rock"),
-            scene.Instantiate(Path.Combine(here, Layered + ".glb"), position: (layeredAt.x, Height(layeredAt.x, layeredAt.z) + 0.2, layeredAt.z), name: "layered"),
+            scene.Instantiate(Path.Combine(here, Layered + ".glb"), position: (layeredAt.x, Height(layeredAt.x, layeredAt.z) + (steps == "look" ? -0.05 : 0.2), layeredAt.z), name: "layered"),
         };
         await Task.WhenAll(models.Select(m => m.WhenReady()));
+        if (steps == "look") models[1].Scaled(new Vec3(1.3f, 0.35f, 1.3f));
         // The cs steps: the terrain's rows take the depth push as they are made, which is then off until the cs step.
         if (steps == "cs") ctx.Settings.Set("clodRasterDepthOffset", CsBand);
         ctx.Commands.Invoke("demo.terrain", new { name = "terrain", textures = here, flat = false, tint = steps == "cs" });
@@ -78,7 +85,7 @@ public sealed class TerrainBlend : Scenario
 
         // The spheres' content programs and the terrain program: three rows live, none pending; then the scenario's programs.
         await WaitForPrograms(ctx, 3);
-        await Bind(ctx, file, Rock, "M_blend_rock");
+        await Bind(ctx, file, Rock, steps == "look" ? "M_blend_stone" : "M_blend_rock");
         await Bind(ctx, file, Layered, "M_blend_layered");
         // The sun alone: a black environment, switched after the start-up builds have settled (as Terrain.cs does).
         await ctx.WaitUntilStable();
@@ -99,6 +106,13 @@ public sealed class TerrainBlend : Scenario
                 Overlay(ctx, Blend(offset: -(0.05 + 0.1 * k), band: 0.05 + 0.1 * k, terrainHeight: TerrainHeightScale));
                 await CaptureModes(ctx, root, $"band{k}", modes, spp);
             }
+        } else if (steps == "look") {
+            foreach (var (step, noise, flatten, unfold, relief) in new[] {
+                ("plain", 0.0, 0.0, 0.0, 0.0), ("noise", 1.0, 0.0, 0.0, 0.0), ("flat", 0.0, 0.75, 0.0, 0.0), ("unfold", 0.0, 0.0, 1.0, 0.0),
+                ("relief", 0.0, 0.0, 0.0, 1.0), ("all", 1.0, 0.75, 1.0, 1.0) }) {
+                Overlay(ctx, Look(noise, flatten, unfold, relief));
+                await CaptureModes(ctx, root, step, modes, spp);
+            }
         } else {
             Overlay(ctx, Blend(offset: -0.25, band: 0.25, terrainHeight: TerrainHeightScale));
             await CaptureModes(ctx, root, "blend", modes, spp);
@@ -110,15 +124,23 @@ public sealed class TerrainBlend : Scenario
     static IEnumerable<object> Blend(double offset, double band, double terrainHeight) =>
         new[] { "rock", "layered" }.Select(name => (object)new
         {
-            @object = name, source = "terrain", policy = "height", offset, band,
+            @object = name, source = "terrain", ramp = "height", offset, band,
             source_a = new[] { 0.0, terrainHeight }, pick = Pick,
         });
 
-    // Both spheres: the view-depth policy over the band below the terrain along the view, lit at the terrain's surface.
+    // Both spheres: a smooth band of LookBand above the terrain, with an edge (terrain_overlay_source.hlsli's parameters).
+    static IEnumerable<object> Look(double noise, double flatten, double unfold, double relief) =>
+        new[] { "rock", "layered" }.Select(name => (object)new
+        {
+            @object = name, source = "terrain", ramp = "height", smooth = true, offset = -LookBand, band = LookBand, relief = relief > 0.0,
+            source_a = new[] { 0.0, 0.0, unfold, relief }, source_b = new[] { noise, 0.0, flatten }, pick = Pick,
+        });
+
+    // Both spheres: the view-depth ramp over the band below the terrain along the view, lit at the terrain's surface.
     static IEnumerable<object> ViewDepth(double band) =>
         new[] { "rock", "layered" }.Select(name => (object)new
         {
-            @object = name, source = "terrain", policy = "view_depth", offset = 0.0, band, light_at_source = true,
+            @object = name, source = "terrain", ramp = "view_depth", offset = 0.0, band, light_at_source = true,
             source_a = new[] { 0.0, 0.0 }, pick = Pick,
         });
 

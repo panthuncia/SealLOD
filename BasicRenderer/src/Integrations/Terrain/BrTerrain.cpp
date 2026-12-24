@@ -51,7 +51,7 @@ namespace br::render {
 			::org::materials::OverlaySourceDesc source;
 			source.name = kTerrainOverlaySourceName;
 			source.include = "MaterialsHost/terrain_overlay_source.hlsli";
-			source.distanceFunction = "BrTerrainOverlayDistance";
+			source.weightFunction = "BrTerrainOverlayWeight";
 			source.surfaceFunction = "BrTerrainOverlaySurface";
 			source.resources = { std::string(org::terrain::kSamplingResources) };
 			std::string error;

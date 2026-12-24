@@ -659,6 +659,9 @@ namespace br::render {
 		for (const auto& [name, value] : BrProgramHostInterface().defines)
 			host.push_back({ std::wstring(name.begin(), name.end()), std::wstring(value.begin(), value.end()) });
 		host.push_back({ L"BR_SHADER_OMIT_DEBUG_INFO", L"1" });
+		// BR_OVERLAY_CHECK_BOUND=1: a blended pixel whose source's band test would have dropped it glows magenta (materialOverlayCompose.hlsl).
+		if (const char* check = std::getenv("BR_OVERLAY_CHECK_BOUND"); check && check[0] == '1')
+			host.push_back({ L"MATERIALS_COMPOSE_CHECK_BOUND", L"1" });
 		return ::org::materials::evaluation::FieldComposeDefines(std::move(host), L"MaterialsHost/materials_compose.hlsli", made->defineValue);
 	}
 

@@ -3781,14 +3781,12 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             });
             return nlohmann::json{ { "posted", true }, { "object", object }, { "slot", slot } };
         });
-        // material.overlay {object | id, source, policy, weight, offset, band, thickness, source_a, source_b | clear:true}:
-        // opts objects into an overlay source (docs/material/Materials_Overhaul_Plan.md §7, OP7.1; ORGMaterials/OverlaySources.h), or
-        // out (clear). `object` and `id` name objects as material.instance's do. policy "constant" (w = weight), "height"
-        // (w = weight * saturate((d - offset) / band), d the depth below the source's surface) or "view_depth" (the same ramp of
-        // the depth behind the source's surface along the view: Community Shaders' look, OP7.6b). light_at_source: the composed
-        // pixel lights at the source's surface along the view (view_depth; kOverlayFlagLightAtSource). The program's blend.height
-        // term is gone (OP7.6, owner answer 4): height_scale is refused.
-        // source_a, source_b: the source's parameters (demo.ground: A = (height, roughness, sample normal > 0.5), B = base colour).
+        // material.overlay {object | id, source, ramp, weight, offset, band, source_a, source_b | clear:true}: opts objects into an
+        // overlay source (ORGMaterials/OverlaySources.h), or out (clear). `object` and `id` name objects as material.instance's do.
+        // ramp "constant", "height" or "view_depth", with weight, offset and band (parameters[0]), light_at_source and smooth: the
+        // mode of a source that uses overlayWeights.hlsli's ramps, as ours do. source_a, source_b: the source's own parameters[1]
+        // and [2] (demo.ground: (height, roughness, sample normal > 0.5) and base colour; terrain: terrain_overlay_source.hlsli).
+        // pick, relief: the record's flags (kOverlayFlagPick, kOverlayFlagRelief).
         m_commands.Register("material.overlay", [&renderer](const br::diagnostics::ControlRequest& request) {
             std::shared_ptr<::org::materials::OverlayBinding> binding;
             if (!request.args.value("clear", false)) {
@@ -3796,26 +3794,25 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 binding->source = request.args.value("source", std::string("demo.ground"));
                 if (!br::render::MaterialOverlaySources()->Find(binding->source))
                     throw std::runtime_error("material.overlay: no overlay source '" + binding->source + "'");
-                const std::string policy = request.args.value("policy", std::string("constant"));
-                if (policy == "constant") binding->policy = ::org::materials::OverlayPolicy::Constant;
-                else if (policy == "height") binding->policy = ::org::materials::OverlayPolicy::Height;
-                else if (policy == "view_depth") binding->policy = ::org::materials::OverlayPolicy::ViewDepth;
-                else throw std::runtime_error("material.overlay: policy is 'constant', 'height' or 'view_depth'");
-                if (request.args.value("light_at_source", false)) binding->flags |= ::org::materials::kOverlayFlagLightAtSource;
+                using ::org::materials::OverlayRamp;
+                const std::string ramp = request.args.value("ramp", std::string("constant"));
+                if (ramp == "constant") binding->mode = static_cast<uint32_t>(OverlayRamp::Constant);
+                else if (ramp == "height") binding->mode = static_cast<uint32_t>(OverlayRamp::Height);
+                else if (ramp == "view_depth") binding->mode = static_cast<uint32_t>(OverlayRamp::ViewDepth);
+                else throw std::runtime_error("material.overlay: ramp is 'constant', 'height' or 'view_depth'");
+                if (request.args.value("light_at_source", false)) binding->mode |= ::org::materials::kOverlayRampLitAtSource;
+                if (request.args.value("smooth", false)) binding->mode |= ::org::materials::kOverlayRampSmooth;
                 if (request.args.value("pick", false)) binding->flags |= ::org::materials::kOverlayFlagPick;
-                binding->weight = request.args.value("weight", 1.0f);
-                binding->offset = request.args.value("offset", 0.0f);
-                binding->band = request.args.value("band", 0.0f);
-                if (request.args.contains("height_scale"))
-                    throw std::runtime_error("material.overlay: height_scale is gone (blend.height is not read; OP7.6)");
+                if (request.args.value("relief", false)) binding->flags |= ::org::materials::kOverlayFlagRelief;
+                binding->parameters[0] = { request.args.value("weight", 1.0f), request.args.value("offset", 0.0f), request.args.value("band", 0.0f), 0.0f };
                 const auto four = [&](const char* name, std::array<float, 4>& out) {
                     if (!request.args.contains(name)) return;
                     const auto& v = request.args.at(name);
                     if (!v.is_array() || v.empty() || v.size() > 4) throw std::runtime_error(std::string("material.overlay '") + name + "' must be 1-4 numbers");
                     for (std::size_t i = 0; i < v.size(); ++i) out[i] = v[i].get<float>();
                 };
-                four("source_a", binding->sourceA);
-                four("source_b", binding->sourceB);
+                four("source_a", binding->parameters[1]);
+                four("source_b", binding->parameters[2]);
             }
             const std::string what = binding ? binding->source : std::string("(cleared)");
             const auto done = [what](std::size_t set) { spdlog::info("material.overlay: {} object(s) set to {}", set, what); };

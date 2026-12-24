@@ -1428,32 +1428,37 @@ namespace {
 		if (shapes[2] == 0 || shapes[3] == 0 || shapes[4] == 0 || picked == 0 || picked > count / 2) Fail("blend: the surfaces do not cover the shapes");
 	}
 
-	// Overlay weight policies (OP7.1; ORGMaterials/OverlaySources.h): surfaceOverlayPolicy.hlsli against OverlayWeight over sweeps of
-	// the distance, both policies, with and without a band. The weight is what the compose pass composes with, so its endpoints
-	// (0 and 1 at the band's ends, the step without a band) are exact.
+	// Overlay ramps (ORGMaterials/OverlaySources.h): overlayWeights.hlsli against OverlayRampWeight over sweeps of the distance, with
+	// and without a band. The weight is what the compose pass blends with, so its endpoints (0 and 1 at the band's ends, the step without
+	// a band) are exact. An edge of zeros is the ramp, and no edge's weight passes its band test's.
 	void TestPolicy() {
 		struct Case {
-			org::materials::OverlayPolicy policy;
+			uint32_t mode;
 			float weight, offset, band, distance;
 			std::array<float, 3> normal{0.0f, 1.0f, 0.0f}, view{0.0f, 1.0f, 0.0f};
+			float relief = 0.0f;
+			std::array<float, 4> edge{};
+			std::array<float, 3> sampleNormal{0.0f, 1.0f, 0.0f}, position{};
 		};
+		constexpr uint32_t kConstant = static_cast<uint32_t>(org::materials::OverlayRamp::Constant), kHeight = static_cast<uint32_t>(org::materials::OverlayRamp::Height),
+						   kViewDepth = static_cast<uint32_t>(org::materials::OverlayRamp::ViewDepth);
 		std::vector<Case> cases;
 		for (const float band : {0.0f, 0.1f, 10.0f}) {
 			for (const float offset : {0.0f, -band, 0.25f}) {
 				for (int k = 0; k <= 64; ++k) {
 					const float d = -12.0f + 24.0f * static_cast<float>(k) / 64.0f;
-					cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, offset, band, d});
-					cases.push_back({org::materials::OverlayPolicy::Height, 0.6f, offset, band, d * 0.05f});
+					cases.push_back({kHeight, 1.0f, offset, band, d});
+					cases.push_back({kHeight, 0.6f, offset, band, d * 0.05f});
 				}
 			}
 		}
 		for (const float w : {0.0f, 0.3f, 1.0f, 1.5f, -0.5f}) {
-			cases.push_back({org::materials::OverlayPolicy::Constant, w, 0.0f, 1.0f, 3.0f});
+			cases.push_back({kConstant, w, 0.0f, 1.0f, 3.0f});
 		}
 		// The band's ends exactly.
-		cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 0.0f});
-		cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, 0.0f, 10.0f, 10.0f});
-		// The view-depth policy (OP7.6b, R4): sloped sources, oblique and grazing views, views from below the source's plane.
+		cases.push_back({kHeight, 1.0f, 0.0f, 10.0f, 0.0f});
+		cases.push_back({kHeight, 1.0f, 0.0f, 10.0f, 10.0f});
+		// The view-depth ramp: sloped sources, oblique and grazing views, views from below the source's plane.
 		const auto unit = [](float x, float y, float z) {
 			const float l = std::sqrt(x * x + y * y + z * z);
 			return std::array<float, 3>{x / l, y / l, z / l};
@@ -1465,39 +1470,69 @@ namespace {
 			for (const auto &view : views) {
 				for (int k = 0; k <= 16; ++k) {
 					const float d = -2.0f + 4.0f * static_cast<float>(k) / 16.0f;
-					cases.push_back({org::materials::OverlayPolicy::ViewDepth, 1.0f, 0.0f, 1.0f, d, normal, view});
-					cases.push_back({org::materials::OverlayPolicy::ViewDepth, 0.7f, -0.25f, 0.25f, d, normal, view});
-					cases.push_back({org::materials::OverlayPolicy::Height, 1.0f, 0.0f, 1.0f, d, normal, view});
+					cases.push_back({kViewDepth, 1.0f, 0.0f, 1.0f, d, normal, view});
+					cases.push_back({kViewDepth, 0.7f, -0.25f, 0.25f, d, normal, view});
+					cases.push_back({kHeight, 1.0f, 0.0f, 1.0f, d, normal, view});
+					cases.push_back({kHeight | org::materials::kOverlayRampSmooth, 1.0f, 0.0f, 1.0f, d, normal, view});
 				}
 			}
 		}
+		const uint32_t plain = static_cast<uint32_t>(cases.size());
+		// Edges: every feature alone and together, over faces parallel to the source and not.
+		Rng r(47);
+		const auto at = [&](float lo, float hi) { return lo + (hi - lo) * static_cast<float>(r.U()); };
+		for (int k = 0; k < 20000; ++k) {
+			Case c{k % 3 == 0 ? kViewDepth : kHeight, 1.0f, 0.0f, at(0.05f, 12.0f), 0.0f};
+			if (k % 2 == 0) c.mode |= org::materials::kOverlayRampSmooth;
+			c.offset = at(-1.0f, 0.5f) * c.band;
+			c.distance = at(-2.5f, 1.5f) * c.band;
+			c.normal = normals[k % normals.size()];
+			c.view = views[(k / 4) % views.size()];
+			c.sampleNormal = k % 5 < 2 ? c.normal : unit(at(-1, 1), at(-1, 1), at(-1, 1));
+			c.relief = at(-1.0f, 1.0f);
+			c.edge = {k % 7 == 0 ? 0.0f : at(0.0f, 2.0f), k % 4 == 0 ? at(0.5f, 9.0f) : 0.0f, k % 6 == 0 ? 0.0f : at(0.0f, 1.0f), k % 11 == 0 ? 0.0f : at(0.0f, 2.0f)};
+			c.position = {at(-500.0f, 500.0f), 0.0f, at(-500.0f, 500.0f)};
+			cases.push_back(c);
+		}
 		std::vector<uint32_t> words;
 		for (const Case &c : cases) {
-			words.insert(words.end(), {static_cast<uint32_t>(c.policy), std::bit_cast<uint32_t>(c.weight), std::bit_cast<uint32_t>(c.offset), std::bit_cast<uint32_t>(c.band),
-									   0u, std::bit_cast<uint32_t>(c.distance)});
+			words.insert(words.end(), {c.mode, std::bit_cast<uint32_t>(c.weight), std::bit_cast<uint32_t>(c.offset), std::bit_cast<uint32_t>(c.band),
+									   std::bit_cast<uint32_t>(c.relief), std::bit_cast<uint32_t>(c.distance)});
 			for (const float x : c.normal) words.push_back(std::bit_cast<uint32_t>(x));
 			for (const float x : c.view) words.push_back(std::bit_cast<uint32_t>(x));
+			for (const float x : c.edge) words.push_back(std::bit_cast<uint32_t>(x));
+			for (const float x : c.sampleNormal) words.push_back(std::bit_cast<uint32_t>(x));
+			for (const float x : c.position) words.push_back(std::bit_cast<uint32_t>(x));
 		}
 		const uint32_t n = static_cast<uint32_t>(cases.size());
-		const std::vector<uint32_t> out = Run(Shader(kPolicy), words, {}, {}, n, n);
+		const std::vector<uint32_t> out = Run(Shader(kPolicy), words, {}, {}, size_t(3) * n, n);
 		Worst e;
-		uint32_t exact = 0;
+		uint32_t exact = 0, moved = 0, dropped = 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			const Case &c = cases[i];
 			const float cpu =
-				org::materials::OverlayWeight(c.policy, c.weight, c.offset, c.band, org::materials::OverlayPolicyDistance(c.policy, c.distance, c.normal, c.view));
-			const float gpu = std::bit_cast<float>(out[i]);
+				org::materials::OverlayRampWeight(c.mode, c.weight, c.offset, c.band, org::materials::OverlayRampDistance(c.mode, c.distance, c.normal, c.view));
+			const float gpu = std::bit_cast<float>(out[3 * i]);
+			const float edge = std::bit_cast<float>(out[3 * i + 1]), bound = std::bit_cast<float>(out[3 * i + 2]);
+			if (i < plain && edge != gpu) Fail(std::format("ramp {}: an edge of zeros weighs {}, the ramp {}", i, edge, gpu));
+			if (!(edge <= bound + 1.0e-5f)) Fail(std::format("edge {}: weight {} passes its band test's {}", i, edge, bound));
+			if (i >= plain) {
+				moved += std::abs(edge - gpu) > 0.01f ? 1u : 0u;
+				dropped += bound == 0.0f ? 1u : 0u;
+			}
 			exact += gpu == cpu ? 1u : 0u;
 			e.Add(std::abs(static_cast<double>(gpu) - cpu), std::format("case {} (d {}, band {})", i, c.distance, c.band));
 			// The endpoints are exact for a given distance; the view-depth distance is a division (DXIL's fdiv is not IEEE exact), so a
 			// sample whose distance lands on the band's end may round either side by an ulp: held to the tolerance below instead.
-			if (c.policy != org::materials::OverlayPolicy::ViewDepth && (cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
-				Fail(std::format("policy {}: an endpoint differs (GPU {}, CPU {})", i, gpu, cpu));
+			if ((c.mode & 255u) != kViewDepth && (cpu == 0.0f || cpu == 1.0f) && gpu != cpu) {
+				Fail(std::format("ramp {}: an endpoint differs (GPU {}, CPU {})", i, gpu, cpu));
 			}
 		}
-		std::printf("policy: %u cases, %u bit-equal, within %.3g (%s)\n", n, exact, e.value, e.where.c_str());
+		std::printf("ramps: %u cases, %u bit-equal, within %.3g (%s); %u edges, %u move the weight, %u dropped by the band test\n", n, exact, e.value,
+					e.where.c_str(), n - plain, moved, dropped);
+		if (moved < 4000 || dropped < 2000) Fail("ramps: the edges do not cover the band and its outside");
 		if (e.value > 1.0e-6) {
-			Fail(std::format("policy: the GPU's weight differs from OverlayWeight by {:.3g} ({})", e.value, e.where));
+			Fail(std::format("ramps: the GPU's weight differs from OverlayRampWeight by {:.3g} ({})", e.value, e.where));
 		}
 	}
 

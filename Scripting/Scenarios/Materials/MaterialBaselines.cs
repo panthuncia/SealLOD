@@ -66,7 +66,7 @@
 //             SLAB_COVERAGE_CLOSE=1 puts the camera 0.65 m in front of the card, which then fills the view's height (the
 //             coverage cost runs, OP6.3d).
 //             SLAB_OVERLAY_WEIGHT=<w> opts the card into the demo's overlay source demo.ground (OP7.1, material.overlay:
-//             constant policy, weight w), for the compose step's cost.
+//             constant ramp, weight w), for the compose step's cost.
 //
 // SLAB_BASELINE_PROFILE=1 times the modes instead of capturing them (P0.4): per mode, one profile.run labelled
 // "<lighting>/<mode>" (raster modes only), waited for to the end. Needs --sampling-config config/slab_baseline_sampling.json and
@@ -222,7 +222,7 @@ public sealed class MaterialBaselines : Scenario
         if (layout == "coverage" && Environment.GetEnvironmentVariable("SLAB_OVERLAY_WEIGHT") is { Length: > 0 } overlayWeight) {
             var opted = ctx.Commands.Invoke("material.overlay", new
             {
-                @object = "overlay_card", source = "demo.ground", policy = "constant", weight = double.Parse(overlayWeight, System.Globalization.CultureInfo.InvariantCulture),
+                @object = "overlay_card", source = "demo.ground", ramp = "constant", weight = double.Parse(overlayWeight, System.Globalization.CultureInfo.InvariantCulture),
                 source_a = new[] { 0.0, 0.8, 1.0 }, source_b = new[] { 0.35, 0.25, 0.15 },
             });
             ctx.Log($"overlay: {opted}");
