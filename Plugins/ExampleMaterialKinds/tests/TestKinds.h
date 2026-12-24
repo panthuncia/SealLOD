@@ -57,7 +57,7 @@ namespace test_kinds {
 		std::string_view HlslType() const override { return "SlabCoverTestVeil"; }
 		std::string_view HlslInclude() const override { return "TestKinds/testVeil.hlsli"; }
 		Vec3 Transmission(const SlabTables&, const SurfaceCover& c, double) const override { return Splat(std::clamp(c.payload[0], 0.0, 1.0)); }
-		CoverScale Interreflection(const SlabTables&, const SurfaceCover&, Vec3, Vec3) const override { return {}; }
+		CoverScale Interreflection(const SlabTables&, const SurfaceCover&, Vec3, Vec3, Vec3) const override { return {}; }
 		double Roughness(const SlabTables&, const SurfaceCover&) const override { return 0.3; }
 		Vec3 MeanRoundTrip(const SlabTables&, const SurfaceCover& c) const override {
 			const double t = std::clamp(c.payload[0], 0.0, 1.0);

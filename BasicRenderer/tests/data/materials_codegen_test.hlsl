@@ -76,7 +76,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         g_out[g_tapBase + t] = 0.0f;
     }
 
-    const MATERIAL_PROGRAM::Surface surface = MaterialsEvaluateKernel(input, row);
+    MATERIAL_PROGRAM::Surface surface = MaterialsEvaluateKernel(input, row);
     g_tapBase = 0xFFFFFFFFu; // the other slices sample the same coordinates; the surface's taps are the ones compared
 
     const MaterialsHostSample s = MaterialsHostFetch(input, row, MATERIAL_PROGRAM::kRequirements);
@@ -102,6 +102,11 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         g_out[at + 2u] = v.z;
         g_out[at + 3u] = v.w;
         at += 4u;
+    }
+    if (MATERIAL_PROGRAM::kMergeCount == 0u)
+    {
+        // With merges the test does them, and compares before the Layers' blur (ReferenceInputs::layerRoughening).
+        MATERIAL_PROGRAM::RoughenSurface(surface);
     }
     for (uint c = 0u; c < MATERIAL_PROGRAM::kClosureCount; ++c)
     {

@@ -80,7 +80,7 @@ Materials_Normal_Form.md (surfaces), Materials_Fit.md (Parameter mode), orgmlib.
   geometric normal's default), or it is a `KindSchema` error. One kind id has at most one schema (`FindKindSchema(kind)`).
   `KindRecordValues` turns a material's record parameters into the closure's record floats: parameter k is component k, a
   missing one takes its input's default, extra ones are dropped.
-- **Operators** are orgmlib's: `orgm_mix` (fg, bg, mix, mode), `orgm_weight`, `orgm_layer` (top, base, thickness, darkening).
+- **Operators** are orgmlib's: `orgm_mix` (fg, bg, mix, mode), `orgm_weight`, `orgm_layer` (top, base, thickness, darkening, roughening).
 
 ## 5. Validation
 
@@ -175,6 +175,8 @@ the rest.
 - Parameter-mode structure inside a function body that depends on its parameters is checked where the reference lowers
   the call, not by validation.
 - Layer `darkening` other than 1 is recorded with a warning; the normal form composes with 1.
+- Layer `roughening` blurs the base's specular lobes by the top (`Graph/LayerRoughening.h`): in the reference before lowering, in a
+  generated program in `RoughenSurface`, which a host calls after the pending merges. `LayerOver` at run time does not (W316).
 - Closure normals and glint parameters are recorded, not applied: the normal form is evaluated in one frame.
 - `hextiledimage`, `hextilednormalmap` and `heighttonormal` return their defaults in the reference (ours, OP3).
 - Field surfaces in the reference are one closure each.

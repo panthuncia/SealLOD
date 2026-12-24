@@ -27,7 +27,7 @@ struct KindCase
     float4 u;            // the sample point (xy); categories 3, 4: the parameters 0-3
     float4 u1;           // categories 3, 4: the parameters 4-7
     float4 belowDiffuse; // a cover's interreflection inputs; 5: the transmittance T(1)
-    float4 belowSpecular;
+    float4 belowSpecular; // w: a cover's spread, belowSpread / belowSpecular
     uint4 words0;        // 4: the CPU Encode's words 0-3 (PayloadOf reads them); 3: the CPU record's words 0-3
     uint4 words1;        // 4: words 4-7; 3: the record's words 4-7
     float4 normalWeight; // 3, 5: the base's normal and weight; 5: the cover's weight in w
@@ -96,7 +96,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         c.coverage = 1.0f;
         c.weight = 1.0f;
         c.parent = SLAB_SURFACE_NO_COVER;
-        const SlabCoverScale g = SlabCoverKindInterreflection(c, k.belowDiffuse.xyz, k.belowSpecular.xyz);
+        const SlabCoverScale g = SlabCoverKindInterreflection(c, k.belowDiffuse.xyz, k.belowSpecular.xyz, k.belowSpecular.xyz * k.belowSpecular.w);
         results[base + 0] = float4(SlabCoverKindTransmission(c, k.v.w), 0.0f);
         results[base + 1] = float4(g.diffuse, 0.0f);
         results[base + 2] = float4(g.specular, 0.0f);

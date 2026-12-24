@@ -506,8 +506,9 @@ namespace {
 			g_meanRoundTrip.Add((std::max)(0.0, MaxComponent(excess)), name);
 			std::printf("  %s: mean round trip %.4f, exact crossings squared %.4f\n", name.c_str(), MaxComponent(roundTrip), MaxComponent(crossing * crossing));
 			for (Vec3 belowDiffuse : { Vec3{ 0.0, 0.0, 0.0 }, Vec3{ 0.5, 0.3, 0.1 }, Vec3{ 1.0, 1.0, 1.0 } }) {
-				for (Vec3 belowSpecular : { Vec3{ 0.0, 0.0, 0.0 }, Vec3{ 0.04, 0.04, 0.04 }, Vec3{ 0.0, 0.0, 0.0 } }) {
-					const CoverScale g = kind.Interreflection(t, c, belowDiffuse, belowSpecular);
+				for (Vec3 belowSpecular : { Vec3{ 0.0, 0.0, 0.0 }, Vec3{ 0.04, 0.04, 0.04 }, Vec3{ 0.9, 0.9, 0.9 } }) {
+					const double spread = belowSpecular.x > 0.5 ? 0.7 : 0.0; // SlabCompose.h LobeSpread
+					const CoverScale g = kind.Interreflection(t, c, belowDiffuse, belowSpecular, belowSpecular * spread);
 					Check(Finite(g.diffuse) && Finite(g.specular) && Finite(g.emission) && MinComponent(g.diffuse) >= 0.0 && MinComponent(g.specular) >= 0.0
 							&& MinComponent(g.emission) >= 0.0,
 						name + ": interreflection not finite and non-negative");

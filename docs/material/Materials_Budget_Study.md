@@ -1,6 +1,6 @@
 # Predictable material cost: a study
 
-Status: study, 2026-12-24. Section 6 lists the decisions it needs. It asks what it takes for a material's cost to follow a budget, as
+Status: study, 2026-12-24. Section 6 lists its decisions and where they stand; section 7 is what was done about the layer model and the fold. It asks what it takes for a material's cost to follow a budget, as
 Unreal's Substrate does, and whether the slab library's layering math is a sound base for that. The budget planner itself is
 [Materials_Fit.md](Materials_Fit.md); the layering model is [Materials_Normal_Form.md](Materials_Normal_Form.md).
 
@@ -48,7 +48,7 @@ microfacet blocks are drawn again, so no energy is lost there. This is a check o
 
 **Blur.** Perceptual roughness of a metal seen through a clear coat, view along the normal (from the median slope of the lobe):
 
-| Coat, base roughness | Random walk | `Layer` today | OpenPBR's formula |
+| Coat, base roughness | Random walk | `Layer` before section 7 | OpenPBR's formula |
 |---|---|---|---|
 | 0.1, 0.1 | 0.130 | 0.100 | 0.114 |
 | 0.1, 0.3 | 0.367 | 0.300 | 0.301 |
@@ -63,7 +63,7 @@ microfacet blocks are drawn again, so no energy is lost there. This is a check o
   bases (0.30 and 0.42 for the 0.5 and 0.7 coats over 0.1) and overshoots on rough ones (0.75 against 0.63 for the 0.7 coat over 0.6), where total
   internal reflection cuts the lobe. It would need a cap.
 
-**Energy.** Directional albedo, random walk / `Layer`:
+**Energy.** Directional albedo, random walk / `Layer` before section 7:
 
 | Coat over base | View cosine 1 | 0.5 | 0.2 |
 |---|---|---|---|
@@ -76,7 +76,7 @@ microfacet blocks are drawn again, so no energy is lost there. This is a check o
 
 Diffuse bases agree within 4%, except grey at an oblique view (10% dark). **Coated metals are 3 to 20% too bright.** At the normal, a simple
 series for a smooth coat gives 0.900 where `Layer` gives 0.934. The likely cause is that light returned from a metal is given the
-coat's average reflectance over all directions, not the reflectance at the angle it arrives. That is not yet confirmed by a fix.
+coat's average reflectance over all directions, not the reflectance at the angle it arrives. Section 7 confirms it.
 
 ## 5. The fold is the weak rule
 
@@ -105,10 +105,9 @@ The surfaces are grey and the optimiser weighs filtered response and albedo equa
 ## 6. Decisions
 
 1. **Fold rule.** Replace it with one that follows the dominant specular lobe and keeps F90 high. It must stay continuous in the weights and
-   keep coverage and transmittance (Materials_Fit.md section 2). Recommended; it changes only fitted surfaces.
-2. **Coated metals' energy.** Correct the return reflectance. Recommended, but it darkens every coated metal in every tier, so it needs
-   its own image review.
-3. **Blur under rough coats in `Layer`.** Recommended for graphs that do not bring their own rule; OpenPBR and Standard Surface keep theirs.
+   keep coverage and transmittance (Materials_Fit.md section 2). **Prototyped (section 7); not yet in the planner.**
+2. **Coated metals' energy.** Correct the return reflectance. **Done (section 7).** It darkens every coated metal in every tier.
+3. **Blur under rough coats in `Layer`.** **Done (section 7)** for graphs that do not bring their own rule.
 4. **Tiers.** A global setting (default high) and a per-material override. The path traced reference always runs high. A cap of two means
    the three- and four-closure passes are never dispatched.
 5. **Cost model.** Measured cost per closure, cover and extension, so that the planner takes the plan of least error under a cost cap,
@@ -116,7 +115,75 @@ The surfaces are grey and the optimiser weighs filtered response and albedo equa
 
 A cap bounds the cost of a pixel, not of a frame: that also depends on how much of the screen is covered.
 
-## 7. Not covered
+## 7. The corrections
+
+**Energy (done, every tier).** A sharp lobe from a specular base leaves the coat by the way it came. A rough one sends part of its light past
+the critical angle; that part is trapped, meets the base again and is absorbed a little each time. `CoverInterreflection` now takes the
+share a specular lobe loses this way from its roughness (formulas and limits: `SlabCompose.h`). The constants are fitted to the walk on
+245 cases. On 96 others, the error in the share of light that leaves, relative to the base's albedo, is (mean / worst):
+
+| Base albedo | Before | Now |
+|---|---|---|
+| 0.95 | 0.05 / 0.17 | 0.015 / 0.05 |
+| 0.8 | 0.15 / 0.43 | 0.03 / 0.11 |
+| 0.5 | 0.24 / 0.61 | 0.04 / 0.14 |
+
+Directional albedo, random walk / `Layer` now (base roughness as authored; `Layer` blurs it as below):
+
+| Coat over base | View cosine 1 | 0.5 | 0.2 |
+|---|---|---|---|
+| Clear 0.1 over metal 0.9, roughness 0.3 | 0.880 / 0.874 | 0.805 / 0.833 | 0.804 / 0.828 |
+| Tinted 0.1 over metal 0.9, roughness 0.3 | 0.553 / 0.470 | 0.436 / 0.432 | 0.519 / 0.571 |
+| Clear 0.5 over metal 0.9, roughness 0.3 | 0.875 / 0.836 | 0.803 / 0.823 | 0.785 / 0.830 |
+| Clear 0.1 over metal 0.5, roughness 0.3 | 0.489 / 0.428 | 0.421 / 0.429 | 0.520 / 0.594 |
+| Clear 0.1 over metal 0.9, roughness 0.6 | 0.799 / 0.735 | 0.781 / 0.734 | 0.835 / 0.816 |
+| Clear 0.1 over metal 0.5, roughness 0.6 | 0.356 / 0.271 | 0.344 / 0.293 | 0.514 / 0.520 |
+
+**What is left is the angle.** The mean over views is right, but `g` is one number per cover and closure, so the model is too dark along the
+normal (15% for the tinted coat, which the old model had 5% too bright; 24% for the dark rough metal) and too bright at grazing
+views. Over the three rows section 4 also has, the mean error is 5%, from 10%. Closing it needs a factor per light direction that stays
+reciprocal, which costs time in every lighting loop. The diffuse lobe of a dielectric base keeps its old factor, but its specular lobe takes
+the new one: a clear coat over a white dielectric returns 1.000 to 1.002 of the light on average, 1.009 along the normal and 0.968 at a view
+cosine of 0.1.
+
+**Cost** (full-screen cards, ms, before / now): the three-closure card's deferred pass 14.1 / 14.1; its stochastic guide 9.3 / 10.4, which sums
+a third quantity over each cover's closures; select 6.2 / 6.4; stochastic deferred 12.3 / 12.6; path traced 15.7 / 16.1. The two-closure haze
+card's deferred pass is unchanged at 4.1.
+
+**Blur (done, every tier).** `orgm_layer` now blurs what lies beneath a refracting top. The model, its limits and its rules are in
+`Graph/LayerRoughening.h`. It is applied once per pixel, before the form is stored, so records and lighting loops do not change.
+
+- Against the walk's own roughness, held out: mean error 0.03, worst 0.08. Without a blur 0.14 and 0.51; with OpenPBR's formula 0.08 and 0.23.
+- That roughness is an average over views. Along the normal, a rough base is blurred too much (0.70 against 0.61 for a 0.1 coat over 0.6).
+- The input `roughening` (0 to 1, default 1) controls it and is fixed at compile time: 0 generates no code. OpenPBR and Standard Surface coats
+  set 0, because their base brings its own formula. The glTF and UsdPreviewSurface clearcoats set 0, because those standards have none.
+- A top laid over a surface at run time (`LayerOver`) does not blur it (W316).
+
+**Fold rule (prototype, CPU study only).** For a top over a base, with E the average specular albedo of each lobe as seen from outside, D the
+diffuse average, and a = roughness squared:
+
+1. Weights `w_i ~ (E_i / (a_i + 0.075))^2`, normalised; the roughness is their mean in log space. It follows the dominant lobe, and is
+   continuous in the coat's coverage.
+2. A lobe broader than that roughness keeps `(a + 0.36) / (a_i + 0.36)` of its energy as specular. The rest goes to the diffuse lobe.
+3. F0 and F90 are solved together: for the specular average, and for the specular albedo at view cosine 0.2. Today's rule fixes F0 first and
+   pays with F90, which is what darkened grazing views.
+4. The diffuse albedo is solved for the diffuse average, as today.
+
+On 96 random surfaces it was not fitted to (dielectric and metal bases, half of them partly covered); mean / 95th percentile:
+
+| | Largest albedo error | Filtered response error |
+|---|---|---|
+| Today's rule | 0.156 / 0.469 | 0.221 / 0.589 |
+| Top's roughness | 0.141 / 0.562 | 0.328 / 1.052 |
+| New rule | 0.049 / 0.142 | 0.129 / 0.295 |
+| Best single slab (32 of them) | 0.022 / 0.064 | 0.093 / 0.149 |
+
+It has not been tried on colours, folds of folds, fuzz or registered kinds, and the GPU has no version of it. Section 5's table was measured
+before the corrections above; the comparison here was made after them.
+
+The study programs are in `build/budget_study` (not in git).
+
+## 8. Not covered
 
 Coloured layers, separate normals per layer, fuzz, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.

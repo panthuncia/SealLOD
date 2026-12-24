@@ -98,7 +98,8 @@ Repeat until no shared value is co-present. Shared values that only meet at a `M
 ## 4. Light-time attenuation
 
 **Interreflection input.** Each cover leaf `c` needs the albedo beneath it, per lobe (diffuse, specular), to compute
-its `g` (`CoverInterreflection`, slab plan §4.3). Under a condition `K` on which nodes are present:
+its `g` (`CoverInterreflection`, slab plan §4.3). A third value, the specular's share that is trapped like diffuse light
+(`a_s` times `LobeSpread` of the closure's roughness), is summed exactly as `a_s` is. Under a condition `K` on which nodes are present:
 
 ```text
 Beneath(n | K):  p = parent(n)

@@ -183,7 +183,7 @@ int main() {
 			SurfaceCover k;
 			SurfaceExtension d;
 			Vec3 l, v, u, belowDiffuse, belowSpecular;
-			double mu = 0.0, alpha = 0.0;
+			double mu = 0.0, alpha = 0.0, spread = 0.0;
 			uint32_t lobe = 0;
 			KindWords record{};
 			bool registered = false;
@@ -324,8 +324,11 @@ int main() {
 						x.cover = kind;
 						x.k = c;
 						x.mu = double(float(mu));
-						x.belowDiffuse = below;
-						x.belowSpecular = AsFloat(below * 0.1);
+						// Mostly diffuse beneath at the higher mu, mostly specular at the lower ones, so a cover's spread term
+						// (SlabLobeSpread) is read where it matters.
+						x.belowDiffuse = AsFloat(below * (mu > 0.6 ? 1.0 : 0.05));
+						x.belowSpecular = AsFloat(below * (mu > 0.6 ? 0.1 : 0.9));
+						x.spread = double(float(0.7 * mu));
 						KindCase k{};
 						k.header[0] = 1;
 						k.header[1] = uint32_t(kind->Id());
@@ -333,6 +336,7 @@ int main() {
 						k.v[3] = float(mu);
 						Put(k.belowDiffuse, x.belowDiffuse);
 						Put(k.belowSpecular, x.belowSpecular);
+						k.belowSpecular[3] = float(x.spread);
 						cases.push_back(k);
 						expected.push_back(x);
 						labels.push_back(std::string(kind->Name()) + " example " + std::to_string(e) + " mu " + std::to_string(mu));
@@ -506,7 +510,7 @@ int main() {
 			} else if (x.category == 1) {
 				const CoverKindModel& kind = *x.cover;
 				transmission.Add(TripleError(out + 0, kind.Transmission(tables, x.k, x.mu), 1.0e-3), at);
-				const CoverScale g = kind.Interreflection(tables, x.k, x.belowDiffuse, x.belowSpecular);
+				const CoverScale g = kind.Interreflection(tables, x.k, x.belowDiffuse, x.belowSpecular, x.belowSpecular * x.spread);
 				interreflection.Add((std::max)({ TripleError(out + 4, g.diffuse, 1.0e-3), TripleError(out + 8, g.specular, 1.0e-3),
 										TripleError(out + 12, g.emission, 1.0e-3) }),
 					at);

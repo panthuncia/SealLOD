@@ -42,6 +42,7 @@ bool TerrainHostBakeSurface(uint terrainSet, float3 positionWS, float3 dpdxWS, f
     {
         MaterialsFitPendingMerge(o.closures[MATERIAL_PROGRAM::kMergeTargets[m]], o.mergeSources[m], o.mergeWeights[m]);
     }
+    MATERIAL_PROGRAM::RoughenSurface(o);
     const MaterialsClosure c = o.closures[0];
     const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
     const float d0 = 0.04f;

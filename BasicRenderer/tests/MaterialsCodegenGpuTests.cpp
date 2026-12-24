@@ -851,7 +851,10 @@ namespace {
 		for (uint32_t p = 0; p < kPoints; ++p) {
 			Checker check{c, p};
 			const float *rec = c.values.data() + static_cast<size_t>(p) * layout.Stride();
-			MaterialReference reference(graph, link, points[p].reference, &tables);
+			// The generated surface before its merges: the test does those, and the Layers' blur follows them.
+			ReferenceInputs at = points[p].reference;
+			at.layerRoughening = g.surface.merges.empty();
+			MaterialReference reference(graph, link, at, &tables);
 			const ReferenceMaterial mat = reference.EvaluateMaterial();
 			if (mat.proxy) {
 				errors.push_back("the reference puts the material on its proxy:\n" + FormatDiagnostics(mat.diagnostics));
@@ -1456,7 +1459,7 @@ namespace {
 			const NodeId tex = b.Node("image", BaseType::Color3, {Arg("file", Value::Filename("C:/textures/gate_tint.png"))}, "tint");
 			const NodeId top = b.Closure("orgm_slab", {Arg("f0", MaterialGraphBuilder::Out(tex)), Arg("roughness", 0.2)}, "top");
 			const NodeId weighted = b.Weight(MaterialGraphBuilder::Out(top), 0.6, "gated");
-			b.Outputs().surface = MaterialGraphBuilder::Out(b.Layer(MaterialGraphBuilder::Out(weighted), MaterialGraphBuilder::Out(base), 1.0e-3, 1.0, "layer"));
+			b.Outputs().surface = MaterialGraphBuilder::Out(b.Layer(MaterialGraphBuilder::Out(weighted), MaterialGraphBuilder::Out(base), 1.0e-3, 1.0, 1.0, "layer"));
 			return b.Build();
 		};
 		std::vector<Case> cases(3);

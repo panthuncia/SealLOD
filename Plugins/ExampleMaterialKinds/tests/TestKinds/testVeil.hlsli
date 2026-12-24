@@ -102,7 +102,7 @@ struct SlabCoverTestVeil : ISlabCoverKind
         return saturate(c.p0.x).xxx;
     }
 
-    SlabCoverScale Interreflection(SlabSurfaceCover c, float3 belowDiffuse, float3 belowSpecular)
+    SlabCoverScale Interreflection(SlabSurfaceCover c, float3 belowDiffuse, float3 belowSpecular, float3 belowSpread)
     {
         return SlabCoverScaleIdentity();
     }
