@@ -67,6 +67,10 @@ Registered kinds go through `FromBase`, then the same.
      its peak. So it follows the lobe that shows.
   2. **Spread light**: a lobe broader than the result keeps `(α + 0.36) / (α_i + 0.36)` of `E_i`. The rest goes to the diffuse
      average.
+     Both decisions are then adjusted by fitted terms (`kLobeShapeTerms`): the smoother lobe's weight in step 1 times `e^x` and the kept
+     part in step 2 to the power `e^y`, with `x` and `y` linear in the two roughnesses, that weight, the diffuse part of the energy, and how
+     much more the rough lobe rises at grazing views. A coat's fold and a merge each have their own terms; a fuzz's are zero. They change
+     no energy, since steps 3 and 4 solve it, and nothing where one lobe is absent or both are equally rough.
   3. **F0 and F90**: solved together, for the specular average and for the specular albedo at μ = 0.2.
   4. **Diffuse albedo**: solved for the diffuse average.
 - Emission and transmittance are area means, so `U` is kept. The covered base's emission carries the cover's `g`.

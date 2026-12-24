@@ -380,7 +380,22 @@ is 8 bytes, not 32. Medium now keeps two closures of the film over the haze: def
 - **Precomputing the coat's half of a fold is not worth it**: with all of a coat's own values as constants, a fold gets 0.1 ms faster.
   The cost is the lookups of the closure beneath, which texture inputs change per pixel.
 
-## 10. Not covered
+## 10. A fitted rule instead of a network
+
+The published neural BRDFs replace the reflectance or its parameters by a network (SlabCore/studies/README.md, `SlabShapeStudy`). What fits this library is smaller:
+the rule keeps the energy, and a fit adjusts only its two decisions about shape. Three things were measured (2026-12-24):
+
+- **The room.** The best decisions for each surface cut the error of a fold or merge by 21 to 34%.
+- **The form.** A linear formula cuts it by 10% for a coat and 9% for a merge on surfaces it was not fitted to; a network of 402 numbers by 15 and
+  14%. So the formula is in use, and there is no network. It is two dot products, under 0.1 ms on a full screen. A fuzz's fold keeps the plain rule.
+- **What it is judged by.** A first fit, judged by total light and broad lights only, gained more on average and made the gate's coated floor twice
+  as wrong under the sun. The errors now include a small light, and a surface that gets worse counts more than one that gets better.
+- **The rest.** The best slab of all, which only a search per surface or texel finds, cuts a coat's error by 39%, without the small light. With it the
+  gate's floor has 7% to gain, so the compiler does not search.
+
+At the 95th percentile a coat over a mix went from 0.489 to 0.345 in filtered light, and from 0.549 to 0.509 under a small light.
+
+## 11. Not covered
 
 Separate normals per layer, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.
