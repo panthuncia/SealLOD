@@ -6,10 +6,11 @@
 #define LIGHTING_FORM_SURFACES 1
 // Dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the tiles
 // listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList
-// from GetRootDeferredTileListBase() (the lists of classes 7 to 9 run down from it).
+// from GetRootDeferredTileListBase() (the lists of classes 7 to 10 run down from it).
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
 // skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures, these three without closure
-// extensions; with extensions: 6 a pixel of one closure (D133), 7 small, 8 and 9 a pixel of 3 and of 4 closures. Undefined, any pixel (the grid and complex-tile
+// extensions; with extensions: 6 a pixel of one closure (D133), 7 small, 8 and 9 a pixel of 3 and of 4 closures; 10 a complex pixel of one closure without
+// extensions. Undefined, any pixel (the grid and complex-tile
 // dispatches; the complex tiles skip 4-closure pixels, which the general4 pixel list shades in the tiles mode too).
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
@@ -30,6 +31,11 @@
 // for 3, an anisotropic or F82 metal's deferred shading cost 3.4x (stochastic mode) on a full-screen card.
 #define FORM_SURFACE_CLASS 4
 #define MATERIALS_FORM_MAX_CLOSURES 1
+#elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 10
+// One closure whose F90 is its own, so the guide targets do not hold it: a layered material fitted to one slab, mostly.
+#define FORM_SURFACE_CLASS 4
+#define MATERIALS_FORM_MAX_CLOSURES 1
+#define FORM_SURFACE_EXTENSIONS 0
 #elif defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS == 7
 #define FORM_SURFACE_CLASS 3
 #elif defined(DEFERRED_FORM_CLASS)

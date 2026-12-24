@@ -245,10 +245,10 @@ pixels pay for it:
 |---|---|---|
 | Deferred | Class 5 (`DEFERRED_FORM_CLASS 5`, variant 6): its own pixel list at `2 * GeneralPixelListBase`, arguments 14-17; with closure extensions, class 9, variant 10, listed down from `4 * GeneralPixelListBase`, arguments 34-37 | Classes as in stage 2 |
 | Specular IBL | Draw class 5, only while a pixel can have 4 closures (`BrMaxStoredClosures`, root constant `MiscSpecularIblFourClosureDraw`) | Classes 2 and 4 |
-| Stochastic selection | Classes 4 and 5 (without and with closure extensions; `StochasticHostSurfaceClass`), sized for 4 | 3 closures: the same classes; others classes 1 to 3 |
+| Stochastic selection | Classes 5 and 6 (without and with closure extensions; `StochasticHostSurfaceClass`), sized for 4 | 3 closures: the same classes; others classes 1 to 4 |
 | Stochastic guide | Class 1, by the simple projection | The same |
 
-Stochastic selection's classes 2 and 3 hold 2 closures, and 4 and 5 take 3 and 4 (D176). The wide
+Stochastic selection's class 2 holds one closure without extensions, 3 and 4 hold 2 closures, and 5 and 6 take 3 and 4 (D176). The wide
 dispatches run only while such pixels can exist: a live program's closures plus those a compose source can add on top, or a
 contributor that asked for the interface to store records (`BrMaxStoredClosures`).
 

@@ -7,9 +7,10 @@
 // They also split every complex class by the header's extensions bit: code a pixel cannot reach was up to half its shading (D176),
 // so the small, general and general4 lists have no extension and their permutations leave that code out. With extensions a pixel is
 // on the small extended, general extended or general4 extended list, or, of one closure, on the single list, for the general
-// permutation sized for one (sized for 3, such a pixel cost 3.4x: D133, OP10.3).
+// permutation sized for one (sized for 3, such a pixel cost 3.4x: D133, OP10.3). One closure without extensions is complex when its
+// F90 is its own (a fitted slab's): the plain single list, for the same size without the extension code.
 //
-// Builtin::SlabTiles::TileArgs (uint[38]):
+// Builtin::SlabTiles::TileArgs (uint[42]):
 //   [0..2]   complex tiles: groups, 1, 1
 //   [3..5]   simple tiles: groups, 1, 1
 //   [6 + 4 i ..] pixel list i (SLAB_LIST_*): groups of 64, 1, 1, then the pixel count
@@ -26,7 +27,7 @@
 // with any other pixel goes to the simple list (whose shader skips the complex ones), so complex work is fully packed at the
 // cost of spatial locality. In both modes the general class's 4-closure pixels go to the general4 lists (OP5 stage 3f/3g):
 // the tiles mode's tile shaders skip them, and a tile whose only complex pixels have 4 closures goes to the simple list. The
-// single list is the pixels modes' only (the tiles mode's any-class surface holds one closure as well as three).
+// single lists are the pixels modes' only (the tiles mode's any-class surface holds one closure as well as three).
 
 #include "include/cbuffers.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
@@ -46,13 +47,14 @@
 #define SLAB_LIST_SMALL_EXTENDED 5u
 #define SLAB_LIST_GENERAL_EXTENDED 6u
 #define SLAB_LIST_GENERAL4_EXTENDED 7u
-#define SLAB_LIST_COUNT 8u
+#define SLAB_LIST_PLAIN_SINGLE 8u
+#define SLAB_LIST_COUNT 9u
 #define SLAB_LIST_NONE SLAB_LIST_COUNT
 #define SLAB_TILE_ARGS_UINTS (6u + 4u * SLAB_LIST_COUNT)
 
 // Per list: its region, and whether it fills that from the end down (deferred.hlsl DeferredPixel reads it so).
 static const uint2 kLists[SLAB_LIST_COUNT] = { uint2(0u, 0u), uint2(1u, 0u), uint2(2u, 0u), uint2(3u, 0u), uint2(4u, 0u), uint2(0u, 1u), uint2(2u, 1u),
-    uint2(3u, 1u) };
+    uint2(3u, 1u), uint2(1u, 1u) };
 
 uint ListArgs(uint list)
 {
@@ -95,7 +97,7 @@ uint ComplexPixelList(uint header, uint pixelClass)
         return closures == 1u ? SLAB_LIST_SINGLE : pixelClass == MATERIALS_LIGHTING_SMALL ? SLAB_LIST_SMALL_EXTENDED
             : closures > SLAB_TILE_GENERAL_CLOSURES ? SLAB_LIST_GENERAL4_EXTENDED : SLAB_LIST_GENERAL_EXTENDED;
     }
-    return pixelClass == MATERIALS_LIGHTING_SMALL ? SLAB_LIST_SMALL : closures > SLAB_TILE_GENERAL_CLOSURES ? SLAB_LIST_GENERAL4 : SLAB_LIST_GENERAL;
+    return closures == 1u ? SLAB_LIST_PLAIN_SINGLE : pixelClass == MATERIALS_LIGHTING_SMALL ? SLAB_LIST_SMALL : closures > SLAB_TILE_GENERAL_CLOSURES ? SLAB_LIST_GENERAL4 : SLAB_LIST_GENERAL;
 }
 
 [numthreads(8, 8, 1)]
@@ -168,7 +170,7 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
         // if it has a complex pixel of up to 3 closures, else as simple (whose shader skips the 4-closure ones).
         const uint fourClosures = g_count[SLAB_LIST_GENERAL4] + g_count[SLAB_LIST_GENERAL4_EXTENDED];
         const uint tileComplex = g_count[SLAB_LIST_SMALL] + g_count[SLAB_LIST_GENERAL] + g_count[SLAB_LIST_SINGLE] + g_count[SLAB_LIST_SMALL_EXTENDED]
-            + g_count[SLAB_LIST_GENERAL_EXTENDED];
+            + g_count[SLAB_LIST_GENERAL_EXTENDED] + g_count[SLAB_LIST_PLAIN_SINGLE];
         RWStructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileList)];
         const uint packedTile = groupId.x | (groupId.y << 16u);
         uint tile;

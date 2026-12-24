@@ -16,8 +16,8 @@
 //
 //   StochasticHostSurface                                 FragmentInfo, the slab surface and its importance proxy
 //   bool StochasticHostLoadSurface(uint2 pixel, float3 positionVS, float3 positionWS, float3 viewDirWS, out surface)
-//   uint StochasticHostSurfaceClass(uint2 pixel)          STOCHASTIC_SURFACE_CLASS: 1 simple; without closure extensions, 2 up to
-//                                                         2 closures and 4 up to 4; with them, 3 up to 2 and 5 up to 4
+//   uint StochasticHostSurfaceClass(uint2 pixel)          STOCHASTIC_SURFACE_CLASS: 1 simple; without closure extensions, 2 one
+//                                                         closure, 3 up to 2 and 5 up to 4; with them, 4 up to 2 and 6 up to 4
 //   float3 StochasticHostSurfaceNormal(surface)           the shading normal (world space, unit)
 //   void StochasticHostSurfaceAlbedo(surface, out float3 diffuse, out float3 specular)   equal to the DiffuseAlbedo and
 //                                                         SpecularAlbedo inputs (BaseColorOpacity.rgb, SpecularAo.rgb)
@@ -49,20 +49,22 @@
 // The simple class's closure holds no transmission (OP10.5).
 #define SLAB_SURFACE_TRANSMISSION 0
 #endif
-// Classes 2 and 3 hold 2 closures: sized for 3, selection cost twice as much on full-screen haze or film (D176). Classes 4 and 5
+// Class 2 holds one closure (one with an F90 of its own is not simple). Classes 3 and 4 hold 2 closures: sized for 3, selection cost twice as much on full-screen haze or film (D176). Classes 5 and 6
 // are the wide ones. Selection's hold 4: its surface is the estimate's (f V / p), so a projection there changes the result. The
 // guide's (the paired ratio's alone: Options::simpleSurfaceGuides) hold 3 and take 4 by their simple projection
-// (docs/material/Materials_Program_Bins.md). Classes 2 and 4 get no pixel with a closure extension, so selection leaves the
+// (docs/material/Materials_Program_Bins.md). Classes 2, 3 and 5 get no pixel with a closure extension, so selection leaves the
 // extension code out: about a quarter of a layered pixel's selection. The guide keeps it, as its groups mix classes.
 #if defined(STOCHASTIC_SURFACE_CLASS) && !defined(MATERIALS_FORM_MAX_CLOSURES)
-#if STOCHASTIC_SURFACE_CLASS == 2 || STOCHASTIC_SURFACE_CLASS == 3
+#if STOCHASTIC_SURFACE_CLASS == 2
+#define MATERIALS_FORM_MAX_CLOSURES 1
+#elif STOCHASTIC_SURFACE_CLASS == 3 || STOCHASTIC_SURFACE_CLASS == 4
 #define MATERIALS_FORM_MAX_CLOSURES 2
-#elif STOCHASTIC_SURFACE_CLASS >= 4 && !defined(STOCHASTIC_SURFACE_GUIDES)
+#elif STOCHASTIC_SURFACE_CLASS >= 5 && !defined(STOCHASTIC_SURFACE_GUIDES)
 #define MATERIALS_FORM_MAX_CLOSURES 4
 #endif
 #endif
 #if defined(STOCHASTIC_SURFACE_CLASS) && !defined(STOCHASTIC_SURFACE_GUIDES) && !defined(FORM_SURFACE_EXTENSIONS)
-#if STOCHASTIC_SURFACE_CLASS == 2 || STOCHASTIC_SURFACE_CLASS == 4
+#if STOCHASTIC_SURFACE_CLASS == 2 || STOCHASTIC_SURFACE_CLASS == 3 || STOCHASTIC_SURFACE_CLASS == 5
 #define FORM_SURFACE_EXTENSIONS 0
 #endif
 #endif
@@ -104,7 +106,13 @@ uint StochasticHostSurfaceClass(uint2 pixel)
     {
         return 1u;
     }
-    return (MaterialsHeaderClosures(header) > 2u ? 4u : 2u) + (MaterialsHeaderHasExtensions(header) ? 1u : 0u);
+    const uint closures = MaterialsHeaderClosures(header);
+    const bool extensions = MaterialsHeaderHasExtensions(header);
+    if (closures == 1u && !extensions)
+    {
+        return 2u;
+    }
+    return (closures > 2u ? 5u : 3u) + (extensions ? 1u : 0u);
 }
 
 float3 StochasticHostSurfaceNormal(StochasticHostSurface surface)

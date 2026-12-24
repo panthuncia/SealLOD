@@ -97,10 +97,11 @@ public:
     // shadowingMode is the ShadowingMode the variant is compiled for; the pass passes the mode it sets in the root constants.
     // variant: 0 one grid dispatch; 1 the complex tile list; 2 the simple tile list; 3 the small pixel list; 4 the grid, simple
     // class; 5 the general pixel list; 6 the general4 pixel list; 7 the single pixel list (one closure with extensions, D133);
-    // 8 the small extended pixel list (two closures with extensions, D176) (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
+    // 8 the small extended pixel list (two closures with extensions, D176); 9 and 10 the general and general4
+    // extended pixel lists; 11 the plain single pixel list (one closure without extensions) (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
     // As a description for the pipeline library: DeferredShadingPass declares its graph's variants, and the preprocess compiles
     // every switchable one (br::assets::PrecompileRecordedShaderArtifacts; docs/material/Materials_Cutover.md stage 5b).
-    static constexpr uint32_t kDeferredVariantCount = 11;
+    static constexpr uint32_t kDeferredVariantCount = 12;
     br::ComputePipelineDesc DeferredPipelineDesc(UINT psoFlags, uint32_t shadowingMode, uint32_t variant);
     // Pipeline cache entries live until Cleanup(); passes may cache references
     // to them keyed on this generation.

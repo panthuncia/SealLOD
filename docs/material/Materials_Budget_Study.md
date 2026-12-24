@@ -96,6 +96,9 @@ A third pass moved work into the compiler. Material evaluation in ms, full scree
 - **An emission of exactly 0 is static.** The kernel folded every closure's emission through its covers behind a branch on the emission.
   The branch was never taken, but it kept the whole form alive in registers.
 - **A fit fed only by constants is the compiler's** (Materials_Fit.md section 8). It then costs what one slab costs.
+- **One closure with an F90 of its own has its own lighting class.** The guide targets hold a slab whose F90 follows from its F0; a merge
+  solves F90 for the energy at grazing angles, so its slab is a stored record, and was lit by the shader sized for two closures. Three
+  slabs mixed at low: deferred 3.1 to 2.7 ms, stochastic 3.4 to 2.7 (one simple slab: 1.8 and 1.9).
 
 ## 3. Layering: a linear form is accurate enough
 

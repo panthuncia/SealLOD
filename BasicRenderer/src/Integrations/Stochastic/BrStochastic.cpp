@@ -92,9 +92,9 @@ namespace br::render {
 		// The guide and selection per lighting class (stochastic_surface.hlsli StochasticHostSurfaceClass): most pixels are simple
 		// and take the one-closure surface. BR_STOCHASTIC_SURFACE_CLASSES=0 runs one dispatch with the any-class surface (A/B).
 		const char* surfaceClasses = std::getenv("BR_STOCHASTIC_SURFACE_CLASSES");
-		options.surfaceClasses = surfaceClasses && surfaceClasses[0] == '0' ? 0u : 5u;
-		// Classes 4 and 5 are the pixels of 3 and 4 closures, and run only while such pixels can exist.
-		options.activeSurfaceClasses = [] { return br::render::BrMaxStoredClosures() > 2u ? 5u : 3u; };
+		options.surfaceClasses = surfaceClasses && surfaceClasses[0] == '0' ? 0u : 6u;
+		// Classes 5 and 6 are the pixels of 3 and 4 closures, and run only while such pixels can exist.
+		options.activeSurfaceClasses = [] { return br::render::BrMaxStoredClosures() > 2u ? 6u : 4u; };
 		// The simple class loads the stored guide targets, which hold a layered pixel's one-slab projection. As the guide it is as
 		// quiet as the full surface and unbiased, at a fifth to a ninth of the cost (docs/material/Materials_Budget_Study.md).
 		options.simpleSurfaceGuides = true;
