@@ -27,6 +27,7 @@
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include "Pipeline/ShaderCompilation/CompileCostReport.h"
 #include "Pipeline/ShaderCompilation/RendererShaderStore.h"
+#include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include "BasicRenderer/Pipeline/ShaderVariantRequestService.h"
@@ -191,7 +192,7 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	auto& pso = PSOManager::GetInstance();
 	for (const UINT flags : flagSets) {
 		for (uint32_t mode = 0; mode < 3u; ++mode) { // ShadowingMode: None, VirtualShadowMaps, StochasticRayTraced
-			for (uint32_t variant = 0; variant < 8u; ++variant) { // PSOManager::DeferredPipelineDesc's variants
+			for (uint32_t variant = 0; variant < PSOManager::kDeferredVariantCount; ++variant) {
 				const auto desc = pso.DeferredPipelineDesc(flags, mode, variant);
 				Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
 				for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);
@@ -231,6 +232,50 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	result.switchableVariants = list.size();
 	result.switchableFailed = failed.load();
 	return result;
+}
+
+std::string br::assets::BuildRecordedPipelines()
+{
+	// Pipelines under this size take the driver a fraction of a second.
+	constexpr std::size_t kMinimumBytecode = 32u * 1024u;
+	constexpr std::chrono::seconds kBudget{ 120 };
+	const auto start = std::chrono::steady_clock::now();
+	const char* enabled = std::getenv("BR_PREPROCESS_PIPELINES");
+	auto& devices = DeviceManager::GetInstance();
+	const bool ownDevice = devices.GetBackend() == rhi::Backend::Null;
+	std::string line;
+	if (enabled && enabled[0] == '0') {
+		line = "GPU pipelines not built ahead: BR_PREPROCESS_PIPELINES=0";
+	} else {
+		try {
+			if (ownDevice) {
+				auto& settings = SettingsManager::GetInstance();
+				settings.registerSetting<uint8_t>("numFramesInFlight", 3);
+				settings.registerSetting<rhi::Backend>("rhiBackend", rhi::Backend::D3D12);
+				settings.registerSetting<bool>("enableStreamline", false);
+				devices.Initialize();
+				if (devices.GetBackend() == rhi::Backend::D3D12) PSOManager::GetInstance().initialize();
+			}
+			if (devices.GetBackend() != rhi::Backend::D3D12) {
+				line = "GPU pipelines not built ahead: no D3D12 device";
+			} else {
+				// Half the threads: each of these compiles can take gigabytes in the driver.
+				const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2u, 1u, 16u);
+				const auto built = PSOManager::GetInstance().BuildRecordedComputePipelines(kMinimumBytecode, threads, kBudget);
+				line = std::format("GPU pipelines built ahead: {} created, {} refused by the device, {} recorded without current bytecode, "
+					"{} left after {} s; {:.1f} s on {} threads", built.created, built.failed, built.notStored, built.left, kBudget.count(),
+					std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), threads);
+			}
+		} catch (const std::exception& error) {
+			line = std::format("GPU pipelines not built ahead: {}", error.what());
+		}
+		if (ownDevice) {
+			PSOManager::GetInstance().Cleanup();
+			devices.Cleanup();
+		}
+	}
+	spdlog::info("{}", line);
+	return line;
 }
 
 br::assets::LoweredMaterialDescriptions br::assets::LowerGltfFileMaterials(const std::string& filePath)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <directx/d3d12.h>
 #include <wrl.h>
 #include <unordered_map>
@@ -95,10 +96,11 @@ public:
 
     // shadowingMode is the ShadowingMode the variant is compiled for; the pass passes the mode it sets in the root constants.
     // variant: 0 one grid dispatch; 1 the complex tile list; 2 the simple tile list; 3 the small pixel list; 4 the grid, simple
-    // class; 5 the general pixel list; 6 the general4 pixel list; 7 the single pixel list (the complex pixels of one closure, D133)
-    // (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
+    // class; 5 the general pixel list; 6 the general4 pixel list; 7 the single pixel list (one closure with extensions, D133);
+    // 8 the small extended pixel list (two closures with extensions, D176) (SlabTileClassificationPasses.h; lighting classes of storage layout 7).
     // As a description for the pipeline library: DeferredShadingPass declares its graph's variants, and the preprocess compiles
     // every switchable one (br::assets::PrecompileRecordedShaderArtifacts; docs/material/Materials_Cutover.md stage 5b).
+    static constexpr uint32_t kDeferredVariantCount = 9;
     br::ComputePipelineDesc DeferredPipelineDesc(UINT psoFlags, uint32_t shadowingMode, uint32_t variant);
     // Pipeline cache entries live until Cleanup(); passes may cache references
     // to them keyed on this generation.
@@ -129,6 +131,16 @@ public:
     // (generated files about to be deleted: ProgramSourceStore::PlanPrune), once nothing reads them: the offline compile's last
     // step, after its renames of known programs read their old lines. Returns the lines dropped.
     std::size_t PruneRetiredRecordedShaderBundles(const std::vector<std::string>& deletedIncludes = {});
+    // Creates and drops the recorded compute pipelines whose stored bytecode is at least `minimumBytecode` bytes, largest first, on
+    // `threads` threads, so the driver's disk cache holds them. Reads bytecode from the shader store only: compiles no shader.
+    // Starts no pipeline after `budget`. Needs the primary device (D3D12) and the root signatures.
+    struct RecordedPipelineBuild {
+        std::size_t created = 0;
+        std::size_t failed = 0;    // the device refused them (a feature it lacks, or a pass's own root signature)
+        std::size_t notStored = 0; // recorded, but the store has no current bytecode
+        std::size_t left = 0;      // not started within the budget
+    };
+    RecordedPipelineBuild BuildRecordedComputePipelines(std::size_t minimumBytecode, std::size_t threads, std::chrono::seconds budget);
     // Compiles again, with `value`, every recorded bundle that has the define `name`: a generated include the host replaces
     // as content changes (the program table's displacement dispatch, MATERIALS_DISPLACEMENT_DISPATCH), so the runtime that
     // starts with the new value finds its pipelines compiled. Returns the bundles compiled; failures are logged, not dropped.

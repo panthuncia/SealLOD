@@ -203,7 +203,7 @@ if (-not $NoShaderCache) {
         if ($LASTEXITCODE -ge 8) { throw "robocopy of $programs failed with exit code $LASTEXITCODE" }
         $global:LASTEXITCODE = 0
     }
-    # The demo's preprocess (--preprocess, device-free): compiles what the manifest, the program set and the scenarios' MaterialX
+    # The demo's preprocess (--preprocess; only its last step, the GPU pipelines, uses a device): compiles what the manifest, the program set and the scenarios' MaterialX
     # documents need, so that a launch compiles nothing. Its log is logs\preprocess.log.
     Write-Host "Preprocessing the deployment's shaders"
     $logs = Join-Path $Destination 'logs'

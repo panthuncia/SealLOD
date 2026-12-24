@@ -1012,10 +1012,12 @@ br::ComputePipelineDesc PSOManager::DeferredPipelineDesc(UINT psoFlags, uint32_t
     // §6.3: 2 simple, 3 small, 4 general; none: any pixel). Variants: 0 grid, 1 tile list, 2 tile list simple, 3 pixel list
     // small, 4 grid simple, 5 pixel list general, 6 pixel list general4 (deferred.hlsl's class 5: the general class with 4
     // closures, for compiled programs; docs/material/Materials_Program_Bins.md), 7 pixel list single (class 6: the general
-    // class sized for one closure, for the complex pixels of one closure; D133).
-    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2" };
-    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6" };
-    const uint32_t clamped = std::min<uint32_t>(variant, 7u);
+    // class sized for one closure, for the complex pixels of one closure with extensions; D133), 8 pixel list small extended (class
+    // 7: the small class with the extension code, which variant 3 leaves out; D176).
+    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2", L"2" };
+    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6", L"7" };
+    static_assert(std::size(dispatchValues) == kDeferredVariantCount && std::size(classValues) == kDeferredVariantCount);
+    const uint32_t clamped = std::min<uint32_t>(variant, kDeferredVariantCount - 1u);
     defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[clamped] });
     if (classValues[clamped]) {
         defines.push_back({ L"DEFERRED_FORM_CLASS", classValues[clamped] });
@@ -1096,6 +1098,7 @@ br::PipelineState PSOManager::BuildComputePipeline(const ComputeRecipe& recipe, 
 
     auto dev = DeviceManager::GetInstance().GetDevice();
     rhi::PipelinePtr pso;
+    const auto start = std::chrono::steady_clock::now();
     auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
     if (Failed(result) && DiscardStoredShaders(compiled.storeKeyHigh, compiled.storeKeyLow)) {
         // Built from source once more: a stored artifact the device rejects must not fail the pipeline.
@@ -1107,6 +1110,7 @@ br::PipelineState PSOManager::BuildComputePipeline(const ComputeRecipe& recipe, 
     if (Failed(result)) {
         throw std::runtime_error("Failed to create compute PSO (RHI)");
     }
+    br::LogSlowPipeline(recipe.debugName.empty() ? ws2s(recipe.shaderPath) : recipe.debugName, start, compiled.computeShader->GetBufferSize());
     if (!recipe.debugName.empty()) {
         pso->SetName(recipe.debugName.c_str());
     }
@@ -1304,12 +1308,14 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
             collection.library = true;
             const rhi::PipelineStreamItem collectionItems[] = { rhi::Make(collection) };
             rhi::PipelinePtr made;
+            const auto start = std::chrono::steady_clock::now();
             const auto result = collectionGroups.empty() ? rhi::Result::InvalidArgument : DeviceManager::GetInstance().GetDevice().CreatePipeline(collectionItems, 1u, made);
             if (Failed(result)) {
                 refusedCode.store(static_cast<int>(result), std::memory_order_relaxed);
                 refused.store(true, std::memory_order_relaxed);
                 return;
             }
+            br::LogSlowPipeline(recipe.debugName + " collection " + collectionGroups.front().name, start, extraLibraries[index].libraryBlob->GetBufferSize());
             collections[index] = std::make_shared<rhi::PipelinePtr>(std::move(made));
         });
         if (refused.load()) {
@@ -1369,6 +1375,7 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
     const rhi::PipelineStreamItem items[] = { rhi::Make(description) };
 
     rhi::PipelinePtr pso;
+    const auto start = std::chrono::steady_clock::now();
     auto created = DeviceManager::GetInstance().GetDevice().CreatePipeline(items, static_cast<uint32_t>(std::size(items)), pso);
     if (Failed(created) && DiscardStoredShaders(library.storeKeyHigh, library.storeKeyLow)) {
         // Built from source once more: a stored artifact the device rejects must not fail the pipeline.
@@ -1381,6 +1388,7 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
         throw std::runtime_error("Failed to create ray tracing pipeline '" + recipe.debugName + "'");
     }
     if (!recipe.debugName.empty()) pso->SetName(recipe.debugName.c_str());
+    br::LogSlowPipeline(recipe.debugName, start, library.libraryBlob->GetBufferSize());
 
     br::PipelineState out{ std::move(pso), library.resourceIDsHash, library.resourceDescriptorSlots, CaptureLayoutOwner(layout), layout };
     const auto payload = out.GetPayload();
@@ -2101,6 +2109,118 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
             unwanted.load(), lines.size(), firstUnwanted);
     }
     return { resolved.load(), sourceMissing.load(), failed.load(), retired.load(), unwanted.load() };
+}
+
+namespace {
+
+// Makes a store request a lookup: a miss fails, compiles nothing and is not remembered.
+class StoredOnlyShaderBuild final : public org::services::ShaderVariantBuild {
+public:
+    org::services::ShaderPreprocessOutput Preprocess(const std::string*, org::services::ShaderIncludeTracker&) override {
+        org::services::ShaderPreprocessOutput output;
+        output.transientFailure = true;
+        return output;
+    }
+    org::services::ShaderCompileOutput Compile(const std::string*, const org::services::ShaderPreprocessOutput&, org::services::ShaderIncludeTracker&) override {
+        org::services::ShaderCompileOutput output;
+        output.transientFailure = true;
+        return output;
+    }
+};
+
+// A compute bundle's DXIL as the store holds it for the sources as they are now; empty when it has none.
+std::vector<std::byte> FindStoredComputeBytecode(const ShaderInfoBundle& info)
+{
+    const uint8_t format = GetShaderStoreFormat(rhi::Backend::D3D12);
+    const ShaderStoreKeys keys = MakeShaderStoreKeys(BundleStoreSlots(info), info.defines, format, false, info.enableDebugInfo, info.warningsAsErrors);
+    StoredOnlyShaderBuild build;
+    org::services::ShaderVariantRequest request;
+    request.variantKey = keys.variant;
+    request.compileConfigKey = keys.config;
+    request.format = format;
+    request.rootBytes = std::as_bytes(std::span(keys.recipe));
+    request.hasRootBytes = true;
+    request.build = &build;
+    request.fact = [prefixes = org::services::ShaderIncludePrefixes()](std::string_view name) {
+        return org::services::ShaderIncludePrefixFact(name, prefixes, br::shaderstore::SourceRoot());
+    };
+    const auto result = br::shaderstore::Store().Resolve(request);
+    br::shaderstore::BundleArtifact artifact;
+    if (result.outcome != org::services::ShaderStoreOutcome::Hit || !br::shaderstore::DecodeBundle(result.binary, artifact) ||
+        artifact.stages.size() != 1) return {};
+    return std::move(artifact.stages.front().bytecode);
+}
+
+} // namespace
+
+PSOManager::RecordedPipelineBuild PSOManager::BuildRecordedComputePipelines(std::size_t minimumBytecode, std::size_t threads, std::chrono::seconds budget)
+{
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+    struct Candidate {
+        std::string name;
+        std::string entry;
+        std::vector<std::byte> bytecode;
+    };
+    std::vector<Candidate> candidates;
+    std::unordered_set<uint64_t> seen; // Variants can share one bytecode.
+    std::mutex mutex;
+    std::atomic<std::size_t> notStored{ 0 };
+    const std::vector<std::string> lines = ReadCompileManifestLines();
+    CheckedGeneratedIncludes retiredIncludes(GetRetiredSourceChecks());
+    CheckedGeneratedIncludes unwantedIncludes(GetUnwantedSourceChecks());
+    auto& scheduler = TaskSchedulerManager::GetInstance();
+    scheduler.ParallelFor("PSOManager::BuildRecordedComputePipelines::Read", lines.size(), [&](std::size_t index) {
+        try {
+            const auto recorded = ParseShaderBundle(lines[index]);
+            if (!recorded || recorded->library || !recorded->bundle.computeShader) return;
+            if (!retiredIncludes.Find(*recorded).empty() || !unwantedIncludes.Find(*recorded).empty()) return;
+            Candidate candidate;
+            candidate.bytecode = FindStoredComputeBytecode(recorded->bundle);
+            if (candidate.bytecode.empty()) {
+                notStored.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            if (candidate.bytecode.size() < minimumBytecode) return;
+            candidate.entry = ws2s(recorded->bundle.computeShader->entryPoint);
+            candidate.name = ws2s(recorded->bundle.computeShader->filename) + ":" + candidate.entry;
+            const uint64_t hash = HashBytesStable(candidate.bytecode.data(), candidate.bytecode.size());
+            std::scoped_lock lock(mutex);
+            if (seen.insert(hash).second) candidates.push_back(std::move(candidate));
+        }
+        catch (const std::exception&) {
+            notStored.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    // Size is the best guess at the driver's time. Longest first, so none starts last and runs alone.
+    std::ranges::sort(candidates, std::ranges::greater{}, [](const Candidate& candidate) { return candidate.bytecode.size(); });
+
+    std::atomic<std::size_t> next{ 0 }, created{ 0 }, failed{ 0 }, left{ 0 };
+    const auto layout = GetComputeRootSignature().GetHandle();
+    const std::size_t lanes = (std::min)(candidates.size(), (std::max)(std::size_t{ 1 }, threads));
+    scheduler.ParallelFor("PSOManager::BuildRecordedComputePipelines", lanes, [&](std::size_t) {
+        auto device = DeviceManager::GetInstance().GetDevice();
+        for (std::size_t index = next.fetch_add(1); index < candidates.size(); index = next.fetch_add(1)) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                left.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            const Candidate& candidate = candidates[index];
+            // The stream BuildComputePipeline makes: the driver's cache is keyed by what it is given.
+            rhi::SubobjLayout soLayout{ layout };
+            rhi::SubobjShader soCS{ rhi::ShaderStage::Compute,
+                rhi::ShaderBinary{ candidate.bytecode.data(), static_cast<uint32_t>(candidate.bytecode.size()) }, candidate.entry };
+            const rhi::PipelineStreamItem items[] = { rhi::Make(soLayout), rhi::Make(soCS) };
+            rhi::PipelinePtr pso;
+            const auto start = std::chrono::steady_clock::now();
+            if (Failed(device.CreatePipeline(items, static_cast<uint32_t>(std::size(items)), pso))) {
+                failed.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            created.fetch_add(1, std::memory_order_relaxed);
+            br::LogSlowPipeline(candidate.name, start, candidate.bytecode.size());
+        }
+    });
+    return { created.load(), failed.load(), notStored.load(), left.load() };
 }
 
 std::size_t PSOManager::CompileSkippedRecordedShaderBundles()

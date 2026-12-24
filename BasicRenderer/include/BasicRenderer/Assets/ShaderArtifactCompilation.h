@@ -48,6 +48,12 @@ struct RecordedShaderArtifacts {
 	std::string Describe() const;
 };
 RecordedShaderArtifacts PrecompileRecordedShaderArtifacts();
+// Creates the large recorded compute pipelines on the GPU once, so the driver's disk cache answers the next launch instead of
+// compiling for seconds each (Materials_Cutover.md D177). That cache may belong to the executable, so the program that renders must
+// call this itself. Uses the renderer's device, or makes one for the call when there is none. Runs after the shaders are compiled
+// and compiles none. Never throws and is no part of a run's success: without a D3D12 device, or with BR_PREPROCESS_PIPELINES=0, it
+// only says so. Returns the line it logs.
+std::string BuildRecordedPipelines();
 
 // BasicRenderer's preprocess of material programs (docs/material/Materials_Overhaul_Plan.md §11.5 OP9.7; first stage 3d3 of
 // Materials_Cutover.md): device-free, DXC only. The materials module's warm program cache (ORGMaterials/ProgramWarmCache.h) with this

@@ -60,7 +60,9 @@ proxy programs, and records them in the program-set archive `cache/shaders/Mater
 the example contributor's variants, CLod's Reyes patch rasters and the ray traced subsurface pass are compiled from their
 passes' descriptions, whether or not a launch recorded them. It then exits
 (1 when a shader did not compile; the log says what it did). Run it after a build or a shader edit, so a launch compiles
-nothing: the materials gate's `demo-preprocess` step does, and `scripts\deploy_demo.ps1` runs it in the deployment. A
+nothing: `scripts\deploy_demo.ps1` runs it in the deployment. Its last
+step needs a D3D12 device: it creates the large compute pipelines once, so the driver's cache holds them for the next launch
+(at most 120 s; `BR_PREPROCESS_PIPELINES=0` skips it, and so does a machine without a device). A
 scenario that registers a program no earlier launch did compiles that program once; the next preprocess takes it.
 
 ## Writing one

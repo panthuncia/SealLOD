@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -53,6 +54,9 @@ struct PipelineLayoutBinding {
 	rhi::PipelineLayoutHandle layout{};
 	std::shared_ptr<const void> owner; // Must outlive every pipeline created with the layout.
 };
+
+// Logs a pipeline the device took over a second to create, from `start` to now: its name, the time and its bytecode's size.
+void LogSlowPipeline(const std::string& name, std::chrono::steady_clock::time_point start, size_t bytecodeBytes);
 
 // The shader compiler side of pipeline construction. Called on task service threads.
 class PipelineCompiler {

@@ -328,6 +328,11 @@ PipelineDeclarationScope::~PipelineDeclarationScope() {
 	t_declarationScope = m_previous;
 }
 
+void LogSlowPipeline(const std::string& name, std::chrono::steady_clock::time_point start, size_t bytecodeBytes) {
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	if (seconds > 1.0) spdlog::info("Pipeline '{}' took {:.1f} s to create ({} KB of bytecode)", name, seconds, bytecodeBytes / 1024);
+}
+
 std::vector<std::string> PipelineDeclarationScope::Await() {
 	std::vector<std::string> failures;
 	if (!m_library) return failures;
@@ -519,10 +524,14 @@ std::shared_ptr<PipelineStatePayload> PipelineLibrary::CreatePipeline(const Pipe
 
 	rhi::PipelinePtr pipeline;
 	auto mutableDevice = device.device;
+	const auto start = std::chrono::steady_clock::now();
 	if (rhi::Failed(mutableDevice.CreatePipeline(items.data(), static_cast<uint32_t>(items.size()), pipeline)))
 		throw std::runtime_error("CreatePipeline failed");
 	const std::string debugName = entry.Name().empty() ? std::string("BR pipeline") : entry.Name();
 	pipeline->SetName(debugName.c_str());
+	size_t bytecodeBytes = 0;
+	for (const auto& stage : compiled.stages) bytecodeBytes += stage.size;
+	LogSlowPipeline(debugName, start, bytecodeBytes);
 
 	auto payload = std::make_shared<PipelineStatePayload>(std::move(pipeline), compiled.resourceIDsHash, compiled.resources,
 		generation, compiled.sourceHash, compiled.bytecodeHash, !label.empty() ? std::move(label) : generation == 1 ? std::string("initial") : "generation-" + std::to_string(generation));

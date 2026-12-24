@@ -2183,7 +2183,8 @@ DemoLaunchDefaults ApplyDemoLaunchDefaults(std::string_view commandLine)
 } // namespace
 
 // The demo's preprocess (--preprocess; Materials_Overhaul_Plan.md §11.5 OP9.7): BasicRenderer's preprocess, device-free (DXC
-// only), which scripts/deploy_demo.ps1 runs after a build so that a launch of the packaged demo compiles nothing.
+// only) until its last step, the GPU pipelines (br::assets::BuildRecordedPipelines), which scripts/deploy_demo.ps1 runs after a
+// build so that a launch of the packaged demo compiles nothing.
 // WinMain has registered what every launch registers (the overlay source, the kinds, every module's shader prefixes:
 // a shader's store key covers the whole prefix table). This replays the compile manifest (every pipeline a launch compiled, after
 // the shader edits since), then compiles the demo's program set (br::assets::PreprocessMaterialPrograms): every material of the
@@ -2335,6 +2336,8 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
             spdlog::warn("Demo preprocess: the shader store's protected set stays as it was: the run had failures");
         }
     }
+    // The one step that needs a GPU: this executable is the one that renders, so what the driver caches here serves its launches.
+    br::assets::BuildRecordedPipelines();
     br::TaskSchedulerManager::GetInstance().Cleanup();
     spdlog::info("Demo preprocess: {} in {:.1f} s", failed ? "FAILED" : "done",
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
