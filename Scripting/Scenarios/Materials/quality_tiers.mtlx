@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- The quality tiers' scene (QualityTiers.cs; docs/material/Materials_Fit.md section 8): a satin coat over half paint, half
+       copper. Three closures and one cover: high (4 closures, 2 covers) stores them all, medium (2, 1) merges, low (1, 0) folds
+       the coat too. M_quality_low is the same surface with its tier in the document. -->
+  <orgm_slab name="paint" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.1, 0.25, 0.5" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.6" />
+  </orgm_slab>
+  <orgm_slab name="copper" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.95, 0.64, 0.54" />
+    <input name="roughness" type="float" value="0.4" />
+  </orgm_slab>
+  <orgm_slab name="coat" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="f0" type="color3" value="0.04, 0.04, 0.04" />
+    <input name="roughness" type="float" value="0.25" />
+    <input name="medium" type="boolean" value="true" />
+    <input name="medium_transmittance" type="color3" value="0.95, 0.85, 0.7" />
+    <input name="medium_distance" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_mix name="flakes" type="orgmsurface">
+    <input name="bg" type="orgmsurface" nodename="paint" />
+    <input name="fg" type="orgmsurface" nodename="copper" />
+    <input name="mix" type="float" value="0.5" />
+  </orgm_mix>
+  <orgm_layer name="coated" type="orgmsurface">
+    <input name="top" type="orgmsurface" nodename="coat" />
+    <input name="base" type="orgmsurface" nodename="flakes" />
+  </orgm_layer>
+  <orgm_material name="M_quality" type="material">
+    <input name="surface" type="orgmsurface" nodename="coated" />
+  </orgm_material>
+  <orgm_material name="M_quality_low" type="material" orgmquality="low">
+    <input name="surface" type="orgmsurface" nodename="coated" />
+  </orgm_material>
+</materialx>

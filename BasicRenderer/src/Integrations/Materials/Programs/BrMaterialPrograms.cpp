@@ -564,11 +564,39 @@ namespace br::render {
 		return ::org::materials::Providers().Snapshot();
 	}
 
+	const org::materials::graph::BudgetPreset& MaterialQualityTier() {
+		static const org::materials::graph::BudgetPreset tier = [] {
+			const auto presets = org::materials::graph::DefaultBudgetPresets();
+			const std::string name = br::runtime::renderer_settings::ReadEnvironmentString("BR_MATERIAL_QUALITY").value_or("");
+			if (name.empty()) return presets.front();
+			for (const auto& preset : presets) {
+				if (preset.name != name) continue;
+				spdlog::info("Material programs: quality tier '{}' ({} closures, {} covers, {} record bytes)", name, preset.budget.closures,
+					preset.budget.covers, preset.budget.recordBytes);
+				return preset;
+			}
+			spdlog::warn("Material programs: BR_MATERIAL_QUALITY='{}' is not a quality tier (high, medium, low); '{}' is used", name, presets.front().name);
+			return presets.front();
+		}();
+		return tier;
+	}
+
+	const org::materials::graph::CompileOptions& MaterialProgramPlainOptions() {
+		static const org::materials::graph::CompileOptions options = [] {
+			org::materials::graph::CompileOptions o;
+			o.tables = &org::materials::slab::BakedSlabTables();
+			o.quality = MaterialQualityTier().name;
+			return o;
+		}();
+		return options;
+	}
+
 	const org::materials::graph::CompileOptions& ContentProgramOptions() {
 		static const org::materials::graph::CompileOptions options = [] {
 			org::materials::graph::CompileOptions o;
 			o.families.push_back(org::materials::graph::library::OpenPBRSurfaceFamily());
 			o.families.push_back(org::materials::graph::library::GltfMaterialFamily());
+			o.quality = MaterialQualityTier().name;
 			// No overlay shapes: a program's compose plans are the runtime's, per registered source (ProgramRuntime; OP7.6).
 			return o;
 		}();
@@ -706,7 +734,8 @@ namespace br::render {
 
 	BrMaterialProgramTable::BrMaterialProgramTable(std::shared_ptr<BrModulePublicationService> publication,
 		std::shared_ptr<::org::materials::Module> module)
-		: m_runtime(::org::materials::ProgramRuntime::Config{ .retireIdleCommits = RetireIdleCommits(), .hostFreesInstances = true }), m_publication(std::move(publication)),
+		: m_runtime(::org::materials::ProgramRuntime::Config{ .retireIdleCommits = RetireIdleCommits(), .hostFreesInstances = true,
+			.composeBudget = MaterialQualityTier().budget }), m_publication(std::move(publication)),
 		  m_module(std::move(module)) {
 		if (!m_publication) throw std::runtime_error("the material program table needs the renderer's module publication service");
 		if (!m_module) throw std::runtime_error("the material program table needs the materials module");
@@ -787,7 +816,7 @@ namespace br::render {
 		m_dirty = true;
 		spdlog::info("Material programs: '{}' bound to {} material row(s), program {} ({} record words, {} closures after the fit)",
 			binding.material, materialRows.size(), programIndex, m_programs[programIndex]->rt->recordWords,
-			binding.program->fits.front().plan.after.closures);
+			binding.program->SurfaceFit().plan.after.closures);
 		return {};
 	}
 

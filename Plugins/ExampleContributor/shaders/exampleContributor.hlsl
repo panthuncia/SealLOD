@@ -110,7 +110,7 @@ void ExampleContributorCS(uint3 dispatchThreadId : SV_DispatchThreadID)
         programInput.sample.tint = tint;
         programInput.sample.cameraPosition = origin;
         MaterialsInstanceRow programRow = (MaterialsInstanceRow)0;
-        form = MaterialsEvaluateFittedKernel(programInput, programRow, view, 0u);
+        form = MaterialsEvaluateFittedKernel(programInput, programRow, view, MATERIAL_PROGRAM::kFitSurfacePreset);
         ExampleContributorViewWriteDepth(pixel, position);
     }
 

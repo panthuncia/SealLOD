@@ -49,7 +49,8 @@ void HairSurfaceWrite(uint2 pixel, HairSurfaceSample surface)
     programInput.sample.cameraPosition = cameraPosition;
     programInput.sample.surface = surface;
     MaterialsInstanceRow programRow = (MaterialsInstanceRow)0;
-    const MaterialsForm programForm = MaterialsEvaluateFittedKernel(programInput, programRow, normalize(cameraPosition - surface.position), 0u);
+    const MaterialsForm programForm = MaterialsEvaluateFittedKernel(programInput, programRow, normalize(cameraPosition - surface.position),
+        MATERIAL_PROGRAM::kFitSurfacePreset);
     const MaterialsTree programTree = MaterialsTreeFromForm(programForm);
     // One slab: the guide closure is the surface (a contributor's pixel is simple).
     const MaterialsClosure programClosure = programTree.closures[max(MaterialsTreeGuideClosure(programTree), 0)];

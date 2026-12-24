@@ -69,6 +69,7 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
     // turns to the ray as a two-sided material's does, or the view-facing turn leaves it at grazing.
     MaterialsHostTwoSidedFlip(input.geo, 1u, input.geo.isBackface);
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
+    // The best preset, whatever the material's quality tier: the path tracer is the reference the tiers are compared with.
     const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], -rayDirection, 0u);
     hit.tree = MaterialsTreeFromForm(form);
     // A ray passes a blended hit with the probability of its uncovered share (PathTraceHitIsTransparent), so a hit shades the covered one.

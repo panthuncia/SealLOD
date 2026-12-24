@@ -264,6 +264,31 @@ and 1 B of path per closure. A pixel with one Slab closure costs 0 B.
 - **Overlays.** At 2/1, a `MixOver` of compatible kinds costs at most 0.14. A `LayerOver` water fold costs 0.07 to 0.24.
   At 4/2 the overlay fixtures fit without any operation.
 
+### Quality tiers
+
+A tier is one of the presets, by name. It decides the plan of every surface a renderer stores or shades in raster: the
+evaluation bins, ray hits shaded from them, the forward (AVBOIT) surface, hair and contributors' programs.
+
+- **The host's tier.** `CompileOptions::quality`. BasicRenderer reads `BR_MATERIAL_QUALITY=high|medium|low` once, at start;
+  high by default. An unknown name is high, with a warning.
+- **A material's own.** `MaterialOutputs::quality`, over the host's in either direction. In a document it is
+  `orgmquality="medium"` on the `orgm_material` or `surfacematerial` element. The demo's `material.program` command takes `quality`.
+- **The path tracer** always takes preset 0, high, so it stays the reference the tiers are compared with.
+
+The compiler resolves the tier to `Program::surfaceFit` (`kFitSurfacePreset` in the generated file), which is part of the
+program's identity. Where the tier's plan and record are high's, the choice is 0: a one-slab material has one program at every tier,
+and changing the tier compiles only what it changes. A family's members all take the choice of its maximal program, so a member
+still runs on any parent.
+
+A changed tier needs a restart, and a preprocess run with the same setting. The archive's known programs are compiled again for the
+tier the preprocess runs with; without that, programs the tier changes compile on first use.
+
+Overlay composition refits to the host's tier for every pixel, including pixels of materials with their own. The compose pass
+finds a plan by the stored shape, which programs of several tiers share. That budget is at least 2 closures, 1 cover and 48 bytes
+(`kMinComposeBudget`): simple pixels have no compose plan, so under low's one closure an overlay on them would not show.
+
+The gate's `quality-tiers` scenes hold this: one layered material at each tier in raster, against path tracing.
+
 ## 9. Coalescing (§16 item 10; settled except where marked)
 
 **Family.** A library function declares which of its inputs are optional, and each optional input's neutral default.

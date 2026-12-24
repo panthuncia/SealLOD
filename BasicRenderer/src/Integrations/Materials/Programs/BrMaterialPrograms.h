@@ -362,6 +362,9 @@ namespace br::render {
 	void EnsureBrMaterialProviders();
 	std::shared_ptr<const org::materials::graph::ProviderRegistry> ContentProgramProviders();
 	const org::materials::graph::CompileOptions& ContentProgramOptions();
+	// The quality tier of materials that name none (Materials_Fit.md section 8): BR_MATERIAL_QUALITY=high|medium|low, read once;
+	// high by default. Every named options set carries it, so a preprocess compiles for the tier it runs with.
+	const org::materials::graph::BudgetPreset& MaterialQualityTier();
 	// ContentProgramOptions with CompileOptions::familyMaximal: the options a material binds with when its bind policy puts it on
 	// its family's maximal program (MaterialGraphSource::bindFamilyMaximal, D182). Known usage and the preprocess name them
 	// kContentMaximalOptionsName.

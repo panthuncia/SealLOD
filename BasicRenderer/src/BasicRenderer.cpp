@@ -3260,9 +3260,11 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
         return std::string();
     };
     if (!source) throw std::runtime_error("material.program: no material '" + name + "' in '" + file + "' " + firstError(loaded.diagnostics));
-    org::materials::graph::CompileOptions options;
-    options.tables = &org::materials::slab::BakedSlabTables();
-    const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(source->graph, providers, options);
+    // `quality`: the material's own tier (high, medium, low), over the document's (orgmquality) and the renderer's.
+    org::materials::graph::MaterialGraph graph = source->graph;
+    if (const std::string quality = args.value("quality", std::string()); !quality.empty()) graph.outputs.quality = quality;
+    const org::materials::graph::CompileOptions& options = br::render::MaterialProgramPlainOptions();
+    const org::materials::graph::CompileResult compiled = org::materials::graph::CompileMaterial(graph, providers, options);
     if (!compiled.Ok()) throw std::runtime_error("material.program: '" + source->name + "' does not compile: " + firstError(compiled.diagnostics));
     {
         // The names its link left unbound: a registration adding one rebinds the material with these arguments.
@@ -3322,7 +3324,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
                 const auto form = org::materials::graph::FitForm(*compiled.program, compiled.instance, providers, &org::materials::slab::BakedSlabTables(), inputs);
                 if (!form) continue;
                 org::materials::slab::RecordSurface surface;
-                surface.form = org::materials::slab::ApplyFitPlan(org::materials::slab::BakedSlabTables(), *form, compiled.program->fits.front().plan);
+                surface.form = org::materials::slab::ApplyFitPlan(org::materials::slab::BakedSlabTables(), *form, compiled.program->SurfaceFit().plan);
                 surface.extras.assign(surface.form.closures.size(), {});
                 const org::materials::slab::EncodedSurface e = org::materials::slab::EncodeSurface(surface);
                 const auto half = [](uint16_t h) { return DirectX::PackedVector::XMConvertHalfToFloat(h); };
@@ -3340,7 +3342,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     binding.source = org::materials::graph::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
     if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
     // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
-    binding.sourceGraph = std::make_shared<const org::materials::graph::MaterialGraph>(source->graph);
+    binding.sourceGraph = std::make_shared<const org::materials::graph::MaterialGraph>(std::move(graph));
     binding.compileOptions = "plain";
     // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound):
     // no argument.

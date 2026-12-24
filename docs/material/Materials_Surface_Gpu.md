@@ -186,7 +186,8 @@ Cost, in DXIL instructions (cs_6_0, decode and prepare included in the first lig
 ## 7. The kernel
 
 `MaterialsEvaluateFittedKernel(input, row, v, preset)` needs `MATERIALS_KERNEL_FIT=1`. `preset` is an index into the
-program's presets; `kFitPresetCount` selects SurfaceLite. The kernel runs these steps:
+program's presets; `kFitPresetCount` selects SurfaceLite. Raster paths pass `kFitSurfacePreset`, the material's quality tier
+([Materials_Fit.md](Materials_Fit.md) section 8); the path tracer passes 0. The kernel runs these steps:
 1. `MaterialsEvaluateKernel` produces the generated `Surface`.
 2. `MaterialsKernelForm` applies the pending merges and builds the tree from `kClosurePaths` and `kSplitKinds`.
 3. (Compose was a kernel step here until OP7.6; it is now the module's compose pass after evaluation,

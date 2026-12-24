@@ -7,7 +7,7 @@ Unreal's Substrate does, and whether the slab library's layering math is a sound
 ## 1. What exists
 
 The compiler already plans every program for three budgets (closures, covers, record bytes): high 4/2/96, medium 2/1/48, low
-1/0/36. Every renderer path runs preset 0, "high". The other plans are generated and never selected. Substrate's budget is also
+1/0/36. When this study was written every renderer path ran preset 0, "high", and the other plans were never selected (decision 4 changed that). Substrate's budget is also
 closures and bytes, not time (SIGGRAPH 2023 talk, p. 55-64; `r.Substrate.BytesPerPixel`, 80 by default).
 
 ## 2. Where three closures spend their time
@@ -108,7 +108,7 @@ The surfaces are grey and the optimiser weighs filtered response and albedo equa
 2. **Coated metals' energy.** Correct the return reflectance. **Done (section 7).** It darkens every coated metal in every tier.
 3. **Blur under rough coats in `Layer`.** **Done (section 7)** for graphs that do not bring their own rule.
 4. **Tiers.** A global setting (default high) and a per-material override. The path traced reference always runs high. A cap of two means
-   the three- and four-closure passes are never dispatched.
+   the three- and four-closure passes are never dispatched. **Done:** [Materials_Fit.md](Materials_Fit.md) section 8; costs in section 8 here.
 5. **Cost model.** Measured cost per closure, cover and extension, so that the planner takes the plan of least error under a cost cap,
    not under a closure count. After 1 and 4.
 
@@ -192,7 +192,26 @@ follows the lobe that shows, light a broader lobe spreads goes to the diffuse lo
 
 The programs are kept in the Materials module: `SlabCore/studies` (`SlabFoldStudy`, `SlabLayerStudy`, and a README with these results).
 
-## 8. Not covered
+## 8. The tiers, measured
+
+Full-screen cards, 2560x1600, GPU ms, 2026-12-24 (high: one launch; medium and low: the lower of two):
+
+| Card, tier | Deferred | Stochastic: guide, select, deferred | Path traced (always high) |
+|---|---|---|---|
+| One slab, high | 1.83 | 0.90, 0.69, 0.70 | 7.8 |
+| One slab, medium / low | 1.84 / 1.64 | 0.90, 0.70, 0.70 | 7.9 |
+| Three closures, high | 13.6 | 10.0, 6.1, 12.2 | 15.5 |
+| Three closures, medium / low | 3.10 / 2.90 | 2.5, 1.2, 1.7 | 15.5 |
+
+One slab has the same program at every tier. The three-closure card (a film over a two-lobe haze) costs the same at medium and low
+because its film's record passes medium's 48 bytes: both plans leave one closure, with an albedo error of 0.54 and 0.53. The cap
+holds the cost; for this material the image pays for it.
+
+`quality-tiers` (coated paint and copper) against path tracing, mean error of the floor: high 0.061, medium 0.246, low 0.207.
+Medium keeps two closures there and is still the worst, since its merge blurs the copper's highlight (D265). A closure cap alone does
+not order the tiers by error, which is what the cost-aware planner (decision 5) is for.
+
+## 9. Not covered
 
 Separate normals per layer, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.

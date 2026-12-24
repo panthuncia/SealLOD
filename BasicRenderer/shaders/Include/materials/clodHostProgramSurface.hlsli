@@ -4,7 +4,7 @@
 // BasicRenderer's resolve for a blended program's forward bucket (docs/material/Materials_Cutover.md stage 6, C6). The bucket's
 // AVBOIT pipelines are compiled with one program (MATERIAL_PROGRAM_FILE and MATERIAL_PROGRAM: BrMaterialProgramForwardDefines).
 // The surface is that program's fitted tree at the fragment, in registers: the kernel the program's bin runs
-// (materialKernel.hlsli, preset 0) on the triangle CLod fetched for the fragment (CLOD_AVBOIT_SURFACE_FETCH), through the
+// (materialKernel.hlsli, its quality tier's preset) on the triangle CLod fetched for the fragment (CLOD_AVBOIT_SURFACE_FETCH), through the
 // program host's sample (materials_program_host.hlsli) and the row's binding (its row record's binding). The tree carries
 // the coverage C and the occupied transmittance U; the shade host (clodHostShade.hlsli) gives AVBOIT its throughput
 // (MaterialsTreeThroughput) and lights the tree as a FormSurface. The occupancy and capture rasters need only the throughput:
@@ -95,7 +95,7 @@ bool ClodHostEvaluateSurface(inout ClodGeometrySample geo, ClodCamera cam, out C
     }
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
     const float3 v = normalize(cam.positionWorldSpace.xyz - geo.positionWS);
-    const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], v, 0u);
+    const MaterialsForm form = MaterialsEvaluateFittedKernel(input, rows[input.instanceRow], v, MATERIAL_PROGRAM::kFitSurfacePreset);
     surface.tree = MaterialsTreeFromForm(form);
     surface.linearDepth = geo.linearDepth;
     surface.positionWS = geo.positionWS;

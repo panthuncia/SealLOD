@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include <ORGMaterials/Graph/MaterialCompiler.h>
 #include <ORGMaterials/Graph/MaterialCoverage.h>
 #include <ORGMaterials/Graph/MaterialHlsl.h>
 #include <ORGMaterials/Graph/MaterialProgram.h>
@@ -27,7 +28,7 @@ namespace br::render {
 		// evaluation's debug dimensions (MaterialBinKeys.h kMaterialProgramHostDebugViews, kMaterialProgramHostRvtTelemetry).
 		bool hostEvaluationDebug = false;
 		// The graph the program compiled from and the name of the options it compiled with (OP9.7: "content" for
-		// ContentProgramOptions, "plain" for default CompileOptions): a program the renderer registers is recorded with them as
+		// ContentProgramOptions, "plain" for MaterialProgramPlainOptions): a program the renderer registers is recorded with them as
 		// known usage in the program-set archive (ORGMaterials/ProgramSetArchive.h), so the next preprocess compiles it again with no
 		// content. Null: not recorded. Read when the bind registers the program (a caller binding synchronously may pass a
 		// non-owning pointer).
@@ -38,5 +39,8 @@ namespace br::render {
 	// The generator options the renderer generates every program with (`source` above must be generated with them, else its file is
 	// not the one a preprocess compiled): runtime gates, off under BR_TEST_NO_RUNTIME_GATES=1 (read once).
 	const org::materials::graph::HlslOptions& MaterialProgramHlslOptions();
+
+	// The options named "plain": default CompileOptions with the baked slab tables, at the renderer's quality tier.
+	const org::materials::graph::CompileOptions& MaterialProgramPlainOptions();
 
 } // namespace br::render
