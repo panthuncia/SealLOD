@@ -25,6 +25,7 @@
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/ar/resolverContextBinder.h>
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdShade/connectableAPI.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/shader.h>
@@ -404,6 +405,15 @@ namespace USDLoader {
 		if (normalized == "geometrythinwalled") {
 			if (const auto value = ReadBoolInputValue(input)) {
 				result.openPBR.geometryThinWalled = *value;
+			}
+			return true;
+		}
+
+		// orgm_transmission_thickness, this library's: a length in the stage's units, stored as the points are, in metres.
+		if (normalized == "orgmtransmissionthickness") {
+			if (const auto value = ReadFloatInputValue(input)) {
+				result.openPBR.transmissionThickness = std::max(*value, 0.0f) *
+					static_cast<float>(pxr::UsdGeomGetStageMetersPerUnit(input.GetPrim().GetStage()));
 			}
 			return true;
 		}

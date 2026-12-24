@@ -5,6 +5,7 @@
 //   sphere    a sphere whose mean free path is a fifth of its radius: light spreads through it, and a point light behind it
 //             shows through (recorded)
 //   slab_blend  the slab blended at opacity 0.5 (the forward bucket), in the slab's place
+//   sphere_skinned  the sphere as a skinned mesh, which the ray tracing scene leaves out: its light leaves where it entered
 // Under the black environment (the sun and the point light alone), per mode, steps:
 //   empty       no objects (the gate finds the objects as what the fallback step adds to it)
 //   fallback    the fallback twins
@@ -42,6 +43,7 @@ public sealed class Subsurface : Scenario
 {
     static readonly Dictionary<string, Vec3> Places = new() {
         ["slab"] = (-0.75, 0.0, 0.0), ["sphere"] = (0.75, 0.3, 0.0), ["slab_blend"] = (-0.75, 0.0, 0.0),
+        ["sphere_skinned"] = (0.0, 0.3, 0.0),
     };
 
     public override async Task Run(ScenarioContext ctx)

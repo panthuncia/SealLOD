@@ -1743,6 +1743,8 @@ uint32_t Renderer::RecipeChangeHostEpochs(const br::pipeline::PipelineRecipe& be
         if (br::render::IsFrameEpoch(epoch)) mask |= br::render::HostEpochMaskOf({ epoch });
         else mask = br::render::FrameRevisions::kAllEpochs;
         if (id == PathTracing) mask |= br::render::HostEpochMaskOf({ br::render::kPostEpoch });
+        // Stochastic lighting chooses what Visibility builds: the BVH its rays need (PrepareFrameRayTracing) or the shadow maps.
+        if (id == StochasticDirectLighting) mask |= br::render::HostEpochMaskOf({ br::render::kVisibilityEpoch });
         if (id == Bloom) mask |= br::render::HostEpochMaskOf({ br::render::kOverlayEpoch });
         // CLod's transparent geometry changes other techniques' declarations (the light grid's forward runs,
         // BuildLightClusteringPipeline) and the CLod context the other epochs share: every epoch (D141's on-demand add).

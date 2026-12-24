@@ -26,7 +26,10 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/SkyrimLibrary.cs --script-exit
 //
 // Environment: SKYRIM_LIBRARY_DIR (default captures/skyrim_library), SKYRIM_LIBRARY_MODES (comma list of deferred_vsm, stochastic,
-// pathtraced; default deferred_vsm), SKYRIM_LIBRARY_PT_SPP (default 64). Per mode and step: <dir>/<mode>/<step>/: raster surface and
+// pathtraced; default deferred_vsm), SKYRIM_LIBRARY_PT_SPP (default 64); to split a difference, all off by default:
+// SKYRIM_LIBRARY_LIGHTING (sky_sun, sun_only, sky), SKYRIM_LIBRARY_FLOOR=0, SKYRIM_LIBRARY_FLAT_NORMAL=1, SKYRIM_LIBRARY_ROWS,
+// SKYRIM_LIBRARY_ENVIRONMENT (a textures/environment name, e.g. furnace).
+// Per mode and step: <dir>/<mode>/<step>/: raster surface and
 // hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds. <dir>/skyrim_library.json
 // lists the rows in step order.
 using System.IO;
@@ -37,6 +40,9 @@ public sealed class SkyrimLibrary : Scenario
 {
     static readonly string[] AllRows = { "base", "same", "default", "glow", "parallax", "alpha", "masks", "soft", "multilayer", "snow", "skin", "hair", "eye", "pbr", "pbr2" };
     // SKYRIM_LIBRARY_FLOOR=0 leaves the floor out: then nothing but the sky and the other spheres lights a sphere, as raster assumes.
+    // SKYRIM_LIBRARY_FLAT_NORMAL=1 loads the pbr row with a flat normal map on its metal (sphere 1; D194), to split what the bumps do
+    // to a raster against path traced difference from the rest.
+    static readonly bool FlatNormal = Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_FLAT_NORMAL") == "1";
     // SKYRIM_LIBRARY_ROWS (a comma list) loads and captures only those, for a quick look at one of them.
     static readonly string[] Rows = Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_ROWS") is { Length: > 0 } list
         ? AllRows.Where(list.Split(',').Contains).ToArray() : AllRows;
@@ -59,11 +65,12 @@ public sealed class SkyrimLibrary : Scenario
         var scene = ctx.Scene;
         // Q8's transmission is off by default (SARP's setting); materials read it as they are made, so before the rows load.
         ctx.Settings.Set("skyrimSoftLightTransmission", true);
+        if (Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_ENVIRONMENT") is { Length: > 0 } environment) scene.Environment(environment);
         if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"),
             position: Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_FLOOR") == "0" ? (0.0, -200.0, 0.0) : (0.0, 0.0, 0.0));
         var rows = new Dictionary<string, Model>();
-        for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, Rows[i] + ".usda"), position: Parked(i), name: Rows[i]);
+        for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, FileOf(Rows[i])), position: Parked(i), name: Rows[i]);
         await Task.WhenAll(rows.Values.Append(floor).Select(m => m.WhenReady()));
         ctx.Camera.Fov(40).LookAt(eye: (0, 1.5, 5.4), target: (0, 0.45, 0.0));
         Directory.CreateDirectory(root);
@@ -99,6 +106,8 @@ public sealed class SkyrimLibrary : Scenario
         }
         ctx.Log($"skyrim-library: captured ({string.Join(",", modes)}); programs {ctx.Commands.Invoke("material.programs")}");
     }
+
+    static string FileOf(string row) => (FlatNormal && row == "pbr" ? "pbr_flat" : row) + ".usda";
 
     // Under the floor (it hides them from the camera and the sun), apart from each other.
     static Vec3 Parked(int index) => (0.0, -30.0 - 3.0 * index, 0.0);

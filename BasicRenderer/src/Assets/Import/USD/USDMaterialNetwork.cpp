@@ -22,6 +22,7 @@
 #include <pxr/usd/sdf/assetPath.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdShade/connectableAPI.h>
 #include <pxr/usd/usdShade/input.h>
 #include <pxr/usd/usdShade/output.h>
@@ -147,6 +148,7 @@ namespace USDLoader {
 					if (displaced && name == "displacement") continue;
 					const org::materials::graph::SurfaceShaderInputDef* def = org::materials::graph::FindSurfaceShaderInput(kind, name, nodedef);
 					if (std::optional<ProceduralInput> in = Input(input, name, def ? def->type : BaseType::Invalid, node.name)) {
+						if (name == kTransmissionThickness) ToMetres(*in, shader.GetPrim());
 						node.inputs.push_back(std::move(*in));
 					}
 				}
@@ -154,6 +156,22 @@ namespace USDLoader {
 			}
 
 		private:
+			static constexpr std::string_view kTransmissionThickness = "orgm_transmission_thickness";
+
+			// A length in the stage's units as the mesh's points are stored: metres, before the prim's scale.
+			void ToMetres(ProceduralInput& in, const pxr::UsdPrim& prim) {
+				const double metres = pxr::UsdGeomGetStageMetersPerUnit(prim.GetStage());
+				if (metres == 1.0) return;
+				if (in.node < 0) {
+					for (double& v : in.value) v *= metres;
+					return;
+				}
+				ProceduralInput length = in;
+				length.name = "in1";
+				in = LinkInput(in.name, Add(Node(prim.GetName().GetString() + "_" + in.name + "_metres", "ND_multiply_float",
+					{ std::move(length), ValueInput("in2", { metres }) })));
+			}
+
 			int32_t Add(ProceduralNode node) {
 				m_g.nodes.push_back(std::move(node));
 				return static_cast<int32_t>(m_g.nodes.size() - 1);

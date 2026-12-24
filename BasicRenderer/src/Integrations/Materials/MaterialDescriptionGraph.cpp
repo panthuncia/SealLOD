@@ -300,6 +300,9 @@ namespace br::materials {
 					// Thick with a depth: a volume of colour C after depth d, sigma_t = -ln(C) / d, split by the scatter (W231) into
 					// sigma_s = scatter sigma_t and sigma_a = sigma_t - sigma_s; the interface then untinted.
 					const bool volumeSubsurface = a.subsurface && !a.thinWalled;
+					if (!a.thinWalled && !volumeSubsurface) {
+						a.transmissionThickness = (std::max)(static_cast<double>(o.transmissionThickness), 0.0);
+					}
 					if (!a.thinWalled && !volumeSubsurface && o.transmissionDepth > 0.0f) {
 						a.transmissionVolume = true;
 						a.transmissionColor = { 1.0, 1.0, 1.0 };

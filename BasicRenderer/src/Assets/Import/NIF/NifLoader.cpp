@@ -784,7 +784,9 @@ fs::path AssetManifestPath()
 // 60 (OP11.5b): the source's argument block is version 5 (the Community Shaders PBR record).
 // 61 (AP1): the material library's names are orgm_ (br_ before). A payload stores no library name, so its bytes are version
 // 60's; the bump separates the caches made before the breaking API pass.
-constexpr std::uint32_t kPayloadCacheVersion = 61u;
+// 62: OpenPBRMaterialParameters::transmissionThickness; the source's argument block is version 6 (a Community Shaders record's
+// subsurface).
+constexpr std::uint32_t kPayloadCacheVersion = 62u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -872,6 +874,7 @@ void HashOpenPBR(std::uint64_t& hash, const OpenPBRMaterialParameters& pbr)
     HashPod(hash, pbr.transmissionScatterAnisotropy);
     HashPod(hash, pbr.transmissionDispersionScale);
     HashPod(hash, pbr.transmissionDispersionAbbeNumber);
+    HashPod(hash, pbr.transmissionThickness);
     HashPod(hash, pbr.thinFilmWeight);
     HashPod(hash, pbr.thinFilmThickness);
     HashPod(hash, pbr.thinFilmIor);

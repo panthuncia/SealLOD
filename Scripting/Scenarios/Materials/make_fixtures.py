@@ -326,7 +326,8 @@ def subsurface_fixtures(here):
     Closed, single-sided meshes (the path tracer's random walk runs inside them). slab: a thick box, 0.8 x 0.45 x 0.6 m, A (0.8,
     0.5, 0.3), mean free path (6, 3, 1.5) mm: thick against its mean free path, so the walk's energy is the fallback's (the
     stage's energy check); sphere: radius 0.3 m, A (0.9, 0.6, 0.4), mean free path (120, 60, 30) mm, g 0.3: light spreads through
-    it (recorded, not judged against the fallback). slab_blend: the slab and its fallback with alphaMode BLEND at opacity 0.5.
+    it (recorded, not judged against the fallback). sphere_skinned: the sphere bound to one joint at rest, which ray tracing leaves
+    out of its scene. slab_blend: the slab and its fallback with alphaMode BLEND at opacity 0.5.
     mirror: a flat 6 x 6 m metal quad, roughness 0.05, for the objects' reflections."""
     out = here / "subsurface"
     out.mkdir(exist_ok=True)
@@ -335,6 +336,7 @@ def subsurface_fixtures(here):
     objects = {
         "slab": (box(0.8, 0.45, 0.6), (0.8, 0.5, 0.3), (0.006, 0.003, 0.0015), 0.0, 0.5),
         "sphere": (sphere(0.3), (0.9, 0.6, 0.4), (0.12, 0.06, 0.03), 0.3, 0.4),
+        "sphere_skinned": (sphere(0.3), (0.9, 0.6, 0.4), (0.12, 0.06, 0.03), 0.3, 0.4),
         "slab_blend": (box(0.8, 0.45, 0.6), (0.8, 0.5, 0.3), (0.006, 0.003, 0.0015), 0.0, 0.5),
     }
     write_glb(out / "mirror.glb", "mirror", quad(6.0, 6.0, upright=False), pbr((0.9, 0.9, 0.9), 0.05, 1.0))
@@ -350,7 +352,7 @@ def subsurface_fixtures(here):
                 m["extensions"] = {ext: {"weight": 1.0, "color": list(albedo), "radius": list(radius), "anisotropy": g}}
                 used = (ext,)
             file = f"{name}_fallback.glb" if fallback else f"{name}.glb"
-            write_glb(out / file, Path(file).stem, mesh, m, extensions_used=used)
+            write_glb(out / file, Path(file).stem, mesh, m, extensions_used=used, skinned=name.endswith("_skinned"))
             written.append(f"subsurface/{file}")
     return written
 
@@ -421,7 +423,7 @@ def tilted_bands(width=1.6, height=1.2, degrees=40.0):
     return positions, normals, uvs, indices
 
 
-def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None, scalars=None, colors=None):
+def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=None, scalars=None, colors=None, skinned=False):
     positions, normals, uvs, indices = mesh
     blob = bytearray()
     views, accessors = [], []
@@ -459,6 +461,16 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=N
         add(list(values), "f", "SCALAR", ARRAY_BUFFER, len(values))
         attributes[attribute] = len(accessors) - 1
 
+    skin = None
+    if skinned:  # one joint that never moves: a skinned mesh in its rest pose
+        view = add_view(struct.pack("<4H", 0, 0, 0, 0) * len(positions), ARRAY_BUFFER)
+        accessors.append({"bufferView": view, "componentType": 5123, "count": len(positions), "type": "VEC4"})
+        attributes["JOINTS_0"] = len(accessors) - 1
+        add([1.0, 0.0, 0.0, 0.0] * len(positions), "f", "VEC4", ARRAY_BUFFER, len(positions))
+        attributes["WEIGHTS_0"] = len(accessors) - 1
+        add([1.0 if i % 5 == 0 else 0.0 for i in range(16)], "f", "MAT4", None, 1)
+        skin = {"joints": [1], "skeleton": 1, "inverseBindMatrices": len(accessors) - 1}
+
     gltf = {
         "asset": {"version": "2.0", "generator": "BasicRenderer Scripting/Scenarios/Materials/make_fixtures.py"},
         "scene": 0,
@@ -471,6 +483,11 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=N
         "bufferViews": views,
         "buffers": [],
     }
+    if skin is not None:
+        gltf["skins"] = [skin]
+        gltf["nodes"][0]["skin"] = 0
+        gltf["nodes"].append({"name": "joint"})
+        gltf["scenes"][0]["nodes"] = [0, 1]
     if image is not None:
         gltf["images"] = [{"bufferView": add_view(image), "mimeType": "image/png"}]
         gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
@@ -1430,7 +1447,8 @@ def skyrim_library_rows():
             pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos_metal], coatStrength=0.0,
                       glint={"enabled": True, "screenSpaceScale": 1.5, "logMicrofacetDensity": 18.0, "microfacetRoughness": 0.02,
                              "densityRandomization": 2.0}),
-            pbr_shape([skin, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0, subsurfaceOpacity=0.8, subsurfaceColor=[1.0, 0.2, 0.1]),
+            pbr_shape([skin, SK_NORMAL, "", "", "", rmaos], coatStrength=0.0, subsurface=True, subsurfaceOpacity=0.2,
+                      subsurfaceColor=[1.0, 0.2, 0.1]),  # CS's opacity is a thickness: 0.8 of the subsurface
             pbr_shape([SK_DIFFUSE, SK_NORMAL, glow, "", "", rmaos], coatStrength=0.0),
             pbr_shape([SK_DIFFUSE, SK_NORMAL, "", "", "", rmaos], record="nifTexture"),
         ],
@@ -1583,6 +1601,11 @@ def skyrim_library_fixtures(here):
     for row, shapes in skyrim_library_rows().items():
         write_skyrim_row(out / f"{row}.usda", row, shapes)
         written.append(f"skyrim_library/{row}.usda")
+    # D194: the pbr row with a flat normal map on the metal (SkyrimLibrary.cs SKYRIM_LIBRARY_FLAT_NORMAL=1).
+    flat = skyrim_library_rows()["pbr"]
+    flat[1][0][1] = SK_TEXTURES + "normal_flat.png"
+    write_skyrim_row(out / "pbr_flat.usda", "pbr_flat", flat)
+    written.append("skyrim_library/pbr_flat.usda")
     # OP11.5b's cost case (MaterialBaselines.cs layout skyrimpbr): a 4 x 2.5 m upright panel of the commonest Community Shaders PBR
     # material, a texture set with no coat, fuzz or subsurface (stress_panel.usda's place), so skyrim_pbr's always-present
     # structure (SkyrimPbrStructure::Full) is measured where it adds the most against Exact.

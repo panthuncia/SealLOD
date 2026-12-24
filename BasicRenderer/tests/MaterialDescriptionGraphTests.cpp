@@ -553,6 +553,20 @@ namespace {
 		org::materials::slab::SetParallelForExecutor(before);
 	}
 
+	// OpenPBR's transmission thickness (D235) reaches the library's argument for a thick transmission only; none is none.
+	void TestTransmissionThickness() {
+		MaterialDescription d;
+		d.name = "glass";
+		d.materialModel = MaterialModel::OpenPBR;
+		d.openPBR.transmissionWeight = 1.0f;
+		Require(BuildMaterialDescriptionGraph(d).arguments.transmissionThickness == 0.0, "no thickness stated");
+		d.openPBR.transmissionThickness = 0.25f;
+		const MaterialDescriptionGraph thick = BuildMaterialDescriptionGraph(d);
+		Require(thick.arguments.transmission && thick.arguments.transmissionThickness == 0.25, "the thickness of a thick transmission");
+		d.openPBR.geometryThinWalled = true;
+		Require(BuildMaterialDescriptionGraph(d).arguments.transmissionThickness == 0.0, "a thin wall has no thickness");
+	}
+
 	void TestGaps() {
 		// Parallax is covered (stage 4b), Reyes displacement too (stage 4c).
 		MaterialDescription height;
@@ -1269,6 +1283,68 @@ def Xform "W"
 			Compare(read[1], 1.0 - t1, "UsdTransform2d's t (D3D)");
 		}
 
+		// orgm_transmission_thickness (this library's input, D235) is a length in the stage's units: a value and a link in metres, as
+		// the points are stored; a stage in metres adds no node; the other inputs keep their values.
+		for (const double metres : { 0.01, 1.0 }) {
+			const pxr::UsdStageRefPtr lengths = pxr::UsdStage::CreateInMemory();
+			Require(lengths->GetRootLayer()->ImportFromString("#usda 1.0\n(\n    metersPerUnit = " + std::to_string(metres) + "\n)\n" + R"(
+def Material "Value"
+{
+    token outputs:mtlx:surface.connect = </Value/S.outputs:surface>
+    def Shader "S"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        float inputs:transmission_weight = 1
+        float inputs:orgm_transmission_thickness = 40
+        token outputs:surface
+    }
+}
+def Material "Link"
+{
+    token outputs:mtlx:surface.connect = </Link/S.outputs:surface>
+    def Shader "S"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        float inputs:transmission_weight = 1
+        float inputs:orgm_transmission_thickness.connect = </Link/C.outputs:out>
+        token outputs:surface
+    }
+    def Shader "C"
+    {
+        uniform token info:id = "ND_constant_float"
+        float inputs:value = 40
+        float outputs:out
+    }
+}
+)"), "the length stage parses");
+			using Input = org::materials::graph::ProceduralInput;
+			const auto inputOf = [](const org::materials::graph::ProceduralNode& node, std::string_view name) {
+				const auto in = std::find_if(node.inputs.begin(), node.inputs.end(), [&](const Input& i) { return i.name == name; });
+				Require(in != node.inputs.end(), "the node has no input " + std::string(name));
+				return *in;
+			};
+			const auto read = [&](const char* path) {
+				const auto source = USDLoader::ReadMaterialNetwork(pxr::UsdShadeMaterial(lengths->GetPrimAtPath(pxr::SdfPath(path))), &why);
+				Require(source && source->kind == MaterialGraphSourceKind::Network, std::string("a transmission thickness reads: ") + why);
+				return source->network;
+			};
+			const auto valued = read("/Value");
+			const Input thickness = inputOf(valued.nodes[0], "orgm_transmission_thickness");
+			Require(thickness.value.size() == 1u && std::abs(thickness.value[0] - 40.0 * metres) < 1.0e-9, "a thickness is in metres");
+			Require(inputOf(valued.nodes[0], "transmission_weight").value == std::vector<double>{ 1.0 }, "a weight is not a length");
+			const auto linked = read("/Link");
+			const Input link = inputOf(linked.nodes[0], "orgm_transmission_thickness");
+			Require(link.node > 0, "a linked thickness stays a link");
+			const auto& producer = linked.nodes[static_cast<size_t>(link.node)];
+			if (metres == 1.0) {
+				Require(producer.nodedef == "ND_constant_float", "a thickness in metres is not scaled");
+			} else {
+				Require(producer.nodedef == "ND_multiply_float" && inputOf(producer, "in1").node > 0 &&
+							std::abs(inputOf(producer, "in2").value[0] - metres) < 1.0e-9,
+					"a linked thickness is scaled to metres");
+			}
+		}
+
 		// A two-channel normal: blue is reconstructed from red and green before the scale and bias.
 		{
 			const std::optional<MaterialGraphSource> rg = USDLoader::ReadMaterialNetwork(material("/W/Rg"), &why);
@@ -1474,7 +1550,7 @@ int main() {
 	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, TERRAIN_SHADERS_DIR });
 #endif
 	int failed = 0;
-	for (const auto& [name, test] : { std::pair{ "ParallelFor executor", &TestParallelForExecutor }, std::pair{ "gaps", &TestGaps }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
+	for (const auto& [name, test] : { std::pair{ "ParallelFor executor", &TestParallelForExecutor }, std::pair{ "gaps", &TestGaps }, std::pair{ "transmission thickness", &TestTransmissionThickness }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

@@ -133,6 +133,9 @@ struct OpenPBRMaterialParameters {
     float transmissionScatterAnisotropy = 0.0f;
     float transmissionDispersionScale = 0.0f;
     float transmissionDispersionAbbeNumber = 20.0f;
+    // Not OpenPBR's (OpenPBRSurfaceArguments::transmissionThickness): the object's thickness behind a thick transmission in the
+    // object's units (metres before its node's scale), for raster's refraction; 0 none given.
+    float transmissionThickness = 0.0f;
 
     float thinFilmWeight = 0.0f;
     float thinFilmThickness = 0.5f;

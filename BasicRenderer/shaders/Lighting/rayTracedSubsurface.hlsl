@@ -230,7 +230,7 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     // The entry on the BVH's surface: the visibility buffer's depth is the raster cluster's, which a millimetre medium cannot take
     // as its entry (the walk would start below most of its single scattering). A ray along the camera ray across the depth finds
     // the BVH's triangle: its point, its geometric normal (the walk's and the probe's frame, as the path tracer's) and its object.
-    // Without that hit, the depth's point and the shading normal, a few millimetres inside.
+    // Without that hit the light leaves where it entered (below), at the depth's point and the shading normal.
     float3 n = shadingNormal;
     float inset = max(2.0e-3f, distance * 5.0e-4f);
     CLodRtHit entryHit = (CLodRtHit)0;
@@ -271,7 +271,6 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     float chosenTarget = RtSubsurfaceTarget(chosen.z, chosenExit.hit, chosenExit.t, sigmaT, q);
     float weightSum = chosen.z > 0.0f ? chosenTarget / (chosen.z / RT_SUBSURFACE_PI) : 0.0f;
     float candidates = 1.0f;
-    const CLodRtHit firstExit = chosenExit;
     RWStructuredBuffer<uint4> previous = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR0_UAV : RT_SUBSURFACE_RESERVOIR1_UAV];
     const float2 pick = PathRngNext2(rng);
     const int2 neighbour = RtSubsurfacePreviousPixel(id.xy, resolution) + int2(min(int(pick.x * 3.0f), 2) - 1, min(int(pick.y * 3.0f), 2) - 1);
@@ -303,7 +302,12 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     const SlabSubsurfaceProfile profile = SlabSubsurfaceMultipleProfile(sigmaS, sigmaT, g);
     const float multipleP = SlabSubsurfaceMultipleBranchProbability(entry, profile, albedo);
     float3 radiance = 0.0f.xxx;
-    if (PathRngNext1(rng) < multipleP) {
+    if (!entryHit.hit) {
+        // The surface is not in the BVH (skinned or displaced geometry, CLodDrawIsRayTracingCovered): no ray can follow the light
+        // inside, and lighting has already taken the subsurface share out of the diffuse. It leaves where it entered.
+        radiance = modulated * RtSubsurfaceExitLight(scene, face, position, n, environmentIndex, rng);
+    }
+    else if (PathRngNext1(rng) < multipleP) {
         // Orders 2 and up: a radius from the channel picked by the entry's weight times the energy, projected along one of the
         // entry frame's axes onto the object (the probe; its hit on the entered object is the exit).
         const float3 qm = SlabSubsurfaceChannelProbabilities(entry * profile.energy);
@@ -326,11 +330,7 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
         probe.TMin = 0.0f;
         probe.TMax = 2.0f * height;
         const CLodRtHit hit = CLodRtTrace(scene.tlas, scene.clasInfo, probe, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFFu, 0.0f);
-        CLodRtHit object = firstExit;
-        if (entryHit.hit) {
-            object = entryHit;
-        }
-        const bool sameObject = !object.hit || (hit.drawRecord == object.drawRecord && hit.transformIndex == object.transformIndex);
+        const bool sameObject = hit.drawRecord == entryHit.drawRecord && hit.transformIndex == entryHit.transformIndex;
         if (hit.hit && sameObject) {
             const float3 x = probe.Origin + probe.Direction * hit.t;
             const float3 nx = RtSubsurfaceHitNormal(scene.clasInfo, hit);

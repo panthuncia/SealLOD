@@ -443,7 +443,7 @@ float3 LightingSurfaceEmission(FormSurface s, float3 v)
 // environment returns exactly the albedo. Diffuse: the order-2 SH irradiance at the closure's normal (bent toward the
 // screen-space bent normal for closures in no top) over pi. Specular: the prefiltered environment at the closure's dominant
 // direction and roughness, or the sheen's filtered importance samples (SlabSheenPrefilteredRadiance); the traced closure takes
-// the screen-space or ray traced reflection sample instead when the caller has one. AO: the diffuse AO with Jimenez's
+// the screen-space or ray traced reflection sample instead when the caller has one. AO: the diffuse AO through Jimenez's
 // multi-bounce on the diffuse, Lagarde's specular occlusion with multi-bounce on F0.
 void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albedo, SlabSurfaceResponse through, bool bend, bool traced, float3 v, float3 bentNormal,
     float diffuseAO, uint environmentIndex, bool diffuse, bool specular, bool hasTracedSample, float3 tracedSample, bool shaped, SlabFrame lobeFrame, float2 lobeAlphas,
@@ -459,7 +459,8 @@ void FormSurfaceClosureIBL(SlabSurfaceClosure closure, SlabSurfaceResponse albed
     if (diffuse && SlabClosureKindLobeEligible(closure, SLAB_LOBE_DIFFUSE))
     {
         const float3 irradianceNormal = bend ? normalize(closure.normal + bentNormal) : closure.normal;
-        float3 scattered = max(irradianceSH(irradianceNormal, environmentIndex), 0.0f) * Fd_Lambert() * albedo.diffuse * through.diffuse * diffuseAO;
+        float3 scattered = max(irradianceSH(irradianceNormal, environmentIndex), 0.0f) * Fd_Lambert() * albedo.diffuse * through.diffuse;
+        // The multi-bounce curve contains the visibility itself.
         multiBounceAO(diffuseAO, shape.diffuseColor, scattered);
         result.diffuse += scattered;
     }

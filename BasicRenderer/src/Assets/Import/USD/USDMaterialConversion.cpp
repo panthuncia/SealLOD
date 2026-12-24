@@ -829,8 +829,11 @@ namespace USDLoader {
 		p.roughnessScale = number(record, "roughnessScale", p.roughnessScale);
 		p.displacementScale = number(record, "displacementScale", p.displacementScale);
 		p.specularLevel = number(record, "specularLevel", p.specularLevel);
+		// Where the record leaves the subsurface out, SARP's defaults (CommunityShadersPBR.h): a NIF patch's is white and all thickness.
+		const bool nifPatch = p.record == skyrim::CommunityShadersRecord::NifTexture;
+		if (nifPatch) p.subsurfaceColor = { 1.0, 1.0, 1.0 };
 		color(record, "subsurfaceColor", p.subsurfaceColor);
-		p.subsurfaceOpacity = number(record, "subsurfaceOpacity", p.subsurfaceOpacity);
+		p.subsurfaceOpacity = number(record, "subsurfaceOpacity", nifPatch ? 1.0 : p.subsurfaceOpacity);
 		color(record, "coatColor", p.coatColor);
 		p.coatStrength = number(record, "coatStrength", p.coatStrength);
 		p.coatRoughness = number(record, "coatRoughness", p.coatRoughness);
@@ -840,7 +843,8 @@ namespace USDLoader {
 		p.fuzzWeight = number(record, "fuzzWeight", p.fuzzWeight);
 		p.emissive = flag(record, "emissive", p.emissive);
 		p.parallax = flag(record, "parallax", p.parallax);
-		p.subsurface = flag(record, "subsurface", p.subsurface);
+		// Without the flag a texture set draws the subsurface it states an opacity for.
+		p.subsurface = flag(record, "subsurface", !nifPatch && record.contains("subsurfaceOpacity"));
 		p.subsurfaceFoliage = flag(record, "subsurfaceFoliage", p.subsurfaceFoliage);
 		glint(record, "glint", p.glint);
 		if (record.contains("materialObject") && record["materialObject"].is_object()) {

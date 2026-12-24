@@ -457,8 +457,20 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   surface as the walk's light leaves it; the path tracer takes w A out of the diffuse and walks the medium instead
   (`BR_PT_SUBSURFACE_FALLBACK=1` keeps the fallback). The glTF extension `ORG_materials_subsurface` (the demo's fixtures only,
   owner OP10 Q6: `weight`, `color`, `radius`, `anisotropy`) lowers the same way in `orgm_gltf_material`.
+  `OpenPBRSurfaceArguments::subsurfaceAdds` (the Skyrim library's Community Shaders PBR records) adds the subsurface instead: with
+  D the base's diffuse (after 1 - metalness), the diffuse is k (D + w S) and k w S of it the medium's (thin-walled: w S on each
+  side), k = 1 / max(1, max3(D) + w max3(S)), since a slab does not reflect more than it receives; F0 keeps the base colour.
   glTF `KHR_materials_diffuse_transmission` lowers the
-  same way (the colour times 1 - metallic). A closure holds two extensions: a third
+  same way (the colour times 1 - metallic). Transmission (OP10.9) lowers to `SPECULAR_TRANSMISSION`, with an `INTERIOR` volume
+  where it is thick. OpenPBR has no input for the object's thickness, which raster's refraction ends its path at (the path tracer
+  has the geometry), so the library adds one, **an extension of ours and not part of OpenPBR or MaterialX**:
+  `orgm_transmission_thickness` (float, 0) on `open_pbr_surface`, `OpenPBRSurfaceArguments::transmissionThickness` in
+  `orgm_openpbr_surface` (parameter `transmission_thickness`). It means what glTF's `thicknessFactor` means: a length in the
+  object's space, scaled by the node. In USD it is authored in the stage's units and read as `metersPerUnit` times that, as the
+  points are, on a network's `ND_open_pbr_surface_surfaceshader` (a value or a link) and on an OpenPBR shader the description path
+  reads (a value). Unset or 0, the material's program is the one without the input, and the path runs to the background, at most
+  1 m. A thin-walled transmission, or one under a volumetric subsurface, does not read it. It changes no path traced image. A
+  `.mtlx` document cannot state it: MaterialX refuses an input its definition lacks. A closure holds two extensions: a third
   (anisotropy, a film and an edge tint together) is dropped by the compiler with a warning.
 
 ### 1.11 Provider libraries and the program-set archive (OP9.7)
