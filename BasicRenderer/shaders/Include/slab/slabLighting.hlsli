@@ -11,6 +11,7 @@
 // Needs utilities.hlsli (FragmentInfo, the storage decode) and IBL.hlsli before it.
 
 #include "MaterialsShaders/include/slabStorage.hlsli"
+#define SLAB_TABLE_SAMPLER g_linearClamp
 #include "MaterialsShaders/include/slabTableLoads.hlsli"
 #include "MaterialsShaders/include/slabSurface.hlsli"
 
@@ -45,18 +46,33 @@ struct SlabLightingResponse
 
 float3 SlabSheenPrefilteredRadiance(SlabSurfaceClosure closure, float3 v, uint prefilteredCubemapDescriptorIndex)
 {
+    // The lobe maps a cosine direction o to p = M o, and its density along p is o's times aInv^2 |p|^3 (SlabFuzzLtcDensity at p / |p|).
+    // So a tap needs no unit direction and no second map: SampleLocal and PdfLocal of the Fuzz kind in closed form.
     const SlabFrame frame = SlabMakeFrame(closure.normal);
     const float3 vl = SlabToLocal(frame, v);
+    const float4 ltc = SlabLookupFuzz(saturate(closure.p0.w), max(vl.z, 0.0f));
+    const bool cosine = ltc.x <= SLAB_FUZZ_MIN_AINV;
+    const float a = cosine ? 1.0f : ltc.x;
+    const float b = cosine ? 0.0f : ltc.y;
+    const float2 cs = cosine ? float2(1.0f, 0.0f) : SlabFuzzViewAzimuth(vl);
+    const float3 along = (frame.t * cs.x + frame.b * cs.y) / a;
+    const float3 across = (frame.b * cs.x - frame.t * cs.y) / a;
+    TextureCube<float4> environment = ResourceDescriptorHeap[prefilteredCubemapDescriptorIndex];
+    uint width;
+    uint height;
+    uint mips;
+    environment.GetDimensions(0u, width, height, mips); // roughness 0 to 1 over the mip chain (prefilteredRadiance)
     float3 radiance = 0.0f.xxx;
     [unroll]
     for (uint k = 0; k < SLAB_SHEEN_IBL_TAPS; ++k)
     {
-        const float2 u = float2((float(k) + 0.5f) / float(SLAB_SHEEN_IBL_TAPS), frac(0.5f + float(k) * 0.6180339887f));
-        const float3 l = SlabClosureKindSampleLocal(closure, vl, u, SLAB_LOBE_SPECULAR);
-        const float pdf = SlabClosureKindPdfLocal(closure, l, vl, SLAB_LOBE_SPECULAR);
-        const float solidAngle = 1.0f / (float(SLAB_SHEEN_IBL_TAPS) * max(pdf, 1.0e-6f));
-        const float alpha = clamp(sqrt(solidAngle / PI), 0.05f, 1.0f);
-        radiance += prefilteredRadiance(SlabToWorld(frame, l), sqrt(alpha), prefilteredCubemapDescriptorIndex);
+        const float3 o = SlabSampleCosine(float2((float(k) + 0.5f) / float(SLAB_SHEEN_IBL_TAPS), frac(0.5f + float(k) * 0.6180339887f)));
+        const float3 p = along * (o.x - b * o.z) + across * o.y + frame.n * o.z;
+        const float length2 = dot(p, p);
+        // sqrt(solid angle / pi), the solid angle 1 / (taps * pdf), clamped; the lookup's roughness is its root.
+        const float alpha2 = 1.0f / max(float(SLAB_SHEEN_IBL_TAPS) * o.z * a * a * length2 * sqrt(length2), 1.0e-6f);
+        const float roughness = sqrt(sqrt(clamp(alpha2, 0.05f * 0.05f, 1.0f)));
+        radiance += environment.SampleLevel(g_linearClamp, p, roughness * float(mips - 1u)).rgb;
     }
     return radiance / float(SLAB_SHEEN_IBL_TAPS);
 }

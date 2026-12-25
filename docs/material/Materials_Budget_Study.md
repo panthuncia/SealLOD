@@ -417,7 +417,32 @@ by a script samples procedural stand-ins, so such a card does not measure textur
 - **Constant rows load where they are first read**, and a three-closure program whose first closure alone covers leaves a layer scale case out.
   Fewer registers stay live (128 to 96 on a coat over a mix), which gives layered programs up to a quarter of their time and a plain slab nothing.
 
-## 12. Not covered
+## 12. Image-based light
+
+Lighting's parts by leaving them out (2026-12-25; the cards of section 11, deferred with shadow maps, averaged GPU ms):
+
+| Card | Sun shadow lookup | Direct light | Image-based light | The rest |
+|---|---|---|---|---|
+| A slab of constants | 0.31 | 0.45 | 0.50 | 0.07 |
+| A slab with three maps | 1.14 | 0.43 | 0.48 | 0.16 |
+| That and a clearcoat | 0.96 | 0.83 | 1.21 | 0.55 |
+| A clearcoat and a sheen over a slab | 1.46 | 1.34 | 2.47 | 0.98 |
+
+- **A normal map costs lighting next to nothing itself**: what it adds is the sun's shadow lookup, on pixels a flat card did not make it for.
+- **A sheen's tap has a closed form.** Its direction needs no unit length and its density is the cosine's times aInv^2 |p|^3. The same taps.
+- **A cover's mean transmission has one too**: 1 - E_avg for a fuzz, (1 - E_avg) T^k for a dielectric, in place of four table reads and
+  powers (`CoverMeanTransmission` in SlabSurfaceTests holds the error: 0.003 for a tinted coat from IOR 1.4 up, 0.009 from 1.1, 0.0001 for a clear coat or a fuzz).
+- **BasicRenderer's lighting filters the tables with a sampler** (`SLAB_TABLE_SAMPLER`), one instruction for four loads. Evaluation, the path
+  tracer and the tests keep the loads: it gains evaluation nothing.
+- **A Lambertian reads no Oren-Nayar table**: its value there is 1.
+- Together: 6.25 to 5.48 ms on the three layers (19% fewer instructions), 4.26 to 4.07 on the clearcoat, 1% on the single slabs.
+- **Not worth it**: skipping the diffuse of a closure that has none (nothing), and one sheen tap for eight (a further 0.6 ms, for
+  an environment taken from one direction; its images were not compared).
+
+**Measuring**: the driver compiles one shader in one of several ways per launch (here 154 or 160 registers, 3.55 to 4.42 ms, each steady to
+0.01 ms within its launch). Compare several launches a side, interleaved, not one of each.
+
+## 13. Not covered
 
 Separate normals per layer, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.
