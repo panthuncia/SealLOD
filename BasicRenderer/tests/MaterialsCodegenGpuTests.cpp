@@ -750,6 +750,7 @@ namespace {
 				inputs.push_back(dy);
 				inputs.push_back({1.0f, 0.0f, 0.0f, 0.0f});
 			}
+			ci.reference.footprint = ci.gradients.seeds; // heighttonormal's steps
 			ci.reference.texels = [](const TextureQuery &q) -> std::optional<std::array<double, 4>> {
 				return TestTexelDims(q);
 			};
@@ -781,6 +782,7 @@ namespace {
 		Case &c;
 		uint32_t point = 0;
 		std::vector<std::string> errors;
+		double slack = 0.0; // added to every absolute tolerance
 		void Compare(const std::string &slice, const std::string &what, double gpu, double ref, Tolerance t = kValue) {
 			++c.comparisons;
 			const double d = std::abs(gpu - ref);
@@ -788,7 +790,7 @@ namespace {
 			const double e = d / scale;
 			double &w = c.worst[slice];
 			w = std::max(w, std::isfinite(e) ? e : 1e30);
-			if (!(d <= t.absolute + t.relative * std::abs(ref)) && errors.size() < 12) {
+			if (!(d <= t.absolute + slack + t.relative * std::abs(ref)) && errors.size() < 12) {
 				char buffer[256];
 				std::snprintf(buffer, sizeof(buffer), "point %u %s %s: GPU %.7g reference %.7g", point, slice.c_str(), what.c_str(), gpu, ref);
 				errors.push_back(buffer);
@@ -850,6 +852,11 @@ namespace {
 		std::vector<std::string> errors;
 		for (uint32_t p = 0; p < kPoints; ++p) {
 			Checker check{c, p};
+			for (const Node &n : program.canonical.body.nodes) {
+				if (n.cls == NodeClass::Value && GetNodeDef(n.def).op == Op::Heighttonormal) {
+					check.slack = 1.0e-3; // a difference of two float32 heights a thousandth of the texture apart
+				}
+			}
 			const float *rec = c.values.data() + static_cast<size_t>(p) * layout.Stride();
 			// The generated surface before its merges: the test does those, and the Layers' blur follows them.
 			ReferenceInputs at = points[p].reference;
@@ -981,6 +988,20 @@ namespace {
 					}
 					const std::string what = "sample " + program.canonical.body.nodes[cv.consumer.node].name;
 					const Dual &d = cv.coordinate;
+					const Node &sampled = program.canonical.body.nodes[cv.consumer.node];
+					if (const Op op = GetNodeDef(sampled.def).op; op == Op::Hextiledimage || op == Op::Hextilednormalmap) {
+						// The tap is the node's last tile, read turned and scaled (its place shows in the surface's values): what
+						// both leave of the gradients, for the fixtures' equal tilings, is their ratio and the angle between them.
+						const double tx[2] = {tap[3], -tap[4]}, ty[2] = {tap[5], -tap[6]};
+						const double cx[2] = {d.gradient[0].f[0], d.gradient[0].f[1]}, cy[2] = {d.gradient[1].f[0], d.gradient[1].f[1]};
+						const auto dot = [](const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1]; };
+						const auto cross = [](const double *a, const double *b) { return a[0] * b[1] - a[1] * b[0]; };
+						const Tolerance ratio{1.0e-4, 2.0e-3};
+						check.Compare("gradients", what + " |dy|^2/|dx|^2", dot(ty, ty) / dot(tx, tx), dot(cy, cy) / dot(cx, cx), ratio);
+						check.Compare("gradients", what + " dx.dy/|dx|^2", dot(tx, ty) / dot(tx, tx), dot(cx, cy) / dot(cx, cx), ratio);
+						check.Compare("gradients", what + " dx^dy/|dx|^2", cross(tx, ty) / dot(tx, tx), cross(cx, cy) / dot(cx, cx), ratio);
+						continue;
+					}
 					check.Compare("gradients", what + ".u", tap[1], d.value.f[0]);
 					check.Compare("gradients", what + ".v", 1.0 - tap[2], d.value.f[1]);
 					const Tolerance gt{1.0e-6, 2.0e-3};

@@ -708,7 +708,14 @@ evaluation of noise in coordinate subgraphs is costly (`computed_uvs.mtlx` tripl
   hardware quad derivatives produce mip pops and seams on such content.
 - **A node that needs the gradient of a value computed from samples** (`heighttonormal`, and `bump` through it) gets it by
   three-point evaluation of that input's subgraph, samples included (§3.6). That is "the node provides one". It costs
-  the subgraph twice more; the compiler reports it.
+  the subgraph twice more; the compiler reports it. A step moves the external values that carry gradients; what a custom
+  node reads from the host by itself stays, so a height from such a node alone is flat. With no footprint (or where the
+  coordinate does not span it) the node is flat, (0.5, 0.5, 1).
+- **`hextiledimage` and `hextilednormalmap`** sample three times, each tile with the coordinate's gradients turned and scaled
+  as the tile is. Two results differ from MaterialX 1.39.6. Its normal map turns each tile's tangent frame the same way as the
+  tile's coordinate, which lights the relief from a direction off by twice the tile's rotation; ours turns it back. Black
+  samples at full `falloffcontrast` blend by the tiles' weights, where it divides by zero. The normal map's result is a
+  normal, not a texel: without a texture each sample is `default`, and the flat default gives the `normal` input.
 - A sample inside a coordinate subgraph is itself evaluated once per three-point point only when a gradient-demanding
   node needs it; forward mode never re-samples.
 

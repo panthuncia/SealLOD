@@ -53,8 +53,8 @@ primitives "on the order of 80". Measured on v1.39.6:
 - **Space transforms** (`transformnormal`, `transformpoint`, `transformvector`) have no GLSL body: MaterialX's generator emits them from C++. They become compiler rules
   over the host's space matrices (a provider requirement), not imported functions.
 - **Texture-reading nodes** (class ours) include `hextilednormalmap` and `heighttonormal`, which sample neighbours or
-  tile a texture inside their function. They need our sampling (gradients, spans, feedback), so they are rewritten, not
-  imported as is.
+  tile a texture inside their function. They need our sampling (gradients, spans, feedback), so they are rewritten
+  (`shaders/include/materialTextureNodes.hlsli`), not imported as is.
 - **pbrlib value helpers** (`artistic_ior`, `roughness_anisotropy`, `roughness_dual`, `blackbody`, the hair absorption
   nodes) output values, not closures, so they are classed like stdlib nodes: the OpenPBR, glTF and hair library functions
   use them (review of 2026-12-09).

@@ -1366,7 +1366,7 @@ namespace {
 			Rng q(1000 + i % count);
 			RecordSurface s = OverlaySource(false);
 			SlabParameters &p = s.form.closures[0].parameters;
-			const bool metal = i % 3 == 0;
+			const bool metal = (i % count + i / count) % 3 == 0; // by surface and weight: a new fixture must not pair the others anew
 			p.diffuseAlbedo = metal ? Splat(0.0) : Vec3{0.05 + 0.7 * q.U(), 0.05 + 0.7 * q.U(), 0.05 + 0.7 * q.U()};
 			p.f0 = metal ? Vec3{0.6, 0.5, 0.3} : Splat(0.04);
 			p.roughness = 0.2 + 0.7 * q.U();

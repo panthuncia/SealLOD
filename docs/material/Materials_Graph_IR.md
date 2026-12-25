@@ -178,7 +178,6 @@ the rest.
 - Layer `roughening` blurs the base's specular lobes by the top (`Graph/LayerRoughening.h`): in the reference before lowering, in a
   generated program in `RoughenSurface`, which a host calls after the pending merges. `LayerOver` at run time does not (W316).
 - Closure normals and glint parameters are recorded, not applied: the normal form is evaluated in one frame.
-- `hextiledimage`, `hextilednormalmap` and `heighttonormal` return their defaults in the reference (ours, OP3).
 - Field surfaces in the reference are one closure each.
 - Golden values against MaterialX's own renderer (T1, with WARP) plug in at `MaterialReferenceTests` as rows of
   (fixture node, sample, expected value), checked by `EvaluateValueNode` and `MaterialReference::Evaluate`.

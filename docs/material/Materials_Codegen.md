@@ -268,8 +268,11 @@ includes `materialKernel.hlsli`.
 - A primitive without an HLSL rule.
 - A custom node without HLSL (a custom surface node without HLSL leaves an empty leaf).
 
-A texture node that is not sampled yet (hextiled images, `heighttonormal`) takes its default with a warning, as the
-reference does.
+`hextiledimage` and `hextilednormalmap` take three samples of their role or handle, at the coordinates and gradients
+`materialTextureNodes.hlsli` gives, and blend them there. `heighttonormal` (generator 30) writes its height's subgraph again in
+a block per screen axis, with the external values below it moved by their gradients; only what reads such a value is written
+again. The reference evaluates both nodes with the same text compiled as C++ (`SlabCore/src/MaterialTextureNodes.cpp`), and takes
+the footprint from `ReferenceInputs::footprint`; without one `heighttonormal` is flat.
 
 ## 4. Generated sources (plan §4.2)
 
@@ -448,5 +451,4 @@ hard, and a point on the test suite's 0.3 centre would compare MaterialX's filte
 - Eviction of `MaterialsPrograms/` files.
 - Field surfaces (`MaterialsHostFieldSurface`) are generated, but no fixture exercises them: one is needed before OP4's
   terrain use.
-- Hextiled images and `heighttonormal` are not sampled (default plus warning), in the reference as well.
 - Registered-kind record inputs beyond four components are an error.
