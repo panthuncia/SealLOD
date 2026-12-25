@@ -13,7 +13,7 @@ inline constexpr uint32_t NormalSize = 12u;
 inline constexpr uint32_t BaseVertexSize = NormalOffset + NormalSize;
 inline constexpr uint32_t TangentSize = 16u;
 inline constexpr uint32_t TexcoordSize = 8u;
-inline constexpr uint32_t ColorSize = 12u;
+inline constexpr uint32_t ColorSize = 16u;
 inline constexpr uint32_t MaxVertexSize = BaseVertexSize + TangentSize + TexcoordSize + ColorSize;
 
 inline constexpr bool HasTexcoords(uint32_t flags) noexcept {

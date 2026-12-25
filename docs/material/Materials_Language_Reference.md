@@ -234,6 +234,14 @@ a canonical name. Canonical names:
   README line says "missing streams take the defaults": for its `geomcolor` that default is black, not white. The fixture
   is valid; its expected missing-case output should say black albedo and moss weight 0.
 
+**Vertex alpha.** `geomcolor` as `color4` reads the mesh's alpha in its fourth component, in every path (raster, coverage,
+ray hits). glTF (`COLOR_0` of four components) and Assimp meshes carry it. Every other source has alpha 1: USD, NIF, merged
+hierarchies and meshes made by code (Materials_Cutover.md W278, W329). The glTF material does not multiply its alpha by it (W328).
+CLod pages keep it in a byte they already had, so the page format did not change; a page built before 2026-12-25 reads as 1.
+
+`Scripting/Scenarios/Materials/TextureHelpers.cs` tests vertex alpha, the mip control and orgmlib's texture helpers against
+the same graphs written out (gate scenarios `texture-helpers` and `texture-helpers-pt`).
+
 Fixtures: `vertex_color_routing.mtlx` (existing: `geomcolor`, a named stream). New: `mapping_geomprops.mtlx`: UV set 1 by
 index and by `geompropdef`, `UsdPrimvarReader` `st`, a glTF alias, `color0` with a white default, colour set 1, object and
 model position, world normal, `time`, `frame`.
@@ -733,10 +741,17 @@ evaluation of noise in coordinate subgraphs is costly (`computed_uvs.mtlx` tripl
   tile's coordinate, which lights the relief from a direction off by twice the tile's rotation; ours turns it back. Black
   samples at full `falloffcontrast` blend by the tiles' weights, where it divides by zero. The normal map's result is a
   normal, not a texel: without a texture each sample is `default`, and the flat default gives the `normal` input.
+- **The footprint as a value.** `orgm_footprint` is the length of the longer of a coordinate's two gradients; its own gradient
+  is zero. `orgm_filter_width` returns its coordinate and changes its gradients: times `scale`, then lengthened to `width`
+  along their own direction (along the coordinate's first and second axis where they are zero). They are the way to control a
+  mip: a bias is `scale` = 2^bias (`orgm_mip_bias`), a fixed footprint `scale` 0 and a `width`. A graph has no explicit
+  level, because the level depends on the texture's size, which a document does not know. Both make a coverage programmable.
+  Streaming feedback asks for the levels the scaled footprint reads; with `scale` 0 it asks for every level. The CPU
+  reference does not see a filter width (Materials_Cutover.md W327).
 - A sample inside a coordinate subgraph is itself evaluated once per three-point point only when a gradient-demanding
   node needs it; forward mode never re-samples.
 
-Fixture (new): `derivative_rules.mtlx` (flow-map distortion, `fract` tiling, an integer cell path, a conditional on world
+Fixtures: `animated_textures.mtlx` (footprint, filter width, the texture animation functions). `derivative_rules.mtlx` (flow-map distortion, `fract` tiling, an integer cell path, a conditional on world
 position, `heighttonormal` from a sampled height). `computed_uvs.mtlx` (existing) covers affine, trigonometric and noise
 rules.
 

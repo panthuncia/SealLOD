@@ -657,7 +657,7 @@ static void WriteInterpolatedVertex(
 		InterpolateFloatTuple(dst, a, b, c, MeshVertexLayout::TexcoordOffset(vertexFlags), 2, wa, wb, wc);
 	}
 	if ((vertexFlags & VertexFlags::VERTEX_COLORS) != 0) {
-		InterpolateFloatTuple(dst, a, b, c, MeshVertexLayout::ColorOffset(vertexFlags), 3, wa, wb, wc);
+		InterpolateFloatTuple(dst, a, b, c, MeshVertexLayout::ColorOffset(vertexFlags), 4, wa, wb, wc);
 	}
 }
 
@@ -1494,6 +1494,8 @@ static void LoadGeom(
 
 					if (gotColors) {
 						copyTupleFloat(outPtr + MeshVertexLayout::ColorOffset(vertexFlags), rawColors, 3, colorInterp, f, fvIndex, vertIdx, warnedColorTupleRange, "displayColor");
+						constexpr float alpha = 1.0f; // displayOpacity culls triangles (above) and is no vertex alpha
+						std::memcpy(outPtr + MeshVertexLayout::ColorOffset(vertexFlags) + sizeof(float) * 3, &alpha, sizeof(alpha));
 					}
 
 					if (hasSkinning) {
@@ -1587,9 +1589,7 @@ namespace {
 				std::memcpy(std::addressof(vertex.tangent), vertexBytes + MeshVertexLayout::TangentOffset(vertexFlags), sizeof(vertex.tangent));
 			}
 			if ((vertexFlags & VertexFlags::VERTEX_COLORS) != 0u) {
-				DirectX::XMFLOAT3 color{};
-				std::memcpy(std::addressof(color), vertexBytes + MeshVertexLayout::ColorOffset(vertexFlags), sizeof(color));
-				vertex.color = DirectX::XMFLOAT4{ color.x, color.y, color.z, 1.0f };
+				std::memcpy(std::addressof(vertex.color), vertexBytes + MeshVertexLayout::ColorOffset(vertexFlags), sizeof(vertex.color));
 			}
 			geometry.vertices.push_back(vertex);
 		}

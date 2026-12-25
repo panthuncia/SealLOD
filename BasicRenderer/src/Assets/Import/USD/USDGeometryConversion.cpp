@@ -1165,7 +1165,7 @@ namespace USDLoader {
 					std::memcpy(normalizedVertex + MeshVertexLayout::TexcoordOffset(vertexFlags), std::addressof(texcoord), sizeof(texcoord));
 				}
 				if (MeshVertexLayout::HasColors(vertexFlags)) {
-					DirectX::XMFLOAT3 color{ 1.0f, 1.0f, 1.0f };
+					DirectX::XMFLOAT4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
 					if (MeshVertexLayout::HasColors(sourceFlags)) {
 						std::memcpy(std::addressof(color), sourceVertex + MeshVertexLayout::ColorOffset(sourceFlags), sizeof(color));
 					}
@@ -1313,7 +1313,7 @@ namespace USDLoader {
 					vertexSize >= MeshVertexLayout::TangentOffset(vertexFlags) + sizeof(DirectX::XMFLOAT4);
 				const bool hasColors =
 					(vertexFlags & VertexFlags::VERTEX_COLORS) != 0u &&
-					vertexSize >= MeshVertexLayout::ColorOffset(vertexFlags) + sizeof(DirectX::XMFLOAT3);
+					vertexSize >= MeshVertexLayout::ColorOffset(vertexFlags) + MeshVertexLayout::ColorSize;
 				for (std::size_t vertexIndex = 0; vertexIndex < atlasVertexCount; ++vertexIndex) {
 					const std::byte* vertexBytes =
 						atlasResult.vertices.data() + vertexIndex * static_cast<std::size_t>(vertexSize);
@@ -1329,9 +1329,7 @@ namespace USDLoader {
 						std::memcpy(std::addressof(vertex.tangent), vertexBytes + MeshVertexLayout::TangentOffset(vertexFlags), sizeof(vertex.tangent));
 					}
 					if (hasColors) {
-						DirectX::XMFLOAT3 color{};
-						std::memcpy(std::addressof(color), vertexBytes + MeshVertexLayout::ColorOffset(vertexFlags), sizeof(color));
-						vertex.color = DirectX::XMFLOAT4{ color.x, color.y, color.z, 1.0f };
+						std::memcpy(std::addressof(vertex.color), vertexBytes + MeshVertexLayout::ColorOffset(vertexFlags), sizeof(vertex.color));
 					}
 					prototypeGeometry.vertices.push_back(vertex);
 				}

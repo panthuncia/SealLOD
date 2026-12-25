@@ -82,7 +82,8 @@ std::shared_ptr<Mesh> MeshFromData(MeshData&& meshData, std::wstring name, std::
         }
         if (hasColors) {
             offset = MeshVertexLayout::ColorOffset(vertexFlags);
-            memcpy(rawData->data() + baseOffset + offset, &meshData.colors[i], sizeof(XMFLOAT3));
+            const XMFLOAT4 color(meshData.colors[i].x, meshData.colors[i].y, meshData.colors[i].z, 1.0f);
+            memcpy(rawData->data() + baseOffset + offset, &color, sizeof(color));
         }
     }
     constexpr size_t kMaxSkinInfluences = 8u;

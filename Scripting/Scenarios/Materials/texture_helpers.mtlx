@@ -1,0 +1,420 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709_scene">
+  <!--
+    TextureHelpers.cs, at time 3 s: a program that uses an orgmlib helper (H) and its twin written out with standard nodes (T).
+      0 orgm_uv_scroll             1 orgm_uv_spin (a quarter turn)
+      2 orgm_flipbook, frames 4 and 5 blended equally       3 orgm_flow_image, a quarter into its cycle
+      4 orgm_footprint of orgm_filter_width: scaled by 3 (over 6 times the coordinate's own), fixed at 0.3, and held to 10 (over 20)
+      5 orgm_fractal2d_filtered close up; the twin is fractal2d
+      6 a mix by the vertex colour's alpha                  7 a coverage by it (the alpha is the card's u)
+    A program bound by material.program samples the host's procedural image, whatever its files are named.
+  -->
+  <nodegraph name="NG_H0">
+    <texcoord name="uv" type="vector2" />
+    <orgm_uv_scroll name="m" type="vector2">
+      <input name="speed" type="vector2" value="0.25, -0.125" />
+    </orgm_uv_scroll>
+    <image name="c" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="m" />
+    </image>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H0" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H0" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H0" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H0" />
+  </orgm_material>
+  <nodegraph name="NG_T0">
+    <texcoord name="uv" type="vector2" />
+    <add name="m" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="0.75, 0.625" />
+    </add>
+    <image name="c" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="m" />
+    </image>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T0" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T0" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T0" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T0" />
+  </orgm_material>
+  <nodegraph name="NG_H1">
+    <texcoord name="uv" type="vector2" />
+    <orgm_uv_spin name="m" type="vector2">
+      <input name="speed" type="float" value="0.05" />
+      <input name="offset" type="float" value="0.1" />
+    </orgm_uv_spin>
+    <image name="c" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="m" />
+    </image>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H1" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H1" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H1" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H1" />
+  </orgm_material>
+  <nodegraph name="NG_T1">
+    <texcoord name="uv" type="vector2" />
+    <separate2 name="parts" type="multioutput">
+      <input name="in" type="vector2" nodename="uv" />
+    </separate2>
+    <subtract name="w" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="parts" output="outx" />
+    </subtract>
+    <combine2 name="m" type="vector2">
+      <input name="in1" type="float" nodename="parts" output="outy" />
+      <input name="in2" type="float" nodename="w" />
+    </combine2>
+    <image name="c" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="m" />
+    </image>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T1" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T1" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T1" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T1" />
+  </orgm_material>
+  <nodegraph name="NG_H2">
+    <texcoord name="uv" type="vector2" />
+    <orgm_flipbook name="c4" type="color4">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="columns" type="integer" value="4" />
+      <input name="rows" type="integer" value="2" />
+      <input name="rate" type="float" value="1.5" />
+      <input name="interpolate" type="boolean" value="true" />
+    </orgm_flipbook>
+    <convert name="c" type="color3">
+      <input name="in" type="color4" nodename="c4" />
+    </convert>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H2" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H2" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H2" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H2" />
+  </orgm_material>
+  <nodegraph name="NG_T2">
+    <texcoord name="uv" type="vector2" />
+    <multiply name="a" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="0.25, 0.5" />
+    </multiply>
+    <add name="b" type="vector2">
+      <input name="in1" type="vector2" nodename="a" />
+      <input name="in2" type="vector2" value="0.25, 0.0" />
+    </add>
+    <image name="ca" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="a" />
+    </image>
+    <image name="cb" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="b" />
+    </image>
+    <mix name="c" type="color3">
+      <input name="bg" type="color3" nodename="ca" />
+      <input name="fg" type="color3" nodename="cb" />
+      <input name="mix" type="float" value="0.5" />
+    </mix>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T2" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T2" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T2" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T2" />
+  </orgm_material>
+  <nodegraph name="NG_H3">
+    <texcoord name="uv" type="vector2" />
+    <orgm_flow_image name="c4" type="color4">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="flow" type="vector2" value="1.0, 0.0" />
+      <input name="strength" type="float" value="0.2" />
+      <input name="rate" type="float" value="0.75" />
+    </orgm_flow_image>
+    <convert name="c" type="color3">
+      <input name="in" type="color4" nodename="c4" />
+    </convert>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H3" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H3" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H3" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H3" />
+  </orgm_material>
+  <nodegraph name="NG_T3">
+    <texcoord name="uv" type="vector2" />
+    <add name="a" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="0.05, 0.0" />
+    </add>
+    <add name="b" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="vector2" value="-0.05, 0.0" />
+    </add>
+    <image name="ca" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="a" />
+    </image>
+    <image name="cb" type="color3">
+      <input name="file" type="filename" value="placeholder.png" colorspace="srgb_rec709_scene" />
+      <input name="texcoord" type="vector2" nodename="b" />
+    </image>
+    <mix name="c" type="color3">
+      <input name="bg" type="color3" nodename="ca" />
+      <input name="fg" type="color3" nodename="cb" />
+      <input name="mix" type="float" value="0.5" />
+    </mix>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T3" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T3" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T3" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T3" />
+  </orgm_material>
+  <nodegraph name="NG_H4">
+    <texcoord name="uv" type="vector2" />
+    <orgm_filter_width name="m3" type="vector2">
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="scale" type="float" value="3.0" />
+      <input name="width" type="float" value="0.0" />
+    </orgm_filter_width>
+    <orgm_filter_width name="mf" type="vector2">
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="scale" type="float" value="0.0" />
+      <input name="width" type="float" value="0.3" />
+    </orgm_filter_width>
+    <orgm_filter_width name="mw" type="vector2">
+      <input name="texcoord" type="vector2" nodename="uv" />
+      <input name="scale" type="float" value="1.0" />
+      <input name="width" type="float" value="10.0" />
+    </orgm_filter_width>
+    <orgm_footprint name="f1" type="float">
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </orgm_footprint>
+    <orgm_footprint name="f3" type="float">
+      <input name="texcoord" type="vector2" nodename="m3" />
+    </orgm_footprint>
+    <orgm_footprint name="ff" type="float">
+      <input name="texcoord" type="vector2" nodename="mf" />
+    </orgm_footprint>
+    <orgm_footprint name="fw" type="float">
+      <input name="texcoord" type="vector2" nodename="mw" />
+    </orgm_footprint>
+    <multiply name="f6" type="float">
+      <input name="in1" type="float" nodename="f1" />
+      <input name="in2" type="float" value="6.0" />
+    </multiply>
+    <divide name="r" type="float">
+      <input name="in1" type="float" nodename="f3" />
+      <input name="in2" type="float" nodename="f6" />
+    </divide>
+    <multiply name="b" type="float">
+      <input name="in1" type="float" nodename="fw" />
+      <input name="in2" type="float" value="0.05" />
+    </multiply>
+    <combine3 name="c" type="color3">
+      <input name="in1" type="float" nodename="r" />
+      <input name="in2" type="float" nodename="ff" />
+      <input name="in3" type="float" nodename="b" />
+    </combine3>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H4" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H4" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H4" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H4" />
+  </orgm_material>
+  <nodegraph name="NG_T4">
+    <texcoord name="uv" type="vector2" />
+    <constant name="c" type="color3">
+      <input name="value" type="color3" value="0.5, 0.3, 0.5" />
+    </constant>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T4" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T4" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T4" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T4" />
+  </orgm_material>
+  <nodegraph name="NG_H5">
+    <texcoord name="uv" type="vector2" />
+    <multiply name="m" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="float" value="4.0" />
+    </multiply>
+    <orgm_fractal2d_filtered name="f" type="float">
+      <input name="texcoord" type="vector2" nodename="m" />
+      <input name="octaves" type="integer" value="4" />
+      <input name="amplitude" type="float" value="0.5" />
+    </orgm_fractal2d_filtered>
+    <add name="g" type="float">
+      <input name="in1" type="float" nodename="f" />
+      <input name="in2" type="float" value="0.5" />
+    </add>
+    <convert name="c" type="color3">
+      <input name="in" type="float" nodename="g" />
+    </convert>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H5" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H5" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H5" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H5" />
+  </orgm_material>
+  <nodegraph name="NG_T5">
+    <texcoord name="uv" type="vector2" />
+    <multiply name="m" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="float" value="4.0" />
+    </multiply>
+    <fractal2d name="f" type="float">
+      <input name="texcoord" type="vector2" nodename="m" />
+      <input name="octaves" type="integer" value="4" />
+      <input name="amplitude" type="float" value="0.5" />
+    </fractal2d>
+    <add name="g" type="float">
+      <input name="in1" type="float" nodename="f" />
+      <input name="in2" type="float" value="0.5" />
+    </add>
+    <convert name="c" type="color3">
+      <input name="in" type="float" nodename="g" />
+    </convert>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T5" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T5" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T5" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T5" />
+  </orgm_material>
+  <nodegraph name="NG_H6">
+    <geomcolor name="painted" type="color4" />
+    <separate4 name="pp" type="multioutput">
+      <input name="in" type="color4" nodename="painted" />
+    </separate4>
+    <mix name="c" type="color3">
+      <input name="bg" type="color3" value="0.8, 0.1, 0.05" />
+      <input name="fg" type="color3" value="0.05, 0.2, 0.8" />
+      <input name="mix" type="float" nodename="pp" output="outa" />
+    </mix>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H6" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_H6" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H6" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H6" />
+  </orgm_material>
+  <nodegraph name="NG_T6">
+    <texcoord name="uv" type="vector2" />
+    <separate2 name="parts" type="multioutput">
+      <input name="in" type="vector2" nodename="uv" />
+    </separate2>
+    <mix name="c" type="color3">
+      <input name="bg" type="color3" value="0.8, 0.1, 0.05" />
+      <input name="fg" type="color3" value="0.05, 0.2, 0.8" />
+      <input name="mix" type="float" nodename="parts" output="outx" />
+    </mix>
+    <output name="result" type="color3" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T6" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" nodegraph="NG_T6" output="result" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T6" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T6" />
+  </orgm_material>
+  <nodegraph name="NG_H7">
+    <geomcolor name="painted" type="color4" />
+    <separate4 name="pp" type="multioutput">
+      <input name="in" type="color4" nodename="painted" />
+    </separate4>
+    <ifgreater name="c" type="float">
+      <input name="value1" type="float" nodename="pp" output="outa" />
+      <input name="value2" type="float" value="0.5" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="result" type="float" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_H7" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.3, 0.6, 0.2" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_H7" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_H7" />
+    <input name="coverage" type="float" nodegraph="NG_H7" output="result" />
+    <input name="alpha_mode" type="string" value="mask" />
+  </orgm_material>
+  <nodegraph name="NG_T7">
+    <texcoord name="uv" type="vector2" />
+    <separate2 name="parts" type="multioutput">
+      <input name="in" type="vector2" nodename="uv" />
+    </separate2>
+    <ifgreater name="c" type="float">
+      <input name="value1" type="float" nodename="parts" output="outx" />
+      <input name="value2" type="float" value="0.5" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="result" type="float" nodename="c" />
+  </nodegraph>
+  <orgm_slab name="S_T7" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.3, 0.6, 0.2" />
+    <input name="f0" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="roughness" type="float" value="1.0" />
+  </orgm_slab>
+  <orgm_material name="M_T7" type="material">
+    <input name="surface" type="orgmsurface" nodename="S_T7" />
+    <input name="coverage" type="float" nodegraph="NG_T7" output="result" />
+    <input name="alpha_mode" type="string" value="mask" />
+  </orgm_material>
+</materialx>

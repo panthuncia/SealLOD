@@ -128,7 +128,7 @@ ExtractionResult ExtractAll(const aiScene* pScene, const std::string& sourceFile
 
 			if (hasColors) {
 				const aiColor4D& color = aMesh->mColors[0][v];
-				const DirectX::XMFLOAT3 packedColor{ color.r, color.g, color.b };
+				const DirectX::XMFLOAT4 packedColor{ color.r, color.g, color.b, color.a };
 				std::memcpy(rawData.data() + baseOffset + MeshVertexLayout::ColorOffset(meshFlags), &packedColor, sizeof(packedColor));
 			}
 

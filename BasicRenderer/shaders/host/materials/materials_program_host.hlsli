@@ -161,7 +161,7 @@ struct MaterialsHostPointGeometry
     float3 dpdyWS;
     float3 normalOS;
     float3 normalWS;
-    float3 vertexColor;
+    float4 vertexColor;
     MaterialsHostPointObject obj;
 };
 
@@ -204,7 +204,7 @@ struct MaterialsHostRasterGeometry
     float3 dpdyWS;
     float3 normalOS;
     float3 normalWS;
-    float3 vertexColor;
+    float4 vertexColor;
     bool hasNormal; // the position and its gradients were asked for, so the geometric normal is known
     MaterialsHostRasterObject obj;
     uint instanceTransformIndex;
@@ -242,7 +242,7 @@ MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, Materials
 MaterialsHostRasterGeometry MaterialsHostRasterGeometryFromSample(CLodRasterSample sample)
 {
     MaterialsHostRasterGeometry geo = (MaterialsHostRasterGeometry)0;
-    geo.vertexColor = 1.0f.xxx;
+    geo.vertexColor = 1.0f.xxxx;
     [unroll]
     for (uint set = 0u; set < CLOD_RASTER_SAMPLE_MAX_UV_SETS; ++set)
     {
@@ -361,7 +361,7 @@ MaterialsHostSample MaterialsHostMakePoint(ClodGeometrySample base, uint instanc
     s.geo.dpdyWS = 0.0f.xxx;
     s.geo.normalOS = normalOS;
     s.geo.normalWS = normalize(mul(normalOS, (float3x3)s.geo.obj.model));
-    s.geo.vertexColor = 0.0f.xxx;
+    s.geo.vertexColor = 0.0f.xxxx;
     s.instanceRow = instanceRow;
     s.program = program;
     s.pointUvSet = uvSet;
@@ -665,7 +665,7 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         {
             return false;
         }
-        value = float4(s.geo.vertexColor, 1.0f);
+        value = s.geo.vertexColor;
         return true;
     case MATERIALS_PROGRAM_INPUT_UV0:
         uvSet = 0u;

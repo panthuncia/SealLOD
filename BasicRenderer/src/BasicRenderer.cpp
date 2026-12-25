@@ -3620,7 +3620,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                         DirectX::XMStoreFloat3(&normal, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&normal)));
                         const DirectX::XMFLOAT2 uv{ u, v };
                         const auto tinted = vertexColor(x, z);
-                        const DirectX::XMFLOAT3 color{ tinted[0], tinted[1], tinted[2] };
+                        const DirectX::XMFLOAT4 color{ tinted[0], tinted[1], tinted[2], 1.0f };
                         std::array<std::byte, MeshVertexLayout::MaxVertexSize> bytes{};
                         std::memcpy(bytes.data() + MeshVertexLayout::PositionOffset, &position, sizeof(position));
                         std::memcpy(bytes.data() + MeshVertexLayout::NormalOffset, &normal, sizeof(normal));

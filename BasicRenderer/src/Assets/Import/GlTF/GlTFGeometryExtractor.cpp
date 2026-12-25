@@ -1570,12 +1570,13 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 
 			if (hasColors) {
 				const size_t colorBase = i * colorStride;
-				const XMFLOAT3 color(
+				const XMFLOAT4 color(
 					static_cast<float>(ReadComponentAsDouble(colorBytes, colorComponentType, colorBase + colorComponentBytes * 0, colorAccessor.normalized)),
 					static_cast<float>(ReadComponentAsDouble(colorBytes, colorComponentType, colorBase + colorComponentBytes * 1, colorAccessor.normalized)),
-					static_cast<float>(ReadComponentAsDouble(colorBytes, colorComponentType, colorBase + colorComponentBytes * 2, colorAccessor.normalized))
+					static_cast<float>(ReadComponentAsDouble(colorBytes, colorComponentType, colorBase + colorComponentBytes * 2, colorAccessor.normalized)),
+					colorComponents == 4u ? static_cast<float>(ReadComponentAsDouble(colorBytes, colorComponentType, colorBase + colorComponentBytes * 3, colorAccessor.normalized)) : 1.0f
 				);
-				std::memcpy(packedVertex.data() + MeshVertexLayout::ColorOffset(meshFlags), &color, sizeof(XMFLOAT3));
+				std::memcpy(packedVertex.data() + MeshVertexLayout::ColorOffset(meshFlags), &color, sizeof(color));
 			}
 
 			ingest.AppendVertexBytes(packedVertex.data(), vertexSize);
@@ -1727,6 +1728,10 @@ PrimitiveFormat DescribePrimitiveFormat(const json& gltf, const std::string& sou
 	format.identity.sourceIdentifier = sourceIdentifier;
 	format.identity.primPath = "/glTF/Mesh/" + std::to_string(meshIndex) + "/Primitive/" + std::to_string(primitiveIndex);
 	if (!attributeNames.empty()) format.identity.primPath += "/Attributes/" + attributeNames;
+	// A mesh with vertex alpha has its own cache entry: entries built before the alpha was read hold 1.
+	if (attributes.contains("COLOR_0") && gltf.contains("accessors") && gltf["accessors"].at(attributes["COLOR_0"].get<size_t>()).value("type", "") == "VEC4") {
+		format.identity.primPath += "/ColorAlpha";
+	}
 	format.identity.subsetName = "";
 	if (primitive.contains("material") && gltf.contains("materials")) {
 		const size_t materialIndex = primitive["material"].get<size_t>();

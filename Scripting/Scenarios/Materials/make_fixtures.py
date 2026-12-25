@@ -47,6 +47,8 @@ fixture's material identity is its file name. Standard library only; the outputs
     mask_sphere.glb        clay_sphere with a one-component attribute "_example.mask" (0 at the bottom to 1 at the top): the
                            example providers' geometry stream example.mask (OP8.3)
     mask_sphere_twin.glb   the same sphere without it: a program reading the stream takes its default there
+    texture_helpers/helper_card_0..7.glb  upright double-sided MASK quads with a white vertex colour whose alpha is the card's u, a
+                           material name each: the cards of TextureHelpers.cs
     floor.glb              20 m grey dielectric plane, roughness 0.7
     furnace.hdr            uniform environment of radiance 1 (white furnace)
     black.hdr              uniform environment of radiance 0 (sun-only lighting)
@@ -357,6 +359,21 @@ def subsurface_fixtures(here):
     return written
 
 
+def texture_helper_fixtures(here):
+    """TextureHelpers.cs: eight masked, two-sided cards whose vertex alpha is their u (vertex colour white), a material name each."""
+    out = here / "texture_helpers"
+    out.mkdir(exist_ok=True)
+    mesh = quad(1.0, 1.0)
+    written = []
+    for index in range(8):
+        material = pbr((1.0, 1.0, 1.0), 0.6, 0.0)
+        material.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
+        name = f"helper_card_{index}"
+        write_glb(out / f"{name}.glb", name, mesh, material, colors=[[1.0, 1.0, 1.0, u] for u, _ in mesh[2]])
+        written.append(f"texture_helpers/{name}.glb")
+    return written
+
+
 def checker_png(size=64, cells=8):
     """RGBA PNG: white, alpha 1 and 0 in a checker."""
     rows = []
@@ -454,7 +471,7 @@ def write_glb(path, name, mesh, material, image=None, extensions_used=(), uvs1=N
         add([c for t in uvs1 for c in t], "f", "VEC2", ARRAY_BUFFER, len(uvs1))
         attributes["TEXCOORD_1"] = 4
     if colors is not None:
-        add([c for t in colors for c in t], "f", "VEC3", ARRAY_BUFFER, len(colors))
+        add([c for t in colors for c in t], "f", f"VEC{len(colors[0])}", ARRAY_BUFFER, len(colors))
         attributes["COLOR_0"] = len(accessors) - 1
     # Named one-component attributes ("_example.mask": a geometry stream, OP8.3), after every other accessor.
     for attribute, values in (scalars or {}).items():
@@ -1897,6 +1914,7 @@ def main():
     written += subsurface_fixtures(here)
     written += transmission_fixtures(here)
     written += thin_medium_fixtures(here)
+    written += texture_helper_fixtures(here)
     written += skyrim_library_fixtures(here)
     for file in written:
         print(here / file, (here / file).stat().st_size, "bytes")
@@ -1910,6 +1928,9 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["transmission"]:
         # OP10.9's fixtures alone.
         for file in transmission_fixtures(Path(__file__).resolve().parent):
+            print(file)
+    elif sys.argv[1:] == ["texture_helpers"]:
+        for file in texture_helper_fixtures(Path(__file__).resolve().parent):
             print(file)
     elif sys.argv[1:] == ["thin_medium"]:
         # D139's fixtures alone.
