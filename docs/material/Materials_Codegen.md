@@ -74,6 +74,8 @@ includes `materialKernel.hlsli`.
   (generator 23), since `materialFold.hlsli` includes the surface files ahead of the kernel and sizes the form by them. (The overlay plans, `kOverlayPlan*`, went in OP7.6, generator 12.)
   `mp_<key>_FORM_SINGLE_COVER 1` is there when the form has four or more closures of which one lies in a Layer's top, and no overlay
   plans (generator 29): the record's encoder then compiles the closed form of the layer scales alone (Materials_Storage_Layout.md section 5.7).
+  `mp_<key>_FORM_FIRST_COVER 1` is there when the form has three closures, no sinks and no overlay plans, and no closure but the first
+  can cover another (generator 32): the record's encoder then leaves out the shape where one closure covers one of two (`MaterialsTreeOneOverTwo`).
   `mp_<key>_EXTENSION_KINDS` (generator 24, every program) is the mask of the extension kinds the closures can hold, bit n for
   kind n: bit 0, the glint, when some closure's glint input is not the literal false. Lighting compiles only the dispatch of
   those kinds' interfaces.
@@ -92,7 +94,8 @@ includes `materialKernel.hlsli`.
 
 **Values.**
 - Values are emitted on demand in dependency order. Each slice gets only the nodes it reads, as `v<n>` / `v<n>_<o>`.
-- Constant rows are read once per function (`k<r> = MaterialsConstantRow(row, 16r)`) and unpacked with `asfloat`/`asint`.
+- Constant rows are read once per function (`k<r> = MaterialsConstantRow(row, 16r)`) and unpacked with `asfloat`/`asint`. A row is
+  loaded before the function-level statement that first reads it (generator 32), so it is not held in registers from the top.
 - Each node rule mirrors `MaterialReference.cpp`, including component broadcasting, the §2.3 numeric rules
   (`Materials*` functions in `materialProgram.hlsli`), `convert` padding and matrices as rows with `mul(v, M)`.
 - Imported MaterialX functions (`mxStdlib.hlsli`) are called by name.

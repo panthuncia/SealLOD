@@ -41,20 +41,17 @@ bool HairLightingShadowMapsEnabled(HairLightingOptions options)
 
 HairLightingLookups HairLightingInitLookups()
 {
-    DirectLightingResult lookups = (DirectLightingResult)0;
-    lookups.hasShadowDebug = false;
-    lookups.shadowDebug = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
-    return lookups;
+    return (DirectLightingResult)0;
 }
 
 // The shadow lookup the renderer reports is that of the light its shadow map debug views show: the sun, unless the user
 // picked another.
 void HairLightingLookupOutcome(HairLightingLookups lookups, out bool lookedUp, out bool missing, out bool coarser, out bool cleared)
 {
-    lookedUp = lookups.hasShadowDebug;
-    missing = lookedUp && lookups.shadowDebug.sampledClipmapIndex == 0xFFFFFFFFu;
-    coarser = lookedUp && !missing && lookups.shadowDebug.sampledClipmapIndex != lookups.shadowDebug.preferredClipmapIndex;
-    cleared = lookedUp && (lookups.shadowDebug.flags & kVsmReceiverDebugFlagSampledTexelCleared) != 0u;
+    lookedUp = lookups.shadowLookup != 0u;
+    missing = (lookups.shadowLookup & SHADOW_LOOKUP_MISSING) != 0u;
+    coarser = (lookups.shadowLookup & SHADOW_LOOKUP_COARSER) != 0u;
+    cleared = (lookups.shadowLookup & SHADOW_LOOKUP_CLEARED) != 0u;
 }
 
 HairLightGridRange HairLightingLoadGridRange(float2 pixel, float viewDepthZ, OrgCamera camera)

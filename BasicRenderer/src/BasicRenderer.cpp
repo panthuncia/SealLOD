@@ -2490,8 +2490,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // The example module's slab kinds (Plugins/ExampleMaterialKinds: two closure kinds and a closure extension from outside the
     // materials module; P5b.5, OP8.1), registered through the module's own registration before the module host closes kind
     // registration and generates the kinds' dispatch (BrModuleShaderRoots.cpp).
-    example_kinds::RegisterExampleKinds(br::shaderstore::SourceRoot() / "ExampleKindsShaders");
-    spdlog::info("registered the example material kinds");
+    // BR_DEMO_EXAMPLE_KINDS=0 leaves them out. With BR_DEMO_THIN_MEDIUM=0 as well, no closure kind is registered, as in SARP: shaders
+    // compile their packed-closure forms then (slab/formPermutation.hlsli), so measurements for SARP need both.
+    if (const char* example = std::getenv("BR_DEMO_EXAMPLE_KINDS"); !example || example[0] != '0') {
+        example_kinds::RegisterExampleKinds(br::shaderstore::SourceRoot() / "ExampleKindsShaders");
+        spdlog::info("registered the example material kinds");
+    }
     // The materials module's extension kinds (THIN_FILM, ANISOTROPY, F82, INTERIOR) are built in since OP10.1 (org::materials::RegisterShaderRoots
     // registers them for every host); registering them here as well makes them visible to anything the demo imports first.
     ::org::materials::RegisterBuiltInExtensionKinds();

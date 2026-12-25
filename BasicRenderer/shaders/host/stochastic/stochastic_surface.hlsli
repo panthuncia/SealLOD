@@ -70,6 +70,7 @@
 #endif
 #endif
 
+#include "include/slab/formPermutation.hlsli"
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 #include "include/utilities.hlsli"

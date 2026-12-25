@@ -126,6 +126,7 @@ rules apply afterwards.
 | `kFitNodes`, `kFitRoots`, `kFitNodeCount` | The tree each plan leaves |
 | `kFitMaxSteps` | The longest plan's steps. 0: the kernel's fit is not compiled (a front-end constant, unlike the arrays) |
 | `mp_<key>_FORM_CLOSURES`, `_FORM_SINKS` | Macros before the namespace. They size the kernel's form; the surface files test them with `#if`. |
+| `mp_<key>_FORM_SINGLE_COVER`, `_FORM_FIRST_COVER` | Present when only one closure of four covers, or only the first of three: the encoder leaves out the layer scale cases that cannot occur (Materials_Codegen.md) |
 | `mp_<key>_EXTENSION_KINDS` | The extension kinds the closures can hold, bit n for kind n (0 the glint). Lighting compiles only their interfaces' dispatch (`MATERIALS_LIGHTING_EXTENSION_KINDS`). |
 
 The compiler makes its plans for `Program::fitShape`. Before using them, the generator checks that the generated slots

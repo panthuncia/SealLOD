@@ -51,6 +51,7 @@
 #define SLAB_SURFACE_TRANSMISSION 0
 #endif
 #endif
+#include "include/slab/formPermutation.hlsli"
 #include "include/vertex.hlsli"
 #include "include/utilities.hlsli"
 #include "include/cbuffers.hlsli"
@@ -400,9 +401,6 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         float4(normalize(-positionVS), 0.0f),
         mainCamera.viewInverse).xyz;
 
-    FragmentInfo fragmentInfo;
-    GetFragmentInfoCanonicalSurface(pixel, viewDirWS, positionVS, positionWS, GetRootScreenSpaceAOMode(), fragmentInfo);
-    
     DirectLightingOptions lightingOptions = MakeDirectLightingOptions(GetRootEnablePunctualLights(), DeferredShadowingMode());
     if (GetRootEnableRayTracedSunShadow() && DeferredShadowingMode() == SHADOWING_MODE_VIRTUAL_SHADOW_MAPS)
     {
@@ -410,7 +408,25 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         Texture2D<float> rayTracedSun = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::RayTracing::SunShadow)];
         lightingOptions.sunOcclusion = rayTracedSun[pixel];
     }
+    FragmentInfo fragmentInfo;
     FormSurface surface;
+    uint2 surfacePixel = pixel;
+#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+    // The sun's shadow map lookup with nothing but the pixel's position held through it (LightingSunShadowFirst).
+    [branch]
+    if (lightingOptions.virtualShadowMaps)
+    {
+        GetFragmentInfoCanonicalSurface(pixel, viewDirWS, positionVS, positionWS, GetRootScreenSpaceAOMode(), fragmentInfo);
+        if (FormSurfaceLoad(fragmentInfo, header, surface))
+        {
+            LightingSunShadowFirst(fragmentInfo, surface, mainCamera, lightingOptions);
+        }
+        // Never true, and unknown to the compiler: it would keep the first load's values instead of reading them again.
+        surfacePixel += lightingOptions.sunOcclusion < 0.0f ? 1u : 0u;
+    }
+    lightingOptions.sunShadowKnown = true;
+#endif
+    GetFragmentInfoCanonicalSurface(surfacePixel, viewDirWS, positionVS, positionWS, GetRootScreenSpaceAOMode(), fragmentInfo);
     LightingOutput lightingOutput = (LightingOutput)0;
     if (FormSurfaceLoad(fragmentInfo, header, surface))
     {

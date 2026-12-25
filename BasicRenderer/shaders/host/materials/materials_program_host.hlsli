@@ -294,6 +294,21 @@ MaterialsHostRasterGeometry MaterialsHostRasterGeometryFromSample(CLodRasterSamp
     return geo;
 }
 #else
+// One UV set of a fetched sample, D3D texture space, with its screen gradients. A voxel has one UV, which every set reads.
+MaterialsHostUv MaterialsHostReadUvSet(ClodGeometrySample geo, uint uvSet)
+{
+#if defined(PSO_CLOD_VOXEL)
+    const ClodUvSample uv = geo.voxelUv;
+#else
+    const ClodUvSample uv = ClodFetchAttributeSet(geo, uvSet);
+#endif
+    MaterialsHostUv result;
+    result.uv = uv.uv;
+    result.dUVdx = uv.dUVdx;
+    result.dUVdy = uv.dUVdy;
+    return result;
+}
+
 struct MaterialsHostSample
 {
     ClodGeometrySample geo;
@@ -301,6 +316,7 @@ struct MaterialsHostSample
     uint program;     // the instance row's program (per-instance records are keyed by it)
     uint pointUvSet;  // the UV set a point has (MATERIALS_HOST_NOT_POINT: not a point)
     float2 pointUv;   // its value, D3D texture space
+    MaterialsHostUv uv0; // UV set 0, decoded once (MaterialsHostReadUvSet); not a point's
 };
 
 struct MaterialsHostKernelInput
@@ -317,6 +333,9 @@ MaterialsHostSample MaterialsHostFetch(MaterialsHostKernelInput input, Materials
     s.program = row.program;
     s.pointUvSet = MATERIALS_HOST_NOT_POINT;
     s.pointUv = 0.0f.xx;
+    // One decode for the coordinate, the tangent frame and the footprint, which each read it. A program that reads no UV set 0
+    // leaves it out: the reads are dead code.
+    s.uv0 = MaterialsHostReadUvSet(s.geo, 0u);
     return s;
 }
 
@@ -352,6 +371,7 @@ MaterialsHostSample MaterialsHostMakePoint(ClodGeometrySample base, uint instanc
 {
     MaterialsHostSample s;
     s.geo = base;
+    s.uv0 = (MaterialsHostUv)0;
 #endif
     s.geo.posOS = posOS;
     s.geo.dpdxOS = 0.0f.xxx;
@@ -410,14 +430,11 @@ MaterialsHostUv MaterialsProgramUvSet(MaterialsHostSample s, uint uvSet)
 #if defined(MATERIALS_HOST_RASTER_SAMPLE)
     result = s.geo.uvSets[min(uvSet, CLOD_RASTER_SAMPLE_MAX_UV_SETS - 1u)];
 #elif !defined(MATERIALS_HOST_POINT_ONLY)
-#if defined(PSO_CLOD_VOXEL)
-    const ClodUvSample uv = s.geo.voxelUv;
-#else
-    const ClodUvSample uv = ClodFetchAttributeSet(s.geo, uvSet);
-#endif
-    result.uv = uv.uv;
-    result.dUVdx = uv.dUVdx;
-    result.dUVdy = uv.dUVdy;
+    if (uvSet == 0u)
+    {
+        return s.uv0;
+    }
+    result = MaterialsHostReadUvSet(s.geo, uvSet);
 #endif
     return result;
 }
@@ -790,10 +807,7 @@ float4 MaterialsHostSampleRole(MaterialsHostSample s, MaterialBindingSpanEntry e
 // A glint closure with no coordinate of its own takes UV set 0 (D3D texture space).
 void MaterialsHostDefaultGlintUv(MaterialsHostKernelInput input, out float2 uv, out float2 dUVdx, out float2 dUVdy)
 {
-    MaterialsHostSample s = (MaterialsHostSample)0;
-    s.geo = input.geo;
-    s.pointUvSet = MATERIALS_HOST_NOT_POINT;
-    const MaterialsHostUv set0 = MaterialsProgramUvSet(s, 0u);
+    const MaterialsHostUv set0 = MaterialsHostReadUvSet(input.geo, 0u);
     uv = set0.uv;
     dUVdx = set0.dUVdx;
     dUVdy = set0.dUVdy;

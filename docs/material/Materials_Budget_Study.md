@@ -395,7 +395,29 @@ the rule keeps the energy, and a fit adjusts only its two decisions about shape.
 
 At the 95th percentile a coat over a mix went from 0.489 to 0.345 in filtered light, and from 0.549 to 0.509 under a small light.
 
-## 11. Not covered
+## 11. Inputs, and the general decode
+
+Full-screen glTF cards with real textures (2026-12-25; 2560x1600, tier high, deferred with shadow maps, averaged GPU ms). A program graph bound
+by a script samples procedural stand-ins, so such a card does not measure texturing.
+
+| Evaluation of | ms |
+|---|---|
+| A slab of constants | 0.73 to 0.76 |
+| The same with a colour map / colour and roughness maps / a normal map alone | 1.15 / 1.23 / 1.36 |
+| A slab with all three | 1.59, now 1.28 |
+| That and a clearcoat with three maps | 2.14, now 1.90 |
+
+- **A UV set is decoded once per sample.** The coordinate, the tangent, the bitangent and the streaming footprint each decoded it from the
+  meshlet: that was the difference above. The host's sample now carries UV set 0, and a program that does not read it does not compile it.
+- **The texture reads are 0.27 ms of the slab**, and what is left of its inputs is about as much.
+- **Not worth changing**: the tests around each sample (procedural, missing, outside under a constant address mode) cost under 1%, and the
+  footprint report nothing that shows.
+- **Lighting's three-closure decode has a closed form**, as the two-closure one: three closures have two tree shapes, and one bit says which.
+  A slab under a clearcoat and a sheen: 6.8 to 6.25 ms. Only a shader that takes four closures parses the tree code.
+- **Constant rows load where they are first read**, and a three-closure program whose first closure alone covers leaves a layer scale case out.
+  Fewer registers stay live (128 to 96 on a coat over a mix), which gives layered programs up to a quarter of their time and a plain slab nothing.
+
+## 12. Not covered
 
 Separate normals per layer, registered kinds' folds, anisotropy, and coats of another IOR. The published papers
 (Belcour 2018; Weier and Belcour 2020; Guo et al. 2018) were used for what they track, not reimplemented for comparison.

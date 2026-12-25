@@ -73,6 +73,9 @@
 // --sampling-control-pipe <any name> (without a pipe, one experiment starts at launch and closes the demo when it ends);
 // the experiments land in that config's database. The path traced mode is profiled only with SLAB_BASELINE_PROFILE_PT=1 (a config
 // whose passes are all optional): it traces one sample a frame, without a sample limit.
+//
+// SLAB_BASELINE_HOLD=<frame> holds the first mode, settled, until that frame and ends without capturing: an NVPerf capture that
+// starts late enough (BASICRENDERER_NVPERF_START_FRAME, some 60 frames before it) then reads the mode's own passes.
 
 using System.IO;
 using System.Linq;
@@ -331,6 +334,11 @@ public sealed class MaterialBaselines : Scenario
             for (int frame = 0; frame < 120; frame++) {
                 await ctx.NextFrame();
                 CheckMode(ctx, mode, frame);
+            }
+            if (long.TryParse(Environment.GetEnvironmentVariable("SLAB_BASELINE_HOLD"), out long holdUntil)) {
+                ctx.Log($"{mode.Name}: settled, holding until frame {holdUntil}");
+                while (ctx.Frame < holdUntil) await ctx.NextFrame();
+                return;
             }
             if (profile) {
                 string label = layout == "fixtures" ? $"{lighting}/{mode.Name}" : $"{layout}/{lighting}/{mode.Name}";

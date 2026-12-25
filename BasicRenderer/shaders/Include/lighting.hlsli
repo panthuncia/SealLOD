@@ -78,6 +78,11 @@ struct DirectLightingOptions
     float sunOcclusion; // The sun's occlusion known before the loop (a traced ray or mask), combined by max.
     uint sunLightIndex; // Which light sunOcclusion belongs to: PerFrameCB::sunLightIndex.
     bool stochasticLights; // Every analytic light is left to stochastic lighting.
+    // The caller ran LightingSunShadowFirst: sunOcclusion is all of the sun's, the shadow map's included, and the loop makes no
+    // directional lookup. Set on every path, so the loop's copy of the lookup compiles out.
+    bool sunShadowKnown;
+    uint sunShadowLookup; // what that lookup left for DirectLightingResult
+    uint2 sunShadowDebugPayload;
 };
 
 DirectLightingOptions MakeDirectLightingOptions(bool punctualLights, uint shadowingMode)
@@ -89,6 +94,9 @@ DirectLightingOptions MakeDirectLightingOptions(bool punctualLights, uint shadow
     options.sunOcclusion = 0.0f;
     options.sunLightIndex = perFrame.sunLightIndex;
     options.stochasticLights = shadowingMode == SHADOWING_MODE_STOCHASTIC;
+    options.sunShadowKnown = false;
+    options.sunShadowLookup = 0u;
+    options.sunShadowDebugPayload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
     return options;
 }
 
@@ -104,8 +112,9 @@ struct DirectLightingResult
     float3 diffuse; // lighting split by lobe.
     float3 specular;
     // The lookup of the light the VSM debug views show (PerFrameBuffer::vsmDebugLightIndex), sun or local.
-    bool hasShadowDebug;
-    VsmReceiverDebugInfo shadowDebug;
+    // Packed where the lookup is made: the whole VsmReceiverDebugInfo here kept some 20 registers live through the light loop.
+    uint shadowLookup; // SHADOW_LOOKUP_*, 0 before one
+    uint2 shadowDebugPayload; // the debug view's, DEBUG_SENTINEL without one
     uint clusterIndex; // PSO_CLUSTERED_LIGHTING: the fragment's cluster Z slice and its light count.
     uint clusterLightCount;
 };
@@ -130,6 +139,35 @@ uint BrVsmDebugView(uint outputType)
     }
 }
 
+// The outcome of a shadow lookup, as bits (DirectLightingResult::shadowLookup).
+#define SHADOW_LOOKUP_TAKEN 1u
+#define SHADOW_LOOKUP_MISSING 2u // no clipmap had the page
+#define SHADOW_LOOKUP_COARSER 4u // a coarser clipmap than the preferred one answered
+#define SHADOW_LOOKUP_CLEARED 8u // the sampled texel holds no caster
+
+uint ShadowLookupOutcome(VsmReceiverDebugInfo info)
+{
+    const bool missing = info.sampledClipmapIndex == 0xFFFFFFFFu;
+    return SHADOW_LOOKUP_TAKEN | (missing ? SHADOW_LOOKUP_MISSING : 0u) |
+        (!missing && info.sampledClipmapIndex != info.preferredClipmapIndex ? SHADOW_LOOKUP_COARSER : 0u) |
+        ((info.flags & kVsmReceiverDebugFlagSampledTexelCleared) != 0u ? SHADOW_LOOKUP_CLEARED : 0u);
+}
+
+// The VSM debug views' payload for a lookup, or DEBUG_SENTINEL when the view is not a VSM one.
+uint2 VirtualShadowDebugPayload(VsmReceiverDebugInfo info, uint outputType)
+{
+    const uint view = BrVsmDebugView(outputType);
+    if (view == kVsmDebugViewNone)
+    {
+        return uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
+    }
+    if (view == kVsmDebugViewPhysicalPage)
+    {
+        return PackDebugUint(VsmReceiverDebugPhysicalPageId(info));
+    }
+    return PackDebugFloat3(VsmReceiverDebugColor(view, info));
+}
+
 // One light's occlusion at the fragment: 0 lit, 1 fully shadowed.
 float EvaluateLightOcclusion(
     LightInfo light,
@@ -149,7 +187,7 @@ float EvaluateLightOcclusion(
             // The receiver pixel's width in the world: view depth times the pixel's angular size.
             const float pixelWorldSize = abs(fragmentInfo.fragPosViewSpace.z) * 2.0f /
                 max(abs(mainCamera.projection[1][1]) * (float)max(localPerFrame.screenResY, 1u), 1.0e-6f);
-            const bool collectDebug = lightIndex == localPerFrame.vsmDebugLightIndex && !result.hasShadowDebug &&
+            const bool collectDebug = lightIndex == localPerFrame.vsmDebugLightIndex && result.shadowLookup == 0u &&
                 BrVsmDebugView(localPerFrame.outputType) != kVsmDebugViewNone;
             VsmReceiverDebugInfo localDebugInfo = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
             const float localOcclusion = VsmLocalOcclusion(
@@ -161,8 +199,8 @@ float EvaluateLightOcclusion(
                 localDebugInfo);
             if (collectDebug)
             {
-                result.hasShadowDebug = true;
-                result.shadowDebug = localDebugInfo;
+                result.shadowLookup = ShadowLookupOutcome(localDebugInfo);
+                result.shadowDebugPayload = VirtualShadowDebugPayload(localDebugInfo, localPerFrame.outputType);
             }
             return localOcclusion;
         }
@@ -171,10 +209,8 @@ float EvaluateLightOcclusion(
     }
 
     float occlusion = 0.0f;
-    bool shadowMapped = false;
-    VsmReceiverDebugInfo shadowDebugInfo = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
 #if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
-    if (options.virtualShadowMaps && light.shadowViewInfoIndex >= 0)
+    if (options.virtualShadowMaps && !options.sunShadowKnown && light.shadowViewInfoIndex >= 0)
     {
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         Texture2D<float4> blueNoise = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Noise::BlueNoise2D)];
@@ -183,61 +219,82 @@ float EvaluateLightOcclusion(
         receiver.positionWS = fragmentInfo.fragPosWorldSpace;
         receiver.viewDepth = -fragmentInfo.fragPosViewSpace.z;
         receiver.normalWS = fragmentInfo.normalWS;
-        occlusion = VsmDirectionalOcclusion(
-            receiver,
-            light.sourceHalfAngleDegrees,
-            blueNoise,
-            VsmDebugViewNeedsClipComparison(BrVsmDebugView(perFrame.outputType)),
-            shadowDebugInfo);
-        shadowMapped = true;
+        VsmReceiverDebugInfo shadowDebugInfo;
+        const VsmDirectionalReceiver lookup = VsmDirectionalLookup(receiver, VsmDebugViewNeedsClipComparison(BrVsmDebugView(perFrame.outputType)), shadowDebugInfo);
+        // Packed before the soft shadow's rays, which would hold it in registers.
+        if (result.shadowLookup == 0u && lightIndex == perFrame.vsmDebugLightIndex)
+        {
+            result.shadowLookup = ShadowLookupOutcome(shadowDebugInfo);
+            result.shadowDebugPayload = VirtualShadowDebugPayload(shadowDebugInfo, perFrame.outputType);
+        }
+        occlusion = VsmDirectionalSoftOcclusion(receiver, light.sourceHalfAngleDegrees, blueNoise, lookup);
+#if defined(VSM_RECEIVER_TELEMETRY)
+        VsmReceiverRecordTelemetry(
+            shadowDebugInfo,
+            lightIndex == options.sunLightIndex ? max(occlusion, options.sunOcclusion) : occlusion,
+            (uint2)fragmentInfo.pixelCoords,
+            fragmentInfo.fragPosWorldSpace,
+            -fragmentInfo.fragPosViewSpace.z);
+#endif
     }
 #endif
     if (lightIndex == options.sunLightIndex)
     {
         occlusion = max(occlusion, options.sunOcclusion);
     }
-
-    if (shadowMapped)
-    {
-#if defined(VSM_RECEIVER_TELEMETRY)
-        VsmReceiverRecordTelemetry(
-            shadowDebugInfo,
-            occlusion,
-            (uint2)fragmentInfo.pixelCoords,
-            fragmentInfo.fragPosWorldSpace,
-            -fragmentInfo.fragPosViewSpace.z);
-#endif
-        ConstantBuffer<PerFrameBuffer> debugPerFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-        if (!result.hasShadowDebug && lightIndex == debugPerFrame.vsmDebugLightIndex)
-        {
-            result.hasShadowDebug = true;
-            result.shadowDebug = shadowDebugInfo;
-        }
-    }
     return occlusion;
 }
 
-// The VSM debug views' payload for the debugged light's lookup, or DEBUG_SENTINEL when the view is not a VSM one or
-// the light does not reach this pixel.
-uint2 VirtualShadowDebugPayload(DirectLightingResult direct, uint outputType)
+#if defined(LIGHTING_FORM_SURFACES)
+// One visibility query per light, shared by every closure: they lie on the same geometric surface (TG 9.3). A light behind a
+// surface that transmits it (OP10.5) is looked up from that side: the receiver's normal offset turned toward the light, so
+// the surface does not shadow its own back. Its lookup is the sun's hard one, without the soft shadow's rays (SMRT): what
+// passes through is a diffuse lobe that blurs a penumbra anyway, and the rays cost a whole lit surface's shadow (5 ms on a
+// full-screen back-lit card) for content that, facing away, cost nothing before.
+float EvaluateSurfaceLightOcclusion(
+    LightInfo light,
+    uint lightIndex,
+    LightFragmentData lightData,
+    FragmentInfo fragmentInfo,
+    Camera mainCamera,
+    LIGHTING_SURFACE surface,
+    DirectLightingOptions options,
+    inout DirectLightingResult result)
 {
-    if (!direct.hasShadowDebug)
+    if (LightingSurfaceBackLit(surface, lightData.lightToFrag))
     {
-        return uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
+        fragmentInfo.normalWS = -fragmentInfo.normalWS;
+        light.sourceHalfAngleDegrees = 0.0f;
     }
-    const uint view = BrVsmDebugView(outputType);
-    if (view == kVsmDebugViewNone)
-    {
-        return uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
-    }
-    if (view == kVsmDebugViewPhysicalPage)
-    {
-        return PackDebugUint(VsmReceiverDebugPhysicalPageId(direct.shadowDebug));
-    }
-    return PackDebugFloat3(VsmReceiverDebugColor(view, direct.shadowDebug));
+    return EvaluateLightOcclusion(light, lightIndex, fragmentInfo, mainCamera, options, result);
 }
 
-#if defined(LIGHTING_FORM_SURFACES)
+// The sun's shadow before the light loop, into options: the soft shadow's rays are the longest code of a lit pixel, and inside the
+// loop the whole surface, its image-based light and the loop's sums stay in registers through them. The caller loads its surface
+// again after this, at a pixel the compiler cannot see is the same one (deferred.hlsl), so here only the position is held.
+void LightingSunShadowFirst(FragmentInfo fragmentInfo, LIGHTING_SURFACE surface, Camera mainCamera, inout DirectLightingOptions options)
+{
+#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+    [branch]
+    if (options.punctualLights && options.virtualShadowMaps && options.sunLightIndex != LIGHT_INDEX_NONE)
+    {
+        StructuredBuffer<LightInfo> lights = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::InfoBuffer)];
+        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        const LightInfo sun = lights[options.sunLightIndex];
+        const LightFragmentData lightData = EvaluateLightAtPoint(sun, fragmentInfo.fragPosWorldSpace.xyz);
+        // Where the loop makes no lookup, this makes none (AccumulateDirectLight).
+        if (LightingSurfaceFacesLight(surface, lightData.lightToFrag, fragmentInfo.viewWS) || BrVsmDebugView(perFrame.outputType) != kVsmDebugViewNone)
+        {
+            DirectLightingResult result = (DirectLightingResult)0;
+            result.shadowDebugPayload = uint2(DEBUG_SENTINEL, DEBUG_SENTINEL);
+            options.sunOcclusion = EvaluateSurfaceLightOcclusion(sun, options.sunLightIndex, lightData, fragmentInfo, mainCamera, surface, options, result);
+            options.sunShadowLookup = result.shadowLookup;
+            options.sunShadowDebugPayload = result.shadowDebugPayload;
+        }
+    }
+#endif
+}
+
 void AccumulateDirectLight(
     uint lightIndex,
     FragmentInfo fragmentInfo,
@@ -266,19 +323,7 @@ void AccumulateDirectLight(
     {
         return;
     }
-    // One visibility query per light, shared by every closure: they lie on the same geometric surface (TG 9.3). A light behind a
-    // surface that transmits it (OP10.5) is looked up from that side: the receiver's normal offset turned toward the light, so
-    // the surface does not shadow its own back. Its lookup is the sun's hard one, without the soft shadow's rays (SMRT): what
-    // passes through is a diffuse lobe that blurs a penumbra anyway, and the rays cost a whole lit surface's shadow (5 ms on a
-    // full-screen back-lit card) for content that, facing away, cost nothing before.
-    FragmentInfo occlusionFragment = fragmentInfo;
-    LightInfo occlusionLight = light;
-    if (LightingSurfaceBackLit(surface, lightData.lightToFrag))
-    {
-        occlusionFragment.normalWS = -fragmentInfo.normalWS;
-        occlusionLight.sourceHalfAngleDegrees = 0.0f;
-    }
-    const float occlusion = EvaluateLightOcclusion(occlusionLight, lightIndex, occlusionFragment, mainCamera, options, result);
+    const float occlusion = EvaluateSurfaceLightOcclusion(light, lightIndex, lightData, fragmentInfo, mainCamera, surface, options, result);
     // Full occlusion makes every direct-light term exactly zero.
     if (occlusion >= 1.0f)
     {
@@ -295,8 +340,8 @@ void AccumulateDirectLight(
 DirectLightingResult EvaluateDirectLightingSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE surface, Camera mainCamera, DirectLightingOptions options)
 {
     DirectLightingResult result = (DirectLightingResult)0;
-    result.hasShadowDebug = false;
-    result.shadowDebug = VsmReceiverInitDebugInfo(0xFFFFFFFFu);
+    result.shadowLookup = options.sunShadowLookup;
+    result.shadowDebugPayload = options.sunShadowDebugPayload;
     // Stochastic lighting shades every analytic light (docs/stochastic_lighting.md); the caller adds its result.
     if (!options.punctualLights || options.stochasticLights)
     {
@@ -350,7 +395,7 @@ LightingOutput lightFragmentSurface(FragmentInfo fragmentInfo, LIGHTING_SURFACE 
     const DirectLightingResult direct = EvaluateDirectLightingSurface(fragmentInfo, surface, mainCamera, options);
     lighting += direct.lighting;
     output.diffuse += direct.diffuse;
-    output.shadowDebugPayload = VirtualShadowDebugPayload(direct, perFrameBuffer.outputType);
+    output.shadowDebugPayload = direct.shadowDebugPayload;
 #if defined(PSO_CLUSTERED_LIGHTING)
     output.clusterIndex = direct.clusterIndex;
     output.clusterLightCount = direct.clusterLightCount;

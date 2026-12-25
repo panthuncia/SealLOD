@@ -161,14 +161,39 @@ void FormSurfaceFoldSubsurface(inout MaterialsLightingSurface lit)
 struct FormSurface
 {
     uint lightingClass;             // MATERIALS_LIGHTING_*: simple, small or general once loaded
-    SlabSurfaceClosure simple;      // the simple class's closure
 #if FORM_SURFACE_COMPLEX
-    MaterialsLightingSurface lit;   // the complex classes' prepared tree
+    MaterialsLightingSurface lit;   // the complex classes' prepared tree; a simple pixel's closure is its slot 0
     uint baseMask;                  // closures in no top: their diffuse irradiance bends toward the bent normal
     uint traced;                    // the closure the traced reflection sample stands for
+#else
+    SlabSurfaceClosure simple;      // the simple class's closure (FormSurfaceSimple)
 #endif
     float3 emission;
 };
+
+// The simple class's closure. A pixel is simple or complex, never both, so where a permutation takes both they share storage: a
+// field of its own kept 17 more values in registers through every pass. (With MATERIALS_LIGHTING_PACKED_CLOSURES it is quantized as a
+// record's; those permutations get a simple pixel only as the projection of one with too many closures.)
+SlabSurfaceClosure FormSurfaceSimple(FormSurface s)
+{
+#if FORM_SURFACE_COMPLEX
+    return MaterialsLightingUnpack(s.lit.closures[0]);
+#else
+    return s.simple;
+#endif
+}
+void FormSurfaceSetSimple(inout FormSurface s, SlabSurfaceClosure closure)
+{
+#if FORM_SURFACE_COMPLEX
+    s.lit.closures[0] = MaterialsLightingPack(closure);
+    // A tree of one closure, for the permutations that light every pixel as one (FormSurfaceIsComplex).
+    s.lit.termBare[0] = 1.0f;
+    s.baseMask = 1u;
+    s.traced = 0u;
+#else
+    s.simple = closure;
+#endif
+}
 
 uint FormSurfaceHeader(uint2 pixel)
 {
@@ -176,9 +201,13 @@ uint FormSurfaceHeader(uint2 pixel)
     return headers[pixel];
 }
 
+// Whether the surface is lit as a tree. With MATERIALS_LIGHTING_PACKED_CLOSURES always: a simple closure is rare there, and a second
+// evaluator for it holds its decoded closure through the light loop.
 bool FormSurfaceIsComplex(FormSurface s)
 {
-#if FORM_SURFACE_COMPLEX
+#if FORM_SURFACE_COMPLEX && MATERIALS_LIGHTING_PACKED_CLOSURES
+    return true;
+#elif FORM_SURFACE_COMPLEX
     return s.lightingClass > MATERIALS_LIGHTING_SIMPLE;
 #else
     return false;
@@ -264,8 +293,8 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
         }
     }
 #endif
-    s.simple = SlabMakeSlabClosure(diffuse, f.perceptualRoughnessUnclamped, f.F0, f.baseDiffuseRoughness, SlabF90FromF0(f.F0), f.normalWS,
-        1.0f, SLAB_SURFACE_NO_COVER);
+    FormSurfaceSetSimple(s, SlabMakeSlabClosure(diffuse, f.perceptualRoughnessUnclamped, f.F0, f.baseDiffuseRoughness, SlabF90FromF0(f.F0), f.normalWS,
+        1.0f, SLAB_SURFACE_NO_COVER));
     return true;
 }
 
@@ -295,7 +324,7 @@ void FormSurfaceSimpleFragment(inout FragmentInfo f)
 // one unit; a complex pixel's from its tree (FormSurfaceFindSubsurface; a permutation without one finds none). False for none.
 bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSurfaceClosure closure, out uint4 words, out float weight)
 {
-    closure = s.simple;
+    closure = FormSurfaceSimple(s);
     words = 0u.xxxx;
     weight = 0.0f;
     if ((header & MATERIALS_HEADER_SUBSURFACE) == 0u)
@@ -336,14 +365,17 @@ bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSu
 FormSurface FormSurfaceWithNormal(FormSurface s, float3 normal)
 {
     FormSurface result = s;
-    result.simple.normal = normal;
 #if FORM_SURFACE_COMPLEX
     [unroll]
     for (uint c = 0; c < FORM_SURFACE_MAX_CLOSURES; ++c)
     {
-        result.lit.closures[c].normal = normal;
+        MaterialsLightingStoreNormal(result.lit.closures[c], normal);
+#if !MATERIALS_LIGHTING_PACKED_CLOSURES
         result.lit.covers[c].normal = normal;
+#endif
     }
+#else
+    result.simple.normal = normal;
 #endif
     return result;
 }
@@ -358,7 +390,7 @@ bool LightingSurfaceFacesLight(FormSurface s, float3 l, float3 v)
         [unroll]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            const float3 n = s.lit.closures[i].normal;
+            const float3 n = MaterialsLightingStoredNormal(s.lit.closures[i]);
             // A closure with a transmission lobe (OP10.5) also sees a light behind it.
 #if SLAB_SURFACE_TRANSMISSION
             const bool lit = dot(n, l) > 0.0f || (s.lit.transmitting & (1u << i)) != 0u;
@@ -370,7 +402,8 @@ bool LightingSurfaceFacesLight(FormSurface s, float3 l, float3 v)
         return faces;
     }
 #endif
-    return dot(s.simple.normal, l) > 0.0f && dot(s.simple.normal, v) > 0.0f;
+    const float3 normal = FormSurfaceSimple(s).normal;
+    return dot(normal, l) > 0.0f && dot(normal, v) > 0.0f;
 }
 
 SlabSurfaceResponse LightingSurfaceEvaluate(FormSurface s, float3 l, float3 v)
@@ -389,7 +422,7 @@ SlabSurfaceResponse LightingSurfaceEvaluate(FormSurface s, float3 l, float3 v)
         return r;
     }
 #endif
-    return MaterialsLightingSimple(s.simple, l, v);
+    return MaterialsLightingSimple(FormSurfaceSimple(s), l, v);
 }
 
 // Whether the surface lights l from behind (OP10.5): some closure with a transmission lobe has l below its horizon. The light's
@@ -404,7 +437,7 @@ bool LightingSurfaceBackLit(FormSurface s, float3 l)
         [unroll]
         for (uint i = 0; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            front = front || (s.lit.closures[i].weight > 0.0f && dot(s.lit.closures[i].normal, l) > 0.0f);
+            front = front || (s.lit.closures[i].weight > 0.0f && dot(MaterialsLightingStoredNormal(s.lit.closures[i]), l) > 0.0f);
         }
         return !front;
     }
@@ -601,7 +634,8 @@ SlabLightingResponse LightingSurfaceIBL(FormSurface s, float3 v, float3 bentNorm
     one.diffuse = 1.0f.xxx;
     one.specular = 1.0f.xxx;
     one.transmission = 1.0f.xxx;
-    FormSurfaceClosureIBL(s.simple, SlabClosureKindAlbedo(s.simple, dot(s.simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, false, SlabMakeFrame(s.simple.normal), 0.0f.xx,
+    const SlabSurfaceClosure simple = FormSurfaceSimple(s);
+    FormSurfaceClosureIBL(simple, SlabClosureKindAlbedo(simple, dot(simple.normal, v)), one, true, true, v, bentNormal, diffuseAO, environmentIndex, diffuse, specular, hasTracedSample, tracedSample, false, SlabMakeFrame(simple.normal), 0.0f.xx,
         1.0f.xxx, result);
     return result;
 }
@@ -704,7 +738,7 @@ FormSurfaceGuide FormSurfaceMakeGuide(FormSurface s, float3 v)
     one.specular = 1.0f.xxx;
     one.transmission = 1.0f.xxx;
     guide.closureCount = 1u;
-    guide.closures[0] = FormSurfaceMakeGuideClosure(s.simple, one, v);
+    guide.closures[0] = FormSurfaceMakeGuideClosure(FormSurfaceSimple(s), one, v);
     return guide;
 }
 
