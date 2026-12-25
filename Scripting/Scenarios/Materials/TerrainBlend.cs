@@ -32,7 +32,7 @@
 //   BasicRenderer.exe --script <BasicRenderer>/Scripting/Scenarios/Materials/TerrainBlend.cs --script-exit
 //
 // Environment: TB_DIR (default captures/terrain_blend), TB_MODES (comma list of deferred_vsm, stochastic, pathtraced; default
-// deferred_vsm), TB_PT_SPP (default 64), TB_PROFILE=1 (the gate's cost case: each step and mode profiled, labelled <mode>/<step>,
+// deferred_vsm), TB_PT_SPP (default 64), TB_SUN (the sun's direction, "x,y,z"), TB_PROFILE=1 (the gate's cost case: each step and mode profiled, labelled <mode>/<step>,
 // instead of captured; the launch's sampling config names the passes). Raster steps capture surface and hdr at a deterministic frame aligned to 256. The gate
 // (SARP scripts/materials_gate.py check_terrain_blend) judges the steps against each other and raster against path traced.
 using System.IO;
@@ -70,7 +70,9 @@ public sealed class TerrainBlend : Scenario
         SetMode(ctx, modes[0], spp);
 
         var scene = ctx.Scene;
-        scene.DirectionalLight(direction: steps == "look" ? (0.6, -1.0, -0.2) : (-0.4, -1.0, 0.6), intensity: 6f);
+        double[] sun = (Environment.GetEnvironmentVariable("TB_SUN") ?? (steps == "look" ? "0.6,-1,-0.2" : "-0.4,-1,0.6")).Split(',')
+            .Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        scene.DirectionalLight(direction: (sun[0], sun[1], sun[2]), intensity: 6f);
         (double x, double z) rockAt = (-0.9, 0.3), layeredAt = (0.9, 0.3);
         var models = new List<Model> {
             scene.Instantiate(Path.Combine(here, Rock + ".glb"), position: (rockAt.x, Height(rockAt.x, rockAt.z) + 0.2, rockAt.z), name: "rock"),

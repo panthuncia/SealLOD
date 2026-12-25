@@ -103,7 +103,7 @@ sampling pass and forward `ShaderDefines`; implement `terrain_textures.hlsli` (5
   16, height cache 48, masks 4, request list 32): 312 MiB. The automatic atlas is 120 x 120 pages of 136 texels: 1.24 GiB
   compressed, 3.5 GiB not. BR runs 48 x 48 pages, 2 sets, 16 levels (RendererSettings.cpp:399-411): 52 MiB and 203 MiB. The log
   line reports the atlas only (Terrain.cpp:124).
-- **Skyrim left in the module.** `TERRAIN_DEFAULT_LAYER_UV_SCALE = 24/4096`, a Skyrim cell's tiling, scales RVT parallax for every
+- **Skyrim left in the module.** (Fixed 2026-12-25, D276.) `TERRAIN_DEFAULT_LAYER_UV_SCALE = 24/4096`, a Skyrim cell's tiling, scales RVT parallax for every
   host whatever the layers' `uvScale` is (terrainCommon.hlsli:15, :1284). `TERRAIN_CELL_SIZE`, `TERRAIN_QUADRANT_SIZE` (:10-11) are
   unused. `TERRAIN_LAYER_FLAG_SNOW` is never read by the module; only SARP and TerrainManager use it. `rmaos` is a packing the
   README does not describe.

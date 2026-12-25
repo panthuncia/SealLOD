@@ -931,6 +931,14 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
     TerrainSetGPU set = MakeEmptySet();
     set.minRegionX = minRegionX;
     set.minRegionY = minRegionY;
+    // Parallax marches one height for all layers of a texel. The largest scale has the smallest relief, so no layer is stretched.
+    set.parallaxUvScale = 0.0f;
+    for (const auto& layer : desc.layers) {
+        set.parallaxUvScale = (std::max)(set.parallaxUvScale, layer.uvScale);
+    }
+    if (set.parallaxUvScale <= 0.0f) {
+        set.parallaxUvScale = kDefaultTerrainLayerUvScale;
+    }
     set.regionCountX = regionCountX;
     set.regionCountY = regionCountY;
     set.regionBase = 0;
