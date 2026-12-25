@@ -648,6 +648,8 @@ void Renderer::Update(float elapsedSeconds) {
             subsurfaceRayTraced = m_clodRayTracingSystem->HasTlas();
         }
         resourceManager.SetSubsurfaceRayTraced(subsurfaceRayTraced);
+        resourceManager.SetMaterialStoragePost(m_pMaterialManager
+            ? m_pMaterialManager->ProgramStoragePost(m_context.publishedRendererState.get()) : 0u);
         const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(org::vsm::VsmDebugLightSettingName)();
         const uint32_t vsmDebugLightIndex =
             std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;
@@ -1723,16 +1725,20 @@ void Renderer::Update(float elapsedSeconds) {
                 m_presentationColorResources[m_preparationFrameIndex]);
         }
         // CLod's moved shadow casters this frame, against the instance transforms the frame's published object buffers hold
-        // (BrCLodInstanceChanges).
+        // (BrCLodInstanceChanges), and the casters whose material changes their shape, against the material storage it binds.
         if (m_clodInstanceChanges) {
+            br::render::BrCLodInstanceChanges::MaterialFrame materials;
+            materials.timeMoved = ResourceManager::GetInstance().MaterialTimeMoved();
             std::optional<std::uint64_t> publishedTransforms;
             if (const auto& published = m_context.publishedRendererState) {
                 if (const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()) {
                     if (const auto version = objects->FindVersion(br::render::kObjectInstanceTransformVariant))
                         publishedTransforms = version->writeSequence;
                 }
+                if (const auto modules = published->modules.payload.Get<br::render::PublishedModuleState>())
+                    materials.publishedRoot = modules->revision;
             }
-            m_clodInstanceChanges->BeginFrame(publishedTransforms);
+            m_clodInstanceChanges->BeginFrame(publishedTransforms, materials);
         }
         ExecuteFrameGraph(context);
     });

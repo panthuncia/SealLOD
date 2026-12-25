@@ -245,6 +245,23 @@ Open:
 - Which stream names SARP's NIF path will register (vertex alpha as `color0.a` is assumed) belongs to OP11, SARP's
   lowering; NIF imports none yet (W93).
 
+#### Animated shapes
+
+A coverage or a displacement may read `time` and per-frame values (`material.*`). What draws the shape follows it:
+
+- **Coverage.** Reading `time`, a `material.*` or an `instance.*` value makes a coverage programmable (class 3): the rasterizers and
+  ray hits run the program, because no coverage row, baked mask or opacity micromap is rewritten when a value changes.
+- **Shadows.** The host reports the casters whose shape changed this frame as moved (`BrCLodInstanceChanges`,
+  `BrMaterialShapes.h`), so the shadow map renders the pages under them again: every frame for a shape that reads `time` while it
+  runs, and in the frames that bind a new value otherwise. They draw into the dynamic layer, and settle into the static one.
+- **Motion vectors.** A displaced surface's previous position is the displacement at the previous frame's time and values. A
+  generated file that needs it says so (`kDisplacementAnimated`), and only then is the displacement evaluated twice. A cutout's
+  edge has no motion of its own: the surface under it does not move.
+- **Limits.** A displacement cannot read `instance.*`. Skinned displaced patches use the undisplaced previous position (W323).
+
+`Scripting/Scenarios/Materials/AnimatedShadows.cs` tests both (gate scenarios `animated-shadows` and
+`animated-shadows-stochastic`).
+
 ### 1.6 Filenames: prefixes and substitutions
 
 **Normative.**

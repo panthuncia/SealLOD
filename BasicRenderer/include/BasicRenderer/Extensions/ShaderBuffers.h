@@ -127,6 +127,11 @@ struct PerFrameCB {
     // local fallback out of the diffuse (formSurface.hlsli FormSurfaceFoldSubsurface) and the pass adds what enters the medium.
     // Was trailing padding.
     unsigned int subsurfaceRayTraced = 0u;
+    // materialTimeSeconds of the frame before, and whether this frame is the first to bind its material program storage: what a
+    // displaced surface's motion vector evaluates its program with (materials_program_pixel.hlsli).
+    float previousMaterialTimeSeconds = 0.0f;
+    unsigned int materialValuesChanged = 0u;
+    unsigned int padding[2] = {};
 };
 
 static_assert(offsetof(PerFrameCB, clodNormalSpreadRoughnessCap) == 112, "PerFrameCB layout mismatch.");
@@ -150,7 +155,9 @@ static_assert(offsetof(PerFrameCB, sunLightIndex) == 180, "PerFrameCB layout mis
 static_assert(offsetof(PerFrameCB, textureImageTableDescriptorIndex) == 196, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, materialTimeSeconds) == 200, "PerFrameCB layout mismatch.");
 static_assert(offsetof(PerFrameCB, subsurfaceRayTraced) == 204, "PerFrameCB layout mismatch.");
-static_assert(sizeof(PerFrameCB) == 208, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, previousMaterialTimeSeconds) == 208, "PerFrameCB layout mismatch.");
+static_assert(offsetof(PerFrameCB, materialValuesChanged) == 212, "PerFrameCB layout mismatch.");
+static_assert(sizeof(PerFrameCB) == 224, "PerFrameCB layout mismatch.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)
 static constexpr unsigned int OBJECT_FLAG_REVERSE_WINDING = 1u << 0;

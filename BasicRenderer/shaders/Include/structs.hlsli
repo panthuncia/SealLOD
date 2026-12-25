@@ -108,6 +108,9 @@ struct PerFrameBuffer {
     uint textureImageTableDescriptorIndex; // The frame's texture image table (materialTextureBinding.hlsli); was padding.
     float materialTimeSeconds; // Material programs' `time`: seconds since start, wrapped at 16384 s (PerFrameCB); was padding.
     uint subsurfaceRayTraced; // OP10.7: the ray traced subsurface pass runs (PerFrameCB; formSurface.hlsli FormSurfaceFoldSubsurface); was padding.
+    float previousMaterialTimeSeconds; // materialTimeSeconds of the frame before (PerFrameCB)
+    uint materialValuesChanged; // 1: this frame is the first to bind its material program storage (PerFrameCB)
+    uint2 perFramePadding;
 };
 
 struct BoundingSphere {

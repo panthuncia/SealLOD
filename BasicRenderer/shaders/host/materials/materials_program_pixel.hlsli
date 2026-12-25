@@ -31,22 +31,47 @@ float3 MaterialsProgramDisplaceCorner(ClodGeometrySample geo, MaterialsInstanceR
 }
 
 // As the dicing (clodHostDisplacement.hlsli): the row's program displacement entry names the UV set and the instance; the
-// material row is not read (OP6.4).
-void MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFrameBuffer perFrame, ClodProgramDisplacement program,
-    inout float3 p0, inout float3 p1, inout float3 p2)
+// material row is not read (OP6.4). A displacement that can change by frame (kDisplacementAnimated) is evaluated again as of the
+// last frame, for the motion vector: previous0..2 are those corners, and the result is true. Both use this frame's distance fade,
+// so a moving camera gives a still surface no motion of its own.
+bool MaterialsProgramDisplacePatch(ClodGeometrySample geo, ClodCamera cam, PerFrameBuffer perFrame, ClodProgramDisplacement program,
+    inout float3 p0, inout float3 p1, inout float3 p2, out float3 previous0, out float3 previous1, out float3 previous2)
 {
     const uint instanceRow = program.instanceRow;
     const ClodCullingCamera camera = ClodReyesCullingCamera(cam);
     const ClodReyesDisplacementCorners corners = ClodFetchReyesDisplacementCorners(geo, cam.view, program.uvSet);
     const MaterialsInstanceRow row = ClodProgramDisplacementRow(instanceRow);
     const uint uvSet = program.uvSet;
+    previous0 = p0;
+    previous1 = p1;
+    previous2 = p2;
+    const bool changed = MATERIAL_PROGRAM::kDisplacementAnimated != 0u
+        && (perFrame.materialValuesChanged != 0u || (MATERIAL_PROGRAM::kRequirementsDisplacement & MATERIALS_REQUIRE_TIME) != 0u);
     ClodProgramBeginPatch(true, camera, corners.position0WS, corners.position1WS, corners.position2WS);
     p0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, p0, corners.normal0OS, corners.position0WS, corners.uv0);
     ClodProgramPatchCorner(1u);
     p1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, p1, corners.normal1OS, corners.position1WS, corners.uv1);
     ClodProgramPatchCorner(2u);
     p2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, p2, corners.normal2OS, corners.position2WS, corners.uv2);
+    if (MATERIAL_PROGRAM::kDisplacementAnimated != 0u)
+    {
+        [branch]
+        if (changed)
+        {
+            g_materialsPreviousFrame = true;
+            g_materialsPreviousValues = perFrame.materialValuesChanged != 0u;
+            ClodProgramPatchCorner(0u);
+            previous0 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, previous0, corners.normal0OS, corners.position0WS, corners.uv0);
+            ClodProgramPatchCorner(1u);
+            previous1 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, previous1, corners.normal1OS, corners.position1WS, corners.uv1);
+            ClodProgramPatchCorner(2u);
+            previous2 = MaterialsProgramDisplaceCorner(geo, row, instanceRow, uvSet, camera, perFrame, previous2, corners.normal2OS, corners.position2WS, corners.uv2);
+            g_materialsPreviousFrame = false;
+            g_materialsPreviousValues = false;
+        }
+    }
     ClodProgramEndPatch();
+    return changed;
 }
 #endif
 
@@ -102,12 +127,14 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     ClodFetchSurfaceCorners(geo, p0, p1, p2);
     const uint materialRow = ClodHostMaterialDataIndex(geo.materialSlot);
     const ClodProgramDisplacement programDisplacement = ClodLoadProgramDisplacement(materialRow);
+    bool displacedBefore = false;
+    float3 previous0 = p0, previous1 = p1, previous2 = p2;
     if (programDisplacement.caseId != 0u)
     {
-        MaterialsProgramDisplacePatch(geo, cam, perFrame, programDisplacement, p0, p1, p2);
+        displacedBefore = MaterialsProgramDisplacePatch(geo, cam, perFrame, programDisplacement, p0, p1, p2, previous0, previous1, previous2);
     }
     const float objectNormalMapBlend = saturate(asfloat(VISBUF_REYES_OBJECT_NORMAL_MAP_BLEND_AS_UINT));
-    ClodFetchSurface(geo, cam, p0, p1, p2, true, objectNormalMapBlend < 0.999f);
+    ClodFetchSurface(geo, cam, p0, p1, p2, true, objectNormalMapBlend < 0.999f, displacedBefore, previous0, previous1, previous2);
     return true;
 #elif defined(PSO_CLOD_VOXEL)
     if (!ClodFetchVisSample(visibility, pixel, false, cam, geo))

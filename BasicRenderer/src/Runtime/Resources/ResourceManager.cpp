@@ -112,6 +112,7 @@ void ::ResourceManager::UpdatePerFrameBuffer(UINT cameraIndex, UINT numLights, U
 	} else {
 		m_materialTime = std::fmod(m_materialTime + static_cast<double>(deltaTime), 16384.0);
 	}
+	perFrameCBData.previousMaterialTimeSeconds = perFrameCBData.materialTimeSeconds;
 	perFrameCBData.materialTimeSeconds = static_cast<float>(m_materialTime);
 	perFrameCBData.terrainStochasticSamplingEnabled =
 		SettingsManager::GetInstance().getSettingGetter<bool>("enableTerrainStochasticSampling")() ? 1u : 0u;

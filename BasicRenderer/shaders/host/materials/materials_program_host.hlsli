@@ -649,6 +649,11 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     case MATERIALS_PROGRAM_INPUT_FRAME:
     {
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
+        if (g_materialsPreviousFrame)
+        {
+            value = (id == MATERIALS_PROGRAM_INPUT_TIME ? perFrame.previousMaterialTimeSeconds : float(perFrame.frameIndex) - 1.0f).xxxx;
+            return true;
+        }
         value = (id == MATERIALS_PROGRAM_INPUT_TIME ? perFrame.materialTimeSeconds : float(perFrame.frameIndex)).xxxx;
         return true;
     }

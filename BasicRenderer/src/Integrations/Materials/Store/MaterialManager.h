@@ -125,6 +125,10 @@ public:
 	// `done` runs on the acceptance domain with the number of objects changed.
 	void SetInstanceMaterialValue(std::vector<uint64_t> objectIds, std::string slot, std::optional<std::array<float, 4>> value,
 		std::function<void(std::size_t)> done);
+	// Materials whose drawn shape follows time or changed, by material id (BrMaterialShapes.h). Its State is taken by one reader.
+	std::shared_ptr<br::render::BrMaterialShapes> MaterialShapes() const { return m_materialShapes; }
+	// The post of the material program storage a published state names (0: none).
+	std::uint64_t ProgramStoragePost(const br::render::PublishedRendererState* state) const;
 	// Any thread: sets (binding) or clears (null) the overlay opt-in of each object (its stable scene id, with the material ids
 	// its mesh instances draw; BrMaterialProgramTable::SetInstanceOverlay). `done` runs on the acceptance domain with the number
 	// of objects changed (0 when the binding's source is not registered).
@@ -246,6 +250,8 @@ private:
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
 	// Compiled program bins, their instances and the record pool (acceptance domain).
 	std::unique_ptr<br::render::BrMaterialProgramTable> m_programTable;
+	std::shared_ptr<br::render::BrMaterialShapes> m_materialShapes = std::make_shared<br::render::BrMaterialShapes>();
+	void PublishMaterialShapes(br::render::MaterialShapeChanges changes); // by material row
 	// Content programs (acceptance domain): generated sources by program hash, and what the conversions met.
 	std::unordered_map<uint64_t, org::materials::graph::GeneratedProgram> m_contentSources;
 	struct ContentProgramStats {

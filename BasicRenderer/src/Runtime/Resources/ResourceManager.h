@@ -59,6 +59,13 @@ public:
 	void SetTextureImageTableDescriptorIndex(unsigned int index) { perFrameCBData.textureImageTableDescriptorIndex = index; }
 	// OP10.7: whether the graph runs the ray traced subsurface pass (PerFrameCB::subsurfaceRayTraced).
 	void SetSubsurfaceRayTraced(bool enabled) { perFrameCBData.subsurfaceRayTraced = enabled ? 1u : 0u; }
+	// The post of the material program storage this frame binds (0: none). Before UpdatePerFrameBuffer (PerFrameCB::materialValuesChanged).
+	void SetMaterialStoragePost(std::uint64_t post) {
+		perFrameCBData.materialValuesChanged = post != m_materialStoragePost ? 1u : 0u;
+		m_materialStoragePost = post;
+	}
+	// The frame's thread, after UpdatePerFrameBuffer: whether materials' `time` differs from the last frame's.
+	bool MaterialTimeMoved() const { return perFrameCBData.materialTimeSeconds != perFrameCBData.previousMaterialTimeSeconds; }
 	// Any thread: holds material programs' `time` at `seconds` (scenarios that compare frames), or lets it run again from there.
 	void HoldMaterialTime(std::optional<double> seconds) {
 		m_materialTimeHold.store(seconds.value_or(-1.0), std::memory_order_release);
@@ -74,6 +81,7 @@ private:
     PerFrameCB perFrameCBData;
     UINT currentFrameIndex;
     double m_materialTime = 0.0;                    // PerFrameCB::materialTimeSeconds, kept in double
+    std::uint64_t m_materialStoragePost = 0;        // SetMaterialStoragePost
     std::atomic<double> m_materialTimeHold{ -1.0 }; // >= 0: the held time (HoldMaterialTime)
 
     rhi::ResourcePtr m_uavCounterReset;

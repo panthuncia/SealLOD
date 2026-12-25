@@ -4,6 +4,8 @@
 #include <span>
 #include <utility>
 
+#include "BasicRenderer/Assets/Material.h"
+#include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "Scene/ECS/RendererECSManager.h"
 
 namespace br::render {
@@ -13,12 +15,24 @@ namespace br::render {
 			return org::clod::CLodInstanceShadowCaster | (entity.has<Components::Skinned>() ? org::clod::CLodInstanceSkinned : 0u);
 		}
 
-		void Visit(flecs::entity entity, const Components::ObjectDrawInfo& drawInfo, uint32_t flags,
+		void Visit(flecs::entity entity, const Components::ObjectDrawInfo& drawInfo, uint32_t flags, float boundsPadding,
 			const std::function<void(const org::clod::CLodInstanceChange&)>& visit) {
 			org::clod::CLodInstanceChange change;
 			change.instances = std::span<const org::clod::CLodInstanceHandle>(drawInfo.instanceDrawRecordIndices);
 			change.flags = flags;
+			change.boundsPadding = boundsPadding;
 			visit(change);
+		}
+
+		// Calls visit with the material id of each mesh the entity draws.
+		template <class Visitor>
+		void ForEachMaterial(const Components::MeshInstances& meshes, Visitor&& visit) {
+			for (const auto& instance : meshes.meshInstances) {
+				if (!instance) continue;
+				auto material = instance->GetEffectiveMaterial();
+				if (!material && instance->GetMesh()) material = instance->GetMesh()->material;
+				if (material) visit(static_cast<uint32_t>(material->GetMaterialID()));
+			}
 		}
 	}
 
@@ -31,10 +45,100 @@ namespace br::render {
 				.build());
 	}
 
-	BrCLodInstanceChanges::BrCLodInstanceChanges(std::shared_ptr<Query> query, WriteSequence writeSequence)
-		: m_query(query ? std::move(query) : MakeMovedShadowCasterQuery()), m_writeSequence(std::move(writeSequence)) {}
+	BrCLodInstanceChanges::BrCLodInstanceChanges(std::shared_ptr<Query> query, WriteSequence writeSequence, std::shared_ptr<BrMaterialShapes> shapes)
+		: m_query(query ? std::move(query) : MakeMovedShadowCasterQuery()), m_writeSequence(std::move(writeSequence)), m_shapes(std::move(shapes)) {}
 
-	void BrCLodInstanceChanges::BeginFrame(std::optional<std::uint64_t> publishedWriteSequence) {
+	float BrCLodInstanceChanges::BoundsPadding(flecs::entity entity) const {
+		float padding = 0.0f;
+		if (m_shapeState.displacing.empty()) return padding;
+		if (const auto* meshes = entity.try_get<Components::MeshInstances>()) {
+			ForEachMaterial(*meshes, [&](uint32_t material) {
+				if (const auto found = m_shapeState.displacing.find(material); found != m_shapeState.displacing.end())
+					padding = (std::max)(padding, found->second);
+			});
+		}
+		return padding;
+	}
+
+	void BrCLodInstanceChanges::FindShapedObjects() {
+		if (!m_objects) {
+			m_objects = std::make_unique<ObjectQuery>(
+				RendererECSManager::GetInstance().GetWorld().query_builder<const Components::ObjectDrawInfo, const Components::MeshInstances>()
+					.with<Components::Active>()
+					.without<Components::SkipShadowPass>()
+					.detect_changes()
+					.build());
+			m_trackedGrew = true;
+		}
+		if (!m_objects->changed() && !m_trackedGrew) return;
+		m_trackedGrew = false;
+		m_materialObjects.clear();
+		m_objectsById.clear();
+		m_objects->each([&](flecs::entity entity, const Components::ObjectDrawInfo&, const Components::MeshInstances& meshes) {
+			ForEachMaterial(meshes, [&](uint32_t material) {
+				if (!m_trackedMaterials.contains(material)) return;
+				auto& objects = m_materialObjects[material];
+				if (objects.empty() || objects.back() != entity.id()) objects.push_back(entity.id());
+			});
+			if (m_trackedObjects.empty()) return;
+			if (const auto* id = entity.try_get<Components::StableSceneID>(); id && m_trackedObjects.contains(id->value))
+				m_objectsById[id->value] = entity.id();
+		});
+	}
+
+	void BrCLodInstanceChanges::NoteShapes(const MaterialFrame& materials, std::unordered_map<flecs::entity_t, bool>& moved) {
+		if (!m_shapes) return;
+		std::unordered_set<flecs::entity_t> changedNow;
+		const bool taken = m_shapes->Take(m_shapeState);
+		if (taken) {
+			for (const uint32_t material : m_shapeState.timed) m_trackedGrew |= m_trackedMaterials.insert(material).second;
+			for (const auto& [material, root] : m_shapeState.changed) m_trackedGrew |= m_trackedMaterials.insert(material).second;
+			for (const auto& [object, root] : m_shapeState.changedObjects) m_trackedGrew |= m_trackedObjects.insert(object).second;
+		}
+		const bool timed = materials.timeMoved && !m_shapeState.timed.empty();
+		const bool changed = taken && (!m_shapeState.changed.empty() || !m_shapeState.changedObjects.empty());
+		if (timed || changed) FindShapedObjects();
+		if (changed) {
+			const auto change = [&](flecs::entity_t object, uint64_t root) {
+				auto& pending = m_pendingShapes[object];
+				pending = (std::max)(pending, root);
+				changedNow.insert(object);
+			};
+			for (const auto& [material, root] : m_shapeState.changed) {
+				if (const auto objects = m_materialObjects.find(material); objects != m_materialObjects.end())
+					for (const flecs::entity_t object : objects->second) change(object, root);
+			}
+			for (const auto& [id, root] : m_shapeState.changedObjects) {
+				if (const auto object = m_objectsById.find(id); object != m_objectsById.end()) change(object->second, root);
+			}
+		}
+		// Time: moved while it moves, settled in the first frame it does not.
+		std::unordered_set<flecs::entity_t> timedNow;
+		if (timed) {
+			for (const uint32_t material : m_shapeState.timed) {
+				if (const auto objects = m_materialObjects.find(material); objects != m_materialObjects.end())
+					timedNow.insert(objects->second.begin(), objects->second.end());
+			}
+		}
+		for (const flecs::entity_t object : m_timed) {
+			if (!timedNow.contains(object)) moved.try_emplace(object, false);
+		}
+		for (const flecs::entity_t object : timedNow) moved[object] = true;
+		m_timed = std::move(timedNow);
+		// Values and edits: moved until the frame binds them, and in the frame they arrive, then settled.
+		for (auto it = m_pendingShapes.begin(); it != m_pendingShapes.end();) {
+			const bool seen = !materials.publishedRoot || *materials.publishedRoot >= it->second;
+			if (seen && !changedNow.contains(it->first)) {
+				moved.try_emplace(it->first, false);
+				it = m_pendingShapes.erase(it);
+				continue;
+			}
+			moved[it->first] = true;
+			++it;
+		}
+	}
+
+	void BrCLodInstanceChanges::BeginFrame(std::optional<std::uint64_t> publishedWriteSequence, const MaterialFrame& materials) {
 		if (!m_query || !m_writeSequence) return;
 		std::scoped_lock lock(m_mutex);
 		const std::uint64_t written = m_writeSequence();
@@ -47,7 +151,7 @@ namespace br::render {
 		});
 		std::sort(changed.begin(), changed.end());
 
-		m_reports.clear();
+		std::unordered_map<flecs::entity_t, bool> moved; // every object to report: whether it moves (true) or settles
 		flecs::world_t* world = RendererECSManager::GetInstance().GetWorld().c_ptr();
 		for (auto it = m_pending.begin(); it != m_pending.end();) {
 			const flecs::entity entity(world, it->first);
@@ -61,14 +165,22 @@ namespace br::render {
 			if (seen && !changedNow) {
 				// The GPU's transform is the last one written and its previous transform is the same: rerender the caster's
 				// static pages with it.
-				m_reports.push_back({it->first, CasterFlags(entity) | org::clod::CLodInstanceSettled});
+				moved.try_emplace(it->first, false);
 				it = m_pending.erase(it);
 				continue;
 			}
 			// Still moving as the GPU sees it: its pages under the published previous and current bounds go, and it draws
 			// into the dynamic layer.
-			m_reports.push_back({it->first, CasterFlags(entity)});
+			moved[it->first] = true;
 			++it;
+		}
+		NoteShapes(materials, moved);
+		m_reports.clear();
+		for (const auto& [object, moves] : moved) {
+			const flecs::entity entity(world, object);
+			if (!entity.is_alive() || !entity.has<Components::ObjectDrawInfo>() || !entity.has<Components::Active>() ||
+				entity.has<Components::SkipShadowPass>()) continue;
+			m_reports.push_back({object, CasterFlags(entity) | (moves ? 0u : org::clod::CLodInstanceSettled), BoundsPadding(entity)});
 		}
 		std::sort(m_reports.begin(), m_reports.end(), [](const Report& a, const Report& b) { return a.entity < b.entity; });
 	}
@@ -81,7 +193,7 @@ namespace br::render {
 				// The convergence frame (RendererFrameUpdate's cleanup of RenderTransformUpdated): the transform did not change
 				// this frame, it changed last frame. CLod rerenders the caster's static shadow pages with it.
 				const bool settled = entity.has<Components::RenderTransformNeedsConvergence>();
-				Visit(entity, drawInfo, CasterFlags(entity) | (settled ? org::clod::CLodInstanceSettled : 0u), visit);
+				Visit(entity, drawInfo, CasterFlags(entity) | (settled ? org::clod::CLodInstanceSettled : 0u), 0.0f, visit);
 			});
 			return;
 		}
@@ -90,7 +202,7 @@ namespace br::render {
 		for (const Report& report : m_reports) {
 			const flecs::entity entity(world, report.entity);
 			if (!entity.is_alive()) continue;
-			if (const auto* drawInfo = entity.try_get<Components::ObjectDrawInfo>()) Visit(entity, *drawInfo, report.flags, visit);
+			if (const auto* drawInfo = entity.try_get<Components::ObjectDrawInfo>()) Visit(entity, *drawInfo, report.flags, report.boundsPadding, visit);
 		}
 	}
 

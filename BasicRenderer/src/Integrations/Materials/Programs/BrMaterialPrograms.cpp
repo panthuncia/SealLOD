@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -191,6 +192,12 @@ namespace br::render {
 		// Its providers read resource sets the attached graph's passes do not declare yet (BrProviderResources.h; OP8.2): nothing
 		// of it is requested or goes live until they do.
 		bool held = false;
+		// Its shadow slices, coverage and displacement: whether one reads time, the per-frame values they read, the per-instance
+		// values the coverage reads (a displacement reads none), and whether the coverage alone can change the drawn shape.
+		struct Shape {
+			bool timed = false, coverage = false;
+			std::vector<std::string> values, objectValues;
+		} shape;
 		bool hostEvaluationDebug = false; // its binding's (MaterialProgramBinding::hostEvaluationDebug)
 		// Gate variant bins (D193 (b); MaterialBinKeys.h kMaterialProgramGateVariant), by the gates an instance closes
 		// (ProgramRuntime::ClosedGates): instances whose constants make the generated code skip a layer list apart from the others,
@@ -905,6 +912,19 @@ namespace br::render {
 			if (registry.coverageDefines.size() <= programIndex) registry.coverageDefines.resize(programIndex + 1u);
 			registry.coverageDefines[programIndex] = std::move(defines);
 		}
+		{
+			const org::materials::graph::Program& compiled = *binding.program;
+			const auto* covers = compiled.alphaMode != org::materials::graph::AlphaMode::Opaque ? compiled.FindSlice("coverage") : nullptr;
+			for (const auto* slice : { covers, compiled.FindSlice("displacement") }) {
+				if (!slice || !slice->present) continue;
+				program->shape.timed |= slice->ReadsTime();
+				for (const std::string& name : slice->dynamicValues) {
+					if (!name.starts_with("instance.")) program->shape.values.push_back(name);
+					else if (slice == covers) program->shape.objectValues.push_back(name);
+				}
+				if (slice == covers) program->shape.coverage = program->coverage.eligible || slice->ReadsTime() || !slice->dynamicValues.empty();
+			}
+		}
 		m_programs.push_back(std::move(program));
 		return programIndex;
 	}
@@ -921,6 +941,7 @@ namespace br::render {
 			if (const auto found = m_rowInstances.find(materialRow); found != m_rowInstances.end() && found->second.program == programIndex) {
 				// The runtime refreshes the instance's family data with it.
 				m_runtime.ReplaceInstance(found->second.instance, programIndex, binding.instance, resolve);
+				++m_rowRepacks[materialRow];
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instance) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
@@ -1836,6 +1857,7 @@ namespace br::render {
 		std::vector<uint32_t> closedGates(entries.size(), 0u);
 		std::unordered_map<uint32_t, uint32_t> binGates;
 		std::set<uint32_t> mixedBins;
+		std::unordered_map<uint32_t, RowShape> shapes;
 		{
 			uint32_t forwardLive = 0;
 			uint32_t coverageLive = 0;
@@ -1954,6 +1976,30 @@ namespace br::render {
 				holdForward(row, target.program);
 			}
 			m_forwardHeldRows = forwardHeld;
+			// What each row's drawn shape depends on, where its program can change it (NoteShapes).
+			for (uint32_t row = 0; row < rows; ++row) {
+				if (entries[row].instance == 0u || entries[row].instance - 1u >= instanceRows.size()) continue;
+				const uint32_t programIndex = instanceRows[entries[row].instance - 1u].program;
+				if (programIndex >= m_programs.size()) continue;
+				const Program::Shape& shape = m_programs[programIndex]->shape;
+				const DisplacementEntry& displaced = displacement[row];
+				if (!shape.coverage && displaced.displacementCase == 0u) continue;
+				RowShape made;
+				made.timed = shape.timed;
+				made.bound = displaced.bound;
+				const auto repacks = m_rowRepacks.find(row);
+				made.key = { programIndex, entries[row].instance, repacks != m_rowRepacks.end() ? repacks->second : 0u, displaced.displacementCase,
+					std::bit_cast<uint32_t>(displaced.bound), forwardBuckets[row].unskinned, forwardBuckets[row].skinned };
+				if (const auto values = m_dynamicValues.find(row); values != m_dynamicValues.end()) {
+					for (uint32_t k = 0; k < shape.values.size(); ++k) {
+						const auto value = values->second.find(shape.values[k]);
+						if (value == values->second.end()) continue;
+						made.key.push_back(k);
+						for (const float component : value->second) made.key.push_back(std::bit_cast<uint32_t>(component));
+					}
+				}
+				shapes.emplace(row, std::move(made));
+			}
 			// Logged when the first rows go live and when the dispatch changes (streaming grows the count every few frames; the
 			// stats carry it).
 			if (displacementLive != 0u && (m_displacementLiveRows == 0u || m_loggedDisplacementDispatch != m_activeDisplacementDispatch)) {
@@ -2035,8 +2081,31 @@ namespace br::render {
 		if (meshStreams.size() < 64u) meshStreams.resize(64u, 0u);
 		intents.emplace_back(m_hostFamilies[kMeshStreams], ImageIntent(meshStreams));
 		m_module->PostProgramStorage(storage, m_binRecordWords, std::move(intents));
+		m_runtime.CommitValues();
+		NoteShapes(std::move(shapes));
 		m_runtime.StampReleased(m_publication->PostedRootRevision());
 		++m_storagePosts;
+	}
+
+	void BrMaterialProgramTable::NoteShapes(std::unordered_map<uint32_t, RowShape> shapes) {
+		if (shapes == m_rowShapes && m_shapeObjects.empty()) return;
+		// A row's shape changes when what it depends on does, and when the row starts or stops having one of its own.
+		MaterialShapeChanges changes = m_shapeChanges ? std::move(*m_shapeChanges) : MaterialShapeChanges{};
+		changes.timed.clear();
+		changes.displacing.clear();
+		for (const auto& [row, shape] : shapes) {
+			if (shape.timed) changes.timed.push_back(row);
+			if (shape.bound > 0.0f) changes.displacing.emplace_back(row, shape.bound);
+			if (const auto before = m_rowShapes.find(row); before == m_rowShapes.end() || before->second != shape) changes.changed.push_back(row);
+		}
+		for (const auto& [row, shape] : m_rowShapes) {
+			if (!shapes.contains(row)) changes.changed.push_back(row);
+		}
+		changes.changedObjects.insert(changes.changedObjects.end(), m_shapeObjects.begin(), m_shapeObjects.end());
+		changes.rootRevision = m_publication->PostedRootRevision();
+		m_shapeObjects.clear();
+		m_rowShapes = std::move(shapes);
+		m_shapeChanges = std::move(changes);
 	}
 
 	void BrMaterialProgramTable::SetDynamicValue(uint32_t materialRow, const std::string& slot, std::optional<std::array<float, 4>> value) {
@@ -2051,6 +2120,10 @@ namespace br::render {
 
 	void BrMaterialProgramTable::SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value) {
 		m_runtime.SetObjectValue(objectId, slot, value);
+		const bool shapes = std::ranges::any_of(m_programs, [&](const auto& program) {
+			return !program->retired && std::ranges::find(program->shape.objectValues, slot) != program->shape.objectValues.end();
+		});
+		if (shapes) m_shapeObjects.insert(objectId);
 		m_dirty = true;
 	}
 
@@ -2126,8 +2199,9 @@ namespace br::render {
 	std::vector<org::modules::ShaderInterfaceResource> BrProgramHostPointResources() {
 		std::vector<org::modules::ShaderInterfaceResource> resources = BrProgramHostInterface().resources;
 		std::erase_if(resources, [](const org::modules::ShaderInterfaceResource& resource) {
-			return resource.name == program_res::InstanceRecords || resource.name == program_res::Footprints ||
-				resource.name == program_res::MeshStreams;
+			// The per-instance table stays: a point reads none of it (it has no scene id), but a slice with a per-frame value has the
+			// record load's code for both, and its pipeline declares what the code names.
+			return resource.name == program_res::Footprints || resource.name == program_res::MeshStreams;
 		});
 		return resources;
 	}

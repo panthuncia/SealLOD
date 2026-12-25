@@ -44,7 +44,7 @@
 //   Materials::Programs::Rows       MaterialsInstanceRow per instance
 //   Materials::Programs::Constants  the constant pool, 16 bytes a row
 //   Materials::Programs::Spans      MaterialBindingSpanEntry per binding role of an instance
-//   Materials::Programs::DynamicOffsets  uint per instance: the first row of its per-frame dynamic record in Dynamic, or ~0
+//   Materials::Programs::DynamicOffsets  two uints per instance (this post's record and the last's): the first row of its per-frame dynamic record in Dynamic, or ~0
 //   Materials::Programs::Dynamic    the per-frame dynamic records (ORGMaterials/MaterialDynamicRecord.h: presence mask, then the
 //                                   data in the program's per-frame layout), from SetDynamicValue (stage 3d), and the
 //                                   per-instance records (in the program's per-instance layout), from SetInstanceValue (3d2)
@@ -168,6 +168,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <ORGModuleServices/Modules/ModulePipelineService.h>
@@ -191,6 +192,7 @@
 #include <ORGMaterials/Graph/MaterialProviders.h>
 
 #include "BasicRenderer/Pipeline/MaterialBinKeys.h"
+#include "Integrations/Materials/Programs/BrMaterialShapes.h"
 #include "Interfaces/IResourceProvider.h"
 
 namespace br::render {
@@ -438,6 +440,10 @@ namespace br::render {
 		// when the source is not registered (MaterialOverlaySources). Uploaded with the next commit.
 		bool SetInstanceOverlay(uint64_t objectId, const ::org::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
 
+		// Acceptance domain, after a commit: the rows whose drawn shape follows time or changed with that commit's post
+		// (BrMaterialShapes.h), when any did since the last call or the rows that follow time or displace are not the same.
+		std::optional<MaterialShapeChanges> TakeShapeChanges() { return std::exchange(m_shapeChanges, std::nullopt); }
+
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
 		void SetFootprintSink(FootprintSink sink) { m_footprintSink = std::move(sink); }
@@ -544,6 +550,19 @@ namespace br::render {
 		bool m_proxyTried = false;
 		std::unordered_map<uint32_t, ::org::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
+		// The rows whose program can change the drawn shape (a displacement, a coverage the program runs or that reads a per-frame
+		// value), with what their shape depends on, as of the last post.
+		struct RowShape {
+			std::vector<uint32_t> key; // program, instance, repacks, displacement entry, buckets, the values its slices read
+			bool timed = false;
+			float bound = 0.0f;
+			bool operator==(const RowShape&) const = default;
+		};
+		std::unordered_map<uint32_t, RowShape> m_rowShapes;
+		std::unordered_map<uint32_t, uint32_t> m_rowRepacks; // material row: how often its instance was repacked in place
+		std::unordered_set<uint64_t> m_shapeObjects;         // objects whose per-instance values a coverage slice reads changed
+		std::optional<MaterialShapeChanges> m_shapeChanges;  // until TakeShapeChanges
+		void NoteShapes(std::unordered_map<uint32_t, RowShape> shapes);
 		std::vector<uint32_t> m_binRecordWords; // per bin (the bin buffers' capacity), from the runtime's BinRecordWords
 		bool m_dirty = false;
 

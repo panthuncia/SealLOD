@@ -677,6 +677,35 @@ void MaterialManager::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t,
 	});
 }
 
+std::uint64_t MaterialManager::ProgramStoragePost(const br::render::PublishedRendererState* state) const {
+	const auto materialsModule = std::atomic_load(&m_materialsModule);
+	const auto modules = state && materialsModule ? state->modules.payload.Get<br::render::PublishedModuleState>() : nullptr;
+	const auto* family = modules ? modules->Find(materialsModule->ProgramFamily(org::materials::ProgramBuffer::Dynamic)) : nullptr;
+	return family ? family->post : 0u;
+}
+
+void MaterialManager::PublishMaterialShapes(br::render::MaterialShapeChanges changes) {
+	std::unordered_map<uint32_t, uint32_t> ids; // the material of each row named
+	for (const uint32_t row : changes.timed) ids.try_emplace(row, UINT32_MAX);
+	for (const uint32_t row : changes.changed) ids.try_emplace(row, UINT32_MAX);
+	for (const auto& [row, bound] : changes.displacing) ids.try_emplace(row, UINT32_MAX);
+	{
+		RegistryLock registryLock(m_registryMutex);
+		for (const auto& [id, slot] : m_materialIDSlotMapping) {
+			if (const auto found = ids.find(slot); found != ids.end()) found->second = id;
+		}
+	}
+	const auto translate = [&](std::vector<uint32_t>& rows) {
+		for (uint32_t& row : rows) row = ids.at(row);
+		std::erase(rows, UINT32_MAX);
+	};
+	translate(changes.timed);
+	translate(changes.changed);
+	for (auto& [row, bound] : changes.displacing) row = ids.at(row);
+	std::erase_if(changes.displacing, [](const auto& entry) { return entry.first == UINT32_MAX; });
+	m_materialShapes->Publish(changes);
+}
+
 void MaterialManager::ScheduleDirtyMaterialFlush() {
 	bool expected = false;
 	if (!m_dirtyMaterialFlushScheduled.compare_exchange_strong(
@@ -2804,6 +2833,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 					: std::span<const uint32_t>{},
 			});
 		LogContentProgramStats(false);
+		if (auto shapes = m_programTable->TakeShapeChanges()) PublishMaterialShapes(std::move(*shapes));
 	}
 	unsigned int binsUsed = 0;
 	{

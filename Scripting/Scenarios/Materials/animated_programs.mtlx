@@ -1,0 +1,98 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!--
+    AnimatedShadows.cs: programs whose shape changes, for shadows and motion vectors.
+      M_cutout_time    a cutout that keeps the part of the card left of u = time / 16
+      M_cutout_value   the same with the per-frame dynamic value material.edge (default 0.25) as the edge
+      M_push_time      a displacement of time / 32 along the normal, 0 to 0.5
+      M_push_value     a displacement of the per-frame dynamic value material.push (default 0.125), 0 to 0.5
+    The factors are powers of two, so a held time and the equal dynamic value give the same floats.
+  -->
+  <nodegraph name="NG_cutout_time">
+    <texcoord name="uv" type="vector2" />
+    <extract name="u" type="float">
+      <input name="in" type="vector2" nodename="uv" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <time name="t" type="float" />
+    <multiply name="edge" type="float">
+      <input name="in1" type="float" nodename="t" />
+      <input name="in2" type="float" value="0.0625" />
+    </multiply>
+    <ifgreater name="keep" type="float">
+      <input name="value1" type="float" nodename="edge" />
+      <input name="value2" type="float" nodename="u" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="coverage" type="float" nodename="keep" />
+  </nodegraph>
+  <nodegraph name="NG_cutout_value">
+    <texcoord name="uv" type="vector2" />
+    <extract name="u" type="float">
+      <input name="in" type="vector2" nodename="uv" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <orgm_external name="edge" type="float">
+      <input name="name" type="string" value="material.edge" />
+      <input name="default" type="float" value="0.25" />
+    </orgm_external>
+    <ifgreater name="keep" type="float">
+      <input name="value1" type="float" nodename="edge" />
+      <input name="value2" type="float" nodename="u" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <output name="coverage" type="float" nodename="keep" />
+  </nodegraph>
+  <nodegraph name="NG_push_time">
+    <time name="t" type="float" />
+    <multiply name="scaled" type="float">
+      <input name="in1" type="float" nodename="t" />
+      <input name="in2" type="float" value="0.03125" />
+    </multiply>
+    <clamp name="push" type="float">
+      <input name="in" type="float" nodename="scaled" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="0.5" />
+    </clamp>
+    <output name="height" type="float" nodename="push" />
+  </nodegraph>
+  <nodegraph name="NG_push_value">
+    <orgm_external name="value" type="float">
+      <input name="name" type="string" value="material.push" />
+      <input name="default" type="float" value="0.125" />
+    </orgm_external>
+    <clamp name="push" type="float">
+      <input name="in" type="float" nodename="value" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="0.5" />
+    </clamp>
+    <output name="height" type="float" nodename="push" />
+  </nodegraph>
+
+  <orgm_slab name="paint" type="orgmsurface">
+    <input name="diffuse_albedo" type="color3" value="0.5, 0.3, 0.1" />
+    <input name="roughness" type="float" value="0.6" />
+  </orgm_slab>
+  <orgm_material name="M_cutout_time" type="material">
+    <input name="surface" type="orgmsurface" nodename="paint" />
+    <input name="coverage" type="float" nodegraph="NG_cutout_time" output="coverage" />
+    <input name="alpha_mode" type="string" value="mask" />
+    <input name="two_sided" type="boolean" value="true" />
+  </orgm_material>
+  <orgm_material name="M_cutout_value" type="material">
+    <input name="surface" type="orgmsurface" nodename="paint" />
+    <input name="coverage" type="float" nodegraph="NG_cutout_value" output="coverage" />
+    <input name="alpha_mode" type="string" value="mask" />
+    <input name="two_sided" type="boolean" value="true" />
+  </orgm_material>
+  <orgm_material name="M_push_time" type="material">
+    <input name="surface" type="orgmsurface" nodename="paint" />
+    <input name="displacement" type="float" nodegraph="NG_push_time" output="height" />
+  </orgm_material>
+  <orgm_material name="M_push_value" type="material">
+    <input name="surface" type="orgmsurface" nodename="paint" />
+    <input name="displacement" type="float" nodegraph="NG_push_value" output="height" />
+  </orgm_material>
+</materialx>
