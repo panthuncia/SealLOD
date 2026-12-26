@@ -786,7 +786,8 @@ fs::path AssetManifestPath()
 // 60's; the bump separates the caches made before the breaking API pass.
 // 62: OpenPBRMaterialParameters::transmissionThickness; the source's argument block is version 6 (a Community Shaders record's
 // subsurface).
-constexpr std::uint32_t kPayloadCacheVersion = 62u;
+// 63: which copy of the NIF the payload was made from (ImportedAssetPayload::cacheSourceVersion), after the content hash.
+constexpr std::uint32_t kPayloadCacheVersion = 63u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -2495,6 +2496,7 @@ bool WritePayloadCache(
     writer.String(normalizedCacheKey);
     writer.String(pathHash);
     writer.String(contentHash);
+    writer.String(payload.cacheSourceVersion);
     WriteStringVector(writer, textureSearchRoots);
     WriteObjectReyesAtlasCacheIdentity(writer, payload.objectReyesAtlasCacheIdentity);
 
@@ -2620,11 +2622,13 @@ bool WritePayloadCache(
 	return true;
 }
 
+// sourceVersion: the copy of the NIF the payload must have been made from; empty accepts any.
 std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     const fs::path& cachePath,
     const std::string& normalizedCacheKey,
     const std::string& pathHash,
     const std::string& contentHash,
+    std::string_view sourceVersion,
     bool loadMaterialTextures,
     std::string* loadedContentHash = nullptr,
     bool loadPrototypeGeometry = true)
@@ -2642,13 +2646,15 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     std::string fileKey;
     std::string filePathHash;
     std::string fileContentHash;
+    std::string fileSourceVersion;
     std::uint64_t converterFingerprint = 0;
     if (!reader.Pod(magic) || !reader.Pod(version) ||
         magic != 0x50524153u || version != kPayloadCacheVersion ||
         !reader.Pod(converterFingerprint) || converterFingerprint != br::generated::kNifConverterFingerprint ||
         !reader.String(fileKey) || !reader.String(filePathHash) || !reader.String(fileContentHash) ||
         fileKey != normalizedCacheKey || filePathHash != pathHash ||
-        (fileContentHash != contentHash && CacheContentFileKey(fileContentHash) != contentHash)) {
+        (fileContentHash != contentHash && CacheContentFileKey(fileContentHash) != contentHash) ||
+        !reader.String(fileSourceVersion) || (!sourceVersion.empty() && fileSourceVersion != sourceVersion)) {
         return std::nullopt;
     }
     if (loadedContentHash) {
@@ -2661,6 +2667,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     }
     USDLoader::ImportedAssetPayload payload;
     payload.cacheTextureSearchRoots = textureSearchRoots;
+    payload.cacheSourceVersion = std::move(fileSourceVersion);
     if (!ReadObjectReyesAtlasCacheIdentity(reader, payload.objectReyesAtlasCacheIdentity)) {
 		return std::nullopt;
 	}
@@ -2871,6 +2878,22 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     return payload;
 }
 
+// Tells a file from another put in its place, without reading it. For callers whose settings name no source version.
+std::string MeasureSourceVersion(const fs::path& path)
+{
+    std::error_code ec;
+    const fs::directory_entry entry(path, ec);
+    const auto size = entry.file_size(ec);
+    if (ec) {
+        return {};
+    }
+    const auto time = entry.last_write_time(ec);
+    if (ec) {
+        return {};
+    }
+    return "file:" + std::to_string(size) + ":" + std::to_string(time.time_since_epoch().count());
+}
+
 } // namespace
 
 std::optional<USDLoader::ImportedAssetPayload> TryLoadCachedImportedAsset(std::string cacheKey, const USDLoader::ImportSettings& settings, LoadTimingStats* stats)
@@ -2916,6 +2939,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadCachedImportedAsset(std::s
                 normalizedCacheKey,
                 pathHash,
                 fileContentKey,
+                settings.sourceVersion,
                 settings.loadMaterialTextures,
                 std::addressof(loadedContentHash),
                 settings.loadPrototypeGeometry)) {
@@ -2974,6 +2998,9 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
         spdlog::info("Skipping known non-renderable NIF '{}'", normalizedCacheKey);
         return std::nullopt;
     }
+
+    // Before the conversion reads the file: a file replaced meanwhile must not pass for the one converted here.
+    const std::string sourceVersion = settings.sourceVersion.empty() ? MeasureSourceVersion(filePath) : settings.sourceVersion;
 
     std::string errorMessage;
     const auto brniflyBegin = std::chrono::steady_clock::now();
@@ -3051,6 +3078,7 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
     }
     if (payload) {
 		payload->cacheTextureSearchRoots = textureSearchRoots;
+        payload->cacheSourceVersion = sourceVersion;
         if (objectReyesRequiresRuntimeAtlas) {
 			payload->objectReyesAtlasCacheIdentity = br::import::ObjectReyesAtlasCacheIdentity{
 				.schemaVersion = br::import::kObjectReyesAtlasCacheSchemaVersion,
@@ -3081,16 +3109,20 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
         bool preserveExistingFinalizedPayload = false;
         const bool payloadCacheable = payload->meshes.empty() == payload->parts.empty();
         if (!preBakeRequiresRecipePayload) {
-            auto existingPayload = TryLoadPayloadCache(finalizedCachePath, normalizedCacheKey, pathHash, effectiveContentHash, settings.loadMaterialTextures);
+            auto existingPayload = TryLoadPayloadCache(finalizedCachePath, normalizedCacheKey, pathHash, effectiveContentHash, {}, settings.loadMaterialTextures);
             if (existingPayload) {
                 payload = std::move(existingPayload);
-                reusedExisting = true;
+                // Made from another copy with this content: written again below under this copy's version, or every lookup would miss it.
+                reusedExisting = payload->cacheSourceVersion == sourceVersion;
+                payload->cacheSourceVersion = sourceVersion;
+            }
+            if (reusedExisting) {
                 RegisterCachedAsset(pathHash, finalizedCachePath);
                 spdlog::info(
                     "nif_meta_cache=existing game='{}' path='{}' content_hash='{}'",
                     normalizedCacheKey,
                     finalizedCachePath.string(),
-                effectiveContentHash);
+                    effectiveContentHash);
             }
         }
         if (!payloadCacheable) {
@@ -3160,9 +3192,13 @@ PreprocessResult PreprocessNifWithCacheKey(std::string filePath, std::string cac
         return result;
     }
 
-    auto payload = TryLoadCachedImportedAsset(normalizedCacheKey, settings, timing);
+    USDLoader::ImportSettings sourceSettings = settings;
+    if (sourceSettings.sourceVersion.empty()) {
+        sourceSettings.sourceVersion = MeasureSourceVersion(filePath);
+    }
+    auto payload = TryLoadCachedImportedAsset(normalizedCacheKey, sourceSettings, timing);
     if (!payload) {
-        payload = LoadImportedAssetWithCacheKey(std::move(filePath), normalizedCacheKey, settings, timing);
+        payload = LoadImportedAssetWithCacheKey(std::move(filePath), normalizedCacheKey, sourceSettings, timing);
     }
 
     result.cacheHit = timing->cacheHit;
@@ -3246,7 +3282,7 @@ bool FinalizeObjectReyesPayloadCache(
 	if (stagingCachePath.empty()) {
 		stagingCachePath = finalizedCachePath;
 	}
-	auto payload = TryLoadPayloadCache(stagingCachePath, normalizedCacheKey, pathHash, stagingContentHash, false);
+	auto payload = TryLoadPayloadCache(stagingCachePath, normalizedCacheKey, pathHash, stagingContentHash, {}, false);
 	if (!payload) {
 		if (failureReason) *failureReason = "staging payload could not be reopened";
 		return false;

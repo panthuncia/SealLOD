@@ -20,6 +20,7 @@
 #include <mutex>
 #include <new>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -130,7 +131,7 @@ struct ParsedDocument {
 	uint64_t nextIdleSequence = 0;
 	uint64_t idleViewBytes = 0;
 
-	// The file's CLod cache identity: its name and a hash of its JSON and its buffers' sizes.
+	// The file's CLod cache identity: its name and a hash of its JSON and its buffers' content.
 	std::string sourceIdentifier;
 	// Where it was read from (stage 6: material images are read from it when the colour-weighted texture term is on).
 	std::filesystem::path sourcePath;
@@ -693,6 +694,116 @@ void LogDeclaredExtensions(const json& gltf, const std::string& filePath) {
 	}
 }
 
+// Buffer content hashes
+
+// Hashes a span of a file. 32 bytes at a time: a large scene's buffers are tens of gigabytes.
+uint64_t HashFileSpan(const std::filesystem::path& path, uint64_t offset, uint64_t length) {
+	constexpr uint64_t kBlockBytes = uint64_t{ 64 } << 20;
+	std::array<uint64_t, 4> lanes{ 0x9E3779B185EBCA87ull, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x85EBCA77C2B2AE63ull };
+	std::vector<uint8_t> block;
+	for (uint64_t done = 0; done < length;) {
+		const uint64_t bytes = (std::min)(kBlockBytes, length - done);
+		block.assign(static_cast<size_t>((bytes + 31u) & ~uint64_t{ 31 }), 0u); // the last stripe is padded with zeros
+		ReadFileRangeInto(path, offset + done, bytes, [&](size_t) { return block.data(); });
+		for (size_t at = 0; at < block.size(); at += 32u) {
+			std::array<uint64_t, 4> words;
+			std::memcpy(words.data(), block.data() + at, sizeof(words));
+			for (size_t lane = 0; lane < lanes.size(); ++lane) {
+				lanes[lane] = (lanes[lane] ^ words[lane]) * 0x9E3779B97F4A7C15ull;
+				lanes[lane] ^= lanes[lane] >> 32;
+			}
+		}
+		done += bytes;
+	}
+	return HashBytes(HashBytes(kFnvOffsetBasis, lanes.data(), sizeof(lanes)), &length, sizeof(length));
+}
+
+// Content hashes of the buffers this cache root has seen, by path and span, each valid while its file keeps its size and write time.
+// So only a new or changed buffer is read: a later load asks for the file's size and time and nothing else.
+class BufferContentHashes {
+public:
+	static BufferContentHashes& Get() {
+		static BufferContentHashes hashes;
+		return hashes;
+	}
+
+	uint64_t HashOf(const std::filesystem::path& path, uint64_t offset, uint64_t length) {
+		const auto key = Key(path, offset, length);
+		const auto stamp = Measure(path);
+		{
+			std::lock_guard lock(m_mutex);
+			if (const auto known = m_entries.find(key); stamp && known != m_entries.end() && known->second.stamp == *stamp) {
+				return known->second.hash;
+			}
+		}
+		const auto begin = std::chrono::steady_clock::now();
+		const uint64_t hash = HashFileSpan(path, offset, length);
+		spdlog::info("glTF: hashed {} MiB of {} in {} ms (once per version of the file)", length >> 20, path.string(),
+			std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
+		// A file written to meanwhile is hashed again next time.
+		if (stamp && Measure(path) == stamp) {
+			std::lock_guard lock(m_mutex);
+			m_entries.insert_or_assign(key, Entry{ *stamp, hash });
+			Append(key, Entry{ *stamp, hash });
+		}
+		return hash;
+	}
+
+private:
+	struct Stamp {
+		uint64_t size = 0;
+		int64_t writeTime = 0;
+		bool operator==(const Stamp&) const = default;
+	};
+	struct Entry {
+		Stamp stamp;
+		uint64_t hash = 0;
+	};
+
+	BufferContentHashes() : m_file(GetCacheFilePath(L"buffer_hashes.tsv", L"gltf")) {
+		std::ifstream in(m_file, std::ios::binary);
+		// "<hash> <size> <write time>\t<offset> <length> <path>": the last line of a key holds.
+		for (std::string line; std::getline(in, line);) {
+			const auto tab = line.find('\t');
+			if (tab == std::string::npos) continue;
+			Entry entry;
+			std::istringstream values(line.substr(0, tab));
+			if (!(values >> std::hex >> entry.hash >> std::dec >> entry.stamp.size >> entry.stamp.writeTime)) continue;
+			m_entries.insert_or_assign(line.substr(tab + 1), entry);
+		}
+	}
+
+	static std::string Key(const std::filesystem::path& path, uint64_t offset, uint64_t length) {
+		std::error_code ec;
+		const auto absolute = std::filesystem::absolute(path, ec);
+		const auto text = (ec ? path : absolute).lexically_normal().u8string();
+		return std::to_string(offset) + " " + std::to_string(length) + " " + std::string(text.begin(), text.end());
+	}
+
+	static std::optional<Stamp> Measure(const std::filesystem::path& path) {
+		std::error_code ec;
+		const std::filesystem::directory_entry entry(path, ec);
+		const auto size = entry.file_size(ec);
+		if (ec) return std::nullopt;
+		const auto time = entry.last_write_time(ec);
+		if (ec) return std::nullopt;
+		return Stamp{ static_cast<uint64_t>(size), static_cast<int64_t>(time.time_since_epoch().count()) };
+	}
+
+	void Append(const std::string& key, const Entry& entry) {
+		char values[80];
+		std::snprintf(values, sizeof(values), "%016llx %llu %lld\t", static_cast<unsigned long long>(entry.hash),
+			static_cast<unsigned long long>(entry.stamp.size), static_cast<long long>(entry.stamp.writeTime));
+		std::ofstream out(m_file, std::ios::binary | std::ios::app);
+		out << values + key + "\n" << std::flush;
+		if (!out) spdlog::warn("glTF: could not write '{}': the next run hashes this buffer again", m_file.string());
+	}
+
+	std::filesystem::path m_file;
+	std::mutex m_mutex;
+	std::unordered_map<std::string, Entry> m_entries;
+};
+
 // Document parsing
 
 ParsedDocument ParseDocument(const std::string& filePath) {
@@ -849,10 +960,13 @@ ParsedDocument ParseDocument(const std::string& filePath) {
 		doc.buffers.push_back(std::move(source));
 	}
 
-	// External buffers are named by the JSON but their bytes are not hashed (30 GB for a large scene): their sizes stand
-	// in, so a buffer replaced with different content of the same size keeps the old cache.
+	// The content of the buffers outside the JSON too: an export can move vertices without changing a byte of the JSON or a size.
 	for (const auto& buffer : doc.buffers) {
 		contentHash = HashBytes(contentHash, &buffer.fileLength, sizeof(buffer.fileLength));
+		if (buffer.backing == BufferBacking::FileSpan) {
+			const uint64_t bufferHash = BufferContentHashes::Get().HashOf(buffer.filePath, buffer.fileOffset, buffer.fileLength);
+			contentHash = HashBytes(contentHash, &bufferHash, sizeof(bufferHash));
+		}
 	}
 	char hashText[17];
 	std::snprintf(hashText, sizeof(hashText), "%016llx", static_cast<unsigned long long>(contentHash));

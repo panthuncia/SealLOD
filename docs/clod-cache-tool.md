@@ -104,13 +104,17 @@ the CLod cache at its directory, but the renderer's other caches (shaders) stay 
 
 ### What makes a cache portable
 
-A glTF's CLod identity is `gltf://<file name>#<hash>`. The hash covers its JSON and its buffers' sizes; it does not
-use the file's path. As a result:
+A glTF's CLod identity is `gltf://<file name>#<hash>`. The hash covers its JSON and its buffers' content (external
+files, and a `.glb`'s own binary chunk); it does not use the file's path. As a result:
 
 - The scene and the cache can each be moved or copied.
 - Editing the glTF changes the identity, and the loader warns that every primitive will rebuild.
-- External buffers are not hashed, because that would mean 30 GB for Zorah. A buffer replaced in place with content
-  of the same size keeps the old cache.
+- Editing a buffer changes the identity too, whether or not its size changes.
+
+Buffers are read for this once (30 GB for Zorah). `gltf/buffer_hashes.tsv` under the cache root remembers each
+buffer's hash under its path, size and write time, so a later load reads no buffer. A scene that was moved, or a cache
+used on another machine, hashes the buffers once more and finds the same entries. Entries built before 2026-12-26 have
+the older identity, without the content, and rebuild.
 
 Textures that stream from their files are versioned by size and write time.
 

@@ -32,6 +32,11 @@ struct ImportSettings {
 	// uses the CLod data, so an import nothing inspects can leave them out. Cached NIFs
 	// only: a fresh import has to build this data to cache it.
 	bool loadPrototypeGeometry = true;
+	// Which copy of the source file this is, as the host's file lookup tells it without reading the file (an archive entry's
+	// place, or a loose file's size and write time). NIF only, for now: a cached payload made from another copy is not used. Every
+	// process that shares the cache must state the same version for the same file. Empty: an import measures the file it is given,
+	// and a cache lookup, which has no file, takes the newest payload of the path.
+	std::string sourceVersion;
 	// What the scene's files do not say about themselves (br/Assets/Import/ImportProfile.h). glTF only, for now.
 	std::shared_ptr<const br::import::ImportProfile> profile;
 	// The source's CLod cache identity a scene cache was built from. A different one means the scene changed since, and

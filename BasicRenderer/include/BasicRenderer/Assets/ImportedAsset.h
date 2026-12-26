@@ -30,6 +30,7 @@ struct ImportedAssetPayload {
 	std::vector<RenderablePartPayload> parts;
 	std::optional<br::import::ObjectReyesAtlasCacheIdentity> objectReyesAtlasCacheIdentity;
 	std::vector<std::string> cacheTextureSearchRoots;
+	std::string cacheSourceVersion; // ImportSettings::sourceVersion of the file a cached NIF payload was made from
 };
 
 } // namespace br::import
