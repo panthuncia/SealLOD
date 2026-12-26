@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -29,6 +28,8 @@
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usd/usdShade/tokens.h>
 
+#include <spdlog/spdlog.h>
+
 #include <ORGMaterials/Graph/MaterialNodeDefs.h>
 #include <ORGMaterials/Graph/MaterialSurfaceShaders.h>
 
@@ -50,11 +51,6 @@ namespace USDLoader {
 
 		const pxr::TfToken kMtlxContext("mtlx");
 		constexpr std::string_view kPreviewSurfaceDef = "ND_UsdPreviewSurface_surfaceshader";
-
-		std::string Lower(std::string text) {
-			std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			return text;
-		}
 
 		// Whether the prim or an ancestor carries BRNifly's metadata (customData keys "brnifly:..."; the converted NIF's root has
 		// brnifly:sourcePath): SARP's content, which keeps its descriptions (W139).
@@ -151,13 +147,15 @@ namespace USDLoader {
 						node.inputs.push_back(std::move(*in));
 					}
 				}
-				// open_pbr_surface's own radius is one unit of the stage: said where it is not a metre and subsurface is on.
+				// The surface's own radius is one unit of the stage: said where it is not a metre and subsurface is on.
 				const auto authored = [&](std::string_view name) {
 					return std::ranges::any_of(node.inputs, [&](const ProceduralInput& in) { return in.name == name; });
 				};
 				const double metres = pxr::UsdGeomGetStageMetersPerUnit(shader.GetPrim().GetStage());
 				if (metres != 1.0 && nodedef.starts_with("ND_open_pbr_surface") && authored("subsurface_weight") && !authored("subsurface_radius"))
 					node.inputs.push_back(ValueInput("subsurface_radius", { metres }));
+				if (metres != 1.0 && nodedef.starts_with("ND_standard_surface") && authored("subsurface") && !authored("subsurface_radius"))
+					node.inputs.push_back(ValueInput("subsurface_radius", { metres, metres, metres }));
 				m_g.nodes[0] = std::move(node);
 			}
 
@@ -217,8 +215,24 @@ namespace USDLoader {
 				}
 				std::optional<std::vector<double>> numbers = Numbers(value);
 				if (!numbers) throw Unmapped(where + " input '" + name + "' holds a " + value.GetTypeName());
+				if (wanted == BaseType::Color3 || wanted == BaseType::Color4) ToWorkingSpace(*numbers, attr, name, where);
 				// A colour3 input authored as a colour4 or a scalar broadcast: the walker checks the count against the definition.
 				return ValueInput(name, std::move(*numbers));
+			}
+
+			// A colour constant from its attribute's colour space to the working space, which a network's values are in. A name the
+			// materials module does not know leaves the value as it is.
+			static void ToWorkingSpace(std::vector<double>& colour, const pxr::UsdAttribute& attr, const std::string& name, const std::string& where) {
+				const std::string stated = attr.GetColorSpace().GetString();
+				if (stated.empty() || colour.size() < 3u) return;
+				const std::optional<org::materials::graph::ColorSpace> space = org::materials::graph::ParseColorSpace(stated);
+				if (!space) {
+					spdlog::warn("USD material {} input '{}': unknown colour space '{}'; the value is taken as linear", where, name, stated);
+					return;
+				}
+				if (org::materials::graph::IsIdentityColorSpace(*space)) return;
+				const std::array<double, 3> rgb = org::materials::graph::DecodeToWorking(*space, { colour[0], colour[1], colour[2] });
+				std::copy(rgb.begin(), rgb.end(), colour.begin());
 			}
 
 			// A link to output `output` of `producer` for a consumer taking `wanted`.
@@ -681,9 +695,9 @@ namespace USDLoader {
 	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network) {
 		std::vector<MaterialNetworkImage> images;
 		ProceduralGraph files = network; // the visitor takes the graph to edit
-		org::materials::graph::VisitProceduralFiles(files, [&](ProceduralInput& in, org::materials::graph::ColorSpace) {
+		org::materials::graph::VisitProceduralFiles(files, [&](ProceduralInput& in, org::materials::graph::ColorSpace space) {
 			if (in.text.empty()) return;
-			const bool srgb = Lower(in.colorspace).find("srgb") != std::string::npos;
+			const bool srgb = space == org::materials::graph::ColorSpace::SrgbRec709;
 			const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
 			if (std::none_of(images.begin(), images.end(), same)) images.push_back({ .file = in.text, .srgb = srgb, .redOnly = true });
 		});

@@ -13,9 +13,10 @@
 //     ND_gltf_pbr_surfaceshader, ND_UsdPreviewSurface_surfaceshader) or UsdPreviewSurface is a Network source: the shader and
 //     every node upstream of it, as org::materials::graph::ProceduralGraph nodes, which org::materials::graph::BuildSurfaceNetwork walks through the node
 //     table. A node whose id is a MaterialX definition (ND_*) is that node, its inputs the network's (a connection, an interface
-//     input's value, or a value; a file input's colour space is its attribute's colorSpace). UsdPreviewSurface's own nodes are
-//     written as MaterialX's definitions implement them (bxdf/usd_preview_surface.mtlx): UsdUVTexture is an image (its wrap
-//     modes, fallback, scale and bias) whose outputs are extracted per channel; UsdPrimvarReader_* is a geompropvalue;
+//     input's value, or a value; a file input's colour space is its attribute's colorSpace, and a colour value is
+//     converted from it). UsdPreviewSurface's own nodes are written as MaterialX's definitions implement them
+//     (bxdf/usd_preview_surface.mtlx): UsdUVTexture is an image (its wrap modes, fallback, scale and bias) whose outputs are extracted
+//     per channel; UsdPrimvarReader_* is a geompropvalue;
 //     UsdTransform2d is scale, rotate2d and offset (MaterialX's IMP_UsdTransform2d), conjugated by the importer's flip of v.
 //   - A displacement is not one of the network's nodes: a height texture with a scale and a bias (ReadMaterialNetworkDisplacement)
 //     goes to the row's height map and range, which object Reyes bakes to its atlas, and the program reads the atlas. On a
@@ -58,8 +59,8 @@ namespace USDLoader {
 	// ReadUsdDisplacement's (USDMaterialShaders.h).
 	void ApplyMaterialNetworkDisplacement(const MaterialNetworkDisplacement& displacement, MaterialDescription& row);
 
-	// The images a network reads: each image node's `file` value, in node order, once each, and whether its colour space is sRGB
-	// (srgb_texture: the importer loads it as an sRGB texture, as the program reads it).
+	// The images a network reads: each image node's `file` value, in node order, once each, and whether the node reads it as sRGB
+	// Rec.709 (a colour tagged srgb_texture): the importer then loads it as an sRGB texture. The program decodes any other space.
 	struct MaterialNetworkImage {
 		std::string file;
 		bool srgb = false;

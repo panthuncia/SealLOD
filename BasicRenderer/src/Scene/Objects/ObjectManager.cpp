@@ -36,6 +36,13 @@
 
 namespace {
 
+// A skinned placement's stable identity. The wind takes its phase from it, so the parts of one object (a tree's trunk and
+// foliage, each with a skinning type of its own) must get the same one: the type is no part of it.
+std::uint32_t SkinnedPlacementStableID(std::uint64_t stableGroupID, std::uint32_t transformIndex)
+{
+	return static_cast<std::uint32_t>((stableGroupID ^ (stableGroupID >> 32u)) * 747796405u + transformIndex * 2891336453u);
+}
+
 org::clod::BoundingSphere FitBoundingSpheres(std::span<const org::clod::BoundingSphere> spheres)
 {
 	org::clod::BoundingSphere result{};
@@ -2563,9 +2570,7 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 				pending.placement.instanceTransformIndex = static_cast<std::uint32_t>(
 					instanceTransformRange.offset / sizeof(PerInstanceTransformCB)) + transformIndex;
 				pending.placement.skinningTypeSlot = type.slot;
-				const std::uint64_t stable = group.stableGroupID;
-				pending.placement.stableSceneID = static_cast<std::uint32_t>(
-					(stable ^ (stable >> 32u)) * 747796405u + transformIndex * 2891336453u + type.slot * 277803737u);
+				pending.placement.stableSceneID = SkinnedPlacementStableID(group.stableGroupID, transformIndex);
 				pending.placement.localBoundingSphere = type.bounds.sphere;
 				pending.placement.boundsScale = type.scale;
 				transaction.skinnedAssemblyPlacements.push_back(pending);
@@ -3444,8 +3449,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 					SkinnedAssemblyPlacementGPU placement{};
 					placement.instanceTransformIndex = transformBase + local;
 					placement.skinningTypeSlot = type.slot;
-					const std::uint64_t stable = stableGroupID;
-					placement.stableSceneID = static_cast<std::uint32_t>((stable ^ (stable >> 32u)) * 747796405u + local * 2891336453u + type.slot * 277803737u);
+					placement.stableSceneID = SkinnedPlacementStableID(stableGroupID, local);
 					placement.generation = 1u;
 					placement.localBoundingSphere = type.bounds.sphere;
 					placement.boundsScale = type.scale;

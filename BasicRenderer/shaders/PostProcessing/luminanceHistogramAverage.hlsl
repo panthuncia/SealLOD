@@ -91,7 +91,8 @@ void CSMain(
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         // No further than the new value: after a frame longer than a second, a factor above one overshoots, below zero when
         // the scene is darker.
-        float adaptedLum = lerp(lumLastFrame, weightedAvgLum, saturate(perFrame.deltaTime));
+        // Without a last value (the buffer starts at 0, which no average is) there is nothing to adapt from.
+        float adaptedLum = lumLastFrame > 0.0f ? lerp(lumLastFrame, weightedAvgLum, saturate(perFrame.deltaTime)) : weightedAvgLum;
 
         // store updated adapted luminance
         s_target[0] = adaptedLum;

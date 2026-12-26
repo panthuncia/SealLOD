@@ -195,6 +195,9 @@ private:
 	void RecordTextureDirtyReason(const char* reason);
 	void QueueTextureImageTableMetadata(const std::shared_ptr<TextureAsset>& texture);
 	void FlushPendingTextureImageTableMetadata();
+	// Lets go of the images of destroyed textures, a share of the rows per drain. A published table owns the images of its own
+	// rows, so an image stays until the last frame that reads such a table has retired.
+	void RetireDeadTextureImageRows();
 	void AppendTextureDisplayGates(const TextureAsset& texture,
 		const TextureAsset::PublishedBindingSnapshot& published,
 		std::vector<br::render::ArtifactIntent>& intents);
@@ -208,6 +211,9 @@ private:
 	br::render::VersionedGpuBufferJournal m_textureImageTableJournal{ sizeof(TextureStreamingGPUInfo) };
 	std::shared_ptr<br::render::VersionedBufferFamily> m_textureImageTableFamily;
 	std::shared_ptr<const org::BindingTableVersion> m_textureImageBindings;
+	// The texture of each written row, and where the next sweep for destroyed ones starts. Worker drain only.
+	std::vector<std::pair<std::uint32_t, std::weak_ptr<TextureAsset>>> m_textureImageRowOwners;
+	std::size_t m_textureImageRowSweep = 0;
 	std::mutex m_pendingTextureImageTableMetadataMutex;
 	std::vector<std::weak_ptr<TextureAsset>> m_pendingTextureImageTableMetadata;
 	std::unordered_set<std::uint32_t> m_pendingTextureImageTableMetadataIDs;
@@ -262,6 +268,8 @@ private:
 		br::texturestreaming::Pace pace{};
 		uint32_t pendingTop = br::texturestreaming::kNoWindow;         // asked for, not resident yet
 		uint32_t pendingTicks = 0;
+		uint32_t loadFailures = 0;                                     // window changes failed in a row
+		uint32_t retryTicks = 0;                                       // ticks until the next one may start
 		uint32_t wantedTop = 0;                                        // the last tick's choice, for the stats
 		bool visible = false;
 		// Bytes of the window from each top, for the shape they were computed for.

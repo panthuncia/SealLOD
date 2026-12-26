@@ -9,8 +9,8 @@
 // include/slab/formSurface.hlsli; any lighting class, a runtime branch between the simple closure and the general form), and a
 // light's contribution is the deferred light loop's own: LightingSurfaceEvaluate times the incident radiance. Selection's
 // importance is FormSurfaceMakeGuide's mixture (every contributing closure has support); the guide's per-light term is the exact
-// contribution, so the guide has no faster term
-// (StochasticHostGuideFast is false) and no per-pixel context. The demodulation albedos are the DiffuseAlbedo and SpecularAlbedo
+// contribution of the surface it loads, so the guide has no faster term (StochasticHostGuideFast is false). A transmitting pixel
+// loaded as its one-slab projection, which has no transmission, adds a term for the light from behind. The demodulation albedos are the DiffuseAlbedo and SpecularAlbedo
 // inputs at the pixel, the slab's summed directional albedos (P4.7); demodulation and remodulation divide and multiply by the
 // same values, so the mean does not depend on them.
 //
@@ -24,7 +24,8 @@
 //   StochasticHostSurface StochasticHostSurfaceWithNormal(surface, float3 normal)
 //   bool StochasticHostEvaluateLight(surface, light, out float3 diffuse, out float3 specular)   unshadowed; false out of range
 //   bool StochasticHostLightImportance(surface, light, out float value)   selection's cheap stand-in; false where it is 0
-//   StochasticHostGuideContext, StochasticHostMakeGuideContext(surface)   the guide's per-pixel terms (none)
+//   StochasticHostGuideContext, StochasticHostMakeGuideContext(surface)   the guide's per-pixel terms (the light from behind)
+//   bool StochasticHostSurfaceTransmits(surface)          whether light from behind the surface can reach the viewer
 //   bool StochasticHostGuideFast(surface, bool farField)  whether the guide's fast term matches the full one here (never)
 //   bool StochasticHostEvaluateLightGuide(surface, context, light, bool fast, out diffuse, out specular, out float3 incident,
 //       out float3 toLight)                               the guide's term, the light's incident radiance and direction
@@ -183,15 +184,43 @@ bool StochasticHostLightImportance(StochasticHostSurface surface, LightInfo ligh
     return value > 0.0f;
 }
 
-// ---- The guide's term (stochasticGuide.hlsl): the exact contribution. It needs nothing per pixel beyond the surface.
+// ---- The guide's term (stochasticGuide.hlsl): the exact contribution of the loaded surface, and for a transmitting pixel loaded as
+// its one-slab projection a term for the transmitted light. Shading writes a lobe whose guide is 0 as 0, so without it a pixel lit
+// only from behind would lose its light.
+
+// The encoder sets the header's bit for diffuse and specular transmission and for thin sheets (surfaceRecord.hlsli).
+bool StochasticHostSurfaceTransmits(StochasticHostSurface surface)
+{
+    return (FormSurfaceHeader(uint2(surface.fragment.pixelCoords)) & MATERIALS_HEADER_TRANSMISSION) != 0u;
+}
 
 struct StochasticHostGuideContext
 {
+    float3 behindAlbedo; // what the light from behind is weighted by; 0 where the surface's own response has all of the light
 };
 
+// Diffuse, as raster's transmission lobe is, by the albedo the denoiser divides by: the stored projection has no transmission albedo,
+// and in the guide's domain (demodulated) the term is then the irradiance on the far side.
 StochasticHostGuideContext StochasticHostMakeGuideContext(StochasticHostSurface surface)
 {
-    return (StochasticHostGuideContext)0;
+#if FORM_SURFACE_COMPLEX
+    const bool projected = surface.formSurface.lightingClass == MATERIALS_LIGHTING_SIMPLE; // a tree wider than the permutation's
+#else
+    const bool projected = true;
+#endif
+    StochasticHostGuideContext context;
+    context.behindAlbedo = projected && StochasticHostSurfaceTransmits(surface)
+        ? max(surface.fragment.diffuseColor, STOCHASTIC_DEMODULATION_FLOOR) : 0.0f.xxx;
+    return context;
+}
+
+// The least cosine of the term for the light from behind: a transmitting closure's own normal can have a light behind it that the
+// projection's normal has in front.
+static const float STOCHASTIC_BR_BEHIND_MIN_COSINE = 0.05f;
+
+float3 StochasticBrGuideBehind(StochasticHostSurface surface, StochasticHostGuideContext context, float3 toLight, float3 radiance)
+{
+    return context.behindAlbedo * radiance * (max(-dot(surface.fragment.normalWS, toLight), STOCHASTIC_BR_BEHIND_MIN_COSINE) * (1.0f / STOCHASTIC_PI));
 }
 
 // There is one term, the exact one, so the guide never takes a fast one (a constant: the guide compiles one walk).
@@ -213,10 +242,10 @@ bool StochasticHostEvaluateLightGuide(StochasticHostSurface surface, StochasticH
         return false;
     }
     const DirectLightContribution contribution = StochasticBrSlabContribution(data, surface);
-    diffuse = contribution.diffuse;
     specular = contribution.specular;
     incident = LightIncidentRadiance(data);
     toLight = data.lightToFrag;
+    diffuse = contribution.diffuse + StochasticBrGuideBehind(surface, context, toLight, incident);
     return true;
 }
 
@@ -231,7 +260,7 @@ void StochasticHostEvaluateDirectionalGuide(StochasticHostSurface surface, Stoch
     data.attenuation = 1.0f;
     data.spotAttenuation = 1.0f;
     const DirectLightContribution contribution = StochasticBrSlabContribution(data, surface);
-    diffuse = contribution.diffuse;
+    diffuse = contribution.diffuse + StochasticBrGuideBehind(surface, context, toLight, radiance.xxx);
     specular = contribution.specular;
 }
 

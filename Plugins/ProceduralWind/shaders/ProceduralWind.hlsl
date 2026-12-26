@@ -341,7 +341,7 @@ struct DynamicWindVisibleSkeletonGPU {
 };
 struct WindIndirectCommandGPU { uint typeId, pad0, pad1; uint3 dispatch; };
 struct WindAllocationRecordGPU {
-	uint processedCount, previousAcceptedCount, acceptedCount, typeMatrixBase, baseTypeId;
+	uint previousAcceptedCount, acceptedCount, typeMatrixBase, baseTypeId;
 };
 
 bool WindCandidateHigherPriority(WindActiveInstanceGPU left, WindActiveInstanceGPU right)
@@ -362,7 +362,9 @@ void ResetWindTransientCS(uint3 tid : SV_DispatchThreadID)
         OrgSkinningInstanceInfo info = infos[slot];
         // Invalidate the current-frame lookup without discarding the palette
         // address and placement identity needed as history by the build pass.
+        // Only the last frame's palette is history: an older one's memory has other instances' matrices since.
         if (info.boneCount != 0u) info.flags |= WindHistoryValidFlag;
+        else info.flags &= ~WindHistoryValidFlag;
         info.boneCount = 0u;
         infos[slot] = info;
 		RWStructuredBuffer<uint> membership = ResourceDescriptorHeap[WT_VISIBLE_SKELETON_MEMBERSHIP];
@@ -765,8 +767,14 @@ void BuildWindCommandsCS(uint3 tid : SV_DispatchThreadID)
             continue;
         }
 
+		// The accepted instances follow the early phase's, over candidates it demoted (copied out by then). The ranges can overlap,
+		// so this one thread moves them, in ascending order.
+		if (processedCount != previousAcceptedCount) {
+			for (uint i = 0u; i < acceptedCount; ++i)
+				activeInstances[type.bucketBase + previousAcceptedCount + i] = activeInstances[type.bucketBase + processedCount + i];
+		}
+
 		const uint typeMatrixBase = allocatedBones;
-		allocationRecord.processedCount = processedCount;
 		allocationRecord.previousAcceptedCount = previousAcceptedCount;
 		allocationRecord.acceptedCount = acceptedCount;
 		allocationRecord.typeMatrixBase = typeMatrixBase;
@@ -802,13 +810,12 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	const WindAllocationRecordGPU allocation = allocationRecords[typeId];
 	if (newInstanceIndex >= allocation.acceptedCount) continue;
 
-	const uint sourceBucketIndex = type.bucketBase + allocation.processedCount + newInstanceIndex;
-	const uint destinationBucketIndex = type.bucketBase + allocation.previousAcceptedCount + newInstanceIndex;
-	WindActiveInstanceGPU active = activeInstances[sourceBucketIndex];
+	const uint bucketIndex = type.bucketBase + allocation.previousAcceptedCount + newInstanceIndex;
+	WindActiveInstanceGPU active = activeInstances[bucketIndex];
 	const uint matrixOffset = allocation.typeMatrixBase + newInstanceIndex * type.boneCount;
 	active.transformOffsetMatrices = WT_TRANSFORM_BASE + matrixOffset;
 	active.inverseSkinOffsetMatrices = WT_INVERSE_BASE + matrixOffset;
-	activeInstances[destinationBucketIndex] = active;
+	activeInstances[bucketIndex] = active;
 
 	const OrgSkinningInstanceInfo source = infos[type.sourceSkinningSlot];
 	const uint transientSlot = WindTransientSlotBase + active.instanceTransformIndex;

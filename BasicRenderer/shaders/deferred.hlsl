@@ -224,9 +224,10 @@ float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surfa
     RWTexture2D<float4> irradiance = ResourceDescriptorHeap[SS_SUBSURFACE_IRRADIANCE_UAV];
     RWTexture2D<uint4> parameters = ResourceDescriptorHeap[SS_SUBSURFACE_PARAMETERS_UAV];
     SlabSurfaceClosure closure;
+    uint closureIndex;
     uint4 words;
     float w;
-    if (!FormSurfaceSubsurfaceOf(surface, header, pixel, closure, words, w))
+    if (!FormSurfaceSubsurfaceOf(surface, header, pixel, closure, closureIndex, words, w))
     {
         irradiance[pixel] = 0.0f.xxxx;
         parameters[pixel] = 0u.xxxx;
@@ -262,6 +263,8 @@ float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surfa
             transmitted += DeferredSubsurfaceTransmittedLight(lightIndex, perFrame.sunLightIndex, fragment.fragPosWorldSpace, n, profile.d,
                 pixelWorldSize);
         }
+        // The lit diffuse has the closure's area weight and covers; the light through the object takes them here.
+        transmitted *= FormSurfaceSubsurfaceTransfer(surface, closureIndex);
         E += transmitted;
         added = w * profile.energy * transmitted;
     }

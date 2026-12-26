@@ -40,6 +40,10 @@ void IndirectCommandBufferManager::Shutdown() {
     }
     if (m_buildScope.Valid()) m_buildScope.CancelAndWait();
     m_activeDrawObserver.reset();
+    {
+        std::lock_guard lock(m_submissionCacheMutex);
+        m_admittedRoot = {};
+    }
     m_rendererStateRequests = nullptr;
     m_uploadService = nullptr;
 }
@@ -102,6 +106,35 @@ void IndirectCommandBufferManager::ReleaseRetiredViews(std::uint64_t publishedRo
     for (const auto& address : released) m_submittedArtifacts.erase(address);
 }
 
+bool IndirectCommandBufferManager::RetireFailedRoot() {
+    const auto ended = [this](const br::render::ArtifactVersionHandle& handle) {
+        const auto readiness = m_rendererStateRequests->Snapshot(handle.version).readiness;
+        return readiness == br::render::ArtifactReadiness::Failed ||
+            readiness == br::render::ArtifactReadiness::Cancelled ||
+            readiness == br::render::ArtifactReadiness::Superseded;
+    };
+    std::lock_guard lock(m_submissionCacheMutex);
+    if (!m_admittedRoot) return false;
+    if (m_admittedRootRevision.load(std::memory_order_relaxed) <=
+        m_publishedRootRevision.load(std::memory_order_acquire)) {
+        m_admittedRoot = {};
+        return false;
+    }
+    if (!ended(m_admittedRoot)) return false;
+    // The root may have failed because an artifact it depends on did.
+    std::erase_if(m_submittedArtifacts, [&](const auto& entry) {
+        if (!ended(entry.second.handle)) return false;
+        ++m_failedBuilds[entry.first];
+        return true;
+    });
+    const auto failures = m_failedRootBuilds.fetch_add(1, std::memory_order_acq_rel) + 1u;
+    spdlog::warn("Indirect state revision {} failed to build ({} in a row); building it again",
+        m_admittedRoot.version.revision, failures);
+    m_admittedRoot = {};
+    m_admittedRootRevision.store(0, std::memory_order_release);
+    return true;
+}
+
 void IndirectCommandBufferManager::UpdateBuffersForWorkload(const DrawWorkloadKey& workloadKey, unsigned int numDraws) {
     RequestWorkloadCount(workloadKey, numDraws);
 }
@@ -148,6 +181,9 @@ void IndirectCommandBufferManager::SetRendererStateServices(
     if (m_rendererStateRequests != requests) {
         std::lock_guard lock(m_submissionCacheMutex);
         m_submittedArtifacts.clear();
+        // Only the services it was submitted to could publish it.
+        m_admittedRoot = {};
+        m_admittedRootRevision.store(0, std::memory_order_release);
     }
     m_rendererStateRequests = requests;
     m_uploadService = std::move(uploads);
@@ -244,12 +280,14 @@ void IndirectCommandBufferManager::PublishDesiredState(
 				m_lastAdmissionRetirementEpoch.store(
 					m_rendererStateRequests->VersionedBuffers().RetirementEpoch(),
 					std::memory_order_release);
+				m_failedRootBuilds.store(0, std::memory_order_release);
 				break;
 			}
 		}
 	}
 	// A removed view's artifacts, once no published root names it.
 	if (publishedState) ReleaseRetiredViews(m_publishedRootRevision.load(std::memory_order_acquire));
+	const bool rootFailed = RetireFailedRoot();
 	const auto materialRevision = publishedState
 		? publishedState->materials.revision : 0u;
     bool changed = false;
@@ -274,6 +312,8 @@ void IndirectCommandBufferManager::PublishDesiredState(
             ++m_desiredMutationRevision;
             changed = true;
         }
+        // The next root needs a revision of its own even when nothing else changed.
+        if (rootFailed) ++m_desiredMutationRevision;
         changed = changed || m_consumedMutationRevision != m_desiredMutationRevision;
     }
     if (changed) ScheduleDesiredBuild();
@@ -399,8 +439,12 @@ void IndirectCommandBufferManager::ScheduleDesiredBuild() {
 	// the GPU can retire while uploads are saturated. Four publications per
 	// second keeps progressive loading responsive while the retirement gate
 	// prevents low-frame-rate bursts from outrunning bounded backing rings.
+	// Failed roots double the wait, up to 4 s: a failure that persists must not
+	// cost a full rebuild four times a second.
+	const auto delay = std::chrono::milliseconds(250) *
+		(1u << (std::min)(m_failedRootBuilds.load(std::memory_order_acquire), 4u));
     const auto accepted = TaskSchedulerManager::GetInstance().ScheduleAfter(
-		m_buildScope, std::chrono::milliseconds(250), TaskLane::Streaming,
+		m_buildScope, delay, TaskLane::Streaming,
         TaskDomain::General, "IndirectCommandBufferManager::BuildDesiredState",
         [this](const br::TaskContext& context) { DrainDesiredBuild(context); });
     if (!accepted) m_buildScheduled.store(false, std::memory_order_release);
@@ -443,7 +487,6 @@ void IndirectCommandBufferManager::DrainDesiredBuild(const br::TaskContext& cont
 bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
     const auto started = std::chrono::steady_clock::now();
     auto input = std::make_shared<br::render::IndirectStateBuildInput>();
-    input->incrementSize = snapshot.incrementSize;
     input->viewIDs.assign(snapshot.viewIDs.begin(), snapshot.viewIDs.end());
     std::ranges::sort(input->viewIDs);
     input->workloads.reserve(snapshot.requestedCounts.size());
@@ -467,6 +510,11 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
         std::uint64_t revision, const br::render::ArtifactVersionHandle& handle) {
         std::lock_guard lock(m_submissionCacheMutex);
         m_submittedArtifacts.insert_or_assign(address, SubmittedArtifact{ revision, handle });
+    };
+    const auto failedBuilds = [this](br::render::ArtifactAddress address) -> std::uint64_t {
+        std::lock_guard lock(m_submissionCacheMutex);
+        const auto found = m_failedBuilds.find(address);
+        return found != m_failedBuilds.end() ? found->second : 0u;
     };
     if (snapshot.activeMaterialRevision == 0) {
         basic_telemetry::SetGauge("SARP.Indirect.DesiredStateAdmissionFailureStage", 1);
@@ -562,7 +610,8 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
         dto.activeListRevision = activeCapture.writeSequence;
         dto.logicalEntryCount = logicalEntryCount;
 
-        const auto activeRevision = (std::max<std::uint64_t>)(journal.revision, 1u);
+        const auto activeRevision = (std::max<std::uint64_t>)(journal.revision, 1u) +
+            failedBuilds(dto.activeListArtifactKey);
         auto activeListHandle = cachedHandle(dto.activeListArtifactKey, activeRevision);
         if (!activeListHandle) {
             ++activeListArtifactsRequested;
@@ -619,11 +668,11 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
 				// signature tombstone and return AlreadyDesired without recreating the
 				// address node. Include the monotonic view lifetime incarnation.
 				const auto lifetimeRevision = snapshot.viewLifetimeRevisions.at(viewID);
-				const auto argumentRevision =
-					(lifetimeRevision << 32u) |
-					(std::max<std::uint64_t>)(capacity, 1u);
                 const br::render::ArtifactKey argumentKey{
 					br::render::ArtifactKind::BufferVersion, idFound->second, viewID };
+				const auto argumentRevision =
+					((lifetimeRevision + failedBuilds(argumentKey)) << 32u) |
+					(std::max<std::uint64_t>)(capacity, 1u);
                 auto argumentHandle = cachedHandle(argumentKey, argumentRevision);
                 if (!argumentHandle) {
                     auto argumentInput =
@@ -715,7 +764,11 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
             static_cast<std::int64_t>(rootRequest.status));
     }
 	if (rootRequest) {
-		m_admittedRootRevision.store(snapshot.revision, std::memory_order_release);
+		{
+			std::lock_guard lock(m_submissionCacheMutex);
+			m_admittedRoot = rootRequest.Handle();
+			m_admittedRootRevision.store(snapshot.revision, std::memory_order_release);
+		}
 		basic_telemetry::SetGauge("SARP.Indirect.AdmittedRootRevision",
 			static_cast<std::int64_t>(snapshot.revision));
 		basic_telemetry::SetGauge("SARP.Indirect.AdmittedDrawRecordsRevision",

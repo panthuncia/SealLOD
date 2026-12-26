@@ -48,7 +48,6 @@ struct IndirectWorkloadInputDTO {
 };
 
 struct IndirectStateBuildInput {
-    std::uint32_t incrementSize = 1000;
     std::vector<std::uint64_t> viewIDs;
     std::vector<IndirectWorkloadInputDTO> workloads;
     // Bridges the interval between dependency request and consumer

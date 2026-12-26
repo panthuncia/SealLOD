@@ -83,6 +83,12 @@ computed window sizes, with no VRAM reading involved, so it does not wind up whi
     `materialTextureStreamingVisibleOffset` mips (default 16: the budget holds whatever it costs).
 3.  Under the allowance, after 5 s, it steps back a quarter mip per tick while the step would fit 95% of the allowance.
 
+## Failed loads
+
+A texture whose first load fails keeps its placeholder for good, and nothing waits for it. When only a change of window fails
+(no memory, a read error), the texture keeps the window it has and the policy asks again after 10 s, doubling to 320 s
+(`RetryTicks`). Such a texture does not count as pending work.
+
 ## How shaders find the image
 
 A material texture with a streaming ID samples the image its row in the texture image table
@@ -97,6 +103,9 @@ resolver is late bound (`PublishedStateResourceResolver::MakeLateBound`): passes
 change and kept recordings stay current. The declaration still carries the table's upload waits. A pass whose shader reads
 the table must declare `Builtin::PerFrameBuffer`. `BASICRENDERER_TEXTURE_TABLE_LATE_BOUND=0` binds the table as before (for
 A/B; shaders still read the per-frame index).
+
+A published table owns the images its rows name. When a texture is destroyed, the worker writes its row empty
+(`RetireDeadTextureImageRows`), and the image is freed once the last frame that reads an older table has retired.
 
 Material programs bind their textures through their instance rows and resolve them the same way. The per-row resolved
 descriptor table the fixed material evaluation read (`ResolveMaterialTextureDescriptorsPass`) went with that evaluation's

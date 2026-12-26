@@ -326,10 +326,13 @@ private:
 	void PostMaterialMutation(std::function<void()> mutation);
 	void DrainPostedMaterialMutations();
 	// The queued resets of (re)allocated slots alone (m_slotsNeedingSignatureReset): takes no lock and runs no mutation, so a row
-	// can apply it under the registry lock before it writes its slot.
+	// can apply it under the registry lock before it writes its slot. A slot past the journaled rows gets a zero row: the tables
+	// are published only at the extent of the allocated slots, and a slot may never get a row of its own.
 	void DrainSlotSignatureResets();
 
-	unsigned int m_materialSlotsUsed = 0;
+	// Grows under m_registryMutex; the acceptance domain reads it without.
+	std::atomic<unsigned int> m_materialSlotsUsed{ 0u };
+	std::uint64_t m_journaledMaterialRows = 0; // the journals' extent; acceptance domain
 	std::vector<unsigned int> m_freeMaterialSlots;
 	std::vector<unsigned int> m_materialUsageCounts = { };
 	std::unordered_map<std::uint32_t, std::uint64_t> m_pendingMaterialUsageCounts;

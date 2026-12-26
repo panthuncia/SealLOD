@@ -463,6 +463,8 @@ private:
     std::unique_ptr<org::GraphHost> m_frameHost;
     // The AMD LPM constants every build shares (FrameBuildInputs::lpmConstants), made by the first build.
     std::shared_ptr<org::Resource> m_lpmConstants;
+    // The luminance auto exposure has adapted to (FrameBuildInputs::adaptedLuminance), made by the first build.
+    std::shared_ptr<org::Resource> m_adaptedLuminance;
     // The host's epochs: one that holds only the host's upload pass, run on frames the renderer holds back (publication
     // backpressure) so staged uploads still reach the GPU; and the frame's. The frame epochs (FrameEpochs.h) are the
     // host's epoch ids, Visibility, Shading, Post and Overlay, each a graph of its own (M4 step 6). kFrameEpoch is the first.

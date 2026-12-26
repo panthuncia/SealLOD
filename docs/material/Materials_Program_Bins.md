@@ -255,7 +255,8 @@ contributor that asked for the interface to store records (`BrMaxStoredClosures`
 
 Why the guide takes a projection and selection does not: selection's surface is the estimate's (`f V / p`), so a projection there
 changes the result. The guide only guides. Shading divides by the guide and the denoiser multiplies it back, so the guide's
-surface changes only the noise. Measured: with the projection in selection, the 4-closure sphere was 5% brighter in
+surface changes only the noise, as long as it is positive wherever the pixel's light is (the projection has no transmission, so a
+transmitting pixel's guide adds a term for the light from behind). Measured: with the projection in selection, the 4-closure sphere was 5% brighter in
 stochastic than in deferred. With the wide class, they match within 0.02%. Since 2026-12-24 the guide takes every pixel by its
 one-slab projection (`Options::simpleSurfaceGuides`; measurements in Materials_Budget_Study.md section 2).
 

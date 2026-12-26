@@ -97,6 +97,9 @@ On today's surfaces this gives today's meanings (layout 2, D6): a coated pixel s
 the base's colours; a fuzz pixel shows the interface beneath the fuzz. `SlabRecordTests` checks it on a fuzz over a coat
 over a base.
 
+A pixel whose record does not fit the pool stores its **simple projection**: these guide values under a simple pixel's header
+(section 2.3) and no record (`MaterialsEncodeTree` with `hasRecord` false).
+
 ### 2.3 The simple pixel
 
 A pixel is **simple** when its form, after the fit and the root normalization, is:

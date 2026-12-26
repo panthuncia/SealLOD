@@ -87,6 +87,8 @@ private:
     struct PublicationNodeCache {
         std::mutex mutex;
         std::map<ArtifactVersionID, std::weak_ptr<const PublicationBundle>> nodes;
+        // Expired nodes are dropped when the map reaches this size, which is then set to twice what is left.
+        std::size_t sweepAt = 128;
     };
     struct ManifestInput {
         std::uint64_t baseEpoch = 0;

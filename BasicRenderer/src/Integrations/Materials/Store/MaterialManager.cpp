@@ -335,6 +335,7 @@ void MaterialManager::DrainSlotSignatureResets() {
 		}
 		m_materialUploadSignatures[slot].valid = false;
 		if (slot < m_slotCoverage.size()) m_slotCoverage[slot] = {};
+		if (slot >= m_journaledMaterialRows) JournalMaterialRow(slot);
 	}
 }
 
@@ -2423,13 +2424,13 @@ void MaterialManager::TrackMaterialTextureAssets(
 }
 
 void MaterialManager::RefreshMaterialTextureUsage(const Material& material) {
-	auto slotIt = m_materialIDSlotMapping.find(material.GetMaterialID());
-	if (slotIt == m_materialIDSlotMapping.end() || slotIt->second >= m_materialUsageCounts.size()) {
-		return;
-	}
-
-	if (m_materialUsageCounts[slotIt->second] == 0u) {
-		return;
+	{
+		RegistryLock registryLock(m_registryMutex);
+		const auto slotIt = m_materialIDSlotMapping.find(material.GetMaterialID());
+		if (slotIt == m_materialIDSlotMapping.end() || slotIt->second >= m_materialUsageCounts.size() ||
+			m_materialUsageCounts[slotIt->second] == 0u) {
+			return;
+		}
 	}
 
 	auto currentTextures = CollectMaterialTextureResources(material);
@@ -2532,10 +2533,11 @@ unsigned int MaterialManager::GetMaterialSlotLocked(unsigned int materialID, std
 		ZoneScopedN("MaterialManager::GetMaterialSlot::AllocateNewSlot");
 		{
 			ZoneScopedN("MaterialManager::GetMaterialSlot::AllocateNewSlot::BumpCounters");
-			slot = m_materialSlotsUsed++;
+			// The capacity first: the acceptance domain reads the count, then the capacity, without the lock.
+			EnsureMaterialBufferCapacity(m_materialSlotsUsed.load(std::memory_order_relaxed) + 1u);
+			slot = m_materialSlotsUsed.fetch_add(1u, std::memory_order_acq_rel);
 			m_materialUsageCounts.push_back(0);
 		}
-		EnsureMaterialBufferCapacity(m_materialSlotsUsed);
 		m_slotsNeedingSignatureReset.push(slot);
 	}
 	{
@@ -2549,11 +2551,12 @@ void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {
 	const auto valid = materialSlot < m_materialUploadSignatures.size() &&
 		m_materialUploadSignatures[materialSlot].valid;
 	const MaterialData base = valid ? m_materialUploadSignatures[materialSlot].materialData : MaterialData{};
+	const auto count = (std::max<std::uint64_t>)(m_materialSlotsUsed.load(std::memory_order_acquire),
+		static_cast<std::uint64_t>(materialSlot) + 1u);
+	m_journaledMaterialRows = (std::max)(m_journaledMaterialRows, count);
 	const auto capacity = (std::max<unsigned int>)(m_materialBufferCapacity, 1u);
 	m_materialBaseJournal.RequestCapacity(capacity);
 	m_materialCoverageJournal.RequestCapacity(capacity);
-	const auto count = (std::max<std::uint64_t>)(m_materialSlotsUsed,
-		static_cast<std::uint64_t>(materialSlot) + 1u);
 	const auto asBytes = [](const auto& value) {
 		return std::span<const std::byte>(reinterpret_cast<const std::byte*>(&value), sizeof(value));
 	};
@@ -2967,7 +2970,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			// allocated in between, and that root would retry forever.
 			const auto materialRowCount = [&] {
 				RegistryLock registryLock(m_registryMutex);
-				return m_materialSlotsUsed;
+				return m_materialSlotsUsed.load(std::memory_order_acquire);
 			}();
 			if (rowsRevision == 0 || coverageCapture.writeSequence != rowsRevision ||
 				m_materialRowsRevision.load(std::memory_order_acquire) != rowsRevision ||

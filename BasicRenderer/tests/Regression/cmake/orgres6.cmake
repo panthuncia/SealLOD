@@ -1,0 +1,31 @@
+# Tests of the 2026-12-26 review, round 6, area orgres.
+# Modelled on BasicRenderer/BasicRenderer/tests/Regression/cmake/hcore.cmake: one executable on WARP, one ctest case per finding.
+if(WIN32)
+    set(_regression_orgres6_br "${BR_REGRESSION_ROOT}")
+    set(_regression_orgres6_org "${_regression_orgres6_br}/OpenRenderGraph")
+    find_library(REGRESSION_ORGRES_PIX_RUNTIME NAMES WinPixEventRuntime HINTS "${_regression_orgres6_br}/BasicRenderer")
+    add_executable(Regression_orgres6_host "${_regression_orgres6_org}/tests/Regression/orgres6_host.cpp")
+    target_compile_features(Regression_orgres6_host PRIVATE cxx_std_23)
+    target_compile_definitions(Regression_orgres6_host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_include_directories(Regression_orgres6_host PRIVATE "${_regression_orgres6_org}/src/include")
+    if(MSVC)
+        target_compile_options(Regression_orgres6_host PRIVATE /utf-8)
+    endif()
+    target_link_libraries(Regression_orgres6_host PRIVATE OpenRenderGraph BasicRHI::BasicRHI d3d12 dxgi)
+    if(TARGET BasicRHI::StreamlineStubs)
+        target_link_libraries(Regression_orgres6_host PRIVATE BasicRHI::StreamlineStubs)
+    endif()
+    if(REGRESSION_ORGRES_PIX_RUNTIME)
+        target_link_libraries(Regression_orgres6_host PRIVATE "${REGRESSION_ORGRES_PIX_RUNTIME}")
+    endif()
+    if(EXISTS "${_regression_orgres6_br}/BasicRenderer/WinPixEventRuntime.dll")
+        add_custom_command(TARGET Regression_orgres6_host POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_regression_orgres6_br}/BasicRenderer/WinPixEventRuntime.dll"
+                "$<TARGET_FILE_DIR:Regression_orgres6_host>" VERBATIM)
+    endif()
+    # F1 lookup, F2 pinned, F3 dropped, F4 older. All need WARP (GPU).
+    foreach(_regression_orgres6_case IN ITEMS lookup pinned dropped older)
+        add_test(NAME Regression_orgres6_${_regression_orgres6_case} COMMAND Regression_orgres6_host ${_regression_orgres6_case})
+        set_tests_properties(Regression_orgres6_${_regression_orgres6_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    endforeach()
+endif()

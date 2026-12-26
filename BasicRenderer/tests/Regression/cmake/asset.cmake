@@ -26,6 +26,7 @@ function(_regression_asset_test number behaviour)
 endfunction()
 
 _regression_asset_test(1 skinned_gltf_uses_only_joint_transforms)
+_regression_asset_test(2 usd_hard_edges_keep_their_normals)
 _regression_asset_test(3 instanced_gltf_follows_its_model)
 _regression_asset_test(4 sheared_node_keeps_its_rotation)
 _regression_asset_test(5 gltf_escaped_uri_names_its_file)

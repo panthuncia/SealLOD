@@ -1220,6 +1220,7 @@ void LensManager::Build(const Desired& desired) {
             spdlog::info("LensManager: lens buffer revision {} published", pending->revision);
         },
         [weak, revision](const br::render::ArtifactTermination& termination) {
+            if (termination.readiness == br::render::ArtifactReadiness::Superseded) return; // a newer revision took its place
             spdlog::error("LensManager: lens buffer revision {} ended without publishing: {}", revision, termination.error);
             if (const auto shared = weak.lock()) {
                 std::scoped_lock lock(shared->statusMutex);

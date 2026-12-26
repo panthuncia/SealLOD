@@ -586,7 +586,12 @@ ArtifactBuildResult RendererStateRequestService::BuildManifest(const ArtifactBui
             node->gpuSubmissions = std::move(submissions);
             if (input->publicationNodes) {
                 std::lock_guard cacheLock(input->publicationNodes->mutex);
-                input->publicationNodes->nodes.insert_or_assign(snapshot.Version(), node);
+                auto& cache = *input->publicationNodes;
+                if (cache.nodes.size() >= cache.sweepAt) {
+                    std::erase_if(cache.nodes, [](const auto& entry) { return entry.second.expired(); });
+                    cache.sweepAt = (std::max)(std::size_t{ 128 }, cache.nodes.size() * 2u);
+                }
+                cache.nodes.insert_or_assign(snapshot.Version(), node);
             }
             return node;
         };

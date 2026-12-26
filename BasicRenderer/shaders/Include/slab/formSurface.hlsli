@@ -299,6 +299,17 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
 }
 
 #if FORM_SURFACE_SUBSURFACE_ANY
+// What light leaving the medium of closure `index` (FormSurfaceSubsurfaceOf) keeps: the closure's area weight and its covers'
+// attenuation toward the view, as the path tracer's transmission lobe. 1 for a simple pixel: weight 1, no cover.
+float3 FormSurfaceSubsurfaceTransfer(FormSurface s, uint index)
+{
+#if FORM_SURFACE_SUBSURFACE && SLAB_SURFACE_TRANSMISSION
+    return MaterialsLightingTransmissionTransfer(s.lit, index);
+#else
+    return 1.0f.xxx;
+#endif
+}
+
 // A pass that builds its own fragment (only pixelCoords and viewWS) before FormSurfaceLoad: a simple pixel's closure fields from
 // the guide targets, as GetFragmentInfoCanonicalSurface reads them.
 void FormSurfaceSimpleFragment(inout FragmentInfo f)
@@ -320,11 +331,13 @@ void FormSurfaceSimpleFragment(inout FragmentInfo f)
 }
 
 // OP10.7/OP10.8: the SUBSURFACE a loaded pixel carries (header bit 25): the closure it is on (the entry's specular and normal),
-// its words and its weight (the slot's strength included). A simple pixel's (layout 11) from the guide targets and its record's
-// one unit; a complex pixel's from its tree (FormSurfaceFindSubsurface; a permutation without one finds none). False for none.
-bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSurfaceClosure closure, out uint4 words, out float weight)
+// its index in the surface, its words and its weight on that closure (the slot's strength included, the closure's own area weight and
+// its covers not). A simple pixel's (layout 11) from the guide targets and its record's one unit; a complex pixel's from its tree
+// (FormSurfaceFindSubsurface; a permutation without one finds none). False for none.
+bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSurfaceClosure closure, out uint index, out uint4 words, out float weight)
 {
     closure = FormSurfaceSimple(s);
+    index = 0u;
     words = 0u.xxxx;
     weight = 0.0f;
     if ((header & MATERIALS_HEADER_SUBSURFACE) == 0u)
@@ -339,8 +352,7 @@ bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSu
 #if FORM_SURFACE_SUBSURFACE
     if (s.lightingClass > MATERIALS_LIGHTING_SIMPLE)
     {
-        uint c;
-        if (!FormSurfaceFindSubsurface(s.lit, c, words, weight))
+        if (!FormSurfaceFindSubsurface(s.lit, index, words, weight))
         {
             return false;
         }
@@ -348,7 +360,7 @@ bool FormSurfaceSubsurfaceOf(FormSurface s, uint header, uint2 pixel, out SlabSu
         [unroll]
         for (uint i = 1u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i)
         {
-            if (i == c)
+            if (i == index)
             {
                 closure = s.lit.closures[i];
             }

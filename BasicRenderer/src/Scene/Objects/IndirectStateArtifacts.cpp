@@ -24,13 +24,6 @@ ArtifactBuildResult BuildViewLifetime(const ArtifactBuildContext& context) {
         ArtifactPayload::Make<ViewLifetimeArtifact>(input));
 }
 
-std::uint32_t RoundUp(std::uint32_t value, std::uint32_t increment) {
-    increment = (std::max)(increment, 1u);
-    const auto result = ((static_cast<std::uint64_t>(value) + increment - 1u) / increment) * increment;
-    return static_cast<std::uint32_t>((std::min)(result,
-        static_cast<std::uint64_t>((std::numeric_limits<std::uint32_t>::max)())));
-}
-
 ArtifactBuildResult BuildIndirectState(const ArtifactBuildContext& context) {
     const auto input = context.input.Get<IndirectStateBuildInput>();
     if (!input) {
@@ -109,8 +102,8 @@ ArtifactBuildResult BuildIndirectState(const ArtifactBuildContext& context) {
         const auto safeCount = static_cast<std::uint32_t>(safeCount64);
         if (safeCount == 0) continue;
 
-        const auto capacity = (std::max)(workload.minimumCapacity,
-            safeCount == 0u ? 0u : RoundUp(safeCount, input->incrementSize));
+        // The argument buffers are requested with minimumCapacity: a larger capacity here could not be met by them.
+        const auto capacity = (std::max)(workload.minimumCapacity, safeCount);
         const auto dependency = std::ranges::find_if(context.dependencies, [&](const auto& candidate) {
             return candidate.key == workload.activeListArtifactKey;
         });

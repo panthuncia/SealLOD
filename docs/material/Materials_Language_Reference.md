@@ -119,7 +119,10 @@ USD meshes (resolved, OP9.6b): `st` is lower-left by USD convention, and the imp
 procedural on texture coordinates reads as a USD renderer's, and `UsdTransform2d` acts on st as USD defines it, with no
 flip. `UsdUVTexture`'s `sourceColorSpace` `auto` follows UsdPreviewSurface: the
 file's own colour space, else sRGB for an 8-bit image of three or four channels, raw otherwise; a two-channel
-unsigned normal map (BC5, R8G8) gets its blue reconstructed.
+unsigned normal map (BC5, R8G8) gets its blue reconstructed. In a network of MaterialX nodes an attribute's `colorSpace`
+means what a MaterialX element's does (§1.3): a colour image is decoded from it, a colour value is converted from it, and an
+image read as anything but a colour is data whatever its tag. A value whose colour space name is unknown is taken as linear,
+with a warning.
 
 Open:
 - The sign derivation of the stored bitangent for glTF tangents (`tangent.w`) must be checked against today's renderer

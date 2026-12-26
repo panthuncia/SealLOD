@@ -138,6 +138,18 @@ private:
     std::mutex m_submissionCacheMutex;
     std::unordered_map<br::render::ArtifactAddress, SubmittedArtifact,
         br::render::ArtifactAddress::Hasher> m_submittedArtifacts;
+    // The root m_admittedRootRevision names, until it is published or fails. Guarded by m_submissionCacheMutex, as are
+    // m_failedBuilds and every write of m_admittedRootRevision.
+    br::render::ArtifactVersionHandle m_admittedRoot;
+    // Failed versions of each cached artifact. A failed version never becomes ready and asking for its revision again returns
+    // it, so the count is part of the revisions requested afterwards. It never decreases: revisions of an address only grow.
+    std::unordered_map<br::render::ArtifactAddress, std::uint64_t,
+        br::render::ArtifactAddress::Hasher> m_failedBuilds;
+    // Roots that failed since the last published one. Lengthens the wait before the next build.
+    std::atomic<std::uint32_t> m_failedRootBuilds{ 0 };
+    // Gives up an admitted root that ended without becoming ready: it is never published, so the admission gate would stay
+    // closed. Returns whether it did, in which case the desired state must be built again.
+    [[nodiscard]] bool RetireFailedRoot();
     // A removed view's lifetime and argument artifacts, kept until an indirect root built without the view is published
     // (D143): the published root and any admitted one still name them, and releasing them under those roots left the
     // workload node rebuilding the published root and never building the admitted one, so indirect state, and with it every

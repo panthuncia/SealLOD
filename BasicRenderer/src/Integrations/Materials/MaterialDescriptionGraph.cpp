@@ -761,13 +761,18 @@ namespace br::materials {
 		}
 
 		// The files a network's or procedural graph's nodes read, by the assets the importer loaded for them (any node with a file
-		// input: image, tiledimage, triplanarprojection, ...), in the colour space the asset is read in.
+		// input: image, tiledimage, triplanarprojection, ...). The asset decides between sRGB and linear, as its view decodes; the
+		// program decodes any other colour space the node states.
 		void BindProceduralFiles(const MaterialGraphSource& source, org::materials::graph::ProceduralGraph& graph, MaterialDescriptionGraph& result) {
-			org::materials::graph::VisitProceduralFiles(graph, [&](org::materials::graph::ProceduralInput& in, org::materials::graph::ColorSpace) {
+			org::materials::graph::VisitProceduralFiles(graph, [&](org::materials::graph::ProceduralInput& in, ColorSpace space) {
 				const auto found = source.textures.find(in.text);
 				if (found == source.textures.end() || !found->second) return; // not loaded: the binding resolves to nothing
 				in.text = AssetFileName(found->second);
-				in.colorspace = found->second->Meta().preferSRGB ? "srgb_texture" : "";
+				if (found->second->Meta().preferSRGB) {
+					in.colorspace = "srgb_texture";
+				} else if (space == ColorSpace::SrgbRec709 || org::materials::graph::IsIdentityColorSpace(space)) {
+					in.colorspace.clear();
+				}
 				result.textures.emplace(in.text, found->second);
 			});
 		}

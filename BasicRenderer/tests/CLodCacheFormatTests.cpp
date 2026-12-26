@@ -791,6 +791,8 @@ void TestDefaultsAndCacheKey()
 	CHECK(unset == explicitDefaults);
 	const auto [noTopology, noTopologySettings] = keyWith({ { "ORGCLOD_SIMPLIFY_TOPOLOGY", "0" } });
 	CHECK(noTopology != unset && !noTopologySettings.simplifyTopology && unsetSettings.simplifyTopology);
+	const auto [smooth, smoothSettings] = keyWith({ { "ORGCLOD_SMOOTH_SOURCE_NORMALS", "1" } });
+	CHECK(smooth != unset && smoothSettings.smoothSourceNormals && !unsetSettings.smoothSourceNormals);
 	const auto [sloppy, sloppySettings] = keyWith({ { "ORGCLOD_DISABLE_SLOPPY_FALLBACK", "0" } });
 	CHECK(sloppy != unset && !sloppySettings.disableSloppyFallback);
 	// The last resort is on by default, has its own key when off, and does nothing (same key) under the global fallback.

@@ -395,6 +395,7 @@ void TextureStreamingManager::Drain()
 	// Image-table rows queued by adoption callbacks and metadata refreshes are
 	// journaled and published from this serialized drain only.
 	if (!m_workerQuit.load(std::memory_order_acquire)) {
+		RetireDeadTextureImageRows();
 		FlushPendingTextureImageTableMetadata();
 		PublishTextureImageTable();
 	}
@@ -1083,6 +1084,10 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 			continue;
 		}
 		policy.pendingTicks = 0;
+		if (policy.retryTicks != 0u) {
+			--policy.retryTicks;
+			continue;
+		}
 
 		auto action = ts::Decide(entry.resident, wanted, policy.pace);
 		// Coarser than a binding allows (an alpha-tested texture losing its coverage): at once.
@@ -1105,7 +1110,9 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		demand.reserve(entries.size());
 		for (const auto& entry : entries) {
 			if (entry.resident == ts::kNoWindow) continue;
-			if (entry.policy->visible && entry.policy->wantedTop < entry.resident && !entry.texture->HasTerminalLoadFailure()) ++shortVisible;
+			// A texture whose window change failed is not waited for: its next try may be minutes away.
+			if (entry.policy->visible && entry.policy->wantedTop < entry.resident && entry.policy->loadFailures == 0u &&
+				!entry.texture->HasTerminalLoadFailure()) ++shortVisible;
 			demand.emplace(entry.id, TickDemand{ entry.policy->heldFootprint, entry.largest, entry.coarsest, entry.resident });
 		}
 		m_shortVisibleTextures.store(shortVisible, std::memory_order_release);
@@ -1133,7 +1140,8 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		constexpr size_t kMaxReleasesPerTick = 256u;
 		std::vector<Candidate> surplus;
 		for (auto& entry : entries) {
-			if (entry.resident == ts::kNoWindow || entry.inFlight || entry.policy->wantedTop <= entry.resident) continue;
+			if (entry.resident == ts::kNoWindow || entry.inFlight || entry.policy->retryTicks != 0u ||
+				entry.policy->wantedTop <= entry.resident) continue;
 			surplus.push_back({ &entry, entry.policy->wantedTop, 0u,
 				bytesAt(entry, entry.resident) - bytesAt(entry, entry.policy->wantedTop), false });
 		}
@@ -1496,11 +1504,28 @@ void TextureStreamingManager::AdvanceCompletedPipelineResidencies(TextureFactory
 		const auto texture = it->second.lock();
 		if (!texture) continue;
 		if (!residency.failure.empty()) {
+			if (texture->IsMipStreamingEnabled() && texture->IsResidentFinalImage()) {
+				// Only the change of window failed: the texture keeps the one it has, and the policy asks again later.
+				auto& policy = m_texturePolicy[residency.streamingTextureID];
+				policy.retryTicks = br::texturestreaming::RetryTicks(++policy.loadFailures);
+				if (policy.loadFailures == 1u) {
+					spdlog::warn("Texture streaming: texture {} keeps its mips, a window change failed: {}",
+						residency.streamingTextureID, residency.failure);
+				}
+				(void)texture->ApplyStreamingSystemRequest(texture->GetStreamingState().residency.residentTopMip, 0u);
+				MarkTextureStreamingMetadataDirty(texture, false, "window_failed");
+				QueueTextureImageTableMetadata(texture);
+				FinishPipelineLoad(residency.streamingTextureID, true);
+				continue;
+			}
 			// A failed texture's placeholder is final; its display gates open on the failure.
 			texture->FailPipelineLoad(residency.failure);
 			QueueTextureImageTableMetadata(texture);
 			FinishPipelineLoad(residency.streamingTextureID, false);
 			continue;
+		}
+		if (const auto policy = m_texturePolicy.find(residency.streamingTextureID); policy != m_texturePolicy.end()) {
+			policy->second.loadFailures = policy->second.retryTicks = 0;
 		}
 		EnsureTextureUploadAdvanced(texture, textureFactory);
 		if (!texture->NeedsPipelineResidency()) FinishPipelineLoad(residency.streamingTextureID, true);
@@ -1998,6 +2023,9 @@ void TextureStreamingManager::FlushPendingTextureImageTableMetadata()
 					descriptors.DeviceGeneration(), descriptors.GetSamplerHeap(), cleanup));
 		}
 		auto record = recordBuilder.Seal();
+		if (!m_textureImageBindings || !m_textureImageBindings->Get(streamingTextureID)) {
+			m_textureImageRowOwners.emplace_back(streamingTextureID, texture);
+		}
 		org::BindingTableBuilder bindings(cleanup, m_textureImageBindings);
 		bindings.Set(streamingTextureID, record);
 		auto nextBindings = bindings.Seal();
@@ -2014,6 +2042,39 @@ void TextureStreamingManager::FlushPendingTextureImageTableMetadata()
 		AppendTextureDisplayGates(*texture, published, displayGates);
 	}
 	SubmitTextureDisplayGates(std::move(displayGates));
+}
+
+void TextureStreamingManager::RetireDeadTextureImageRows()
+{
+	constexpr std::size_t kRowsPerDrain = 256;
+	std::vector<std::uint32_t> dead;
+	const std::size_t count = (std::min)(kRowsPerDrain, m_textureImageRowOwners.size());
+	for (std::size_t i = 0; i < count; ++i) {
+		if (m_textureImageRowSweep >= m_textureImageRowOwners.size()) m_textureImageRowSweep = 0;
+		auto& row = m_textureImageRowOwners[m_textureImageRowSweep];
+		if (!row.second.expired()) {
+			++m_textureImageRowSweep;
+			continue;
+		}
+		dead.push_back(row.first);
+		std::swap(row, m_textureImageRowOwners.back());
+		m_textureImageRowOwners.pop_back();
+	}
+	if (dead.empty()) return;
+
+	// Streaming ids are not used again, and a texture lives as long as a material a frame draws with: no later frame reads the row.
+	TextureStreamingGPUInfo absent{};
+	absent.imageDescriptorIndex = UINT32_MAX;
+	absent.samplerDescriptorIndex = UINT32_MAX;
+	org::BindingTableBuilder bindings(org::DescriptorHeapManager::GetInstance().GetResourceCleanupQueue(), m_textureImageBindings);
+	for (const std::uint32_t streamingTextureID : dead) {
+		bindings.Clear(streamingTextureID);
+		m_textureImageTableEpoch = m_textureImageTableJournal.AppendWrite(streamingTextureID,
+			std::as_bytes(std::span{ &absent, std::size_t{ 1 } }), m_textureImageTableLogicalExtent);
+	}
+	m_textureImageBindings = bindings.Seal();
+	m_textureImageTableDirty = true;
+	basic_telemetry::AddCounter("SARP.TextureStreaming.ImageTableRowsRetired", static_cast<std::int64_t>(dead.size()));
 }
 
 void TextureStreamingManager::SubmitTextureDisplayGates(std::vector<br::render::ArtifactIntent> gates)
@@ -2036,7 +2097,10 @@ void TextureStreamingManager::AppendTextureDisplayGates(const TextureAsset& text
 	const bool loadFailed = texture.HasTerminalLoadFailure();
 	const bool realImage = published.image && published.image->HasValidBackingResource();
 	const bool anyImageReady = realImage || loadFailed;
-	const bool alphaCoverageReady = loadFailed ||
+	// A texture whose window change failed shows the window it has: its next try may be minutes away.
+	const auto policy = m_texturePolicy.find(streamingTextureID);
+	const bool windowFailed = policy != m_texturePolicy.end() && policy->second.loadFailures != 0u;
+	const bool alphaCoverageReady = loadFailed || (realImage && windowFailed) ||
 		(realImage && published.streamingState.residency.residentTopMip <= AlphaTestedTopMipCap(texture));
 	const auto append = [&](br::render::TextureDisplayQuality quality, bool ready) {
 		const auto bit = static_cast<std::uint8_t>(1u << static_cast<unsigned>(quality));

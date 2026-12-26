@@ -121,7 +121,8 @@ struct PipelineRebuildOptions {
 	// resource interface can differ.
 	bool allowInterfaceChange = false;
 	// Once every device's build ended, on the last build's thread. On success, the result publishes at the next PublishRebuilt.
-	// Empty error: success. A superseded rebuild reports nothing.
+	// Empty error: success. A rebuild superseded by a newer one while it was built reports that as its error. One superseded
+	// after it reported success is not published: RetainedGenerations does not have its generation.
 	std::function<void(const std::string& error)> completed;
 };
 

@@ -56,7 +56,7 @@ SARP pulls BasicRenderer with `EXCLUDE_FROM_ALL`, so these targets only build wh
 | `run <suite>` | `build`, then `analyze`. |
 | `inspect <path>` | Describes caches level by level. `--group N` adds one group, `--json` for scripts. |
 | `analyze-cache <path> --out f.jsonl` | Analyzes caches that did not come from a suite, such as `SARPPreprocessor`'s. |
-| `compare <a> <b>` | Exit 0 same, 1 different or over budget, 2 not comparable, 3 error. |
+| `compare <a> <b>` | Exit 0 same, 1 different or over budget, 2 not comparable, 3 error. A metric that only `<a>` has, or no metric in common, is a difference; one that only `<b>` has is not. |
 | `worst <results or suite>` | Meshes ranked worst first by `--metric`, optionally filtered by `--tag key=value` and against `--baseline`, then a `--meshes` list. |
 | `view <suite>` | Opens the viewer on a built variant. See [The viewer](#the-viewer). |
 | `merge-report <path>` | Describes merge-hierarchy roots. See [Merge-hierarchy roots](#merge-hierarchy-roots). `--json`, or `--out f.json`. |

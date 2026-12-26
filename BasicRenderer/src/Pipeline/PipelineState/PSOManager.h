@@ -301,7 +301,12 @@ private:
     // Ray tracing collections of material programs' closest hits, by bytecode and pipeline configuration: a state object with
     // more hit groups links them instead of compiling every closest hit again (Materials_Cutover.md stage 14b).
     std::mutex m_rayTracingCollectionMutex;
-    std::unordered_map<uint64_t, std::shared_ptr<rhi::PipelinePtr>> m_rayTracingCollections;
+    struct RayTracingCollection {
+        std::shared_ptr<rhi::PipelinePtr> pipeline;
+        uint64_t lastUsedReload = 0; // m_rayTracingCollectionReload when a pipeline last linked it.
+    };
+    std::unordered_map<uint64_t, RayTracingCollection> m_rayTracingCollections;
+    uint64_t m_rayTracingCollectionReload = 0; // Counts RebuildAllPipelines calls. Guarded by m_rayTracingCollectionMutex.
     std::unordered_set<uint64_t> m_pendingOnDemandComputePSOs;
 
 

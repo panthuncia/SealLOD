@@ -332,6 +332,7 @@ void Renderer::Cleanup() {
     m_materialEvaluationInputs = {};
     m_blueNoiseTexture.reset();
     m_lpmConstants.reset();
+    m_adaptedLuminance.reset();
     m_brdfLut.reset();
     m_dynamicBackbuffer.reset();
     m_dynamicPresentationColor.reset();

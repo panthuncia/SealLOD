@@ -92,7 +92,8 @@ private:
         samplerDesc.compareEnable = false;
         samplerDesc.borderPreset = rhi::BorderPreset::TransparentBlack;
         samplerDesc.minLod = 0.0f;
-        samplerDesc.maxLod = 0.0f;
+        // The filter pass writes this many mips; the texture has a full chain, and the shader asks for one more.
+        samplerDesc.maxLod = static_cast<float>(XE_GTAO_DEPTH_MIP_LEVELS - 1);
         m_samplerIndex = DescriptorService().CreateIndexedSampler(samplerDesc);
     }
 };

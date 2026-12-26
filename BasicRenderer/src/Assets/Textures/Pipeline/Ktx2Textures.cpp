@@ -136,7 +136,8 @@ namespace br::textures
 			{
 				if (!DescribeTexture()) throw std::runtime_error("KTX2 texture '" + _debugName + "' has no readable header");
 				const Layout& layout = *_layout;
-				if (layout.transcoded) return layout.transcoded;
+				// The caller sets the format its request asks for; the pixels stay shared.
+				if (layout.transcoded) return std::make_shared<TextureSourceData>(*layout.transcoded);
 
 				const std::uint32_t mips = layout.mipCount;
 				const std::uint32_t items = layout.itemCount;

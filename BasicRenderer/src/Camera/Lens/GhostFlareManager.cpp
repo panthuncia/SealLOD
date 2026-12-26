@@ -694,6 +694,7 @@ void GhostFlareManager::Build(const Desired& desired) {
             spdlog::info("GhostFlareManager: ghost buffer revision {} published", pending->revision);
         },
         [weak, revision](const br::render::ArtifactTermination& termination) {
+            if (termination.readiness == br::render::ArtifactReadiness::Superseded) return; // a newer revision took its place
             spdlog::error("GhostFlareManager: ghost buffer revision {} ended without publishing: {}", revision, termination.error);
             if (const auto shared = weak.lock()) {
                 std::scoped_lock lock(shared->statusMutex);

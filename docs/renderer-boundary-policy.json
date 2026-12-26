@@ -95,6 +95,24 @@
       "source": "BasicRenderer/CLodCacheTool/GltfSceneBuild.cpp",
       "target": "BasicRenderer/BasicRenderer/src/Assets/Import/GlTF/GlTFLoader.h",
       "reason": "The command-line cache builder reuses the renderer's private glTF scene description and texture-request code (GlTFLoader::DescribeScene, SceneTextureRequests). Exposing them needs a public glTF import API; the tool is in this repository and builds with the renderer's src include path."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "tests/Regression/matrt6_protocol_materials.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Assets/Textures/Pipeline/TexturePipelineStages.h",
+      "reason": "Regression test only: it reads the processing stage a protocol material gives its textures, which no public API shows."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "tests/Regression/matrt6_protocol_materials.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Assets/Textures/Processing/TextureProcessingManager.h",
+      "reason": "Regression test only: it reads the processing stage a protocol material gives its textures, which no public API shows."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "tests/Regression/oms6_grass_after_interior.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Runtime/StateGraph/AsyncStateGraph.h",
+      "reason": "Regression test only: it drives grass publication through the concrete state graph, which the host makes for itself at runtime."
     }
   ]
 }

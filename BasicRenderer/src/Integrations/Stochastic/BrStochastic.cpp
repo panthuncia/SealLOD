@@ -95,7 +95,8 @@ namespace br::render {
 		options.surfaceClasses = surfaceClasses && surfaceClasses[0] == '0' ? 0u : 6u;
 		// Classes 5 and 6 are the pixels of 3 and 4 closures, and run only while such pixels can exist.
 		options.activeSurfaceClasses = [] { return br::render::BrMaxStoredClosures() > 2u ? 6u : 4u; };
-		// The simple class loads the stored guide targets, which hold a layered pixel's one-slab projection. As the guide it is as
+		// The simple class loads the stored guide targets, which hold a layered pixel's one-slab projection (with a term of its own
+		// for a transmitting pixel's light from behind, stochastic_surface.hlsli). As the guide it is as
 		// quiet as the full surface and unbiased, at a fifth to a ninth of the cost (docs/material/Materials_Budget_Study.md).
 		options.simpleSurfaceGuides = true;
 

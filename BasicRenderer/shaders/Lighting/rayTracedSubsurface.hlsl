@@ -2,7 +2,8 @@
 // Scattering via Hybrid ReSTIR-Path-Tracing and Diffusion"), after deferred or stochastic lighting. Lighting has left the SUBSURFACE
 // extension's local fallback out of the diffuse (formSurface.hlsli FormSurfaceFoldSubsurface); this adds what enters the medium,
 // from the visibility buffer's surface, with the path tracer's hybrid estimator (slabSubsurfaceHybrid.hlsli):
-//   - entry: the closure's diffuse transmission, w (1 - E(mu_v)) (E its specular albedo), into a cosine-distributed direction;
+//   - entry: the closure's diffuse transmission, T w (1 - E(mu_v)) (E its specular albedo, T its area weight and its covers'
+//     attenuation toward the view), into a cosine-distributed direction;
 //   - orders 0 and 1, traced along that direction (the refraction direction), which ReSTIR picks: one fresh candidate and one from
 //     last frame's reservoirs (the reprojected pixel's 3x3 neighbourhood), each traced to its exit at this pixel, the target the
 //     boundary term (cos x (the channels' transmittance to the exit + 0.1)), M = 1. The chosen candidate's ray is the walk's first
@@ -11,7 +12,7 @@
 //   - at each exit, a light sample of its own sampler (pathTracingLights.hlsli: the sun or one local light, a shadow ray) and the
 //     environment's irradiance (unshadowed), through the exit's (1 - E(mu)) / (1 - E_avg) / pi.
 // One branch per pixel, as the path tracer's: the profile with probability P, else the traced orders. The estimate is written
-// divided by its modulation (the entry's w (1 - E(mu_v)) A), which the resolve accumulates over frames and multiplies back.
+// divided by its modulation (the entry's T w (1 - E(mu_v)) A), which the resolve accumulates over frames and multiplies back.
 // RT_SUBSURFACE_HALF_RATE (the setting rayTracedSubsurfaceHalfRate): half of the pixels trace in a frame, the others in the next.
 // This file is the trace (the estimate and the reservoirs); rayTracedSubsurfaceResolve.hlsl accumulates and adds it to the HDR target.
 #define LIGHTING_SLAB_SURFACES 1
@@ -187,9 +188,10 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     }
     FormSurface surface;
     SlabSurfaceClosure entryClosure;
+    uint entryIndex;
     uint4 words;
     float w;
-    if (!FormSurfaceLoad(fragment, header, surface) || !FormSurfaceSubsurfaceOf(surface, header, id.xy, entryClosure, words, w)) {
+    if (!FormSurfaceLoad(fragment, header, surface) || !FormSurfaceSubsurfaceOf(surface, header, id.xy, entryClosure, entryIndex, words, w)) {
         return;
     }
     float3 sigmaA, sigmaS;
@@ -206,7 +208,9 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     face.roughness = SlabClosureSlabRoughness(entryClosure);
     face.average = SlabLookupGgxAverage(face.roughness);
     face.exitScale = 1.0f / max(1.0f - SlabSpecularAverageOf(face.closure.f0, face.closure.f90, face.average), 1.0e-6f);
-    const float3 entry = w * RtSubsurfaceComplement(face, dot(shadingNormal, fragment.viewWS));
+    // Lighting took w A out of this closure's albedo, which it lights by the closure's area weight and through its covers, so what
+    // enters carries both. The resolve multiplies by the modulation alone, which has them from here.
+    const float3 entry = FormSurfaceSubsurfaceTransfer(surface, entryIndex) * w * RtSubsurfaceComplement(face, dot(shadingNormal, fragment.viewWS));
     const float3 albedo = SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / sigmaT, g);
     const float3 modulated = max(entry * albedo, 1.0e-4f.xxx);
     modulation[id.xy] = float4(modulated, 1.0f);

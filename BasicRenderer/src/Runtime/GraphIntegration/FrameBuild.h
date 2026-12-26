@@ -174,6 +174,9 @@ struct FrameBuildInputs {
     // The AMD LPM constants (M6 step 3): Post's exposure writes the tonemapping curve into them and Overlay's tonemapping reads it.
     // The renderer's one object, which both epochs' graphs register as "FFX::LPMConstants".
     std::shared_ptr<org::Resource> lpmConstants;
+    // The luminance auto exposure has adapted to. The renderer's one object, so that exposure goes on where it was when Post is
+    // built again.
+    std::shared_ptr<org::Resource> adaptedLuminance;
 
     // The environment the graph samples: the current one's cubemaps, or the blank fallback's.
     std::shared_ptr<org::Resource> environmentCubemap;

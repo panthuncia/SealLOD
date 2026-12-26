@@ -198,7 +198,6 @@ struct WindIndirectCommand {
 };
 
 struct WindAllocationRecordGPU {
-	std::uint32_t processedCount = 0u;
 	std::uint32_t previousAcceptedCount = 0u;
 	std::uint32_t acceptedCount = 0u;
 	std::uint32_t typeMatrixBase = 0u;
@@ -273,6 +272,10 @@ struct WindTypeBlockCache {
     // its buffers at these sizes on the build thread (SeedDeclarations), so its first Update does not grow them on the render thread
     // (about 1.5 ms of that Update), and a staged recording binds the backings its first run uses.
     std::vector<std::uint32_t> capacities;
+    // The wind's clock and when the telemetry is read next. The shaders take the wind's phases from the clock, so it goes on when a
+    // new graph takes over. Only the running graph's Update touches them.
+    float elapsedSeconds = 0.0f;
+    float nextTelemetrySeconds = 2.0f;
 };
 
 namespace {
@@ -396,8 +399,8 @@ struct WindSharedResources {
 
     void RequestTelemetryReadback()
     {
-        if (!readbackService || registeredTypeCount == 0u || residentPlacementCount == 0u || elapsedSeconds < nextTelemetrySeconds) return;
-        nextTelemetrySeconds = elapsedSeconds + 2.0f;
+        if (!readbackService || registeredTypeCount == 0u || residentPlacementCount == 0u || typeBlocks->elapsedSeconds < typeBlocks->nextTelemetrySeconds) return;
+        typeBlocks->nextTelemetrySeconds = typeBlocks->elapsedSeconds + 2.0f;
         readbackService->RequestAfterGraph(allocationCounters.get(), {},
             [telemetrySink = scene](org::modules::ReadbackResult&& result) {
                 if (result.data.size() < 15u * sizeof(std::uint32_t)) return;
@@ -462,7 +465,13 @@ struct WindSharedResources {
         // Every frame asks; the field changes rarely. Copying the pair to compare its revision was about 50 us of each frame.
         if (fieldReady && runtime->ResidentPairRevision() == fieldRevision) return;
         const auto pair = runtime->SnapshotResidentPair();
-        if (!pair.valid || (pair.revision == fieldRevision && fieldReady)) return;
+        if (!pair.valid) {
+            // The world has no field: the shaders take the prevailing wind.
+            fieldReady = false;
+            residentPair = {};
+            return;
+        }
+        if (pair.revision == fieldRevision && fieldReady) return;
         bool ready = true;
         for (std::size_t slice = 0; slice < 2u; ++slice) {
             std::vector<std::uint32_t> packed((pair.rgba16f[slice].size() + 1u) / 2u, 0u);
@@ -480,8 +489,8 @@ struct WindSharedResources {
 
 	void AdvanceAndPublishFrame(float deltaTime, const WindFrameSettings& settings)
 	{
-		previousElapsedSeconds = elapsedSeconds;
-		elapsedSeconds += (std::max)(0.0f, deltaTime);
+		const float previousElapsedSeconds = typeBlocks->elapsedSeconds;
+		typeBlocks->elapsedSeconds += (std::max)(0.0f, deltaTime);
 		state = runtime->SnapshotWindState();
 		displacementScale = std::clamp(
 			settings.displacementScale,
@@ -499,7 +508,7 @@ struct WindSharedResources {
 		frame.fieldOriginX = resident.metadata.origin.x;
 		frame.fieldOriginY = resident.metadata.origin.y;
 		frame.fieldInterpolation = resident.bracket.interpolation;
-		frame.currentTime = elapsedSeconds;
+		frame.currentTime = typeBlocks->elapsedSeconds;
 		frame.previousTime = previousElapsedSeconds;
 		frame.deltaTime = (std::max)(0.0f, deltaTime);
 		frame.strength = state.strength;
@@ -956,9 +965,6 @@ struct WindSharedResources {
 	std::uint32_t lastStructuralPlacementCapacity = ~0u;
 	std::uint32_t lastStructuralPlacementCount = ~0u;
 	const org::GloballyIndexedResource* lastActivePlacementsBuffer = nullptr;
-    float nextTelemetrySeconds = 2.0f;
-    float elapsedSeconds = 0.0f;
-	float previousElapsedSeconds = 0.0f;
     WindState state{};
     float displacementScale = 1.0f;
     ResidentWindPair residentPair{};

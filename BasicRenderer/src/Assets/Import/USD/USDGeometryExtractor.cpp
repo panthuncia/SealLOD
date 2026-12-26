@@ -845,7 +845,8 @@ static void LoadGeom(
 	const std::optional<UsdSkelSkinningQuery>& skinQ,
 	const VtTokenArray& skelJointOrderRaw,
 	const VtTokenArray& skelJointOrderMapped,
-	const USDGeometryExtractor::ExtractOptions& options)
+	const USDGeometryExtractor::ExtractOptions& options,
+	bool smoothSourceNormals)
 {
 	rawData = std::make_unique<std::vector<std::byte>>();
 	skinningData.reset();
@@ -1012,51 +1013,63 @@ static void LoadGeom(
 		}
 	}
 
-	if (!gotNormals && (isPolygonalMesh || previewSubdiv || previewTopology)) {
-		rawNormals = ComputeFacetedNormals(ctrlPos, faceVertCounts, faceVertIndices, reverseMeshWinding);
-		if (!rawNormals.empty()) {
-			gotNormals = true;
-			normInterp = InterpolationType::Uniform;
-			vertexFlags |= VertexFlags::VERTEX_NORMALS;
-			if (previewSubdiv) {
-				spdlog::info("Generated faceted preview normals for subdivision control cage '{}'.", primName);
-			}
-			else if (previewTopology) {
-				spdlog::info("Generated faceted preview normals for frozen topology mesh '{}'.", primName);
-			}
-			else {
-				spdlog::info("Generated faceted normals for polygon mesh '{}' because no normals attribute was authored.", primName);
-			}
+	// A file whose normals do not cover the mesh has none that can be used.
+	if (gotNormals) {
+		const size_t expected = normInterp == InterpolationType::Constant ? 1u
+			: normInterp == InterpolationType::Uniform ? faceVertCounts.size()
+			: normInterp == InterpolationType::FaceVarying ? faceVertIndices.size()
+			: ctrlPos.size() / 3u;
+		if (rawNormals.size() / 3u < expected) {
+			spdlog::warn("Mesh '{}' authored {} normals where its interpolation needs {}; calculating them instead.",
+				primName, rawNormals.size() / 3u, expected);
+			gotNormals = false;
 		}
 	}
 
-	if (isPolygonalMesh || previewSubdiv || previewTopology) {
-		if (options.brniflyModelSpaceNormals) {
-			rawNormals = ComputeFacetedNormals(ctrlPos, faceVertCounts, faceVertIndices, reverseMeshWinding);
-			if (!rawNormals.empty()) {
-				gotNormals = true;
-				normInterp = InterpolationType::Uniform;
-				vertexFlags |= VertexFlags::VERTEX_NORMALS;
-				spdlog::info("Using faceted CLod source normals for model-space normal map mesh '{}'.", primName);
-			}
+	const auto computeSmoothNormals = [&] {
+		return ComputeSmoothControlPointNormals(ctrlPos, faceVertCounts, faceVertIndices, useFace, holedFaces, limitToSubsetFaces, reverseMeshWinding);
+	};
+	if (options.brniflyModelSpaceNormals) {
+		if (auto facetedNormals = ComputeFacetedNormals(ctrlPos, faceVertCounts, faceVertIndices, reverseMeshWinding); !facetedNormals.empty()) {
+			rawNormals = std::move(facetedNormals);
+			gotNormals = true;
+			normInterp = InterpolationType::Uniform;
+			spdlog::info("Using faceted CLod source normals for model-space normal map mesh '{}'.", primName);
 		}
-		else {
-			auto smoothNormals = ComputeSmoothControlPointNormals(
-				ctrlPos,
-				faceVertCounts,
-				faceVertIndices,
-				useFace,
-				holedFaces,
-				limitToSubsetFaces,
-				reverseMeshWinding);
-			if (!smoothNormals.empty()) {
-				rawNormals = std::move(smoothNormals);
-				gotNormals = true;
-				normInterp = InterpolationType::Vertex;
-				vertexFlags |= VertexFlags::VERTEX_NORMALS;
-				spdlog::info("Using calculated smooth CLod source normals for mesh '{}'.", primName);
-			}
+	}
+	else if (!gotNormals || smoothSourceNormals) {
+		if (auto smoothNormals = computeSmoothNormals(); !smoothNormals.empty()) {
+			rawNormals = std::move(smoothNormals);
+			gotNormals = true;
+			normInterp = InterpolationType::Vertex;
+			spdlog::info("Using calculated smooth CLod source normals for mesh '{}'.", primName);
 		}
+	}
+	else {
+		// The file's own normals, at unit length. One without a direction takes the smooth normal of its place.
+		std::vector<float> replacements;
+		for (size_t i = 0; i + 2u < rawNormals.size(); i += 3u) {
+			GfVec3f normal(rawNormals[i], rawNormals[i + 1u], rawNormals[i + 2u]);
+			const float length = normal.GetLength();
+			if (std::isfinite(length) && length > 1e-6f) {
+				normal /= length;
+			}
+			else {
+				const bool uniform = normInterp == InterpolationType::Uniform;
+				if (replacements.empty()) {
+					replacements = uniform ? ComputeFacetedNormals(ctrlPos, faceVertCounts, faceVertIndices, reverseMeshWinding) : computeSmoothNormals();
+				}
+				const size_t tuple = i / 3u;
+				const size_t source = normInterp != InterpolationType::FaceVarying ? tuple
+					: tuple < faceVertIndices.size() && faceVertIndices[tuple] >= 0 ? static_cast<size_t>(faceVertIndices[tuple]) : SIZE_MAX / 3u;
+				normal = source * 3u + 2u < replacements.size()
+					? GfVec3f(replacements[source * 3u], replacements[source * 3u + 1u], replacements[source * 3u + 2u]) : GfVec3f(0.0f, 1.0f, 0.0f);
+			}
+			std::copy_n(normal.data(), 3, rawNormals.data() + i);
+		}
+	}
+	if (gotNormals) {
+		vertexFlags |= VertexFlags::VERTEX_NORMALS;
 	}
 
 	bool gotColors = false;
@@ -1951,9 +1964,10 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	unsigned int vertexFlags = 0;
     std::vector<MeshUvSetData> uvSets;
 	const auto loadGeomBegin = std::chrono::steady_clock::now();
+	org::clod::ClusterLODBuilderSettings builderSettings = org::clod::GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier);
 	LoadGeom(rawData, skinningData, vertexSize, skinningVertexSize,
 		indices, vertexFlags, uvSets, mesh, subsets, geomTimeCode, metersPerUnit, requiredUvSetNames,
-		skinQ, skelJointOrderRaw, skelJointOrderMapped, options);
+		skinQ, skelJointOrderRaw, skelJointOrderMapped, options, builderSettings.smoothSourceNormals);
 	TessellateExtractedTriangles(
 		rawData,
 		skinningData,
@@ -2005,7 +2019,6 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		: br::import::RenderablePrototypeGeometry{};
 
 	// Populate MeshIngestBuilder
-	org::clod::ClusterLODBuilderSettings builderSettings = org::clod::GetDefaultBuilderSettings(cacheIdentity.sourceIdentifier);
 	builderSettings.doubleSidedVoxelSourceNormals = doubleSidedVoxelSourceNormals;
 	MeshIngestBuilder ingest(vertexSize,
 		(skinningData && *skinningData) ? skinningVertexSize : 0,

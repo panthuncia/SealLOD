@@ -983,6 +983,12 @@ void PSOManager::Cleanup() {
     m_liveJobs.clear();
     m_pendingLivePublications.clear();
     m_pendingLiveActivations.clear();
+    m_libraryJobs = {};
+    {
+        // They belong to the device, which this may outlive.
+        std::scoped_lock collectionLock(m_rayTracingCollectionMutex);
+        m_rayTracingCollections.clear();
+    }
 
     debugPSO.Reset();
     environmentConversionPSO.Reset();
@@ -1276,7 +1282,10 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
                 util::hash_combine_u64(key, layout.index);
                 util::hash_combine_u64(key, layout.generation);
                 keys[index] = key;
-                if (const auto found = m_rayTracingCollections.find(key); found != m_rayTracingCollections.end()) collections[index] = found->second;
+                if (const auto found = m_rayTracingCollections.find(key); found != m_rayTracingCollections.end()) {
+                    collections[index] = found->second.pipeline;
+                    found->second.lastUsedReload = m_rayTracingCollectionReload;
+                }
                 else missing.push_back(index);
             }
         }
@@ -1327,7 +1336,8 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
             collections.clear();
         } else {
             std::scoped_lock lock(m_rayTracingCollectionMutex);
-            for (const size_t index : missing) m_rayTracingCollections.emplace(keys[index], collections[index]);
+            for (const size_t index : missing)
+                m_rayTracingCollections.insert_or_assign(keys[index], RayTracingCollection{ collections[index], m_rayTracingCollectionReload });
             for (const auto& collection : collections) collectionHandles.push_back((*collection)->GetHandle());
         }
     }
@@ -2092,16 +2102,20 @@ PSOManager::RecordedShaderReplay PSOManager::PrecompileRecordedShaderBundles(con
         for (std::size_t taken = next.fetch_add(1, std::memory_order_relaxed); taken < order.size(); taken = next.fetch_add(1, std::memory_order_relaxed))
             replayLine(order[taken]);
     });
-    // Keeps what compiled, and whatever the runtime recorded meanwhile.
+    // Keeps what compiled, and whatever the runtime recorded meanwhile: lines of the file that this replay did not start from.
     auto& manifest = GetShaderBundleManifest();
     std::scoped_lock lock(manifest.mutex);
+    std::vector<std::string> kept = ReadCompileManifestLines();
+    std::erase_if(kept, [&](const std::string& line) { return std::ranges::binary_search(lines, line); });
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        if (keep[index]) kept.push_back(lines[index]);
+    }
     manifest.loaded = true;
     manifest.lines.clear();
     std::ofstream out(ShaderBundleManifestPath(), std::ios::binary | std::ios::trunc);
-    for (std::size_t index = 0; index < lines.size(); ++index) {
-        if (!keep[index]) continue;
-        out << lines[index] << '\n';
-        manifest.lines.insert(lines[index]);
+    for (std::string& line : kept) {
+        out << line << '\n';
+        manifest.lines.insert(std::move(line));
     }
     if (retired.load() != 0u) {
         spdlog::info("Compile manifest replay: {} of {} recorded lines skipped: they name generated files this build no longer makes (such as '{}')",
@@ -3078,6 +3092,10 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
         m_asyncPSOGeneration.fetch_add(1, std::memory_order_acq_rel);
         m_pendingRayTracingPSOs.clear();
         m_pendingOnDemandComputePSOs.clear();
+        {
+            std::scoped_lock collectionLock(m_rayTracingCollectionMutex);
+            ++m_rayTracingCollectionReload;
+        }
 
         targets.reserve(m_livePipelines.size());
         for (auto& [id, entry] : m_livePipelines) {
@@ -3198,6 +3216,13 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
         entry.compiling = false;
     }
     if (library) library->PublishRebuilt();
+    {
+        // Every ray tracing pipeline was built again above: a collection none of them linked has bytecode of replaced shaders.
+        std::scoped_lock collectionLock(m_rayTracingCollectionMutex);
+        std::erase_if(m_rayTracingCollections, [this](const auto& item) {
+            return item.second.lastUsedReload != m_rayTracingCollectionReload;
+        });
+    }
     m_pipelineEpoch.fetch_add(1, std::memory_order_acq_rel);
     spdlog::info("PSOManager: globally rebuilt {} registered and {} described pipelines", candidates.size(), libraryRebuilds.size());
     return true;
@@ -3290,8 +3315,10 @@ uint64_t PSOManager::RequestRecompile(const std::string& pipelineId, br::diagnos
                 TaskSchedulerManager::GetInstance().Submit(TaskLane::Background, TaskDomain::ShaderCompile, "PSOManager::LiveRecompileDone",
                     [this, jobId, pipelineId, error] {
                         std::scoped_lock lock(m_livePipelineMutex);
+                        const auto jobIt = m_liveJobs.find(jobId);
+                        if (jobIt == m_liveJobs.end()) return; // Cleanup dropped the job.
                         m_libraryJobs.compiling.erase(pipelineId);
-                        auto& job = m_liveJobs.at(jobId);
+                        auto& job = jobIt->second;
                         if (error.empty()) {
                             job.state = br::diagnostics::LiveJobState::ReadyToPublish;
                             m_libraryJobs.awaitingPublish.push_back(jobId);
@@ -3454,6 +3481,14 @@ void PSOManager::PublishPendingLivePipelines()
     if (auto* library = GetPipelineLibrary()) library->PublishRebuilt();
     for (const auto jobId : m_libraryJobs.awaitingPublish) {
         auto& job = m_liveJobs.at(jobId);
+        // A newer rebuild (a shader reload) keeps a finished one from being published: its generation is then not retained.
+        const auto pipeline = FindLibraryPipeline(job.pipelineId);
+        if (pipeline && pipeline->entry->Status(org::DeviceInstanceId::Primary) != br::PipelineBuildStatus::Idle &&
+            !std::ranges::contains(GetPipelineLibrary()->RetainedGenerations(pipeline->entry), job.generation)) {
+            job.state = br::diagnostics::LiveJobState::Failed;
+            job.error = "superseded by a newer rebuild before it was published";
+            continue;
+        }
         job.state = br::diagnostics::LiveJobState::Published;
         m_pipelineEpoch.fetch_add(1, std::memory_order_acq_rel);
         spdlog::info("PSOManager: published live pipeline '{}' generation={}", job.pipelineId, job.generation);

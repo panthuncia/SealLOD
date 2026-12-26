@@ -1136,6 +1136,8 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     // output size. Made here, on the render thread, before any build of theirs.
     if (!m_lpmConstants) m_lpmConstants = TonemappingPass::CreateLpmConstants();
     in.lpmConstants = m_lpmConstants;
+    if (!m_adaptedLuminance) m_adaptedLuminance = LuminanceHistogramAveragePass::CreateAdaptedLuminance();
+    in.adaptedLuminance = m_adaptedLuminance;
     if (in.resolution && !in.resolution->bloom && m_pipelineRecipe.Contains<br::pipeline::BloomTechnique>())
         in.resolution->bloom = m_frameTransients->Make([output = in.resolution->output] { return CreateBloomTexture(output); });
 
@@ -1999,10 +2001,7 @@ void Renderer::DeclarePostPasses(const br::render::FramePassDeclaration& d, br::
     using enum br::pipeline::TechniqueId;
     switch (id) {
     case Exposure: {
-        auto adapted = CreateIndexedStructuredBuffer(1, sizeof(float), true, false);
-        adapted->SetName("Adapted Luminance");
-        org::memory::SetResourceUsageHint(*adapted, "Post-Processing resources");
-        graph.RegisterResource(Builtin::PostProcessing::AdaptedLuminance, adapted);
+        graph.RegisterResource(Builtin::PostProcessing::AdaptedLuminance, in.adaptedLuminance);
         auto histogram = CreateIndexedStructuredBuffer(256, sizeof(uint32_t), true, false);
         histogram->SetName("Luminance Histogram Buffer");
         org::memory::SetResourceUsageHint(*histogram, "Post-Processing resources");
@@ -2015,7 +2014,7 @@ void Renderer::DeclarePostPasses(const br::render::FramePassDeclaration& d, br::
 			"luminanceHistogramPass", histogramBuilder, DeviceManager::GetInstance().GetPeerBackend());
 #endif
         graph.SetPassTechnique("luminanceHistogramPass", "Post Process::Exposure");
-        graph.BuildPass<LuminanceHistogramAveragePass>("LuminanceAveragePass");
+        graph.BuildPass<LuminanceHistogramAveragePass>("LuminanceAveragePass", histogram);
         graph.SetPassTechnique("LuminanceAveragePass", "Post Process::Exposure");
         break;
     }

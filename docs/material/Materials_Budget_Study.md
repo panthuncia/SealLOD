@@ -44,7 +44,7 @@ limit and spills. 2026-12-24, the cost cards at the high tier, 2560x1600, GPU ms
   layering uses. A surface without layers returns early. The values are the same.
 - **No extension code where no pixel has one.** The header says so, so pixels are listed by closures and extensions
   (`slabTileClassify.hlsl` `kLists`), and selection has a class per combination (`StochasticHostSurfaceClass`).
-- **The guide uses the stored one-slab projection.** It takes 0.65 ms on every card, where it took 3 to 8. The guide only guides:
+- **The guide uses the stored one-slab projection.** It takes 0.65 ms on every card, where it took 3 to 8. A transmitting pixel, whose projection has no transmission, adds a term for the light from behind (a lobe with a zero guide loses its light). Otherwise the guide only guides:
   shading divides by it and the denoiser multiplies it back. A coat over two mixed slabs, lit by 48 point lights and nothing else
   (`QUALITY_LIGHTS=48`), against noise-free deferred light:
 

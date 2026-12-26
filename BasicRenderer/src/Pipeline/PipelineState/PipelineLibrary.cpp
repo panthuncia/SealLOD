@@ -638,7 +638,11 @@ uint64_t PipelineLibrary::Rebuild(const PipelineLibraryEntryPtr& entry, Pipeline
 				}
 				if (group->remaining.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
 				auto& entry = *group->finished.entry;
-				if (entry.m_rebuildTicket.load(std::memory_order_acquire) != group->finished.ticket) return; // Superseded.
+				if (entry.m_rebuildTicket.load(std::memory_order_acquire) != group->finished.ticket) {
+					// The caller may wait for this rebuild: it hears of the end of every one.
+					if (group->completed) group->completed("superseded by a newer rebuild");
+					return;
+				}
 				if (group->error.empty()) {
 					std::scoped_lock lock(m_mutex);
 					m_finishedRebuilds.push_back(std::move(group->finished));

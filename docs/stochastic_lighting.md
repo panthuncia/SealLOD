@@ -276,7 +276,7 @@ shaders as the root constant `STOCHASTIC_DOWNSAMPLE_FACTOR`, not a define, so th
 - Every frame the whole pattern is flipped within the blocks by one of four offsets, in the order 0, 3, 1, 2 (consecutive
   frames diagonally opposite), xored and optionally transposed by a hash of the 4-frame cycle. Each pixel is therefore sampled
   exactly once in every cycle of four frames, and the pattern doesn't repeat from cycle to cycle.
-- The per-pixel R1 sequences (`StochasticTemporalSequence`) advance by the pixel's visit (`frame >> 2`), not the frame, so
+- The per-pixel sequences (`StochasticTemporalSequence`) advance by the pixel's visit (`frame >> 2`), not the frame, so
   each pixel's own sequence stays consecutive.
 - Each sampled pixel draws `2 × stochasticLightingSamplesPerPixel` lights (capped at 4): 4 at the default 2, so one sample per
   full-resolution pixel. Rays drop by half and candidate work by four.
@@ -290,8 +290,8 @@ pixels. The surface history stays per pixel: a thread writes its whole block, th
 **Sorted set numbers.** `STOCHASTIC_SORTED_SETS` (1): a pixel's N set numbers are `(j + t)/N` with `t = frac(N v)`, the same
 strata as `frac(v + j/N)` in increasing order. Sample j of every lane then takes the directional set first, the listed set
 next and the unlisted last, so a wave's lanes trace their sun rays together and their local rays together. The reservoirs'
-own strata are still `frac(u + j/N)`, each uniform, so the estimate stays unbiased. It also removes part of a per-pixel
-residual that cyclic set numbers leave, where a pixel's R1 dimensions keep a fixed offset from each other.
+own strata are still `frac(u + j/N)`, each uniform, so the estimate stays unbiased. The set number's sequence has another step than the
+reservoirs' (`STOCHASTIC_SEQUENCE_STEPS`): with one step, a sample's set would limit which of the set's lights it can draw.
 
 **Reconstruction** (temporal pass, `stochasticDenoise.hlsl`). The noisy inputs are a quarter the size, one texel per block.
 The pass loads the tile's 4×4 samples plus a 2-sample border (8×8, one per thread), each demodulated by the albedo at the pixel
@@ -471,7 +471,9 @@ The rest of this section (demodulation, rectification, the spike limit, the blen
 the normalized path and to demodulated radiance in the radiance path.
 
 **The guide's per-light term** is the host's exact contribution: BasicRenderer's is the pixel's slab closure sum
-(`StochasticBrSlabContribution`, the deferred loop's `SlabSurfaceEvaluate`), so the guide is exact everywhere. The host has no
+(`StochasticBrSlabContribution`, the deferred loop's `SlabSurfaceEvaluate`), so the guide is exact for the surface it loads. That surface is
+the stored one-slab projection (`Options::simpleSurfaceGuides`), which has no transmission: a transmitting pixel (the header's
+`MATERIALS_HEADER_TRANSMISSION`) adds the irradiance on its far side, because shading writes a lobe whose guide is 0 as 0. The host has no
 cheaper term (`StochasticHostGuideFast` is false), so the guide compiles one walk. Until P5b.4 (docs/material
 Slab_Implementation_Plan.md) BasicRenderer also had an OpenPBR "middle term" with a per-pixel fallback
 (`STOCHASTIC_GUIDE_CHEAP_BRDF`, `STOCHASTIC_GUIDE_MID_*`, `STOCHASTIC_GUIDE_PIXEL_BRDF`); it went with the OpenPBR lighting,
@@ -479,7 +481,8 @@ since it never matched a slab pixel.
 
 **The far-field guide** (`STOCHASTIC_GUIDE_FAR_FIELD`, 1). In froxels of more than `STOCHASTIC_GUIDE_SMALL_FROXEL` lights:
 
-- Each 8×8 group collects its pixels' **slots**, a froxel and a depth bin (`STOCHASTIC_GUIDE_DEPTH_BINS`, 5 per octave, so a group
+- Each 8×8 group collects its pixels' **slots**, a froxel, whether the pixel transmits light from behind (`StochasticHostSurfaceTransmits`;
+  such a slot has no horizon, h_i = 1 below) and a depth bin (`STOCHASTIC_GUIDE_DEPTH_BINS`, 5 per octave, so a group
   spanning a leaf and the ground behind it, one froxel, gets a box per layer), with each slot's box of surface points (centre c,
   half-diagonal R) and mean shading normal N0, reduced per wave before the groupshared atomics. With more than 8 distinct slots in
   a group every pixel of it takes the exact walk (which keys win a slot is a race; joining one would make the result depend on
@@ -670,8 +673,9 @@ doesn't feed back. It is wide where the history is short, and never off:
   length 1: one frame's luminance is noise, and a stop scaled by it keeps the dark pixels dark.
 - It remodulates by the floored albedos (and, normalized, by the output pixel's guide).
 
-**Random numbers.** The light selection's stratified numbers come from an R1 sequence per pixel: a hashed per-pixel offset plus
-`frame · 0.618…` (`StochasticTemporalSequence`), so consecutive frames stratify each pixel's choices. It stands in for
+**Random numbers.** The light selection's stratified numbers come from a Weyl sequence per pixel and dimension: a hashed offset plus
+`frame · α` (`StochasticTemporalSequence`), so consecutive frames stratify each pixel's choices. Each dimension has its own
+irrational α, so the choices made with two of them are independent over time. It stands in for
 spatiotemporal blue noise textures, which aren't vendored. The emitter point stays on PCG, because driving it from the same
 sequence as the selection would correlate them and bias the estimate. The passes seed their noise with `frameNumber`, not the
 frame slot `UpdateContext::frameIndex`, which repeats every few frames.

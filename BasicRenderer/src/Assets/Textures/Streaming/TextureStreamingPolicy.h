@@ -42,6 +42,13 @@ namespace br::texturestreaming {
 	inline constexpr std::uint32_t kDowngradeTicks = 20u;     // and for this long (5 s)
 	inline constexpr std::uint32_t kPendingTimeoutTicks = 40u;  // a window asked for and not resident after this long is asked again
 
+	inline constexpr std::uint32_t kMaxRetryShift = 5u;
+
+	/** @brief How long a texture keeps its window after a_failures failed changes in a row: 10 s, doubling to 320 s. */
+	inline std::uint32_t RetryTicks(std::uint32_t failures) {
+		return failures == 0u ? 0u : kPendingTimeoutTicks << (std::min)(failures - 1u, kMaxRetryShift);
+	}
+
 	// The budget's controller. Everything that is not a streamed window comes off the budget first; what is left is the allowance.
 	inline constexpr float kBudgetTarget = 0.92f;       // windows are fitted to this share of the budget, leaving room for the frame's other growth
 	inline constexpr float kPullbackStep = 0.25f;       // in mips: a texture crosses a whole mip at its own point, so small steps change the total smoothly
