@@ -318,8 +318,10 @@ the footprint from `ReferenceInputs::footprint`; without one `heighttonormal` is
 `MaterialsEvaluateCoverageKernel` is the visibility test for masked programs: coverage ≥ cutoff.
 
 `MaterialsEvaluateThroughputKernel` (OP6.3d) is for passes that need only how much light a surface lets through (AVBOIT's
-occupancy and capture): the surface slice's C and U as `float4(U, C)`, without the form, the fit, the emission fold or footprint
-feedback. The fit and the fold keep C and U, so they equal the fitted tree's.
+occupancy and capture): C and U as `float4(U, C)`, seen along a view direction, without footprint feedback. They are the surface
+slice's, without the form, the fit or the emission fold, which keep C and U. A program whose closures can hold an Interior
+extension (`MATERIALS_KERNEL_SPECULAR_THROUGH`) builds the fitted tree and adds what its thin specular transmissions pass straight
+through (`MaterialsTreeSpecularThrough`) to U, so every transparent phase takes the same Q.
 
 Compose (OP7.1-OP7.5) was a kernel step under `MATERIALS_KERNEL_COMPOSE`, with overlay plans generated into the program.
 OP7.6 deleted it: composition runs after evaluation in the module's compose pass (`materialOverlayCompose.hlsl`;

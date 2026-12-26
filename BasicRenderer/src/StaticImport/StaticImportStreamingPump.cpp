@@ -207,11 +207,32 @@ namespace br::staticimport
 				BT_PLOT("SARP.StaticImportService.TemplateDuplicateKeys", static_cast<int64_t>(duplicateKeys));
 				BT_PLOT("SARP.StaticImportService.TemplateMeshesToRegister", static_cast<int64_t>(meshesToRegister.size()));
 			}
+			// False while the geometry tables grow. A mesh that has no buffer although every mesh was tried was refused.
+			bool everyMeshTried = true;
 			if (!meshesToRegister.empty()) {
 				BT_ZONE_SCOPE("SARP::LiveSceneBridge::DrainTemplateRequests::AddMeshesBulk");
 				BT_ZONE_VALUE(static_cast<int64_t>(meshesToRegister.size()));
-				meshManager->AddMeshesBulk(meshesToRegister, false);
+				everyMeshTried = meshManager->AddMeshesBulk(meshesToRegister, false);
 			}
+
+			// What a request holds. Admission counted one use of its material, and one of each further palette material; a
+			// prepared row acquired a raster bucket for its material, and one for each entry of a palette.
+			const auto releaseMaterialUsages = [&](const StaticTemplateRequest& request) {
+				if (!request.materialDataIndex) return;
+				materialManager->DecrementMaterialUsageCount(*request.material);
+				const auto& paletteMaterials = request.mesh->GetMaterialPalette();
+				for (std::size_t entry = 1; entry < paletteMaterials.size(); ++entry) {
+					if (paletteMaterials[entry]) materialManager->DecrementMaterialUsageCount(*paletteMaterials[entry]);
+				}
+			};
+			const auto releaseRasterBuckets = [&](const StaticTemplateRequest& request) {
+				materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *request.material));
+				const auto& paletteMaterials = request.mesh->GetMaterialPalette();
+				if (paletteMaterials.size() <= 1u) return;
+				for (const auto& paletteMaterial : paletteMaterials) {
+					materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *paletteMaterial));
+				}
+			};
 
 			{
 				BT_ZONE_SCOPE("SARP::LiveSceneBridge::DrainTemplateRequests::PrepareTemplateRows");
@@ -223,6 +244,12 @@ namespace br::staticimport
 					}
 					if (!request.mesh->GetPerMeshBufferView()) {
 						++missingMeshBuffer;
+						if (everyMeshTried) {
+							// Refused: the template can never be built, so it fails here instead of coming back every drain.
+							releaseMaterialUsages(request);
+							publishedRefs.failedKeys.push_back(request.key);
+							continue;
+						}
 						retryRequests.push_back(request);
 						continue;
 					}
@@ -274,6 +301,8 @@ namespace br::staticimport
 							paletteReady = paletteReady && paletteMaterial && IsMaterialReadyForTemplatePublication(*paletteMaterial);
 						}
 						if (!paletteReady) {
+							// The retry acquires the material's raster bucket again.
+							materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *request.material));
 							++missingMaterialHeightTexture;
 							retryRequests.push_back(request);
 							continue;
@@ -324,25 +353,12 @@ namespace br::staticimport
 				std::size_t validRegistrations = 0;
 				for (std::size_t i = 0; i < registrations.size() && i < keys.size(); ++i) {
 					if (!registrations[i].valid) {
+						releaseRasterBuckets(templateSourceRequests[i]);
 						if (registrations[i].pendingResources) {
-							if (i < templateSourceRequests.size()) {
-								const auto& pendingRequest = templateSourceRequests[i];
-								if (pendingRequest.mesh && pendingRequest.material) {
-									materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*pendingRequest.mesh, *pendingRequest.material));
-									const auto& paletteMaterials = pendingRequest.mesh->GetMaterialPalette();
-									if (paletteMaterials.size() > 1u && i < templateRequests.size() &&
-										templateRequests[i].palette.size() == paletteMaterials.size()) {
-										for (const auto& paletteMaterial : paletteMaterials) {
-											materialManager->ReleaseRasterBucket(
-												ComposeDirectStaticRasterFlags(*pendingRequest.mesh, *paletteMaterial));
-										}
-									}
-								}
-								retryRequests.push_back(templateSourceRequests[i]);
-							}
+							retryRequests.push_back(templateSourceRequests[i]);
 							continue;
 						}
-						if (materials[i]) materialManager->DecrementMaterialUsageCount(*materials[i]);
+						releaseMaterialUsages(templateSourceRequests[i]);
 						publishedRefs.failedKeys.push_back(keys[i]);
 						continue;
 					}

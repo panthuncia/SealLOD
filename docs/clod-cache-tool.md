@@ -44,6 +44,10 @@ The run has four stages:
 The run prints progress every 10 s, the peak working set, and every failed primitive. The exit code is 1 unless every
 selected primitive and texture is ready.
 
+An unknown option, a path that does not exist, an `--asset-overrides` file that does not load or names a missing
+replacement, or a per-asset settings file (`SARP_ASSET_SETTINGS_CONFIG`, or the nearest `config/asset_settings.json`)
+that does not load ends the run with exit code 1 before anything is built.
+
 A rerun is resumable: finished primitives are cache hits. `--cache-only` checks a cache without building anything.
 
 The scene section always covers every mesh the filters keep (profile `skipMeshes`, `--only-mesh`, `--skip-meshes`),

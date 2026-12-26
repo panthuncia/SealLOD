@@ -7,7 +7,7 @@
 
 namespace br::import {
 
-inline constexpr std::uint32_t kObjectReyesAtlasCacheSchemaVersion = 17u;
+inline constexpr std::uint32_t kObjectReyesAtlasCacheSchemaVersion = 18u; // 18: stochastic heights take the material library's taps
 
 struct ObjectReyesAtlasCacheIdentity
 {

@@ -97,6 +97,8 @@ struct WindDebugActiveInstance {
 	uint instanceTransformIndex, stableSceneId, transformOffsetMatrices, inverseSkinOffsetMatrices;
 	float screenFraction;
 	uint priorityKey;
+	float windWeight;
+	uint phaseSeed;
 };
 static const uint kWindTypes = UintRootConstant0;
 static const uint kWindBones = UintRootConstant1;
@@ -113,7 +115,8 @@ struct WindDebugPlacement {
     uint instanceTransformIndex, skinningTypeSlot, stableSceneId, generation;
     float4 localBoundingSphere;
     float boundsScale;
-    uint3 pad;
+    uint phaseSeed;
+    uint2 pad;
 };
 
 struct WindSphereVertex {

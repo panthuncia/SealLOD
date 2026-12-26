@@ -12,7 +12,9 @@ class StaticGeometryRequestService {
 public:
     void Configure(MeshManager* meshes) noexcept { m_meshes = meshes; }
     [[nodiscard]] bool Available() const noexcept { return m_meshes != nullptr; }
-    void AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool reordered) const;
+    // False when the geometry tables are still growing: nothing was added, retry later. True when every mesh was tried: one
+    // without a PerMesh view was refused, and trying it again gives the same answer.
+    bool AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool reordered) const;
     std::vector<StaticMeshTemplateRegistration> AddStaticMeshTemplatesBulk(
         const std::vector<StaticMeshTemplateRequest>& requests) const;
     void PrepareStaticMeshTemplateResourcesAsync(

@@ -340,6 +340,7 @@ void DeviceManager::Cleanup() {
     m_backend = rhi::Backend::Null;
     m_peerBackend = rhi::Backend::Null;
     m_meshShadersSupported = false;
+    m_workGraphsSupported = false;
     m_rayTracingFeatures = {};
     m_rayTracingSupported = false;
     m_clodRayTracingSupported = false;
@@ -362,6 +363,7 @@ void DeviceManager::DisableCLodRayTracing(std::string reason) {
 
 void DeviceManager::CheckGPUFeatures() {
     m_meshShadersSupported = false;
+    m_workGraphsSupported = false;
     m_rayTracingFeatures = {};
     m_rayTracingSupported = false;
     m_clodRayTracingSupported = false;
@@ -378,6 +380,11 @@ void DeviceManager::CheckGPUFeatures() {
             meshShaderFeatures.meshShader,
             meshShaderFeatures.taskShader,
             meshShaderFeatures.derivatives);
+    }
+
+    WorkGraphFeatureInfo workGraphFeatures{};
+    if (rhi::IsOk(m_device->QueryFeatureInfo(&workGraphFeatures.header))) {
+        m_workGraphsSupported = workGraphFeatures.computeNodes;
     }
 
     RayTracingFeatureInfo rayTracingFeatures{};

@@ -50,6 +50,11 @@ public:
         return m_meshShadersSupported;
     }
 
+    // CLod's work graph culling and software raster need them.
+    bool GetWorkGraphsSupported() const {
+        return m_workGraphsSupported;
+    }
+
     const RayTracingFeatureInfo& GetRayTracingFeatures() const {
         return m_rayTracingFeatures;
     }
@@ -99,6 +104,7 @@ private:
     rhi::DevicePtr m_peerDevice;
     rhi::Backend m_peerBackend = rhi::Backend::Null;
     bool m_meshShadersSupported = false;
+    bool m_workGraphsSupported = false;
     RayTracingFeatureInfo m_rayTracingFeatures{};
     bool m_rayTracingSupported = false;
     bool m_clodRayTracingSupported = false;

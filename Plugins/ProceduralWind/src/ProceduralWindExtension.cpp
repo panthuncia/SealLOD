@@ -178,7 +178,7 @@ struct WindActiveInstanceGPU {
 	float screenFraction = 0.0f;
 	std::uint32_t priorityKey = 0u;
 	float windWeight = 1.0f;
-	std::uint32_t pad0 = 0u;
+	std::uint32_t phaseSeed = 0u;
 };
 
 struct DynamicWindVisibleSkeletonGPU {

@@ -2807,7 +2807,7 @@ SaveLab's references are retaken only if its programs change; they are not expec
     tracer's sampler (W216), with the entry's closure (W215).
   - **Demodulation**: the estimate divided by the entry albedo times its weight (`modulation`); the resolve filters the demodulated
     signal (5x5 joint bilateral on depth and normal), accumulates it over up to 64 frames through a bilinear reprojection of the
-    same-surface history (W218), clamps fireflies at 4x the history (W217) and adds signal times modulation to the HDR target.
+    same-surface history (W218), clamps fireflies at 4x the history or the pixels around, whichever is brighter (W217) and adds signal times modulation to the HDR target.
     DLSS-RR is unchanged (it runs in the path tracer only).
   - **Half rate** (the setting `rayTracedSubsurfaceHalfRate`, `BR_RT_SUBSURFACE_HALF_RATE=1`; off by default): half of the pixels
     trace in a frame, a checkerboard that alternates, and the resolve fills the others from their neighbours and the history. Half
@@ -2904,7 +2904,8 @@ SaveLab's references are retaken only if its programs change; they are not expec
   behind too, and by the image-based light through its albedo; nothing behind it shows. Routing it to the forward bucket (Blend)
   made every transmitting object draw nothing in raster and path tracing alike, which is D141 (blended glTF content draws
   nothing in scripted scenes), so that route was reverted. The forward half is written for blended transmitting content:
-  `clodHostShade.hlsli` adds `MaterialsTreeSpecularThrough` (each closure's weight x albedo x (1 - its specular albedo)) to
+  `clodHostShade.hlsli` adds `MaterialsTreeSpecularThrough` (each closure's weight and covers' attenuation toward the view x albedo x
+  (1 - its specular albedo)) to
   AVBOIT's throughput. Straight-through for glTF content, screen-space refraction, raster absorption, three-tap dispersion
   and inline rays passing through are D160.
 - **Mappings:** glTF `KHR_materials_transmission` (factor and texture), `_volume` (attenuation as INTERIOR's absorption,
@@ -2948,7 +2949,7 @@ SaveLab's references are retaken only if its programs change; they are not expec
   with the volume's sigma_a, three taps with dispersion. The pyramid (`TransmissionBackgroundPass.h`, `transmissionBackground.hlsl`:
   the HDR after deferred shading with linear depth in alpha, RGBA16F, 11 mips in three passes) is built with the alpha technique
   only and read through the `clod.material.shade` interface; 0.13 ms at 2560x1600 where blended content is, nothing elsewhere
-  (W242). Only programs with registered extensions compile the forward transmission code (`CLOD_HOST_SPECULAR_THROUGH`: the
+  (W242). Only programs whose closures can hold an Interior extension compile the forward transmission code (`CLOD_HOST_SPECULAR_THROUGH`: the
   `avboit` sheets' shade was +0.09 ms, 3.7%, with it). Inline rays and the VSM still see the objects opaque (D168).
 - **Follow-up: D165 fixed** (the gate's raster noise floor, `GLTF_NOISE_FLOOR` 0.001).
 - **Follow-up results** (runs 20261219_150016, 20261219_144801, 20261219_145346, kept): 0 compiles after the full preprocess;

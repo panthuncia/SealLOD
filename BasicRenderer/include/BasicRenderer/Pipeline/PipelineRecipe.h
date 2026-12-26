@@ -438,4 +438,8 @@ PipelineRecipe MakePathTracedRecipe(const PipelineRecipe& base);
 PipelineRecipe MakeSarpPipeline();
 PipelineRecipe MakeGeometryMaterialProducerPipeline();
 
+// Turns off what the backend cannot run, and says what and why, one line for each (none: the recipe is unchanged). The renderer
+// applies it to every recipe it is given, so an application asks for the pipeline it wants whatever the backend.
+std::vector<std::string> DropUnsupportedTechniques(PipelineRecipe& recipe, rhi::Backend backend);
+
 } // namespace br::pipeline

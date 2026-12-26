@@ -1269,6 +1269,17 @@ bool Renderer::PrepareFrameRayTracing() {
         if (!ready) deviceManager.DisableCLodRayTracing("its acceleration structures could not be set up on this device");
     }
     if (!ready) spdlog::warn("CLod ray tracing requested but unavailable on this device; rendering with raster and shadow maps.");
+    if (!ready && pathTraced && m_rasterRecipeBeforePathTracing) {
+        // The path tracing pass declares the structures, so no build of its recipe can succeed. This build has not read the recipe yet.
+        m_pipelineRecipe = *m_rasterRecipeBeforePathTracing;
+        {
+            // An edit of the path traced recipe that waits goes with it. The raster recipe has the same edit.
+            std::scoped_lock lock(m_pipelineRecipeMutex);
+            if (m_pendingPipelineRecipe && m_pendingPipelineRecipe->Contains<PathTracingTechnique>()) m_pendingPipelineRecipe.reset();
+        }
+        SyncPipelineTopologySettings();
+        SyncPathTracingMode();
+    }
     return ready;
 }
 

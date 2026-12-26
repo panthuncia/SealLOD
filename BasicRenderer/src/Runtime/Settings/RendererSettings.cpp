@@ -816,14 +816,33 @@ void Renderer::SetSettings() {
 		RequestGraphRebuild(std::string("setting ") + "enableOcclusionCulling", VisibilityShadingEpochs());
 		}));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName, [this](const org::clod::CLodCullingBackend& newValue) {
-        (void)newValue;
+        if (newValue == org::clod::CLodCullingBackend::WorkGraph && !DeviceManager::GetInstance().GetWorkGraphsSupported()) {
+            // Its graph could not be built. The setting goes back before the next frame, so every reader and the menu see what runs.
+            spdlog::warn("CLod work graph culling needs work graphs, which this device does not have; culling with compute.");
+            m_preFrameDeferredFunctions.defer([]() {
+                auto& settings = SettingsManager::GetInstance();
+                // Not over a choice made since.
+                if (settings.getSettingGetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName)() == org::clod::CLodCullingBackend::WorkGraph)
+                    settings.getSettingSetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName)(org::clod::CLodCullingBackend::PureCompute);
+                });
+            return;
+        }
         RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodCullingBackendSettingName), VisibilityShadingEpochs());
         }));
         m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableSceneRenderOverlap", [this](const bool& newValue) {
                 SetSceneRenderOverlapEnabled(newValue);
                 }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName, [this](const org::clod::CLodSoftwareRasterMode& newValue) {
-        (void)newValue;
+        if (newValue == org::clod::CLodSoftwareRasterMode::WorkGraph && !DeviceManager::GetInstance().GetWorkGraphsSupported()) {
+            spdlog::warn("CLod work graph software raster needs work graphs, which this device does not have; rasterizing with compute.");
+            m_preFrameDeferredFunctions.defer([]() {
+                auto& settings = SettingsManager::GetInstance();
+                // Not over a choice made since.
+                if (settings.getSettingGetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)() == org::clod::CLodSoftwareRasterMode::WorkGraph)
+                    settings.getSettingSetter<org::clod::CLodSoftwareRasterMode>(org::clod::CLodSoftwareRasterModeSettingName)(org::clod::CLodSoftwareRasterMode::Compute);
+                });
+            return;
+        }
         RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodSoftwareRasterModeSettingName), VisibilityShadingEpochs());
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodVSMRasterMode>(org::clod::CLodVSMRasterModeSettingName, [this](const org::clod::CLodVSMRasterMode& newValue) {

@@ -396,6 +396,32 @@ PipelineRecipe MakeSarpPipeline()
         ClusterLodVoxelOptions{ .workRecordCapacity = 1u << 20 });
 }
 
+std::vector<std::string> DropUnsupportedTechniques(PipelineRecipe& recipe, rhi::Backend backend)
+{
+    std::vector<std::string> dropped;
+    if (backend != rhi::Backend::Vulkan) return dropped;
+    // Both have compute shaders that DXC cannot compile to valid SPIR-V (HelperInvocation outside a fragment shader), so a frame
+    // graph with either fails to build.
+    bool reyes = false;
+    const auto disableReyes = [&]<typename TTechnique>() {
+        if (!recipe.Contains<TTechnique>()) return;
+        auto options = recipe.Options<TTechnique>();
+        if (options.reyes == ReyesMode::Disabled) return;
+        options.reyes = ReyesMode::Disabled;
+        recipe.Configure<TTechnique>(options);
+        reyes = true;
+    };
+    disableReyes.template operator()<ClusterLodTechnique>();
+    disableReyes.template operator()<ClusterLodAlphaTechnique>();
+    disableReyes.template operator()<ClusterLodShadowTechnique>();
+    if (reyes) dropped.emplace_back("Reyes is not available on Vulkan");
+    if (recipe.Contains<TerrainRvtTechnique>()) {
+        recipe.Remove<TerrainRvtTechnique>();
+        dropped.emplace_back("Terrain RVT is not available on Vulkan");
+    }
+    return dropped;
+}
+
 PipelineRecipe MakeGeometryMaterialProducerPipeline()
 {
     PipelineRecipe recipe;

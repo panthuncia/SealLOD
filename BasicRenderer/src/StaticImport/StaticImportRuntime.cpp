@@ -458,6 +458,7 @@ namespace br::staticimport
 		{
 			br::render::PreparedStaticGroupInfo view;
 			view.stableGroupID = source.stableGroupID;
+			view.sourceGroupID = source.sourceGroupID;
 			view.allocationScopeID = source.allocationScopeID;
 			view.mappedPerObjectCBs = source.PerObjectRows();
 			view.mappedNormalMatrices = source.NormalRows();
@@ -785,7 +786,7 @@ namespace br::staticimport
 			outReady.recipeVariantBinding = variantBinding;
 			outPlan.groups.reserve(outPlan.groups.size() +
 				(hasMappedParts ? group.mappedPreparedParts.count : group.recipePreparedParts.size()));
-			auto bindPart = [&](std::uint64_t stableGroupID, std::uint64_t allocationScopeID, std::uint32_t rowStride,
+			auto bindPart = [&](std::uint64_t sourceGroupID, std::uint64_t stableGroupID, std::uint64_t allocationScopeID, std::uint32_t rowStride,
 				std::span<const std::byte> cachedRows, std::span<const br::staticimport::recipe::Matrix4x4> cachedNormals,
 				auto cachedTemplates, std::shared_ptr<const void> mappedOwner) {
 				if (rowStride != sizeof(PerObjectCB) || cachedRows.size() % sizeof(PerObjectCB) != 0 ||
@@ -794,6 +795,7 @@ namespace br::staticimport
 				}
 				br::render::PreparedStaticGroupInfo prepared;
 				prepared.stableGroupID = stableGroupID;
+				prepared.sourceGroupID = sourceGroupID;
 				prepared.allocationScopeID = allocationScopeID;
 				prepared.mappedTemplateOwner = variantBinding;
 				if (mappedOwner) {
@@ -843,7 +845,7 @@ namespace br::staticimport
 				BT_ZONE_SCOPE("SARP::LiveSceneBridge::BindRecipe::MapPreparedParts");
 				const auto& view = *group.mappedRecipe;
 				for (const auto& cached : view.PreparedParts().subspan(group.mappedPreparedParts.first, group.mappedPreparedParts.count)) {
-					const auto result = bindPart(cached.stableGroupID, cached.allocationScopeID, cached.perObjectRowStride,
+					const auto result = bindPart(cached.sourceGroupID, cached.stableGroupID, cached.allocationScopeID, cached.perObjectRowStride,
 						view.PerObjectRows().subspan(cached.perObjectRows.first, cached.perObjectRows.count),
 						view.NormalMatrices().subspan(cached.normalMatrices.first, cached.normalMatrices.count),
 						view.Templates().subspan(cached.templates.first, cached.templates.count), group.mappedRecipe);
@@ -851,7 +853,7 @@ namespace br::staticimport
 				}
 			} else {
 				for (const auto& cached : group.recipePreparedParts) {
-					const auto result = bindPart(cached.stableGroupID, cached.allocationScopeID, cached.perObjectRowStride,
+					const auto result = bindPart(cached.sourceGroupID, cached.stableGroupID, cached.allocationScopeID, cached.perObjectRowStride,
 						cached.perObjectRows, cached.normalMatrices, cached.templates, {});
 					if (result != DirectStaticBuildResult::Ready) return result;
 				}
@@ -1259,6 +1261,7 @@ namespace br::staticimport
 				captures.reserve(batchMaterials.size());
 				for (const auto& [_, entry] : batchMaterials) {
 					captures.push_back(materialsService->CaptureMaterialUsage(*entry.first, entry.second, batch->refreshBindings));
+					captures.back().source = entry.first;
 				}
 				auto captured = std::make_shared<br::render::MaterialUsageAdmission>();
 				captured->reservation = materialsService->ReserveMaterialUsage(captures);

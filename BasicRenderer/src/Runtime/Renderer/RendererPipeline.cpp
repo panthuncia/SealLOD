@@ -1,6 +1,7 @@
 #include <BasicRenderer/Renderer.h>
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
 #include <spdlog/spdlog.h>
+#include "Runtime/Device/DeviceManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <exception>
@@ -57,6 +58,9 @@ bool Renderer::WriteRecipeSetting(const RecipeSetting& setting, bool value, std:
     const auto edit = [&](br::pipeline::PipelineRecipe& recipe) {
         if (setting.read(recipe) == value) return false;
         setting.write(recipe, value);
+        // Refused like an invalid recipe, so the setting goes back.
+        for (auto& reason : br::pipeline::DropUnsupportedTechniques(recipe, DeviceManager::GetInstance().GetBackend()))
+            errors.push_back(std::move(reason));
         for (auto& error : recipe.Validate().errors) errors.push_back(std::move(error));
         return true;
     };
@@ -92,6 +96,8 @@ void Renderer::OnRecipeSettingChanged(const RecipeSetting& setting, bool value) 
 }
 
 bool Renderer::RequestPipelineReplacement(br::pipeline::PipelineRecipe recipe) {
+    for (const auto& reason : br::pipeline::DropUnsupportedTechniques(recipe, DeviceManager::GetInstance().GetBackend()))
+        spdlog::warn("Renderer pipeline replacement: {}; rendering without it.", reason);
     const auto validation = recipe.Validate();
     if (!validation.valid) {
         for (const auto& error : validation.errors) {
@@ -181,16 +187,19 @@ void Renderer::HandlePipelineReplacementFailure(const std::exception& error) {
     RequestGraphRebuild("pipeline recipe rolled back");
     SyncPipelineTopologySettings();
     // Switching path tracing on or off is what failed: go back to the mode the restored recipe is in.
+    SyncPathTracingMode();
+}
+
+void Renderer::SyncPathTracingMode() {
     const bool pathTraced = m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>();
-    if (pathTraced != m_pathTracing) {
-        m_syncingPipelineTopologySettings = true;
-        m_pathTracing = pathTraced;
-        if (!pathTraced) {
-            m_rasterRecipeBeforePathTracing.reset();
-        }
-        SettingsManager::GetInstance().getSettingSetter<bool>("enablePathTracing")(pathTraced);
-        SelectPathTracingUpscaler(pathTraced);
-        m_syncingPipelineTopologySettings = false;
+    if (pathTraced == m_pathTracing) return;
+    m_syncingPipelineTopologySettings = true;
+    m_pathTracing = pathTraced;
+    if (!pathTraced) {
+        m_rasterRecipeBeforePathTracing.reset();
     }
+    SettingsManager::GetInstance().getSettingSetter<bool>("enablePathTracing")(pathTraced);
+    SelectPathTracingUpscaler(pathTraced);
+    m_syncingPipelineTopologySettings = false;
 }
 

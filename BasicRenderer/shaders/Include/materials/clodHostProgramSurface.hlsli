@@ -9,7 +9,7 @@
 // the coverage C and the occupied transmittance U; the shade host (clodHostShade.hlsli) gives AVBOIT its throughput
 // (MaterialsTreeThroughput) and lights the tree as a FormSurface. The occupancy and capture rasters need only the throughput:
 // ClodHostEvaluateThroughput runs the program's throughput-only kernel (MaterialsEvaluateThroughputKernel), C and U without
-// the form, the fit or footprint feedback.
+// footprint feedback, and without the form or the fit in a program that has no specular transmission.
 //
 // The two-sided flip is the program host's (MaterialsHostTwoSidedFlip): a two-sided program seen from behind shades the side
 // facing the viewer. CLod fetched a back face with corners 1 and 2 swapped, which turns the derivatives' winding too, so the
@@ -54,13 +54,13 @@ bool ClodHostProgramKernelInput(inout ClodGeometrySample geo, ClodCamera cam, ou
 }
 
 // The throughput alone (AVBOIT's occupancy and capture): the program's throughput-only kernel, whose C
-// and U are the fitted tree's, so Q is what ClodHostSurfaceThrough gives for ClodHostEvaluateSurface's surface. C and U are
-// kept, and Q made from them where the caller asks: Q made here crossed the caller's early return as a vector, which left
+// and U are the fitted tree's, U with what its thin specular transmissions pass, so Q is what ClodHostSurfaceThrough gives for
+// ClodHostEvaluateSurface's surface. C and U are kept, and Q made from them where the caller asks: Q made here crossed the caller's early return as a vector, which left
 // DXC unable to see that a gray Q stays gray (AVBOITCapture kept its colored extinction path, +0.003 ms in the capture pass).
 struct ClodProgramThroughput
 {
     float coverage;  // C
-    float3 occupied; // U = C T
+    float3 occupied; // U = C T, and the thin specular transmission
 };
 
 typedef ClodProgramThroughput ClodHostThroughput;
@@ -74,7 +74,8 @@ bool ClodHostEvaluateThroughput(inout ClodGeometrySample geo, ClodCamera cam, ou
         return false;
     }
     StructuredBuffer<MaterialsInstanceRow> rows = ResourceDescriptorHeap[ResourceDescriptorIndex(Materials::Programs::Rows)];
-    const float4 occupiedCoverage = MaterialsEvaluateThroughputKernel(input, rows[input.instanceRow]);
+    const float3 v = normalize(cam.positionWorldSpace.xyz - geo.positionWS);
+    const float4 occupiedCoverage = MaterialsEvaluateThroughputKernel(input, rows[input.instanceRow], v);
     throughput.coverage = occupiedCoverage.w;
     throughput.occupied = occupiedCoverage.xyz;
     return true;

@@ -36,11 +36,18 @@
 
 namespace {
 
-// A skinned placement's stable identity. The wind takes its phase from it, so the parts of one object (a tree's trunk and
-// foliage, each with a skinning type of its own) must get the same one: the type is no part of it.
+// A skinned placement's stable identity: the wind breaks ties of priority with it and finds last frame's state by it, so the
+// parts of one object have one each.
 std::uint32_t SkinnedPlacementStableID(std::uint64_t stableGroupID, std::uint32_t transformIndex)
 {
 	return static_cast<std::uint32_t>((stableGroupID ^ (stableGroupID >> 32u)) * 747796405u + transformIndex * 2891336453u);
+}
+
+// The wind's phase of a skinned placement. The parts of one object (a tree's trunk and foliage) are groups of their own and must
+// sway together, so it comes from the group they are parts of.
+std::uint32_t SkinnedPlacementPhaseSeed(std::uint64_t sourceGroupID, std::uint64_t stableGroupID, std::uint32_t transformIndex)
+{
+	return SkinnedPlacementStableID(sourceGroupID != 0 ? sourceGroupID : stableGroupID, transformIndex);
 }
 
 org::clod::BoundingSphere FitBoundingSpheres(std::span<const org::clod::BoundingSphere> spheres)
@@ -221,6 +228,7 @@ void PrepareStaticGroupsBulkPlanInPlace(
 		const auto& group = groups[groupIndex];
 		auto& prepared = plan.groups[groupIndex];
 		prepared.stableGroupID = group.stableGroupID;
+		prepared.sourceGroupID = group.sourceGroupID;
 		prepared.allocationScopeID = group.allocationScopeID;
 		prepared.meshTemplates.clear();
 		prepared.perObjectCBs.clear();
@@ -2621,6 +2629,7 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 					instanceTransformRange.offset / sizeof(PerInstanceTransformCB)) + transformIndex;
 				pending.placement.skinningTypeSlot = type.slot;
 				pending.placement.stableSceneID = SkinnedPlacementStableID(group.stableGroupID, transformIndex);
+				pending.placement.phaseSeed = SkinnedPlacementPhaseSeed(group.sourceGroupID, group.stableGroupID, transformIndex);
 				pending.placement.localBoundingSphere = type.bounds.sphere;
 				pending.placement.boundsScale = type.scale;
 				transaction.skinnedAssemblyPlacements.push_back(pending);
@@ -3208,6 +3217,8 @@ br::render::StaticImportPacket ObjectManager::BuildStaticImportPacket(br::render
 		br::render::StaticImportPacket::GroupTransformRange range;
 		range.first = scope.perObjectCBs.size();
 		range.count = group.perObjectCBs.size();
+		range.stableGroupID = group.stableGroupID;
+		range.sourceGroupID = group.sourceGroupID;
 		packet.transformRanges[groupIndex] = range;
 		scope.perObjectCBs.insert(scope.perObjectCBs.end(), group.perObjectCBs.begin(), group.perObjectCBs.end());
 		scope.normalMatrices.insert(scope.normalMatrices.end(), group.normalMatrices.begin(), group.normalMatrices.end());
@@ -3485,21 +3496,16 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 			}
 			for (auto& type : types) type.bounds = FitBoundingSpheres(type.components);
 			if (types.empty() || groupIndex >= instanceTransformRanges.size() || !instanceTransformRanges[groupIndex].IsValid()) continue;
-			const auto transformCount = packet.transformRanges[groupIndex].count;
+			const auto& groupRange = packet.transformRanges[groupIndex];
+			const auto transformCount = groupRange.count;
 			const auto transformBase = static_cast<std::uint32_t>(instanceTransformRanges[groupIndex].offset / sizeof(PerInstanceTransformCB));
-			std::uint64_t stableGroupID = groupIndex;
-			for (const auto& scope : packet.scopes) {
-				if (std::ranges::find(scope.groupIndices, groupIndex) != scope.groupIndices.end()) {
-					stableGroupID = scope.id;
-					break;
-				}
-			}
 			for (const auto& type : types) {
 				for (std::uint32_t local = 0; local < transformCount; ++local) {
 					SkinnedAssemblyPlacementGPU placement{};
 					placement.instanceTransformIndex = transformBase + local;
 					placement.skinningTypeSlot = type.slot;
-					placement.stableSceneID = SkinnedPlacementStableID(stableGroupID, local);
+					placement.stableSceneID = SkinnedPlacementStableID(groupRange.stableGroupID, local);
+					placement.phaseSeed = SkinnedPlacementPhaseSeed(groupRange.sourceGroupID, groupRange.stableGroupID, local);
 					placement.generation = 1u;
 					placement.localBoundingSphere = type.bounds.sphere;
 					placement.boundsScale = type.scale;

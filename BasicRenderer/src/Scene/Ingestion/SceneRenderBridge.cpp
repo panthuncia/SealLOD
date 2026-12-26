@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -858,14 +859,25 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
 
             const bool isNew = !dst.has<BridgedSceneEntity>();
             auto& entityState = m_bridgedEntities[renderable.stableID];
-            const bool meshChanged =
-                entityState.meshGeneration != renderable.meshInstances.generation ||
-                entityState.instanceTransformGeneration != renderable.instanceTransforms.generation;
+            const bool meshesChanged = entityState.meshGeneration != renderable.meshInstances.generation;
+            const bool instancesChanged = entityState.instanceTransformGeneration != renderable.instanceTransforms.generation;
+            // The same instances at new places keep their object and its rows: the resource sync writes the new transforms over the old
+            // ones, which are the motion vectors' previous transforms.
+            const auto* placed = dst.try_get<Components::InstanceTransforms>();
+            const bool instancesMoved = !isNew && !meshesChanged && instancesChanged && renderable.hasInstanceTransforms && placed &&
+                dst.has<Components::ObjectDrawInfo>() &&
+                placed->transforms.size() == renderable.instanceTransforms.transforms.size() &&
+                placed->meshInstanceTransformIndices == renderable.instanceTransforms.meshInstanceTransformIndices;
+            const bool meshChanged = meshesChanged || (instancesChanged && !instancesMoved);
 
             // Entity is in the changed list, so always update common components
             CopyCommonComponents(dst, renderable.stableID, renderable.name, renderable.matrix);
             entityState.lastMatrix = renderable.matrix.matrix;
-            if (renderable.transformChanged || isNew || meshChanged) {
+            if (instancesMoved) {
+                dst.set<Components::InstanceTransforms>(renderable.instanceTransforms);
+                entityState.instanceTransformGeneration = renderable.instanceTransforms.generation;
+            }
+            if (renderable.transformChanged || isNew || meshChanged || instancesMoved) {
                 // This is a fresh transform update, not the convergence upload
                 // scheduled by the renderer after the preceding update.
                 dst.remove<Components::RenderTransformNeedsConvergence>();
@@ -960,16 +972,22 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
             .with<BridgedSceneEntity>()
             .with<Components::Active>()
             .build();
-        resyncQuery.each([&](flecs::entity entity, Components::Light& light) {
-            const auto* frustumPlanes = entity.try_get<Components::FrustumPlanes>();
+        // Materializing a light removes its view component and adds it again, which moves the entity between tables: not while they are
+        // iterated, and not from references into its row.
+        std::vector<flecs::entity> lights;
+        resyncQuery.each([&](flecs::entity entity, Components::Light&) { lights.push_back(entity); });
+        for (const auto entity : lights) {
+            const Components::Light light = entity.get<Components::Light>();
+            std::optional<Components::FrustumPlanes> frustumPlanes;
+            if (const auto* planes = entity.try_get<Components::FrustumPlanes>()) frustumPlanes = *planes;
             sceneEntities->MaterializeLight(
                 entity,
                 light,
-                frustumPlanes,
+                frustumPlanes ? &*frustumPlanes : nullptr,
                 shadowResolution,
                 directionalCascadeCount,
                 m_primaryCameraEntityId != 0);
-        });
+        }
     }
 
     m_lastRenderWidth = renderResolution.x;

@@ -36,12 +36,12 @@
 #include "include/lighting.hlsli"
 #include "include/utilities.hlsli"
 
-// D160: specular transmission's background (straight through and refracted) only in programs whose closures carry registered
-// extensions (materialKernel.hlsli's MATERIALS_KERNEL_PROGRAM_EXTENSIONS): the others' shade skips the code (+0.09 ms, 3.7%, on
-// the `avboit` cost case's sheets without it). A shade without a fitted program keeps it.
+// D160: specular transmission's background (straight through and refracted) only in programs whose closures can hold it
+// (materialKernel.hlsli's MATERIALS_KERNEL_SPECULAR_THROUGH, as the capture phases' throughput kernel): the
+// others' shade skips the code (+0.09 ms, 3.7%, on the `avboit` cost case's sheets without it). A shade without a fitted program keeps it.
 #if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_INTERIOR_EXTENSION_COUNT > 0
-#if defined(MATERIALS_KERNEL_PROGRAM_EXTENSIONS)
-#define CLOD_HOST_SPECULAR_THROUGH MATERIALS_KERNEL_PROGRAM_EXTENSIONS
+#if defined(MATERIALS_KERNEL_SPECULAR_THROUGH)
+#define CLOD_HOST_SPECULAR_THROUGH MATERIALS_KERNEL_SPECULAR_THROUGH
 #else
 #define CLOD_HOST_SPECULAR_THROUGH 1
 #endif
@@ -104,13 +104,14 @@ float3 ClodHostRefractionTap(ClodHostSurface surface, Camera camera, float3 n, f
     return background.SampleLevel(g_linearClamp, uv, lod).rgb;
 }
 
-float3 ClodHostRefractedBackground(ClodHostSurface surface, Camera camera, uint2 pixel)
+// lit: the surface's tree as it is lit (FormSurfaceFromTree).
+float3 ClodHostRefractedBackground(ClodHostSurface surface, MaterialsLightingSurface lit, Camera camera, uint2 pixel)
 {
     float3 sum = 0.0f.xxx;
     [unroll]
     for (uint f = 0; f < MATERIALS_LIGHTING_MAX_CLOSURES; ++f)
     {
-        const MaterialsSpecularThrough s = MaterialsTreeClosureSpecularThrough(surface.tree, f, surface.viewWS);
+        const MaterialsSpecularThrough s = MaterialsTreeClosureSpecularThrough(surface.tree, lit, f, surface.viewWS);
         [branch]
         if (s.thick && any(s.through > 0.0f))
         {
@@ -162,7 +163,7 @@ float3 ClodHostShadeSurface(ClodHostSurface surface, Camera camera, uint2 pixel,
     const FormSurface lit = FormSurfaceFromTree(surface.tree, surface.viewWS);
     float3 radiance = lightFragmentSurface(fragment, lit, camera, perFrame.activeEnvironmentIndex, options).lighting;
 #if CLOD_HOST_SPECULAR_THROUGH
-    radiance += ClodHostRefractedBackground(surface, camera, pixel);
+    radiance += ClodHostRefractedBackground(surface, lit.lit, camera, pixel);
 #endif
     return radiance;
 }

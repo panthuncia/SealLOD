@@ -7,6 +7,7 @@
 // Besides the functions listed there, the host supplies:
 //   float ClodHostDisplacementFadeStart()   distance from the camera where displacement starts fading (full before it)
 //   float ClodHostDisplacementFadeEnd()     distance where displacement has faded out
+// A sun's shadow clip has one distance for all its points (CLodReyesFadeDistance).
 
 #include "include/materials/clodHostDisplacement.hlsli"
 

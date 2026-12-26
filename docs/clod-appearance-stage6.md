@@ -462,7 +462,9 @@ The cache schema is `kSchemaVersion = 87` ([CLodCache.h](../Plugins/ClusterLOD/i
 its own version: older caches are rejected and rebuilt.
 
 - **87**: page locators carry their page's checksum, checked when the page is read (a page that does not match counts as a failed
-  load), and node skinning infos say when a node has static parts beside its bones.
+  load), and node skinning infos say when a node has static parts beside its bones, as an animated triangle cluster does with
+  `CLOD_CLUSTER_CULL_FLAG_RIGID_COMPONENT`. A damaged entry is noted in `cache/clod/damaged_entries.txt`; the next run that imports
+  the mesh builds it again (`CLodCache::MarkDamaged`), and a merged mesh is built again by the next preprocess.
 - **86**: the metadata stores the vertex format the mesh was built from (flags and sizes), so a mesh made from its entry alone is
   skinned exactly when a fresh build is.
 - **84**: one metadata layout for every mesh. The appearance block counts (`uvRemapClusters`, `uvRemapBytes`,

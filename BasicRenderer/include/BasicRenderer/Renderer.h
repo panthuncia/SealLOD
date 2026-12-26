@@ -798,6 +798,8 @@ private:
     bool WriteRecipeSetting(const RecipeSetting& setting, bool value, std::vector<std::string>& errors);
     // Writes the recipe-backed settings from m_pipelineRecipe.
     void SyncPipelineTopologySettings();
+    // After the recipe changed without the user's asking: the path tracing setting and its upscaler follow it.
+    void SyncPathTracingMode();
     br::pipeline::PipelineRecipe GetPipelineRecipeForMutation() const;
     // Render thread, before the settings snapshot: makes the BVH when anything traces it (it decides
     // StochasticLightingActive). Whether ray tracing is ready for the build.

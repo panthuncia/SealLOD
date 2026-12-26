@@ -8,7 +8,7 @@
 
 // Accumulation: at most this many frames in the history's mean.
 #define RT_SUBSURFACE_HISTORY_MAX 64.0f
-// A sample brighter than this many times the held history is scaled down to it.
+// A sample brighter than this many times both the held history and the pixels around it is scaled down to that.
 #define RT_SUBSURFACE_FIREFLY 4.0f
 
 // The trace wrote only the pixels whose header has a SUBSURFACE extension.
@@ -49,8 +49,11 @@ void RtSubsurfaceResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 g
     const RtSubsurfaceReservoir here = RtSubsurfaceUnpackReservoir(reservoirs[id.y * perFrame.screenResX + id.x]);
     const int2 size = int2(perFrame.screenResX, perFrame.screenResY);
 
+    const float3 luminance = float3(0.2126f, 0.7152f, 0.0722f);
     float3 sum = 0.0f.xxx;
     float weights = 0.0f;
+    float brightest = 0.0f; // the largest contribution to the sum's luminance, and its weight
+    float brightestWeight = 0.0f;
     [unroll]
     for (int y = -2; y <= 2; ++y) {
         [unroll]
@@ -69,11 +72,19 @@ void RtSubsurfaceResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 g
             const float weight = (x == 0 && y == 0) ? 1.0f : similarity * 0.5f;
             sum += s.rgb * weight;
             weights += weight;
+            const float contribution = dot(s.rgb, luminance) * weight;
+            if (contribution > brightest) {
+                brightest = contribution;
+                brightestWeight = weight;
+            }
         }
     }
     // Half rate: no traced pixel of this surface within the mean's reach. The history then stands as it is.
     const bool sampled = weights > 0.0f;
     float3 estimate = sum / max(weights, 1.0e-6f);
+    // The mean's luminance without its brightest sample: light that reached the surface is in the other samples too, a firefly is not.
+    // The floor keeps the difference's rounding error out where next to nothing else has weight.
+    const float aroundLight = max(dot(sum, luminance) - brightest, 0.0f) / max(weights - brightestWeight, 0.05f);
     float count = sampled ? 1.0f : 0.0f;
     RWTexture2D<float4> previousHistory = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_HISTORY0_UAV : RT_SUBSURFACE_HISTORY1_UAV];
     RWStructuredBuffer<uint4> previous = ResourceDescriptorHeap[odd ? RT_SUBSURFACE_RESERVOIR0_UAV : RT_SUBSURFACE_RESERVOIR1_UAV];
@@ -103,12 +114,14 @@ void RtSubsurfaceResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 g
     if (heldWeight > 0.05f) {
         const float4 h = held / heldWeight;
         count = sampled ? min(h.a + 1.0f, RT_SUBSURFACE_HISTORY_MAX) : h.a;
-        // Fireflies: once the history holds a few frames, a sample brighter than RT_SUBSURFACE_FIREFLY times it is
-        // scaled down to that (biased low by the clipped tail; stable under the one-sample-per-pixel estimate).
-        const float heldLight = dot(h.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-        const float now = dot(estimate, float3(0.2126f, 0.7152f, 0.0722f));
-        if (h.a >= 4.0f && now > RT_SUBSURFACE_FIREFLY * heldLight) {
-            estimate *= RT_SUBSURFACE_FIREFLY * heldLight / now;
+        // Fireflies: once the history holds a few frames, a sample brighter than RT_SUBSURFACE_FIREFLY times it and the pixels
+        // around it is scaled down to that (biased low by the clipped tail; stable under the one-sample-per-pixel estimate).
+        // The history alone would keep a surface dark long after a light reaches it, and a black one black for good: a limit
+        // of 0 is no limit.
+        const float limit = RT_SUBSURFACE_FIREFLY * max(dot(h.rgb, luminance), aroundLight);
+        const float now = dot(estimate, luminance);
+        if (h.a >= 4.0f && limit > 0.0f && now > limit) {
+            estimate *= limit / now;
         }
         estimate = sampled ? lerp(h.rgb, estimate, 1.0f / count) : h.rgb;
     }

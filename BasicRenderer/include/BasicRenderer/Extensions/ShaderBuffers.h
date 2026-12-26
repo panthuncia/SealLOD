@@ -541,7 +541,9 @@ struct SkinnedAssemblyPlacementGPU {
     uint32_t generation = 0;
     DirectX::XMFLOAT4 localBoundingSphere{};
     float boundsScale = 1.0f;
-    uint32_t pad[3]{};
+    // The wind's phase. Unlike stableSceneID it is the same for all parts of one placed object.
+    uint32_t phaseSeed = 0;
+    uint32_t pad[2]{};
 };
 
 

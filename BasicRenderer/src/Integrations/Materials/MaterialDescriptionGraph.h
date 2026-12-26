@@ -105,7 +105,8 @@ namespace br::materials {
 
 	// A graph source (OP9.5: a glTF material, Material::CreateFromGraphSource) converts to the library's glTF graph
 	// (BuildGltfMaterial). Each texture slot's key resolves to its asset, which names the texture as a description's slot does
-	// (the asset's file, else its address) in the asset's colour space; a key with no asset is an absent texture. `arguments` is
+	// (the asset's file, else its address; a second asset of one file gets a number) in the asset's colour space; a key with no asset
+	// is an absent texture. `arguments` is
 	// the material's proxy arguments (GltfProxyArguments).
 	// A network source (OP9.6, a UsdShade network read by the USD importer) builds org::materials::graph::BuildSurfaceNetwork's graph, each
 	// image's file renamed to its asset's (as a glTF slot is), its colour space the asset's; a document source builds the material

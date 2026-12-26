@@ -166,6 +166,10 @@ namespace br::textures
 	// texture while it lives.
 	[[nodiscard]] std::shared_ptr<TextureAsset> RequestTexture(TextureRequest request);
 
+	// The same texture sampled with another clamp mode (MaterialDescription::textureClampMode): the texture itself when its sampler
+	// has the mode, else a texture of its own, as other materials share this one with its sampler. The rest of the sampler stays.
+	[[nodiscard]] std::shared_ptr<TextureAsset> TextureWithClampMode(const std::shared_ptr<TextureAsset>& texture, std::uint8_t textureClampMode);
+
 	// Loads a texture no material binding tracks (lookup textures, an HDRI): ready runs once
 	// its image is resident (true) or its load failed for good (false), on a worker thread,
 	// or at once when it is already resident. A consumer with its own processing starts it

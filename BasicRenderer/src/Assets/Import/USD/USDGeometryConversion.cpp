@@ -449,6 +449,11 @@ namespace USDLoader {
 		resolvedDesc.openPBRTextures.fuzzWeight.uvSetIndex = ResolveUvSetIndexForBinding(resolvedDesc.openPBRTextures.fuzzWeight, uvSets, materialPath, "fuzzWeight");
 		resolvedDesc.openPBRTextures.fuzzRoughness.uvSetIndex = ResolveUvSetIndexForBinding(resolvedDesc.openPBRTextures.fuzzRoughness, uvSets, materialPath, "fuzzRoughness");
         const auto skyrimShader = meshPrim ? ReadBrniflySkyrimShader(meshPrim) : std::nullopt;
+		// Before the textures load: a projected or stochastic surface wraps them (MaterialTextureClampMode).
+		if (preprocessResult) {
+			resolvedDesc.objectSurfaceUseTriplanarProjection = preprocessResult->objectSurfaceUseTriplanarProjection;
+			resolvedDesc.objectSurfaceUseTripleTapStochastic = preprocessResult->objectSurfaceUseTripleTapStochastic;
+		}
         if (meshPrim) {
             ApplyBrniflyMaterialMetadata(resolvedDesc, meshPrim);
             if (skyrimShader) {
@@ -473,10 +478,6 @@ namespace USDLoader {
 		}
 		if (preprocessResult && preprocessResult->objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
 			resolvedDesc.objectSurfaceSamplingMode = preprocessResult->objectSurfaceSamplingMode;
-		}
-		if (preprocessResult) {
-			resolvedDesc.objectSurfaceUseTriplanarProjection = preprocessResult->objectSurfaceUseTriplanarProjection;
-			resolvedDesc.objectSurfaceUseTripleTapStochastic = preprocessResult->objectSurfaceUseTripleTapStochastic;
 		}
 		if (preprocessResult && preprocessResult->objectAtlasBakedHeight) {
 			resolvedDesc.heightMap.texture.reset();

@@ -326,14 +326,15 @@ struct SkinnedAssemblyPlacementGPU {
     uint instanceTransformIndex, skinningTypeSlot, stableSceneId, generation;
     float4 localBoundingSphere;
     float boundsScale;
-    uint3 pad;
+    uint phaseSeed;
+    uint2 pad;
 };
 struct WindActiveInstanceGPU {
 	uint instanceTransformIndex, stableSceneId, transformOffsetMatrices, inverseSkinOffsetMatrices;
 	float screenFraction;
 	uint priorityKey;
 	float windWeight;
-	uint pad0;
+	uint phaseSeed; // The placement's: the parts of one object share it, stableSceneId is each part's own.
 };
 struct DynamicWindVisibleSkeletonGPU {
 	uint instanceTransformIndex, transientSkinningSlot, stableSceneId, typeId;
@@ -586,7 +587,7 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
     active.inverseSkinOffsetMatrices = 0u;
 	active.screenFraction = screenFraction;
 	active.windWeight = windWeight;
-	active.pad0 = 0u;
+	active.phaseSeed = placement.phaseSeed;
 	const WindTypeGPU selectedType = types[typeId];
 	float marginalValue = screenFraction * screenFraction;
 	if (lodLevel + 1u < variantCount) {
@@ -927,12 +928,12 @@ float3 WindWorldToObjectDirection(float3 directionWS, WindMatrix model)
         float3(1.0f, 0.0f, 0.0f));
 }
 
-float WindInstanceHarmonics(WindBoneGPU bone, uint stableSceneId, uint channel)
+float WindInstanceHarmonics(WindBoneGPU bone, uint instancePhaseSeed, uint channel)
 {
     float value = 0.0f;
     const uint channelSeed = channel * 0x9e3779b9u;
     [unroll] for (uint i = 0u; i < 3u; ++i) {
-        const uint phaseSeed = stableSceneId ^ bone.phaseSeed ^ channelSeed ^ (i * 0x85ebca6bu);
+        const uint phaseSeed = instancePhaseSeed ^ bone.phaseSeed ^ channelSeed ^ (i * 0x85ebca6bu);
         value += bone.weights[i] * sin(
             6.28318530718f * bone.frequencies[i] * bone.frequencyScale * WT_TIME + WindPhase(phaseSeed));
     }
@@ -992,15 +993,15 @@ void SimulateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
                 WindSafeNormalize(cross(branchTangent, branchAxis), float3(1.0f, 0.0f, 0.0f)));
             const float3 dragAxis = WindSafeNormalize(cross(branchAxis, acrossBranch), branchTangent);
 
-            const float phase = WindPhase(inst.stableSceneId ^ driver.phaseSeed ^ 0x68bc21ebu);
+            const float phase = WindPhase(inst.phaseSeed ^ driver.phaseSeed ^ 0x68bc21ebu);
             // The consumers' shared gust (dynamicWindShared.hlsli), so that strand hair gusts as foliage does.
             const float gust = DynamicWindGust(WT_TIME, WT_GUST * (1.0f - saturate(driver.gustAttenuation)), phase);
             const float forcing = driver.influence * WT_STRENGTH * response * gust * inst.windWeight;
             maximumForcing = max(maximumForcing, abs(forcing));
 
-            float drag = driver.meanBend + driver.parallelAmplitude * WindInstanceHarmonics(driver, inst.stableSceneId, 0u);
-            float lateral = driver.parallelAmplitude * driver.perpendicularRatio * WindInstanceHarmonics(driver, inst.stableSceneId, 1u);
-            float torsion = driver.parallelAmplitude * driver.torsionRatio * WindInstanceHarmonics(driver, inst.stableSceneId, 2u);
+            float drag = driver.meanBend + driver.parallelAmplitude * WindInstanceHarmonics(driver, inst.phaseSeed, 0u);
+            float lateral = driver.parallelAmplitude * driver.perpendicularRatio * WindInstanceHarmonics(driver, inst.phaseSeed, 1u);
+            float torsion = driver.parallelAmplitude * driver.torsionRatio * WindInstanceHarmonics(driver, inst.phaseSeed, 2u);
             float3 lateralAxis = acrossBranch;
 
             if ((driver.flags & WindBoneFlagTrunk) == 0u) {

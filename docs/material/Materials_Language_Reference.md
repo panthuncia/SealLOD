@@ -344,7 +344,9 @@ For the coordinator: add the new documents of this section and of §2 and §3 to
   `orgm_gltf_sheen`; `orgm_open_pbr_base`, `_coat`, `_fuzz`; `orgm_standard_surface_base`, `_coat`, `_sheen` (thin wrappers over
   the OpenPBR ones); `orgm_usd_preview_surface_base` (metallic workflow), `_specular_base` (specular workflow) and
   `_clearcoat`. The loader's `open_pbr_surface`, `standard_surface`, `gltf_pbr` and `UsdPreviewSurface` call one function
-  per layer the shader has; a layer whose weight is a literal 0 is not called. The mapping, with the inputs each shader
+  per layer the shader has; a layer whose weight is a literal 0 is not called. An opacity without a cutoff weighs the surface
+  (`orgm_weight`): blending reads the surface's root coverage, so an `orgm_material` with `alpha_mode` "blend" must weigh its
+  surface too; its `coverage` input alone does not make it translucent. The mapping, with the inputs each shader
   reads and their MaterialX defaults, is SlabCore's `MaterialSurfaceShaders.h` (`RecogniseSurfaceShader`,
   `BuildSurfaceShader`, `SurfaceShaderInputDefs`). An `orgmsurface` definition with a node graph expands as a function, not a
   kind.

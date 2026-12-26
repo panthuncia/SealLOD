@@ -1020,6 +1020,25 @@ void TestSoftwareRasterRecording()
 }
 }
 
+void TestUnsupportedTechniques()
+{
+    using namespace br::pipeline;
+    const auto reyesOff = [](const PipelineRecipe& recipe) {
+        return recipe.Options<ClusterLodTechnique>().reyes == ReyesMode::Disabled
+            && recipe.Options<ClusterLodAlphaTechnique>().reyes == ReyesMode::Disabled
+            && recipe.Options<ClusterLodShadowTechnique>().reyes == ReyesMode::Disabled;
+    };
+    auto d3d12 = MakeSarpPipeline();
+    Require(DropUnsupportedTechniques(d3d12, rhi::Backend::D3D12).empty() && d3d12.Contains<TerrainRvtTechnique>() && !reyesOff(d3d12),
+        "D3D12 lost a technique it can run");
+    auto vulkan = MakeSarpPipeline();
+    const size_t techniques = vulkan.Techniques().size();
+    Require(DropUnsupportedTechniques(vulkan, rhi::Backend::Vulkan).size() == 2 && !vulkan.Contains<TerrainRvtTechnique>()
+        && reyesOff(vulkan) && vulkan.Techniques().size() == techniques - 1 && vulkan.Validate().valid,
+        "Vulkan must keep everything but Reyes and the terrain RVT");
+    Require(DropUnsupportedTechniques(vulkan, rhi::Backend::Vulkan).empty(), "a recipe Vulkan can run reported a dropped technique");
+}
+
 int main()
 {
     try {
@@ -1036,6 +1055,7 @@ int main()
         TestSarpPreset();
         TestGeometryMaterialProducerPreset();
         TestInvalidRecipes();
+        TestUnsupportedTechniques();
         std::cout << "PipelineRecipeTests passed\n";
         return 0;
     }

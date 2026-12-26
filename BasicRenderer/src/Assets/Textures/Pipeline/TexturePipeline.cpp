@@ -175,6 +175,30 @@ namespace br::textures
 		return texture;
 	}
 
+	std::shared_ptr<TextureAsset> TextureWithClampMode(const std::shared_ptr<TextureAsset>& texture, std::uint8_t textureClampMode)
+	{
+		if (!texture) return texture;
+		rhi::SamplerDesc desc = texture->SamplerState().GetDesc();
+		const auto addressU = desc.addressU;
+		const auto addressV = desc.addressV;
+		SetTextureClampMode(desc, textureClampMode);
+		if (desc.addressU == addressU && desc.addressV == addressV) return texture;
+		auto sampler = org::Sampler::CreateSampler(desc);
+		std::shared_ptr<TextureAsset> result;
+		if (texture->IsPipelineTexture()) {
+			TextureRequest request = *texture->PipelineRequest();
+			// Null for the default sampler, as the loaders ask for it: both then share one texture.
+			request.sampler = sampler == org::Sampler::GetDefaultSampler() ? nullptr : std::move(sampler);
+			result = RequestTexture(std::move(request));
+			if (result->Meta().filePath != texture->Meta().filePath) result->Meta().filePath = texture->Meta().filePath;
+		}
+		else {
+			result = TextureAsset::CreateFromImage(texture->ImagePtr(), std::move(sampler), texture->DebugName());
+			result->Meta() = texture->Meta();
+		}
+		return result;
+	}
+
 	TextureConditionResult ConditionTextureOnCpu(const std::shared_ptr<TextureAsset>& texture)
 	{
 		if (!texture || !texture->IsPipelineTexture()) throw std::runtime_error("ConditionTextureOnCpu: not a pipeline texture");

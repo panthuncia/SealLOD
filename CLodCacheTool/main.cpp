@@ -54,6 +54,7 @@
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/Import/ImportProfile.h>
+#include <BasicRenderer/Assets/DefaultCLodSettings.h>
 
 #include "GltfSceneBuild.h"
 
@@ -1265,7 +1266,6 @@ static bool TryConsumeOption(const std::string& arg) {
     constexpr const char* growthPrefix = "--clod-voxel-growth=";
     constexpr const char* biasPrefix = "--clod-voxel-acceptance-bias=";
     constexpr const char* opacityPrefix = "--clod-voxel-opacity-threshold=";
-    constexpr const char* pruningPrefix = "--clod-voxel-pruning=";
     constexpr const char* disableSloppyPrefix = "--clod-disable-sloppy-fallback=";
     constexpr const char* sloppyFactorPrefix = "--clod-sloppy-error-factor=";
     constexpr const char* assetOverridesPrefix = "--asset-overrides=";
@@ -1292,7 +1292,7 @@ static bool TryConsumeOption(const std::string& arg) {
     auto number = [](const std::string& text, const char* name) -> double {
         char* end = nullptr;
         const double parsed = std::strtod(text.c_str(), &end);
-        if (end == text.c_str() || parsed < 0.0) throw std::runtime_error(std::string(name) + " needs a non-negative number");
+        if (end == text.c_str() || *end != '\0' || !(parsed >= 0.0)) throw std::runtime_error(std::string(name) + " needs a non-negative number");
         return parsed;
     };
     if (auto v = value("--profile=")) { g_profilePath = *v; return true; }
@@ -1352,9 +1352,10 @@ static bool TryConsumeOption(const std::string& arg) {
     if (arg.rfind(tessellationPrefixString, 0) == 0) {
         char* end = nullptr;
         const unsigned long value = std::strtoul(arg.c_str() + tessellationPrefixString.size(), &end, 10);
-        if (end != arg.c_str() + tessellationPrefixString.size() && value > 0ul) {
-            g_usdTessellationFactor = static_cast<uint32_t>(std::min<unsigned long>(value, std::numeric_limits<uint32_t>::max()));
+        if (end == arg.c_str() + tessellationPrefixString.size() || *end != '\0' || value == 0ul) {
+            throw std::runtime_error("--usd-tessellation-factor needs a positive whole number");
         }
+        g_usdTessellationFactor = static_cast<uint32_t>(std::min<unsigned long>(value, std::numeric_limits<uint32_t>::max()));
         return true;
     }
 
@@ -1367,7 +1368,6 @@ static bool TryConsumeOption(const std::string& arg) {
         consumeValue(growthPrefix, "ORGCLOD_VOXEL_GROWTH") ||
         consumeValue(biasPrefix, "ORGCLOD_VOXEL_ACCEPTANCE_BIAS") ||
         consumeValue(opacityPrefix, "ORGCLOD_VOXEL_OPACITY_THRESHOLD") ||
-        consumeValue(pruningPrefix, "BASICRENDERER_CLOD_VOXEL_PRUNING") ||
         consumeValue(disableSloppyPrefix, "ORGCLOD_DISABLE_SLOPPY_FALLBACK") ||
         consumeValue(sloppyFactorPrefix, "ORGCLOD_SLOPPY_ERROR_FACTOR");
 }
@@ -1640,8 +1640,10 @@ int main(int argc, char* argv[]) {
     scheduler.Initialize(schedulerConfig);
     spdlog::info("Task scheduler ready.");
 
-    // Gather files
+    // Gather files. An input that is not there, or an option nobody knows, ends the run before anything is built: the caches would
+    // not be the ones asked for, and the caller reads the exit code. All of them are reported first.
     std::vector<fs::path> files;
+    bool inputsValid = true;
     {
         ZoneScopedN("CLodCacheTool::GatherFiles");
         for (int i = 1; i < argc; ++i) {
@@ -1660,8 +1662,13 @@ int main(int argc, char* argv[]) {
         }
 
         fs::path p(argv[i]);
-        if (!fs::exists(p)) {
-            spdlog::warn("Skipping non-existent path: {}", argv[i]);
+        std::error_code existsError;
+        if (!fs::exists(p, existsError)) {
+            if (arg.starts_with('-'))
+                spdlog::error("Unknown option: {}", arg);
+            else
+                spdlog::error("Path does not exist: {}", arg);
+            inputsValid = false;
             continue;
         }
         if (fs::is_directory(p)) {
@@ -1752,7 +1759,8 @@ int main(int argc, char* argv[]) {
                         }
                     }
                     if (resolved.empty()) {
-                        spdlog::warn("Asset override replacement was not found: {}", logicalPath);
+                        spdlog::error("Asset override replacement was not found: {}", logicalPath);
+                        inputsValid = false;
                         continue;
                     }
                     const std::string pathKey = CanonicalPathKey(resolved);
@@ -1764,8 +1772,19 @@ int main(int argc, char* argv[]) {
                 }
             } catch (const std::exception& error) {
                 spdlog::error("Failed to load asset overrides '{}': {}", g_assetOverridesConfig.string(), error.what());
+                inputsValid = false;
             }
         }
+    }
+
+    if (std::string settingsError; !org::clod::ValidateCLodAssetSettings(settingsError)) {
+        spdlog::error("Asset settings do not load: {}", settingsError);
+        inputsValid = false;
+    }
+    if (!inputsValid) {
+        spdlog::error("Nothing was built.");
+        scheduler.Cleanup();
+        return 1;
     }
 
     if (!g_profilePath.empty()) {

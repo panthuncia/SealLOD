@@ -1598,6 +1598,7 @@ MaterialManager::ReserveMaterialUsage(
 	struct ReservedEntry {
 		br::render::MaterialUsageBatchEntry entry;
 		std::uint32_t slot = 0;
+		std::weak_ptr<Material> source;
 	};
 	struct ReservedBindings {
 		std::uint32_t materialID = 0;
@@ -1638,7 +1639,7 @@ MaterialManager::ReserveMaterialUsage(
 				m_materialReservationOwnedIDs.insert(entry.materialID);
 			const auto slot = GetMaterialSlotLocked(entry.materialID, entry.base);
 			m_pendingMaterialUsageCounts[entry.materialID] += entry.count;
-			entries.push_back({ entry, slot });
+			entries.push_back({ entry, slot, capture.source });
 			result->materialSlots.emplace_back(entry.materialID, slot);
 			ReservedBindings material{ .materialID = entry.materialID };
 			if (alreadyResident || !m_textureStreamingManager) {
@@ -1713,6 +1714,7 @@ MaterialManager::ReserveMaterialUsage(
 					m_materialUsageCounts[reservedEntry.slot] >
 						(std::numeric_limits<unsigned int>::max)() - reservedEntry.entry.count) return false;
 			}
+			std::vector<std::pair<std::uint32_t, std::weak_ptr<Material>>> admittedSources;
 			for (const auto& reservedEntry : entries) {
 				const auto& entry = reservedEntry.entry;
 				auto pending = m_pendingMaterialUsageCounts.find(entry.materialID);
@@ -1722,6 +1724,7 @@ MaterialManager::ReserveMaterialUsage(
 				m_materialUsageCounts[reservedEntry.slot] += entry.count;
 				m_materialReservationOwnedIDs.erase(entry.materialID);
 				if (firstUse) {
+					if (!reservedEntry.source.expired()) admittedSources.emplace_back(entry.materialID, reservedEntry.source);
 					m_trackedMaterialTextures[entry.materialID] = entry.retainedTextureResources;
 					++m_trackedTexturesRevision;
 					const auto sourceRevision = ++m_materialRowSourceRevisions[entry.materialID];
@@ -1743,6 +1746,12 @@ MaterialManager::ReserveMaterialUsage(
 			}
 			basic_telemetry::AddCounter("SARP.Material.UsageReservation.Committed");
 			registryLock.Unlock();
+			// Posted: a retirement of an earlier use may still be queued, and it erases the material's registration.
+			if (!admittedSources.empty()) {
+				PostMaterialMutation([this, admittedSources = std::move(admittedSources)] {
+					for (const auto& [materialID, source] : admittedSources) m_ingestedMaterialSourcesByID[materialID] = source;
+				});
+			}
 			(void)CommitGpuVisibleSnapshot(true);
 			return true;
 		});

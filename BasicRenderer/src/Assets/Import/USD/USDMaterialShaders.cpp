@@ -1114,6 +1114,10 @@ namespace USDLoader {
 		if (!loadMaterialTextures) {
 			return;
 		}
+		// One asset per file. A file that is read both as sRGB and as data loads as data, and the program decodes the sRGB reads.
+		const auto readAsData = [](const auto& images, const std::string& file) {
+			return std::any_of(images.begin(), images.end(), [&](const auto& image) { return image.file == file && !image.srgb; });
+		};
 		// Data keeps every channel (a normal map, a packed map) unless only red is read.
 		const auto load = [&](const std::string& file, bool srgb, bool redOnly, std::uint8_t alphaCoverageReference) {
 			if (source.textures.contains(file)) {
@@ -1125,8 +1129,9 @@ namespace USDLoader {
 			}
 		};
 		if (source.kind == MaterialGraphSourceKind::Network) {
-			for (const MaterialNetworkImage& image : MaterialNetworkImages(source.network)) {
-				load(image.file, image.srgb, image.redOnly, image.alphaCoverageReference);
+			const std::vector<MaterialNetworkImage> images = MaterialNetworkImages(source.network);
+			for (const MaterialNetworkImage& image : images) {
+				load(image.file, !readAsData(images, image.file), image.redOnly, image.alphaCoverageReference);
 			}
 		}
 		else if (source.kind == MaterialGraphSourceKind::Document) {
@@ -1135,8 +1140,9 @@ namespace USDLoader {
 				spdlog::warn("USD material document '{}' ({}): {}", source.document, source.documentMaterial, document.error);
 				return;
 			}
-			for (const br::materials::MaterialGraphImage& image : br::materials::MaterialGraphImages(*document.graph)) {
-				load(image.file, image.srgb, false, 0u);
+			const std::vector<br::materials::MaterialGraphImage> images = br::materials::MaterialGraphImages(*document.graph);
+			for (const br::materials::MaterialGraphImage& image : images) {
+				load(image.file, !readAsData(images, image.file), false, 0u);
 			}
 		}
 	}

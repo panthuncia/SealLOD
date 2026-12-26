@@ -212,7 +212,8 @@ material. It links MaterialXCore and MaterialXFormat and exists only with `BASIC
   node becomes its `default` input, with `ImageUnresolved` (MaterialX's rule).
 - Standard surfaces (`open_pbr_surface`, `standard_surface`, `gltf_pbr`, `UsdPreviewSurface`) are mapped at the shader node
   to calls of orgmlib's surface functions (`orgm_open_pbr_*`, `orgm_standard_surface_*`, `orgm_gltf_*`, `orgm_usd_preview_surface_*`;
-  OP9.5, OP9.6), one per layer the shader has, with opacity as coverage, glTF occlusion and USD's mask cutoff. The mapping
+  OP9.5, OP9.6), one per layer the shader has, with glTF occlusion. Opacity weighs the surface of a blended material, and is the coverage
+  output of a masked one (USD's and glTF's cutoff). The mapping
   is SlabCore's `MaterialSurfaceShaders.h`, shared with the network walker that reads USD's MaterialX networks
   (`MaterialProcedurals.h` `BuildSurfaceNetwork`). A note lists the inputs they do not read. Any other shader node is
   `LoadFailed`.

@@ -1610,6 +1610,9 @@ namespace br::staticimport
 				_state.graphOwnedSceneInFlight = {};
 				_state.graphOwnedSceneAwaiter.Reset();
 				_state.graphOwnedLastSceneFingerprint = 0;
+				// It covered no geometry either. Without this nothing asks for another cut when the geometry state it needed is
+				// built again later.
+				_state.graphOwnedLastSceneGeometryCoverage = 0;
 				basic_telemetry::AddCounter("SARP.StaticImportCoordinator.SceneRootTerminated");
 				continue;
 			}

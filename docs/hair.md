@@ -64,7 +64,7 @@ strand, closest-guide indices are strand indices or -1.
 
 | Source | Entry point | Notes |
 |---|---|---|
-| Procedural | `GenerateGroomOnSphereCap`, `GenerateGroomOnTriangles` (`ProceduralGroom.h`) | Test fixtures: straight/wavy/curly along the normal, plus `ponytail` and `braid` styles with rigs. `droop` > 0 (default 0) pulls growth toward `droopDirection` so strands hang, kept outside the sphere (1-5% of radius above it) and outside `obstacles` (capsules/spheres); waves/curls carry their frame along a drooping strand. `exit_degrees` < 90 + `comb` lays strands along the surface. Strand `i` depends only on `(seed, i)`. Fills no optional array. |
+| Procedural | `GenerateGroomOnSphereCap`, `GenerateGroomOnTriangles` (`ProceduralGroom.h`) | Test fixtures: straight/wavy/curly along the normal, plus `ponytail` and `braid` styles with rigs. `droop` > 0 (default 0) pulls growth toward `droopDirection` so strands hang, kept outside the sphere (1-5% of radius above it) and outside `obstacles` (capsules/spheres); waves/curls carry their frame along a drooping strand. `exit_degrees` < 90 + `comb` lays strands along the surface. Strand `i` depends only on `(seed, i)`. Fills no optional array. `ProceduralGroomProblem` names settings no groom can be made from (a braid needs `braid_length` and `braid_period` above 0, a `tuft_length` shorter than the braid, at most 32 ties); `hair.load` fails with its text. |
 | Cem Yuksel `.hair` | `LoadHairFile` (`HairFileReader.h`) | Positions/thickness kept in file units and axes; per-point colour kept, transparency dropped. Strict: zero-segment strand or non-finite value rejects the file. Models are not in the repo. |
 | Alembic | `LoadAlembicGroom` (`AlembicGroomReader.h`) | UE groom schema, below. |
 
@@ -1017,7 +1017,7 @@ of `Hair.SceneColliders` (`HairSceneColliderGPU`, 64 B) for each: a capsule (a s
 space, or a mesh field ([Mesh collision](#mesh-collision-s8a)), following that entity's transform and optionally one joint of its
 pose. `Hair::Colliders` (`hairColliders.hlsl`, before `Hair::MeshField`) turns each row into a `Hair.ColliderStates` row
 (`HairColliderStateGPU`, 192 B): its transform's pose at the frame's start (the model the simulation bound the frame before, from
-`Hair.SimPrevious`'s collider-entity rows, the S10e/S11a rule) and end, the capsule's ends at both, flags moved (its transform changed
+`Hair.SimPrevious`'s collider-entity rows, the S10e/S11a rule; the publication's previous model in the first frame a list names the entity again) and end, the capsule's ends at both, flags moved (its transform changed
 at all, or its field was skinned anew), posed (it turned or scaled), its travel, how far its origin went, and its swept box (both
 ends or a field's box corners at both poses, grown by the radius and the pose path's bulge).
 

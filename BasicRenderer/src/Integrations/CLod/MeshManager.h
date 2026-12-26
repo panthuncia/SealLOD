@@ -2,8 +2,10 @@
 
 #include <tbb/concurrent_queue.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -61,7 +63,9 @@ public:
 	void RemoveMesh(Mesh* mesh);
 	void RemoveMeshInstance(MeshInstance* mesh);
 
-	void AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool useMeshletReorderedVertices);
+	// False when the tables are still growing: nothing was added, retry later. True when every mesh was tried: one without a
+	// PerMesh view was refused, and trying it again gives the same answer.
+	bool AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool useMeshletReorderedVertices);
 	void SetSkeletonManager(SkeletonManager* manager) { m_skeletonManager = manager; }
 	void SetRendererStateServices(br::render::RendererStateRequestService* service,
 		std::shared_ptr<org::runtime::IUploadService> uploads, std::uint32_t framesInFlight);
@@ -199,6 +203,11 @@ private:
 		br::render::ArtifactVersionID submittedVersion{};
 		std::shared_ptr<br::render::VersionedGpuBufferBackingPool> backingPool;
 		std::shared_ptr<const br::render::PublishedGpuBufferVersion> published;  // last acknowledged
+		br::render::ArtifactVersionHandle submittedHandle{};
+		std::uint64_t failedBuilds = 0;
+
+		// A revision that failed is never built again, so each failure moves the ones after it up.
+		std::uint64_t Revision(std::uint64_t writeSequence) const { return (std::max<std::uint64_t>)(writeSequence, 1u) + failedBuilds; }
 	};
 	std::vector<GraphBufferBinding> m_graphBufferBindings;
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<PublishedStateResourceResolver>,
@@ -210,9 +219,14 @@ private:
 	std::uint64_t m_geometryBufferStateRevision = 0;
 	std::uint64_t m_geometryBufferFingerprint = 0;
 	br::render::ArtifactVersionHandle m_geometryBufferStateVersion{};
+	std::uint32_t m_failedGeometryBufferStates = 0; // in a row
+	std::chrono::steady_clock::time_point m_geometryBufferRetryAt{};
+	// After the newest state failed to build, drops what failed so that it is posted again. False while the retry waits.
+	bool RetireFailedBufferStateLocked();
 	std::shared_ptr<br::render::CLodResidencyStorageDirectory> m_clodResidencyStorages;
 	// Capacity gate per required group capacity (powers of two), geometry graph mutex.
 	std::unordered_map<std::uint32_t, br::render::ArtifactVersionHandle> m_clodResidencyGates;
+	std::uint64_t m_clodResidencyGateRevision = 1;
 	std::uint32_t m_geometryFramesInFlight = 1;
 	SkeletonManager* m_skeletonManager = nullptr;
 	std::unordered_map<const Skeleton*, std::shared_ptr<Skeleton>> m_windTypeSkeletons;

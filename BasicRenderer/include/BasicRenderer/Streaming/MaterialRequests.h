@@ -50,6 +50,9 @@ struct MaterialUsageBatchEntry {
 struct MaterialUsageCapture {
     MaterialUsageBatchEntry entry;
     std::vector<std::shared_ptr<TextureAsset>> textureServiceInputs;
+    // The material itself, registered again when the usage commits: its last retirement forgot it, and a material the manager does
+    // not know cannot be marked dirty. Empty: the caller keeps it registered otherwise.
+    std::weak_ptr<Material> source;
 };
 
 void AppendTextureDisplayRequirements(

@@ -265,6 +265,8 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		registration.portalParts.push_back(part ? part->GetCLodAsset().get() : nullptr);
 	}
 	if (!m_store->RegisterMesh(registration)) {
+		// The PerMesh view is what marks a mesh as registered, so a refused one gives it back.
+		RemoveMesh(mesh.get());
 		return false;
 	}
 	mesh->SetCLodMeshletCount(meshletCount);
@@ -287,12 +289,12 @@ void MeshManager::RemoveMesh(Mesh* mesh) {
 	mesh->SetCurrentMeshManager(nullptr);
 }
 
-void MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool useMeshletReorderedVertices) {
+bool MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes, bool useMeshletReorderedVertices) {
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
 	ZoneScopedN("MeshManager::AddMeshesBulk");
 	ZoneValue(static_cast<int64_t>(meshes.size()));
 	if (meshes.empty()) {
-		return;
+		return true;
 	}
 
 	size_t meshRowsToAdd = 0;
@@ -317,7 +319,7 @@ void MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes
 		static_cast<int64_t>(meshRowsToAdd * sizeof(PerMeshCB) + clodBytes.Total()));
 
 	if (meshRowsToAdd == 0) {
-		return;
+		return true;
 	}
 
 	{
@@ -329,7 +331,7 @@ void MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes
 		if (!capacityReady) {
 			m_perMeshBuffers->RequestAsyncReserveBytes(ReserveBytesWithImportHeadroom(meshRowsToAdd * sizeof(PerMeshCB), 512ull * 1024ull));
 			m_store->RequestReserve(clodBytes);
-			return;
+			return false;
 		}
 	}
 
@@ -360,6 +362,7 @@ void MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes
 		TracyPlot("MeshManager.AddMeshesBulk.AddedMeshes", static_cast<int64_t>(addedMeshes));
 		TracyPlot("MeshManager.AddMeshesBulk.FailedMeshes", static_cast<int64_t>(failedMeshes));
 	}
+	return true;
 }
 
 void MeshManager::PrepareStaticMeshTemplateResourcesAsync(const std::vector<br::render::StaticMeshTemplateRequest>& requests) {
@@ -803,6 +806,47 @@ void MeshManager::SetRendererStateServices(br::render::RendererStateRequestServi
 	(void)PublishDesiredBufferState();
 }
 
+bool MeshManager::RetireFailedBufferStateLocked() {
+	const auto now = std::chrono::steady_clock::now();
+	const auto readiness = [this](const br::render::ArtifactVersionHandle& handle) {
+		return m_rendererStateRequests->Snapshot(handle.version).readiness;
+	};
+	const auto ended = [&](const br::render::ArtifactVersionHandle& handle) {
+		if (!handle) return false;
+		const auto value = readiness(handle);
+		return value == br::render::ArtifactReadiness::Failed ||
+			value == br::render::ArtifactReadiness::Cancelled ||
+			value == br::render::ArtifactReadiness::Superseded;
+	};
+	if (!ended(m_geometryBufferStateVersion)) {
+		if (m_failedGeometryBufferStates != 0 && m_geometryBufferStateVersion &&
+			br::render::ArtifactReachedMilestone(readiness(m_geometryBufferStateVersion), br::render::ArtifactReadiness::GpuReady)) {
+			m_failedGeometryBufferStates = 0;
+		}
+		return now >= m_geometryBufferRetryAt;
+	}
+
+	// The state may have failed because a version or a gate it depends on did.
+	for (auto& binding : m_graphBufferBindings) {
+		if (!ended(binding.submittedHandle)) continue;
+		++binding.failedBuilds;
+		binding.submittedVersion = {};
+		binding.submittedHandle = {};
+	}
+	if (std::erase_if(m_clodResidencyGates, [&](const auto& gate) { return ended(gate.second); }) != 0) ++m_clodResidencyGateRevision;
+	// Doubles up to 4 s: a failure that persists must not cost a full build every frame.
+	const auto delay = std::chrono::milliseconds(250) * (1u << (std::min)(m_failedGeometryBufferStates, 4u));
+	++m_failedGeometryBufferStates;
+	m_geometryBufferRetryAt = now + delay;
+	spdlog::warn("Geometry buffer state revision {} failed to build ({} in a row); building it again in {} ms",
+		m_geometryBufferStateRevision, m_failedGeometryBufferStates, delay.count());
+	// Without a state, scene cuts wait for the next one instead of requiring the failed one.
+	m_geometryBufferStateVersion = {};
+	m_geometryBufferFingerprint = 0;
+	m_geometryBufferGraphDirty.store(true, std::memory_order_release);
+	return false;
+}
+
 std::uint64_t MeshManager::PublishDesiredBufferState() {
 	if (!m_rendererStateRequests || !m_geometryUploadService || m_graphBufferBindings.empty()) return 0;
 	// A GeometryBufferState is one publication cut, not fourteen independently
@@ -815,6 +859,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 	// immutable published state.
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
 	std::lock_guard lock(m_geometryBufferGraphMutex);
+	if (!RetireFailedBufferStateLocked()) return m_geometryBufferStateRevision;
 	if (!m_geometryBufferGraphDirty.exchange(false, std::memory_order_acq_rel)) return m_geometryBufferStateRevision;
 	std::uint64_t coverage = 0;
 	std::vector<br::render::ArtifactIntent> intents;
@@ -824,7 +869,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 	for (auto& binding : m_graphBufferBindings) {
 		auto capture = binding.buffer->CaptureVersionedGraphState();
 		coverage += capture.writeSequence;
-		const auto revision = (std::max<std::uint64_t>)(capture.writeSequence, 1u);
+		const auto revision = binding.Revision(capture.writeSequence);
 		fingerprint ^= revision + 0x9e3779b97f4a7c15ull + (fingerprint << 6u) + (fingerprint >> 2u);
 		if (binding.submittedVersion.revision != revision) {
 			auto input = std::make_shared<br::render::VersionedGpuBufferBuildInput>();
@@ -852,13 +897,14 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 		auto results = m_rendererStateRequests->SubmitLatestBatch(std::move(intents));
 		std::size_t resultIndex = 0;
 		for (std::size_t i = 0; i < m_graphBufferBindings.size(); ++i) {
-			const auto revision = (std::max<std::uint64_t>)(captures[i].writeSequence, 1u);
+			const auto revision = m_graphBufferBindings[i].Revision(captures[i].writeSequence);
 			if (m_graphBufferBindings[i].submittedVersion.revision == revision) continue;
 			if (resultIndex >= results.size() || !results[resultIndex]) {
 				m_geometryBufferGraphDirty.store(true, std::memory_order_release);
 				return m_geometryBufferStateRevision;
 			}
-			m_graphBufferBindings[i].submittedVersion = results[resultIndex++].version;
+			m_graphBufferBindings[i].submittedVersion = results[resultIndex].version;
+			m_graphBufferBindings[i].submittedHandle = results[resultIndex++].Handle();
 		}
 	}
 	if (fingerprint == m_geometryBufferFingerprint) return m_geometryBufferStateRevision;
@@ -868,7 +914,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 	std::uint32_t clodGroupCount = 0;
 	for (std::size_t i = 0; i < m_graphBufferBindings.size(); ++i) {
 		const auto& binding = m_graphBufferBindings[i];
-		const auto revision = (std::max<std::uint64_t>)(captures[i].writeSequence, 1u);
+		const auto revision = binding.Revision(captures[i].writeSequence);
 		rootInput->buffers.push_back({ binding.key, revision, binding.elementStride, binding.catalogVariant });
 		requirements.push_back(br::render::Exact(binding.submittedVersion,
 			br::render::ArtifactReadiness::GpuReady));
@@ -888,7 +934,7 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 			gateInput->capacity = capacity;
 			gateInput->directory = m_clodResidencyStorages;
 			const auto gateResult = m_rendererStateRequests->Request(
-				br::render::CLodResidencyCapacityGateAddress(capacity), 1u, {},
+				br::render::CLodResidencyCapacityGateAddress(capacity), m_clodResidencyGateRevision, {},
 				br::render::ArtifactPayload::Make<br::render::CLodResidencyCapacityGateInput>(std::move(gateInput)),
 				capacity);
 			if (!gateResult) {

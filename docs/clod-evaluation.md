@@ -549,7 +549,8 @@ Limits:
   `PlaceSubresource`, which `CLodCacheFormatTests` pins to sizes the D3D12 device produced.
 - **GPU BC7 compression is off (`kEnableGpuBc7Compression`).** It corrupts sRGB base colors, differently between
   runs: lower mips come back blank or too bright. Mip generation alone passes `BR_TEXTURE_JOB_SELF_TEST`.
-- **Hermetic builds.** The build key covers the tool binary, assets and settings. Each variant has its
+- **Hermetic builds.** The build key covers the tool binary, assets and settings: a glTF with the buffers and images it
+  names, a USD layer with everything in its folder (layers and textures outside it need `--force`). Each variant has its
   own cache root, because the cache root and settings are resolved once per process.
 - **`CLodCacheFormat` must stay free of USD and D3D12**, or `CLodEval` loses its fast rebuilds.
   `CLodCacheDirectStorage.cpp` and `CLodCacheIdentityUsd.cpp` exist to keep it that way.

@@ -26,12 +26,13 @@ namespace org { class PixelBuffer; }
 namespace org::runtime { class IUploadService; }
 struct TextureSourceData;
 
-// What the cached cubemaps of an environment are named by: its name and which copy of the HDRI they were made from (size and
-// write time), so a replaced file is converted and filtered again.
+// What the cached cubemaps of an environment are named by: its name, which file its HDRI is (a hash of the path) and which copy of
+// that file they were made from (size and write time), so a replaced file is converted and filtered again.
 std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem::path& hdri);
 
 // Deletes the environment's cached cubemaps in the directory that this build does not read under cacheKey: those of another copy
-// of its HDRI and those of older file names. Other environments' files stay.
+// of its HDRI and those of older file names. Other environments' files stay, and so do those of an HDRI of the same name in another
+// folder, which another host may be using.
 void RemoveSupersededEnvironmentCaches(const std::filesystem::path& directory, const std::wstring& name, const std::wstring& cacheKey);
 
 class EnvironmentManager : public org::IResourceProvider {
@@ -81,6 +82,8 @@ public:
 	std::shared_ptr<org::IResourceResolver> ProvideResolver(org::ResourceIdentifier const& key) override;
 
 private:
+	// useCache false: from the HDRI, whatever is cached.
+	void LoadSource(Environment* e, const std::filesystem::path& hdriPath, bool useCache);
 	explicit EnvironmentManager(std::shared_ptr<org::runtime::IUploadService> uploadService);
 	std::shared_ptr<org::runtime::IUploadService> m_uploadService;
 	std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;

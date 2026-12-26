@@ -760,20 +760,30 @@ namespace br::materials {
 			return name;
 		}
 
+		// Adds an asset to a graph's textures and returns the name the graph reads it by: its file, or that with a number when another
+		// asset of the same file has the name. A file has one asset per use (sampler, colour space, the channels its format keeps).
+		std::string BindAsset(const std::shared_ptr<TextureAsset>& asset, MaterialDescriptionGraph& result) {
+			const std::string file = AssetFileName(asset);
+			std::string name = file;
+			for (uint32_t use = 2; !result.textures.emplace(name, asset).second && result.textures.at(name) != asset; ++use) {
+				name = file + "#" + std::to_string(use);
+			}
+			return name;
+		}
+
 		// The files a network's or procedural graph's nodes read, by the assets the importer loaded for them (any node with a file
-		// input: image, tiledimage, triplanarprojection, ...). The asset decides between sRGB and linear, as its view decodes; the
-		// program decodes any other colour space the node states.
+		// input: image, tiledimage, triplanarprojection, ...). An sRGB asset's view decodes; the program decodes a colour space the
+		// node states and the view does not (sRGB too, where the file is also read as data: LoadMaterialGraphSourceTextures).
 		void BindProceduralFiles(const MaterialGraphSource& source, org::materials::graph::ProceduralGraph& graph, MaterialDescriptionGraph& result) {
 			org::materials::graph::VisitProceduralFiles(graph, [&](org::materials::graph::ProceduralInput& in, ColorSpace space) {
 				const auto found = source.textures.find(in.text);
 				if (found == source.textures.end() || !found->second) return; // not loaded: the binding resolves to nothing
-				in.text = AssetFileName(found->second);
+				in.text = BindAsset(found->second, result);
 				if (found->second->Meta().preferSRGB) {
 					in.colorspace = "srgb_texture";
-				} else if (space == ColorSpace::SrgbRec709 || org::materials::graph::IsIdentityColorSpace(space)) {
+				} else if (org::materials::graph::IsIdentityColorSpace(space)) {
 					in.colorspace.clear();
 				}
-				result.textures.emplace(in.text, found->second);
 			});
 		}
 
@@ -969,9 +979,8 @@ namespace br::materials {
 				slot = {};
 				return;
 			}
-			slot.file = AssetFileName(asset);
+			slot.file = BindAsset(asset, result);
 			slot.colorSpace = asset->Meta().preferSRGB ? org::materials::graph::ColorSpace::SrgbRec709 : org::materials::graph::ColorSpace::Data;
-			result.textures.emplace(slot.file, asset);
 		};
 		for (library::TextureSlot* slot : library::GltfTextureSlots(g)) {
 			bind(*slot);

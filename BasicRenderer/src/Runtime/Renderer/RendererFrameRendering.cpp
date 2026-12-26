@@ -592,17 +592,6 @@ void Renderer::ExecuteFrameGraph(const org::UpdateExecutionContext& frameContext
                 graphicsQueue,
                 computeQueue,
                 m_totalFramesRendered);
-#if BASICRENDERER_ENABLE_NVPERF
-            // NVPerf's per-pass ranges. The persistent executor records them from the graph's callbacks and never
-            // reads the execution context's hooks, so they are set on the graph.
-            m_frameHost->SetGpuPassRangeCallbacks(
-                [activeBackend](rhi::CommandList commandList, rhi::Queue queue, const char* queueName, const char* passName) {
-                    br::telemetry::nvperf::BeginPassRange(activeBackend, commandList, queue, queueName, passName);
-                },
-                [activeBackend](rhi::CommandList commandList, rhi::Queue queue) {
-                    br::telemetry::nvperf::EndPassRange(activeBackend, commandList, queue);
-                });
-#endif
             // The frame graph: the host prepares its passes for this frame's inputs and submits them before returning.
             // m_frameInputs stays alive until the frame's GPU work completes.
             // Each frame host epoch's graph, in frame order (M4 step 6: Visibility, Shading, Post, Overlay). Each graph's

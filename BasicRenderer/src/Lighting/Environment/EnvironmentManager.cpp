@@ -3,7 +3,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cwctype>
 #include <filesystem>
+#include <format>
 #include <regex>
 #include <string_view>
 #include <DirectXTex.h>
@@ -274,22 +276,40 @@ void EnvironmentManager::LoadCompressedPrefilteredCubemap(Environment* e, const 
 	});
 }
 
+namespace {
+
+// Windows paths differ in case only by spelling. FNV-1a, because the value is part of a file name and must be the same in every build.
+std::wstring HdriPathPart(const std::filesystem::path& hdri) {
+	std::error_code error;
+	auto absolute = std::filesystem::absolute(hdri, error);
+	if (error) absolute = hdri;
+	std::uint64_t hash = 14695981039346656037ull;
+	for (const wchar_t c : absolute.lexically_normal().wstring()) hash = (hash ^ static_cast<std::uint64_t>(std::towlower(c))) * 1099511628211ull;
+	return std::format(L"p{:016x}", hash);
+}
+
+} // namespace
+
 std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem::path& hdri) {
 	std::error_code sizeError, timeError;
 	const auto size = std::filesystem::file_size(hdri, sizeError);
 	const auto writeTime = std::filesystem::last_write_time(hdri, timeError);
 	if (sizeError || timeError) return name + L"_unversioned";
-	return name + L"_" + std::to_wstring(size) + L"_" + std::to_wstring(writeTime.time_since_epoch().count());
+	return name + L"_" + HdriPathPart(hdri) + L"_" + std::to_wstring(size) + L"_" + std::to_wstring(writeTime.time_since_epoch().count());
 }
 
 void RemoveSupersededEnvironmentCaches(const std::filesystem::path& directory, const std::wstring& name, const std::wstring& cacheKey) {
-	// What follows the name: the HDRI copy's size and write time (older files have none), then which cubemap it is.
-	static const std::wregex cacheFile(LR"((?:\d+_\d+_)?(?:environment|environment_bc6h|prefiltered_(?:hdr2?_)?\d+_bc6h)\.dds)");
+	// What follows the name: the HDRI's path, its size and write time (older files lack the path or all three), then which cubemap it is.
+	static const std::wregex cacheFile(LR"((?:(p[0-9a-f]{16})_)?(?:\d+_\d+_)?(?:environment|environment_bc6h|prefiltered_(?:hdr2?_)?\d+_bc6h)\.dds)");
 	std::vector<std::filesystem::path> superseded;
 	std::error_code error;
+	std::wsmatch parts;
 	for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
 		const std::wstring file = it->path().filename().wstring();
-		if (!file.starts_with(name + L"_") || !std::regex_match(file.substr(name.size() + 1u), cacheFile)) continue;
+		if (!file.starts_with(name + L"_")) continue;
+		const std::wstring rest = file.substr(name.size() + 1u);
+		if (!std::regex_match(rest, parts, cacheFile)) continue;
+		if (parts[1].matched && !cacheKey.starts_with(name + L"_" + parts[1].str() + L"_")) continue; // of an HDRI in another folder
 		if (file.starts_with(cacheKey + L"_environment") || file.starts_with(cacheKey + std::wstring(kPrefilteredCacheName))) continue;
 		superseded.push_back(it->path());
 	}
@@ -305,13 +325,18 @@ EnvironmentManager::~EnvironmentManager() {
 }
 
 void EnvironmentManager::SetFromHDRI(Environment* e, const std::filesystem::path& hdriPath) {
+	LoadSource(e, hdriPath, true);
+}
+
+void EnvironmentManager::LoadSource(Environment* e, const std::filesystem::path& hdriPath, bool useCache) {
 	// A processed environment is cached as its cubemap; otherwise its HDRI is converted.
 	const std::wstring cacheKey = EnvironmentCacheKey(e->GetName(), hdriPath);
 	const auto skyboxPath = GetCacheFilePath(cacheKey + L"_environment.dds", L"environments");
 	const auto compressedSkyboxPath = GetCacheFilePath(cacheKey + L"_environment_bc6h.dds", L"environments");
 	RemoveSupersededEnvironmentCaches(std::filesystem::path(skyboxPath).parent_path(), e->GetName(), cacheKey);
-	const bool compressedCubemap = std::filesystem::exists(compressedSkyboxPath);
-	const bool cachedCubemap = compressedCubemap || std::filesystem::exists(skyboxPath);
+	const bool compressedCubemap = useCache && std::filesystem::exists(compressedSkyboxPath);
+	const bool cachedCubemap = compressedCubemap || (useCache && std::filesystem::exists(skyboxPath));
+	const std::filesystem::path cubemapPath = compressedCubemap ? compressedSkyboxPath : skyboxPath;
 	br::textures::TextureRequest request;
 	request.preparation = br::textures::TexturePreparation::LoadOnly;
 	if (compressedCubemap) {
@@ -340,7 +365,6 @@ void EnvironmentManager::SetFromHDRI(Environment* e, const std::filesystem::path
 	std::shared_ptr<TextureAsset> prefiltered;
 	if (cachedCubemap) {
 		DirectX::TexMetadata metadata{};
-		const std::filesystem::path cubemapPath = compressedCubemap ? compressedSkyboxPath : skyboxPath;
 		if (SUCCEEDED(DirectX::GetMetadataFromDDSFile(cubemapPath.c_str(), DirectX::DDS_FLAGS_NONE, metadata))) {
 			const auto prefilteredPath = PrefilteredCubemapCachePath(cacheKey, static_cast<unsigned int>(metadata.width));
 			std::error_code error;
@@ -366,11 +390,27 @@ void EnvironmentManager::SetFromHDRI(Environment* e, const std::filesystem::path
 	};
 	auto loads = std::make_shared<SourceLoads>();
 	loads->remaining = prefiltered ? 2 : 1;
-	auto finish = [this, e, cacheKey, generation, cachedCubemap, source, prefiltered, loads,
+	auto finish = [this, e, hdriPath, cacheKey, cubemapPath, generation, cachedCubemap, source, prefiltered, loads,
 		pending = m_pendingSourceLoads, mutex = m_environmentUpdateMutex] {
 		std::lock_guard<std::mutex> lock(*mutex);
 		const auto it = pending->generations.find(e);
 		if (!pending->alive || it == pending->generations.end() || it->second != generation) return;
+		if (!loads->sourceLoaded && cachedCubemap) {
+			// A damaged cache (an older build cut off while it wrote one): every later launch would prefer it again. The HDRI is read
+			// from ReleaseUploadedWork, outside this lock, and without the cache, so a file that cannot be deleted is not tried again.
+			spdlog::warn("EnvironmentManager: the cached cubemap '{}' failed to load; converting the HDRI again", org::PathText(cubemapPath));
+			m_workParkedForUpload.push_back([this, e, hdriPath, cubemapPath, generation, pending, mutex] {
+				{
+					std::lock_guard<std::mutex> lock(*mutex);
+					const auto it = pending->generations.find(e);
+					if (it == pending->generations.end() || it->second != generation) return;
+				}
+				std::error_code error;
+				std::filesystem::remove(cubemapPath, error);
+				LoadSource(e, hdriPath, false);
+			});
+			return;
+		}
 		pending->generations.erase(it);
 		if (!loads->sourceLoaded) {
 			spdlog::error("EnvironmentManager: environment source '{}' failed to load", source->Meta().filePath);

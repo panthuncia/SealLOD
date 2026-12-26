@@ -1,0 +1,31 @@
+# Tests of the 2026-12-26 review, round 7, area orgres. Include from the SARP root CMakeLists.txt after add_subdirectory(BasicRenderer).
+# Modelled on BasicRenderer/BasicRenderer/tests/Regression/cmake/hcore.cmake: one executable on WARP, one ctest case per finding.
+if(WIN32)
+    set(_regression_orgres7_br "${BR_REGRESSION_ROOT}")
+    set(_regression_orgres7_org "${_regression_orgres7_br}/OpenRenderGraph")
+    find_library(REGRESSION7_ORGRES_PIX_RUNTIME NAMES WinPixEventRuntime HINTS "${_regression_orgres7_br}/BasicRenderer")
+    add_executable(Regression_orgres7_host "${_regression_orgres7_org}/tests/Regression/orgres7_host.cpp")
+    target_compile_features(Regression_orgres7_host PRIVATE cxx_std_23)
+    target_compile_definitions(Regression_orgres7_host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_include_directories(Regression_orgres7_host PRIVATE "${_regression_orgres7_org}/src/include")
+    if(MSVC)
+        target_compile_options(Regression_orgres7_host PRIVATE /utf-8)
+    endif()
+    target_link_libraries(Regression_orgres7_host PRIVATE OpenRenderGraph BasicRHI::BasicRHI d3d12 dxgi)
+    if(TARGET BasicRHI::StreamlineStubs)
+        target_link_libraries(Regression_orgres7_host PRIVATE BasicRHI::StreamlineStubs)
+    endif()
+    if(REGRESSION7_ORGRES_PIX_RUNTIME)
+        target_link_libraries(Regression_orgres7_host PRIVATE "${REGRESSION7_ORGRES_PIX_RUNTIME}")
+    endif()
+    if(EXISTS "${_regression_orgres7_br}/BasicRenderer/WinPixEventRuntime.dll")
+        add_custom_command(TARGET Regression_orgres7_host POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_regression_orgres7_br}/BasicRenderer/WinPixEventRuntime.dll"
+                "$<TARGET_FILE_DIR:Regression_orgres7_host>" VERBATIM)
+    endif()
+    # F1 ranges, F2 registry, F3 staged. All need WARP (GPU).
+    foreach(_regression_orgres7_case IN ITEMS ranges registry staged)
+        add_test(NAME Regression_orgres7_${_regression_orgres7_case} COMMAND Regression_orgres7_host ${_regression_orgres7_case})
+        set_tests_properties(Regression_orgres7_${_regression_orgres7_case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    endforeach()
+endif()

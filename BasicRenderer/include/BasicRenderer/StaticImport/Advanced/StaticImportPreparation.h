@@ -140,6 +140,7 @@ inline std::vector<ClassifiedDirectStaticPart> ClassifyDirectStaticGroupFromRead
 		classified.name = part.name;
 		classified.skinnedShapeIndex = part.skinnedShapeIndex;
 		classified.buildInfo.stableGroupID = MakeDirectStaticPartStableID(stableSourceGroupID, partIndex);
+		classified.buildInfo.sourceGroupID = stableSourceGroupID;
 		classified.buildInfo.allocationScopeID = allocationScopeID;
 		for (std::size_t meshIndex = 0; meshIndex < part.meshes.size(); ++meshIndex) {
 			const auto& mesh = part.meshes[meshIndex];

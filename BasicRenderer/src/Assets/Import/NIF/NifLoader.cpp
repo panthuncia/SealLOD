@@ -2726,6 +2726,11 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
                 expectedBuildConfigHash);
             return std::nullopt;
         }
+        // The payload has its own copy of the entry's metadata, so only this makes the import below build the entry again.
+        if (org::clod::CLodCache::IsMarkedDamaged(prebuilt.cacheSource)) {
+            spdlog::info("nif_asset_payload_cache: the CLod cache entry of '{}' mesh={} has a damaged page", normalizedCacheKey, meshIndex);
+            return std::nullopt;
+        }
 		if (desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 			const std::string uvIdentityMarker =
 				"#object_reyes_atlas_uv=" + std::to_string(desc.heightMap.uvSetIndex);

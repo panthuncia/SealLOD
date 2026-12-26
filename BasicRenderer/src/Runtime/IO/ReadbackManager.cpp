@@ -3,11 +3,13 @@
 #include "OpenRenderGraph/ExternalClient.h"
 
 #include <DirectXTex.h>
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <filesystem>
 #include <thread>
 
 #include <rhi_conversions_dx12.h>
@@ -19,6 +21,25 @@
 namespace br {
 
 namespace {
+
+// Written under a temporary name, so the file is either complete or absent: environment caches are read by the next launch, even
+// after this one was ended in the middle of a write.
+void SaveDds(const DirectX::ScratchImage& image, const std::filesystem::path& file, const char* what) {
+    auto temporary = file;
+    temporary += L".tmp";
+    std::error_code error;
+    if (FAILED(DirectX::SaveToDDSFile(image.GetImages(), image.GetImageCount(), image.GetMetadata(), DirectX::DDS_FLAGS_NONE,
+            temporary.c_str()))) {
+        spdlog::error("Failed to save the {} to '{}'", what, org::PathText(file));
+        std::filesystem::remove(temporary, error);
+        return;
+    }
+    std::filesystem::rename(temporary, file, error);
+    if (error) {
+        spdlog::error("Failed to move the saved {} to '{}': {}", what, org::PathText(file), error.message());
+        std::filesystem::remove(temporary, error);
+    }
+}
 
 void SaveCubemapReadbackToDds(
     const std::shared_ptr<org::Resource>& readbackBuffer,
@@ -65,15 +86,7 @@ void SaveCubemapReadbackToDds(
 
     readbackBuffer->GetAPIResource().Unmap(0, 0);
 
-    auto hr = DirectX::SaveToDDSFile(
-        scratchImage.GetImages(),
-        scratchImage.GetImageCount(),
-        scratchImage.GetMetadata(),
-        DirectX::DDS_FLAGS_NONE,
-        outputFile.c_str());
-    if (FAILED(hr)) {
-        spdlog::error("Failed to save the cubemap to a .dds file!");
-    }
+    SaveDds(scratchImage, outputFile, "cubemap");
 }
 
 void SaveTextureReadbackToDds(
@@ -126,16 +139,7 @@ void SaveTextureReadbackToDds(
 
     readbackBuffer->GetAPIResource().Unmap(0, 0);
 
-    const auto hr = DirectX::SaveToDDSFile(
-        scratchImage.GetImages(),
-        scratchImage.GetImageCount(),
-        scratchImage.GetMetadata(),
-        DirectX::DDS_FLAGS_NONE,
-        outputFile.c_str());
-
-    if (FAILED(hr)) {
-        spdlog::error("Failed to save the texture to a .dds file!");
-    }
+    SaveDds(scratchImage, outputFile, "texture");
 }
 
 }

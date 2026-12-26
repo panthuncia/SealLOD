@@ -43,6 +43,9 @@ struct StaticMeshTemplateRef {
 
 struct StaticGroupBuildInfo {
 	std::uint64_t stableGroupID = 0;
+	// The scene group this one is a part of (an asset gives a group per part), or 0 for a group of its own. The parts
+	// of one placed object share it and their transform index, and with them the wind's phase.
+	std::uint64_t sourceGroupID = 0;
 	std::uint64_t allocationScopeID = 0;
 	std::vector<DirectX::XMMATRIX> instanceTransforms;
 	std::vector<StaticMeshTemplateRef> meshTemplates;
@@ -66,6 +69,7 @@ struct PreparedStaticGroupInfo {
 		std::uint32_t count = 0;
 	};
 	std::uint64_t stableGroupID = 0;
+	std::uint64_t sourceGroupID = 0; // As StaticGroupBuildInfo has it.
 	std::uint64_t allocationScopeID = 0;
 	std::vector<PerObjectCB> perObjectCBs;
 	std::vector<DirectX::XMFLOAT4X4> normalMatrices;
@@ -220,6 +224,8 @@ struct StaticImportPacket {
 	struct GroupTransformRange {
 		std::size_t first = 0;
 		std::size_t count = 0;
+		std::uint64_t stableGroupID = 0;
+		std::uint64_t sourceGroupID = 0;
 	};
 
 	struct PatchableDrawRecord {

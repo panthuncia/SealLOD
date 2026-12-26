@@ -341,6 +341,7 @@ void Renderer::Cleanup() {
     m_attachedResolutionObjects.reset();
     m_lightGridAttached.reset();
     m_lastLightSourceRevision = 0;
+    m_lastPoseSourceRevision = 0;
     m_lightTablesUploaded = false;
     m_backbufferResources.clear();
     renderTargets.clear();
@@ -452,6 +453,9 @@ void Renderer::Initialize(
         "renderGraphBatchTraceEnabled",
         br::runtime::renderer_settings::ReadTruthyEnvironmentFlag("BASICRENDERER_RENDER_GRAPH_BATCH_TRACE"));
     LoadPipeline(hwnd, x_res, y_res);
+    // The device exists now, and no setting or graph has read the recipe yet.
+    for (const auto& reason : br::pipeline::DropUnsupportedTechniques(m_pipelineRecipe, DeviceManager::GetInstance().GetBackend()))
+        spdlog::info("Renderer: {}; rendering without it.", reason);
     DirectStorageManager::GetInstance().Initialize();
     ProbeGraphicsCommandListCreation(DeviceManager::GetInstance().GetDevice(), "after LoadPipeline");
     UpscalingManager::GetInstance().InitSL();
@@ -665,6 +669,17 @@ void Renderer::Initialize(
         // Device-wide waits made on other threads (MaterialTextureTransferService's failure path) drain the thread first.
         DeviceManager::GetInstance().SetSubmissionDrain([host = m_frameHost.get()](const char* why) { host->DrainSubmissions(why); });
         m_frameHost->SetExplicitBuilds(true);
+#if BASICRENDERER_ENABLE_NVPERF
+        // NVPerf's per-pass ranges. The persistent executor records them from the host's callbacks and never reads the execution
+        // context's hooks. They record nothing while no capture runs.
+        m_frameHost->SetGpuPassRangeCallbacks(
+            [backend = m_orgRuntime->Backend()](rhi::CommandList commandList, rhi::Queue queue, const char* queueName, const char* passName) {
+                br::telemetry::nvperf::BeginPassRange(backend, commandList, queue, queueName, passName);
+            },
+            [backend = m_orgRuntime->Backend()](rhi::CommandList commandList, rhi::Queue queue) {
+                br::telemetry::nvperf::EndPassRange(backend, commandList, queue);
+            });
+#endif
         // M6 step 3: kept recordings for the frame's synchronous epochs (GraphHost::SetKeptEpochs). Visibility, Shading and Post keep
         // theirs; Overlay records every frame (the menu changes every frame). A run submits its copy's kept recording while it is
         // current, and records and keeps a new one otherwise. Until passes report revisions (M6 steps 4 on) every recording is
