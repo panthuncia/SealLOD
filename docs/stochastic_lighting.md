@@ -829,7 +829,7 @@ estimator with the reference (`SamplePass` with `SampleKernel::Reference`, regis
 included, it traces one ray to a fresh point on the light's sphere (or direction in its disc), and it keeps a running average per
 pixel (RGBA32F, rgb the mean and a the count) while nothing changes. It restarts when the unjittered camera, the bytes
 of the published light tables, or the BVH's instance count, cluster count or CLAS builds change. The light tables'
-revision and the resident texture bytes are not used: both change every frame with nothing visible changing. A texture that
+revision and the resident texture bytes are not used: both also change with nothing visible changing. A texture that
 streams in sharper therefore does not restart it. It is the target the estimator is checked against; it converges only while
 the camera and lights are still (`ZORAH_FREEZE_LIGHTS=1`). Every 300 frames the log has a line `Stochastic lighting
 accumulation: N frames held, R restarts (causes 0x..)`, the causes' bits being 1 camera, 2 lights, 4 BVH instances, 8 BVH

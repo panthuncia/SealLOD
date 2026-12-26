@@ -162,7 +162,8 @@ the report (`passed`). The flares are added to the upscaled HDR colour, so
 1 and subtracting isolates them.
 
 `camera.set` takes an optional `fov_deg` (the primary camera's vertical field of
-view, in (1, 170)) and reports `fov_deg` and `aspect`. A lens covers only its
+view, in (1, 170)) and `reset_history` (the next frame is a cut: temporal passes
+start over), and reports `fov_deg` and `aspect`. A lens covers only its
 design field, so lens tests narrow it first.
 
 `shadercache.stats` returns `shader_store`: the shader store's batch summary

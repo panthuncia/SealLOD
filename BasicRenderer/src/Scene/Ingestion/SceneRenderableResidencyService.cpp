@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 #include "Integrations/Materials/Store/MaterialManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
+#include "Scene/Ingestion/MeshMaterialUse.h"
+#include "Scene/Ingestion/SceneRetirementQueue.h"
 
 namespace br::render {
 namespace {
@@ -17,9 +20,10 @@ template <typename T> T& Storage(T* value, const char* name) {
 }
 
 void SceneRenderableResidencyService::Configure(
-    MeshManager* meshes, MaterialManager* materials) noexcept {
+    MeshManager* meshes, MaterialManager* materials, std::weak_ptr<SceneRetirementQueue> retirements) noexcept {
     m_meshes = meshes;
     m_materials = materials;
+    m_retirements = std::move(retirements);
 }
 
 bool SceneRenderableResidencyService::Available() const noexcept {
@@ -30,11 +34,6 @@ unsigned int SceneRenderableResidencyService::AcquireMaterial(
     Material& material, unsigned int count) const {
     return Storage(m_materials, "Renderable residency material storage is unavailable")
         .IncrementMaterialUsageCount(material, true, count);
-}
-
-void SceneRenderableResidencyService::ReleaseMaterial(const Material& material) const {
-    Storage(m_materials, "Renderable residency material storage is unavailable")
-        .DecrementMaterialUsageCount(material);
 }
 
 void SceneRenderableResidencyService::MergeReyesUvDensity(
@@ -61,11 +60,6 @@ unsigned int SceneRenderableResidencyService::AcquireRasterBucket(
         .AcquireRasterBucket(flags, count);
 }
 
-void SceneRenderableResidencyService::ReleaseRasterBucket(MaterialRasterFlags flags) const {
-    Storage(m_materials, "Renderable residency material storage is unavailable")
-        .ReleaseRasterBucket(flags);
-}
-
 std::unique_ptr<org::BufferView> SceneRenderableResidencyService::AllocateMeshOverride(
     const PerMeshCB& data) const {
     return Storage(m_meshes, "Renderable residency geometry storage is unavailable")
@@ -76,10 +70,19 @@ void SceneRenderableResidencyService::NoteVoxelMaterialRow(const Mesh& mesh, uns
     Storage(m_meshes, "Renderable residency geometry storage is unavailable").NoteVoxelMaterialRow(mesh, materialRow);
 }
 
-void SceneRenderableResidencyService::ReleaseMeshOverride(
-    std::unique_ptr<org::BufferView>& view) const {
-    Storage(m_meshes, "Renderable residency geometry storage is unavailable")
-        .ReleasePerMeshOverrideBuffer(view);
+std::shared_ptr<MeshMaterialUse> SceneRenderableResidencyService::HoldMaterialUse(MeshMaterialUse&& use) const {
+    return std::shared_ptr<MeshMaterialUse>(new MeshMaterialUse(std::move(use)),
+        [meshes = m_meshes, materials = m_materials, retirements = m_retirements](MeshMaterialUse* released) {
+            std::shared_ptr<MeshMaterialUse> owned(released);
+            const auto queue = retirements.lock();
+            if (!queue) return;
+            queue->Retire([meshes, materials, owned = std::move(owned)] {
+                if (owned->releaseDraws) owned->releaseDraws(*owned);
+                materials->ReleaseRasterBucket(owned->rasterFlags);
+                materials->DecrementMaterialUsageCount(*owned->material);
+                meshes->ReleasePerMeshOverrideBuffer(owned->overrideRow);
+            });
+        });
 }
 
 bool SceneRenderableResidencyService::MaterializeMesh(

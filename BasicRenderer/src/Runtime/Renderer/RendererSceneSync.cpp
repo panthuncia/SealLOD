@@ -4,6 +4,7 @@
 #include <BasicTelemetry/Tracy.h>
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Objects/ObjectManager.h"
+#include "Scene/Views/CameraHistory.h"
 #include "Scene/Views/ViewManager.h"
 #include "Lighting/Lights/LightManager.h"
 #include "Runtime/Settings/SettingsManager.h"
@@ -277,14 +278,12 @@ void Renderer::RunRenderResourceSyncStage() {
             const auto* externalCamera = entity.try_get<Components::ExternalCameraMatrices>();
             const XMMATRIX cameraModel = externalCamera ? externalCamera->info.viewInverse : RemoveScalingFromMatrix(worldMatrix.matrix);
             const XMMATRIX view = externalCamera ? externalCamera->info.view : XMMatrixInverse(nullptr, cameraModel);
-            DirectX::XMMATRIX projection = camera.info.unjitteredProjection;
-            camera.info.prevJitteredProjection = camera.info.jitteredProjection;
-            camera.info.prevUnjitteredProjection = camera.info.unjitteredProjection;
+            const XMMATRIX unjitteredProjection = externalCamera ? externalCamera->info.unjitteredProjection : camera.info.unjitteredProjection;
+            DirectX::XMMATRIX projection = unjitteredProjection;
             // What the upscaler is told must be the jitter this frame's projection has: none unless it is applied below.
             camera.jitterPixelSpace = {};
             camera.jitterNDC = {};
             if (externalCamera) {
-                projection = externalCamera->info.unjitteredProjection;
                 camera.info.clippingPlanes[0] = externalCamera->info.clippingPlanes[0];
                 camera.info.clippingPlanes[1] = externalCamera->info.clippingPlanes[1];
                 camera.info.clippingPlanes[2] = externalCamera->info.clippingPlanes[2];
@@ -309,12 +308,7 @@ void Renderer::RunRenderResourceSyncStage() {
                 projection = XMMatrixMultiply(projection, jitterMatrix);
             }
 
-            camera.info.jitteredProjection = projection;
-            camera.info.prevView = camera.info.view;
-            camera.info.view = view;
-            camera.info.viewInverse = cameraModel;
-            camera.info.viewProjection = XMMatrixMultiply(camera.info.view, projection);
-            camera.info.projectionInverse = XMMatrixInverse(nullptr, projection);
+            br::render::AdvanceCameraHistory(camera, view, cameraModel, unjitteredProjection, projection);
 
             if (externalCamera) {
                 camera.info.positionWorldSpace = externalCamera->info.positionWorldSpace;
@@ -331,33 +325,12 @@ void Renderer::RunRenderResourceSyncStage() {
         BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::LightSync");
         m_pLightManager->NoteFrameGraph(m_frameBuildSerialAttached);
         m_renderSyncLightQuery.each([&](flecs::entity entity, Components::Matrix& worldMatrix, Components::Light& light) {
-            const XMVECTOR worldForward = XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f);
-            light.lightInfo.dirWorldSpace = XMVector3Normalize(XMVector3TransformNormal(worldForward, worldMatrix.matrix));
-            light.lightInfo.posWorldSpace = XMVectorSet(
-                XMVectorGetX(worldMatrix.matrix.r[3]),
-                XMVectorGetY(worldMatrix.matrix.r[3]),
-                XMVectorGetZ(worldMatrix.matrix.r[3]),
-                1.0f);
-            switch (light.lightInfo.type) {
-            case Components::LightType::Spot:
-                light.lightInfo.boundingSphere = ComputeConeBoundingSphere(light.lightInfo.posWorldSpace, light.lightInfo.dirWorldSpace, light.lightInfo.range, acos(light.lightInfo.outerConeCos));
-                break;
-            case Components::LightType::Point:
-                light.lightInfo.boundingSphere = {{
-                    XMVectorGetX(worldMatrix.matrix.r[3]),
-                    XMVectorGetY(worldMatrix.matrix.r[3]),
-                    XMVectorGetZ(worldMatrix.matrix.r[3]),
-                    light.lightInfo.range }};
-                break;
-            default:
-                break;
-            }
-
-            if (light.lightInfo.shadowCaster && entity.has<Components::LightViewInfo>()) {
-                const Components::LightViewInfo& viewInfo = entity.get<Components::LightViewInfo>();
-                m_pLightManager->UpdateLightBufferView(viewInfo.lightBufferView.get(), light.lightInfo);
-                m_pLightManager->UpdateLightViewInfo(entity);
-            }
+            LightManager::PlaceLight(light.lightInfo, worldMatrix.matrix);
+            const auto* viewInfo = entity.try_get<Components::LightViewInfo>();
+            if (!viewInfo || !viewInfo->lightBufferView) return;
+            // Writes nothing for a light that did not change.
+            m_pLightManager->UpdateLightBufferView(viewInfo->lightBufferView.get(), light.lightInfo);
+            if (light.lightInfo.shadowCaster) m_pLightManager->UpdateLightViewInfo(entity);
         });
     }
 

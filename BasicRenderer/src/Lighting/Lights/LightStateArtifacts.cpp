@@ -18,7 +18,7 @@ ArtifactBuildResult BuildLightTable(const ArtifactBuildContext& context) {
     auto state = std::make_shared<PublishedLightTableState>();
     auto root = std::make_shared<RendererStateFragmentArtifact>();
     state->revision = input->revision;
-    state->lightCount = input->lightCount;
+    static_cast<FrameLights&>(*state) = *input;
     state->directionalShadows = input->directionalShadows;
     state->localShadows = input->localShadows;
     state->retainedResources = input->retainedResources;

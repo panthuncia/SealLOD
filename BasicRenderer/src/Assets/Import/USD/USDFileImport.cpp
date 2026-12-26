@@ -214,53 +214,6 @@ namespace USDLoader {
 			return std::nullopt;
 		}
 
-		static std::mutex memoizedAssemblyGuard;
-		struct MemoizedAssembly {
-			org::clod::CLodCacheLoader::MeshCacheIdentity identity;
-			std::vector<org::clod::CLodCacheLoader::SourceFile> sourceFiles;
-		};
-		static std::unordered_map<std::string, MemoizedAssembly> memoizedAssemblyIdentities;
-		auto tryLoadMemoizedAssembly = [&]() -> std::optional<ImportedAssetPayload> {
-			std::optional<MemoizedAssembly> memoized;
-			{
-				std::lock_guard memoLock(memoizedAssemblyGuard);
-				if (const auto it = memoizedAssemblyIdentities.find(canonicalFileKey);
-					it != memoizedAssemblyIdentities.end()) {
-					memoized = it->second;
-				}
-			}
-			if (!memoized) {
-				return std::nullopt;
-			}
-			std::optional<org::clod::ClusterLODPrebuiltData> prebuilt;
-			if (org::clod::CLodCacheLoader::AreSourceFilesCurrent(memoized->sourceFiles)) {
-				prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(memoized->identity);
-			}
-			if (!prebuilt || prebuilt->assemblyInstances.empty()) {
-				std::lock_guard memoLock(memoizedAssemblyGuard);
-				memoizedAssemblyIdentities.erase(canonicalFileKey);
-				return std::nullopt;
-			}
-			MeshIngestBuilder ingest(0u, 0u, 0u, org::clod::GetDefaultBuilderSettings());
-			auto mesh = ingest.Build(
-				Material::GetDefaultMaterial(), std::move(prebuilt), MeshCpuDataPolicy::ReleaseAfterUpload);
-			if (!mesh) {
-				return std::nullopt;
-			}
-			ImportedAssetPayload payload;
-			payload.meshes.push_back(mesh);
-			RenderablePartPayload part;
-			part.meshes.push_back(std::move(mesh));
-			part.localMatrix = DirectX::XMMatrixIdentity();
-			part.name = "__CLodAssembly";
-			payload.parts.push_back(std::move(part));
-			spdlog::info("USD payload import reused memoized point-instancer CLod assembly for '{}'.", filePath);
-			return payload;
-		};
-		if (auto memoizedPayload = tryLoadMemoizedAssembly()) {
-			return memoizedPayload;
-		}
-
 		UsdStageRefPtr stage;
 		{
 			ZoneScopedN("USDLoader::LoadImportedAssetFromFile::UsdStageOpen");
@@ -275,17 +228,7 @@ namespace USDLoader {
 			return std::nullopt;
 		}
 
-		auto payload = LoadImportedAssetFromStage(stage, options, importSettings, timingStats);
-		if (payload) {
-			if (auto identity = BuildPointInstancerAssemblyIdentity(
-				stage, options.sourceIdentifier, GetUsdGeometrySampleTime(stage));
-				identity && org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity).has_value()) {
-				std::lock_guard memoLock(memoizedAssemblyGuard);
-				memoizedAssemblyIdentities.insert_or_assign(
-					canonicalFileKey, MemoizedAssembly{ std::move(*identity), org::clod::CLodCacheLoader::StageSourceFiles(stage) });
-			}
-		}
-		return payload;
+		return LoadImportedAssetFromStage(stage, options, importSettings, timingStats);
 	}
 
 }

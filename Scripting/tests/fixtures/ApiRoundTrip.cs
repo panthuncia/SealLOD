@@ -29,6 +29,7 @@ public sealed class ApiRoundTrip : Scenario
         camera.LookAt((0, 0, 5), (0, 0, 0));
         ctx.CheckNear(camera.Position, (0, 0, 5), 0, "camera pose round-trips");
         camera.FieldOfView = 45;
+        camera.ResetHistory();
         ctx.Check(Math.Abs(camera.FieldOfView - 45) < 1e-4 && Math.Abs(camera.Aspect - 1.5f) < 1e-6, $"projection round-trips ({camera.FieldOfView}, {camera.Aspect})");
 
         var light = ctx.Scene.SpotLight((0, 4, 0), (0, -1, 0), intensity: 50, innerConeDegrees: 10, outerConeDegrees: 20, color: (1, 0, 0), range: 9);

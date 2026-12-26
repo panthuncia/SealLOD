@@ -7,6 +7,7 @@
 #include <DirectXTex.h>
 #include <DirectXPackedVector.h>
 #include <BasicTelemetry/Tracy.h>
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 #include <rhi.h>
 
@@ -134,26 +135,26 @@ bool WriteCompressedCubemap(const std::shared_ptr<TextureSourceData>& data, cons
 	temporary += L".tmp";
 	std::error_code error;
 	if (FAILED(DirectX::SaveToDDSFile(image.GetImages(), image.GetImageCount(), metadata, DirectX::DDS_FLAGS_NONE, temporary.c_str()))) {
-		spdlog::warn("EnvironmentManager: could not write '{}'", temporary.string());
+		spdlog::warn("EnvironmentManager: could not write '{}'", org::PathText(temporary));
 		std::filesystem::remove(temporary, error);
 		return false;
 	}
 	std::filesystem::rename(temporary, destination, error);
 	if (error) {
-		spdlog::warn("EnvironmentManager: could not move '{}' into place: {}", temporary.string(), error.message());
+		spdlog::warn("EnvironmentManager: could not move '{}' into place: {}", org::PathText(temporary), error.message());
 		std::filesystem::remove(temporary, error);
 		return false;
 	}
-	spdlog::info("EnvironmentManager: wrote the BC6H {} cache '{}'", label, destination.filename().string());
+	spdlog::info("EnvironmentManager: wrote the BC6H {} cache '{}'", label, org::PathText(destination.filename()));
 	return true;
 }
 
 void SubmitSkyboxCompression(const EnvironmentManager::Bc6hCompressorFn& compressor,
 	const std::filesystem::path& source, const std::filesystem::path& destination) {
 	const auto started = std::chrono::steady_clock::now();
-	auto data = LoadTextureSourceDataFromDDSFilePath(source.string(), false, "skybox BC6H compression");
+	auto data = LoadTextureSourceDataFromDDSFilePath(source, false, "skybox BC6H compression");
 	if (!data) {
-		spdlog::warn("EnvironmentManager: could not read '{}' to compress it", source.string());
+		spdlog::warn("EnvironmentManager: could not read '{}' to compress it", org::PathText(source));
 		return;
 	}
 	const bool submitted = compressor(std::move(data), "Skybox", [destination, started](std::shared_ptr<TextureSourceData> blocks) {
@@ -207,11 +208,11 @@ void CachePrefilteredCubemap(const EnvironmentManager::RequestReadbackFn& readba
 	intermediate.replace_extension(L".rgba16f.dds");
 	readback(std::move(cubemap), intermediate.wstring(), [compressor, intermediate, destination, then = std::move(then)]() mutable {
 		const auto started = std::chrono::steady_clock::now();
-		auto data = ToHalfFloat(LoadTextureSourceDataFromDDSFilePath(intermediate.string(), false, "prefiltered cubemap BC6H compression"));
+		auto data = ToHalfFloat(LoadTextureSourceDataFromDDSFilePath(intermediate, false, "prefiltered cubemap BC6H compression"));
 		std::error_code error;
 		std::filesystem::remove(intermediate, error);
 		if (!data) {
-			spdlog::warn("EnvironmentManager: could not read the prefiltered cubemap '{}' back to compress it", intermediate.string());
+			spdlog::warn("EnvironmentManager: could not read the prefiltered cubemap '{}' back to compress it", org::PathText(intermediate));
 			return;
 		}
 		const bool submitted = compressor(std::move(data), "Environment prefiltered cubemap",
@@ -228,8 +229,8 @@ void CachePrefilteredCubemap(const EnvironmentManager::RequestReadbackFn& readba
 // Per environment and resolution; the skybox cache it was filtered from is per environment too. "hdr2": written from the
 // RGBA16F prefilter (OP9.5d) with the sun disc apart (D190). Older files are ignored: "_prefiltered_hdr_" holds the sun as speckles,
 // "_prefiltered_<res>_bc6h" the RGBA8 prefilter, clamped at 1.
-std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& name, unsigned int resolution) {
-	return GetCacheFilePath(name + L"_prefiltered_hdr2_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
+std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& cacheKey, unsigned int resolution) {
+	return GetCacheFilePath(cacheKey + L"_prefiltered_hdr2_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
 }
 
 } // namespace
@@ -253,7 +254,7 @@ void EnvironmentManager::LoadCompressedPrefilteredCubemap(Environment* e, const 
 			std::lock_guard<std::mutex> lock(*mutex);
 			if (!pending->alive || !*alive) return;
 			if (!loaded) {
-				spdlog::warn("EnvironmentManager: the BC6H prefiltered cubemap '{}' failed to load", path.string());
+				spdlog::warn("EnvironmentManager: the BC6H prefiltered cubemap '{}' failed to load", org::PathText(path));
 				return;
 			}
 			m_workParkedForUpload.push_back([this, e, texture, alive, mutex] {
@@ -270,16 +271,25 @@ void EnvironmentManager::LoadCompressedPrefilteredCubemap(Environment* e, const 
 	});
 }
 
+std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem::path& hdri) {
+	std::error_code sizeError, timeError;
+	const auto size = std::filesystem::file_size(hdri, sizeError);
+	const auto writeTime = std::filesystem::last_write_time(hdri, timeError);
+	if (sizeError || timeError) return name + L"_unversioned";
+	return name + L"_" + std::to_wstring(size) + L"_" + std::to_wstring(writeTime.time_since_epoch().count());
+}
+
 EnvironmentManager::~EnvironmentManager() {
 	if (m_skyboxCompression.valid()) m_skyboxCompression.wait();
 	std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
 	m_pendingSourceLoads->alive = false;
 }
 
-void EnvironmentManager::SetFromHDRI(Environment* e, std::string hdriPath) {
+void EnvironmentManager::SetFromHDRI(Environment* e, const std::filesystem::path& hdriPath) {
 	// A processed environment is cached as its cubemap; otherwise its HDRI is converted.
-	const auto skyboxPath = GetCacheFilePath(e->GetName() + L"_environment.dds", L"environments");
-	const auto compressedSkyboxPath = GetCacheFilePath(e->GetName() + L"_environment_bc6h.dds", L"environments");
+	const std::wstring cacheKey = EnvironmentCacheKey(e->GetName(), hdriPath);
+	const auto skyboxPath = GetCacheFilePath(cacheKey + L"_environment.dds", L"environments");
+	const auto compressedSkyboxPath = GetCacheFilePath(cacheKey + L"_environment_bc6h.dds", L"environments");
 	const bool compressedCubemap = std::filesystem::exists(compressedSkyboxPath);
 	const bool cachedCubemap = compressedCubemap || std::filesystem::exists(skyboxPath);
 	br::textures::TextureRequest request;
@@ -312,7 +322,7 @@ void EnvironmentManager::SetFromHDRI(Environment* e, std::string hdriPath) {
 		DirectX::TexMetadata metadata{};
 		const std::filesystem::path cubemapPath = compressedCubemap ? compressedSkyboxPath : skyboxPath;
 		if (SUCCEEDED(DirectX::GetMetadataFromDDSFile(cubemapPath.c_str(), DirectX::DDS_FLAGS_NONE, metadata))) {
-			const auto prefilteredPath = PrefilteredCubemapCachePath(e->GetName(), static_cast<unsigned int>(metadata.width));
+			const auto prefilteredPath = PrefilteredCubemapCachePath(cacheKey, static_cast<unsigned int>(metadata.width));
 			std::error_code error;
 			if (std::filesystem::exists(prefilteredPath, error)) {
 				br::textures::TextureRequest prefilteredRequest;
@@ -336,7 +346,7 @@ void EnvironmentManager::SetFromHDRI(Environment* e, std::string hdriPath) {
 	};
 	auto loads = std::make_shared<SourceLoads>();
 	loads->remaining = prefiltered ? 2 : 1;
-	auto finish = [this, e, generation, cachedCubemap, source, prefiltered, loads,
+	auto finish = [this, e, cacheKey, generation, cachedCubemap, source, prefiltered, loads,
 		pending = m_pendingSourceLoads, mutex = m_environmentUpdateMutex] {
 		std::lock_guard<std::mutex> lock(*mutex);
 		const auto it = pending->generations.find(e);
@@ -348,7 +358,7 @@ void EnvironmentManager::SetFromHDRI(Environment* e, std::string hdriPath) {
 		}
 		if (prefiltered && !loads->prefilteredLoaded)
 			spdlog::warn("EnvironmentManager: the BC6H prefiltered cubemap '{}' failed to load; prefiltering again", prefiltered->Meta().filePath);
-		ApplyEnvironmentSource(e, source, cachedCubemap, loads->prefilteredLoaded ? prefiltered : nullptr);
+		ApplyEnvironmentSource(e, cacheKey, source, cachedCubemap, loads->prefilteredLoaded ? prefiltered : nullptr);
 	};
 	br::textures::LoadTexture(source, [loads, finish](bool loaded) {
 		loads->sourceLoaded = loaded;
@@ -362,9 +372,8 @@ void EnvironmentManager::SetFromHDRI(Environment* e, std::string hdriPath) {
 	}
 }
 
-void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::shared_ptr<TextureAsset>& source, bool cachedCubemap,
-	const std::shared_ptr<TextureAsset>& cachedPrefiltered) {
-	auto& name = e->GetName();
+void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::wstring& cacheKey, const std::shared_ptr<TextureAsset>& source,
+	bool cachedCubemap, const std::shared_ptr<TextureAsset>& cachedPrefiltered) {
 	std::shared_ptr<TextureAsset> skybox;
 	unsigned int res = m_reflectionCubemapResolution;
 	// An HDRI environment is converted to a cubemap first.
@@ -410,7 +419,7 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 			m_workingHDRIGroup, m_environmentUpdateMutex};
 		m_workingHDRIGroup->AddResource(skyHDR->ImagePtr());
 		cacheConvertedCubemap = [readback = m_requestReadback, envCubemap,
-			path = GetCacheFilePath(name + L"_environment.dds", L"environments")] {
+			path = GetCacheFilePath(cacheKey + L"_environment.dds", L"environments")] {
 			if (readback) readback(envCubemap, path, nullptr, true);
 			else spdlog::warn("EnvironmentManager: readback request callback is not configured.");
 		};
@@ -418,7 +427,7 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::share
 
 	// The prefiltered cubemap is cached as BC6H (256 MiB of RGBA16F at 2048 a face; 32 MiB as BC6H). A converted HDRI is a
 	// new skybox, so what was filtered from the old one is stale.
-	const auto prefilteredCachePath = PrefilteredCubemapCachePath(name, res);
+	const auto prefilteredCachePath = PrefilteredCubemapCachePath(cacheKey, res);
 	std::error_code cacheError;
 	if (!cachedCubemap) std::filesystem::remove(prefilteredCachePath, cacheError);
 

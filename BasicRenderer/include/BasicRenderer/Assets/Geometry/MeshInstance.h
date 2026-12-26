@@ -6,7 +6,7 @@
 #include "BasicRenderer/Scene/Animation/Skeleton.h"
 
 class Material;
-namespace br::render { class PoseInstanceRegistrationService; }
+namespace br::render { class PoseInstanceRegistrationService; struct MeshMaterialUse; }
 
 class MeshInstance {
 public:
@@ -15,7 +15,8 @@ public:
 		return std::shared_ptr<MeshInstance>(new MeshInstance(mesh));
 	}
     // Capture editable instance state while retaining immutable mesh and
-    // material artifacts. The copy owns no manager registration or views.
+    // material artifacts. The copy has no template row of its own; it shares the
+    // source's skinning slot and material use, which stay until both have let go.
     static std::shared_ptr<MeshInstance> CreateFrozenCopy(const MeshInstance& source);
     static std::unique_ptr<MeshInstance> CreateUnique(std::shared_ptr<Mesh> mesh) {
         return std::unique_ptr<MeshInstance>(new MeshInstance(mesh));
@@ -50,11 +51,19 @@ public:
 
     bool HasSkin() const { return m_skeleton != nullptr; }
 
-    void SetCurrentMeshManager(MeshManager* manager) {
+    // lifetime: expires with the manager, so that an instance that outlives it does not give its row back to it.
+    void SetCurrentMeshManager(MeshManager* manager, std::weak_ptr<const void> lifetime) {
         m_pCurrentMeshManager = manager;
+        m_meshManagerLifetime = std::move(lifetime);
     }
 
     void SetPoseRegistrationService(br::render::PoseInstanceRegistrationService* service);
+    // Takes a skinning slot for the skeleton from the service, in place of the one held before.
+    void AcquirePose();
+    // Gives back everything the instance holds in the renderer's stores: the template row, the material use and the skinning
+    // slot. The only way they are released: a scene that is deactivated calls it, and the destructor does. A second call does
+    // nothing.
+    void ReleaseResidency();
 
 	const PerMeshInstanceCB& GetPerMeshInstanceBufferData() const {
 		return m_perMeshInstanceBufferData;
@@ -74,12 +83,11 @@ public:
     uint32_t GetPerMeshBufferIndex() const { return m_perMeshInstanceBufferData.materialSlotBase; }
 	void SetSkinningInstanceSlot(uint32_t slot);
 
-    std::unique_ptr<org::BufferView>& GetPerMeshOverrideBufferView() { return m_perMeshOverrideBufferView; }
-    void SetPerMeshOverrideBufferView(std::unique_ptr<org::BufferView> view) { m_perMeshOverrideBufferView = std::move(view); }
-
+    // Null while the instance is not resident. Setting another one drops this instance's share of the old.
+    const std::shared_ptr<br::render::MeshMaterialUse>& GetMaterialUse() const { return m_materialUse; }
+    void SetMaterialUse(std::shared_ptr<br::render::MeshMaterialUse> use) { m_materialUse = std::move(use); }
 
 private:
-    void ReleaseSkinningInstance_();
     void InitializeBoundsFromMesh_();
 
     MeshInstance(std::shared_ptr<Mesh> mesh)
@@ -94,10 +102,12 @@ private:
     std::shared_ptr<Material> m_materialOverride;
     std::shared_ptr<Skeleton> m_skeleton; // Runtime skeleton; may be shared by a skeleton variant set.
     MeshManager* m_pCurrentMeshManager = nullptr;
+    std::weak_ptr<const void> m_meshManagerLifetime;
     br::render::PoseInstanceRegistrationService* m_poseRegistration = nullptr;
     std::weak_ptr<std::atomic_bool> m_poseRegistrationLifetime;
+    std::shared_ptr<const void> m_poseLease;
+    std::shared_ptr<br::render::MeshMaterialUse> m_materialUse;
     std::unique_ptr<org::BufferView> m_perMeshInstanceBufferView;
-    std::unique_ptr<org::BufferView> m_perMeshOverrideBufferView;
 
 	float m_animationSpeed = 1.0f;
 };

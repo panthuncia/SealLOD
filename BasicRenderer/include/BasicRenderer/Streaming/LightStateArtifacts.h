@@ -35,18 +35,25 @@ struct PublishedLocalShadowLight {
     std::vector<std::uint64_t> viewIDs;
 };
 
-struct LightTableBuildInput {
-    std::uint64_t revision = 0;
+// What the per-frame constants say about the light tables: the shaders loop over lightCount active indices and take the sun by
+// its row and its place among them. Captured with the tables, whose contents they describe.
+struct FrameLights {
     std::uint32_t lightCount = 0;
+    std::uint32_t directionalLightCount = 0;
+    std::uint32_t sunLightIndex = 0xFFFFFFFFu; // LightManager::GetSunLight; both are 0xFFFFFFFF without a sun
+    std::uint32_t sunLightSlot = 0xFFFFFFFFu;
+};
+
+struct LightTableBuildInput : FrameLights {
+    std::uint64_t revision = 0;
     std::vector<PublishedDirectionalShadowLight> directionalShadows;
     std::vector<PublishedLocalShadowLight> localShadows;
     std::vector<std::shared_ptr<org::Resource>> retainedResources;
     std::vector<std::shared_ptr<const std::vector<std::byte>>> tableImages;
 };
 
-struct PublishedLightTableState {
+struct PublishedLightTableState : FrameLights {
     std::uint64_t revision = 0;
-    std::uint32_t lightCount = 0;
     std::vector<PublishedDirectionalShadowLight> directionalShadows;
     std::vector<PublishedLocalShadowLight> localShadows;
     std::vector<std::shared_ptr<org::Resource>> retainedResources;
@@ -54,5 +61,12 @@ struct PublishedLightTableState {
     std::vector<std::shared_ptr<const PublishedGpuBufferVersion>> tableVersions;
 };
 
+// The values for a frame that commits `published`: the tables publish later than the scene changes, and a frame reads the
+// published ones, so their own values go with them. A publication without its tables' buffers (made before there was a graph
+// to upload them) leaves the shaders on the light manager's live buffers, which `live` describes.
+[[nodiscard]] inline FrameLights SelectFrameLights(const PublishedLightTableState* published, const FrameLights& live) {
+    if (published && published->tableVersions.size() == LightTableFamilyCount) return *published;
+    return live;
+}
 
 } // namespace br::render

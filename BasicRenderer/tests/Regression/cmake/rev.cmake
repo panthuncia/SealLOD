@@ -21,7 +21,7 @@ function(_regression_rev_test number behaviour)
   endif()
   # USD's plugin descriptions, as Regression_clodbuild_usd-source-change.
   set_tests_properties(${_test} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
-    ENVIRONMENT "PXR_PLUGINPATH_NAME=${CMAKE_BINARY_DIR}/BRNifly/$<CONFIG>/usd"
+    ENVIRONMENT "PXR_PLUGINPATH_NAME=${BASICRENDERER_OUTPUT_ROOT}/usd"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_dlls}")
 endfunction()
 

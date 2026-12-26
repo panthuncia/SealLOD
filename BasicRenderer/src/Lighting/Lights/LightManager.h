@@ -68,16 +68,22 @@ public:
 		return std::unique_ptr<LightManager>(new LightManager());
 	}
     ~LightManager();
+    // Puts a light where its entity's world matrix is: position, direction (the matrix's +Z) and culling bounds.
+    static void PlaceLight(LightInfo& light, const DirectX::XMMATRIX& world);
     AddLightReturn AddLight(LightInfo* lightInfo, uint64_t entityId);
     void RemoveLight(LightInfo* light);
 	void RemoveLight(flecs::entity light);
 	unsigned int GetNumLights();
 	uint32_t GetNumDirectionalLights();
 	SunLightSelection GetSunLight();
+	// The counts and the sun that go with CaptureTableImages.
+	br::render::FrameLights GetFrameLights();
+	// Changes with the tables and shadow assignments, so an unchanged revision is an unchanged publication.
 	uint64_t GetPublicationRevision() const noexcept { return m_publicationRevision.load(std::memory_order_acquire); }
     void SetCurrentCamera(flecs::entity camera);
 	void SetShadowViewService(br::render::IShadowViewService* service);
-	// Uploads a light's data, stamping its slot's generation over data.generation.
+	// Uploads a light's data if its row changes, stamping its slot's generation over data.generation: called every frame for
+	// every light.
 	void UpdateLightBufferView(org::BufferView* view, const LightInfo& data);
     void UpdateLightViewInfo(flecs::entity light);
 	// The direction a directional light's shadow map is rendered from: held while the light turns less than
@@ -115,6 +121,8 @@ private:
 
 	// Per light buffer slot: bumped each time the slot is given to a light (LightInfo::generation).
 	std::vector<uint32_t> m_slotGenerations;
+	// Per light buffer slot: the row last written, none after a write the buffer refused. Guarded by m_lightUpdateMutex.
+	std::vector<std::optional<LightInfo>> m_writtenRows;
 	// Mirrors of what the GPU tables hold, for choosing the sun: active light buffer indices, and the directional
 	// lights among them with whether each casts shadows. Guarded by m_lightUpdateMutex.
 	std::set<uint32_t> m_activeIndices;
@@ -155,6 +163,8 @@ private:
 	std::pair<Components::LightViewInfo, std::optional<Components::FrustumPlanes>>
 		CreateDirectionalLightViewInfo(const LightInfo& info, uint32_t lightBufferIndex, uint64_t entityId);
 	DirectX::XMVECTOR HoldShadowDirection(uint32_t lightBufferIndex, const LightInfo& light);
+	// Writes a slot's row unless it holds these bytes; whether it wrote. m_lightUpdateMutex is held.
+	bool WriteLightRow(uint32_t lightIndex, const LightInfo& row);
 	void RebuildDirectionalLightViewInfoBuffer(std::optional<uint64_t> excludedLightEntityId = std::nullopt);
 
 	void RemoveLightViewInfo(flecs::entity light);

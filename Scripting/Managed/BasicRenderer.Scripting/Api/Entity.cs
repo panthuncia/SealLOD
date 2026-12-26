@@ -322,6 +322,16 @@ public sealed class Camera : Entity
 
     private protected override void OnTransformWrite() => TakeControl();
 
+    /// <summary>
+    /// Marks the pose set in this step as a cut: upscaling and denoising start over instead of blending in the old view.
+    /// Steps longer than 1000 world units are taken as cuts without it.
+    /// </summary>
+    public Camera ResetHistory()
+    {
+        Native.Api.ResetCameraHistory();
+        return this;
+    }
+
     /// <summary>Vertical field of view in degrees.</summary>
     public double FieldOfView
     {

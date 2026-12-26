@@ -18,7 +18,6 @@
 #include <cmath>
 #include <chrono>
 #include <queue>
-#include <set>
 #include <limits>
 
 #include <nlohmann/json.hpp>
@@ -1497,16 +1496,6 @@ namespace USDLoader {
 		}
 	}
 
-	std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
-		const UsdStageRefPtr& stage,
-		const std::string& sourceIdentifier,
-		UsdTimeCode geomTimeCode);
-
-	void TryLoadPointInstancerAssemblyMesh(
-		const UsdStageRefPtr& stage,
-		UsdTimeCode geomTimeCode,
-		const std::string& sourceIdentifier);
-
 	void PreprocessAllMeshes(
 		const UsdStageRefPtr& stage,
 		double metersPerUnit,
@@ -1573,6 +1562,10 @@ namespace USDLoader {
 			}
 
 			UsdGeomMesh mesh(prim);
+			if (mesh && !USDGeometryExtractor::IsDrawnPurpose(prim)) {
+				markSkippedMesh(prim.GetPath().GetString(), "proxy or guide purpose");
+				mesh = UsdGeomMesh();
+			}
 			if (mesh) {
 				const std::string meshPath = mesh.GetPrim().GetPath().GetString();
 				if (IsBrNiflyCollisionMesh(mesh)) {
@@ -1903,116 +1896,6 @@ namespace USDLoader {
 					workItem.inferredDoubleSided,
 					workItem.mesh.GetPrim().GetName().GetString());
 			}
-		}
-
-		TryLoadPointInstancerAssemblyMesh(stage, geomTimeCode, sourceIdentifierOverride);
-	}
-
-	std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildPointInstancerAssemblyIdentity(
-		const UsdStageRefPtr& stage,
-		const std::string& sourceIdentifier,
-		UsdTimeCode geomTimeCode)
-	{
-		if (!stage) {
-			return std::nullopt;
-		}
-
-		auto pathHasAnyPrefix = [](const SdfPath& path, const std::vector<SdfPath>& prefixes) {
-			for (const SdfPath& prefix : prefixes) {
-				if (path.HasPrefix(prefix)) {
-					return true;
-				}
-			}
-			return false;
-		};
-
-		std::vector<SdfPath> prototypeRoots;
-		std::set<std::string> prototypeRootStrings;
-		bool hasPointInstancer = false;
-		auto instancerRange = UsdPrimRange(stage->GetPseudoRoot());
-		for (auto primIt = instancerRange.begin(); primIt != instancerRange.end(); ++primIt) {
-			UsdGeomPointInstancer pointInstancer(*primIt);
-			if (!pointInstancer) {
-				continue;
-			}
-
-			hasPointInstancer = true;
-			SdfPathVector targets;
-			if (pointInstancer.GetPrototypesRel().GetTargets(&targets)) {
-				for (const SdfPath& target : targets) {
-					if (prototypeRootStrings.insert(target.GetString()).second) {
-						prototypeRoots.push_back(target);
-					}
-				}
-			}
-		}
-		if (!hasPointInstancer) {
-			return std::nullopt;
-		}
-
-		UsdGeomMesh firstRootMesh;
-		auto meshRange = UsdPrimRange(stage->GetPseudoRoot());
-		for (auto primIt = meshRange.begin(); primIt != meshRange.end(); ++primIt) {
-			UsdGeomMesh mesh(*primIt);
-			if (mesh && !pathHasAnyPrefix(mesh.GetPrim().GetPath(), prototypeRoots)) {
-				firstRootMesh = mesh;
-				break;
-			}
-		}
-
-		org::clod::CLodCacheLoader::MeshCacheIdentity assemblyIdentity{};
-		if (firstRootMesh) {
-			assemblyIdentity = org::clod::CLodCacheLoader::BuildIdentity(firstRootMesh, stage, "CLodAssembly", geomTimeCode, sourceIdentifier);
-		}
-		else {
-			assemblyIdentity.sourceIdentifier = sourceIdentifier;
-			if (assemblyIdentity.sourceIdentifier.empty() && stage->GetRootLayer()) {
-				assemblyIdentity.sourceIdentifier = stage->GetRootLayer()->GetIdentifier();
-			}
-			assemblyIdentity.subsetName = "CLodAssembly";
-		}
-
-		const UsdPrim defaultPrim = stage->GetDefaultPrim();
-		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
-		assemblyIdentity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
-		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=8#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
-		return assemblyIdentity;
-	}
-
-	void TryLoadPointInstancerAssemblyMesh(
-		const UsdStageRefPtr& stage,
-		UsdTimeCode geomTimeCode,
-		const std::string& sourceIdentifier)
-	{
-		auto tryIdentity = [&](const std::string& identitySource) -> bool {
-			auto identity = BuildPointInstancerAssemblyIdentity(stage, identitySource, geomTimeCode);
-			if (!identity) {
-				return false;
-			}
-
-			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
-			if (!prebuilt || prebuilt->assemblyInstances.empty()) {
-				return false;
-			}
-
-			MeshIngestBuilder ingest(0u, 0u, 0u, org::clod::GetDefaultBuilderSettings());
-			auto mesh = ingest.Build(Material::GetDefaultMaterial(), std::move(prebuilt), MeshCpuDataPolicy::ReleaseAfterUpload);
-			if (!mesh) {
-				return false;
-			}
-
-			loadingCache.stageAssemblyMeshes.push_back(std::move(mesh));
-			spdlog::info(
-				"USD point-instancer CLod assembly cache loaded for synthetic stage renderable using source id '{}'.",
-				identitySource);
-			return true;
-		};
-
-		if (tryIdentity(sourceIdentifier)) {
-			return;
-		}
-		if (!sourceIdentifier.empty()) {
-			(void)tryIdentity({});
 		}
 	}
 

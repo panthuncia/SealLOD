@@ -27,6 +27,7 @@
 #include <boost/interprocess/mapped_region.hpp>
 #include <boost/interprocess/shared_memory_object.hpp>
 #include <nlohmann/json.hpp>
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 
@@ -1021,7 +1022,7 @@ std::optional<NiflyApi> LoadNiflyApi(const char* argv0, std::vector<Diagnostic>&
 
     HMODULE module = LoadLibraryW(dllPath->wstring().c_str());
     if (!module) {
-        AddDiagnostic(diagnostics, "error", "Failed to load NiflyDLL.dll from " + dllPath->string());
+        AddDiagnostic(diagnostics, "error", "Failed to load NiflyDLL.dll from " + org::PathText(*dllPath));
         return std::nullopt;
     }
 
@@ -1110,7 +1111,7 @@ std::optional<NiflyApi> LoadNiflyApi(const char* argv0, std::vector<Diagnostic>&
         return std::nullopt;
     }
 
-    AddDiagnostic(diagnostics, "info", "Loaded NiflyDLL.dll from " + dllPath->string());
+    AddDiagnostic(diagnostics, "info", "Loaded NiflyDLL.dll from " + org::PathText(*dllPath));
     return api;
 }
 #else
@@ -2069,7 +2070,7 @@ json ShaderFlagsJson(const char* argv0, const fs::path& nifPath)
     std::vector<Diagnostic> diagnostics;
     json response;
     response["status"] = "error";
-    response["sourcePath"] = nifPath.string();
+    response["sourcePath"] = org::PathText(nifPath);
 
     auto api = LoadNiflyApi(argv0, diagnostics);
     if (!api) {
@@ -2088,7 +2089,7 @@ json ShaderFlagsJson(const char* argv0, const fs::path& nifPath)
 
     void* nifHandle = api->load(nifPath.string().c_str());
     if (!nifHandle) {
-        AddDiagnostic(diagnostics, "error", "niflyDLL failed to load '" + nifPath.string() + "'. " + GetMessageLog(*api));
+        AddDiagnostic(diagnostics, "error", "niflyDLL failed to load '" + org::PathText(nifPath) + "'. " + GetMessageLog(*api));
         response["message"] = "niflyDLL failed to load the NIF file.";
         response["diagnostics"] = json::array();
         for (const Diagnostic& diagnostic : diagnostics) {
@@ -2145,7 +2146,7 @@ json ShaderFlagsJson(const char* argv0, const fs::path& nifPath)
 
     response["status"] = "ok";
     response["protocolVersion"] = "1.0";
-    response["sourcePath"] = nifPath.string();
+    response["sourcePath"] = org::PathText(nifPath);
     response["gameName"] = gameName;
     response["shapeCount"] = shapes.size();
     response["shapes"] = shapeItems;
@@ -2188,7 +2189,7 @@ std::optional<std::string> ConvertShapesToUsd(
     // Keep generated USD independent from the absolute path BRNifly was handed.
     // The renderer cache is keyed by the game path; baking MO2/temp/loose-file
     // paths into the layer makes one asset produce multiple content hashes.
-    std::string sourceFileName = nifPath.filename().string();
+    std::string sourceFileName = org::PathText(nifPath.filename());
     std::transform(sourceFileName.begin(), sourceFileName.end(), sourceFileName.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });
@@ -2477,7 +2478,7 @@ json ConvertUsdJson(
     SharedMemoryRegistry* rootLayerSharedMemory = nullptr)
 {
     ZoneScopedN("BRNifly::ConvertUsdJson");
-    const std::string nifPathText = nifPath.string();
+    const std::string nifPathText = org::PathText(nifPath);
     ZoneText(nifPathText.data(), nifPathText.size());
     std::vector<Diagnostic> diagnostics;
     json timings = json::object();
@@ -2515,7 +2516,7 @@ json ConvertUsdJson(
     {
         ZoneScopedN("BRNifly::ConvertUsdJson::NiflyLoad");
         ScopedJsonTimer timer(timings, "niflyLoadMs");
-        nifHandle = api.load(nifPathText.c_str());
+        nifHandle = api.load(nifPath.string().c_str());  // NiflyDLL takes the ANSI code page.
     }
     if (!nifHandle) {
         AddDiagnostic(diagnostics, "error", "niflyDLL failed to load '" + nifPathText + "'. " + GetMessageLog(api));
@@ -2587,7 +2588,7 @@ json ConvertUsdJson(
             response["rootLayerText"] = *usdText;
         }
         response["dependencies"] = json::array();
-        response["textureSearchRoots"] = json::array({nifPath.parent_path().string()});
+        response["textureSearchRoots"] = json::array({org::PathText(nifPath.parent_path())});
     }
     return finalizeResponse();
 #else
@@ -2658,7 +2659,7 @@ int RunStdioJsonService(const char* argv0)
                 else {
                     response = ConvertUsdJson(
                         argv0,
-                        fs::path(path),
+                        org::PathFromText(path),
                         std::addressof(*persistentApi),
                         preferSharedMemory ? std::addressof(sharedMemory) : nullptr);
                     if (loadingApiForThisRequest) {

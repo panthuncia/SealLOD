@@ -81,6 +81,10 @@ namespace USDLoader {
 	// space, else sRGB for an 8-bit image of three or four channels, raw otherwise (an unreadable file: its rgb output).
 	// The header of the image a texture's logical path resolves to (a file, or bytes inside a package); cached per resolved path.
 	std::optional<br::import::ImageHeaderInfo> ReadUsdImageHeader(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage);
+	// The file an asset-valued input names: the path USD resolved it to, against the layer that authored it (a relative path means
+	// another file in another layer; inside a usdz it is package.usdz[file]), or the authored text where it resolves to nothing (the
+	// loader's texture search roots may know it). Every cache that names a texture by its path takes this one.
+	std::string UsdAssetFile(const pxr::SdfAssetPath& asset);
 	bool UsdTextureReadsSrgb(const pxr::UsdShadeShader& uvTexture, const std::string& logicalPath, const pxr::UsdStageRefPtr& stage);
 
 } // namespace USDLoader

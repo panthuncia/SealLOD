@@ -4,13 +4,19 @@
 #include <BasicRenderer/Scene/SceneIngestionServices.h>
 #include <BasicRenderer/Assets/Geometry/MeshInstance.h>
 #include <BasicRenderer/Pipeline/MeshDrawWorkload.h>
+#include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include <BasicTelemetry/Tracy.h>
 #include "Animation/Skeletons/SkeletonManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Integrations/CLod/MeshManager.h"
+#include "Scene/Ingestion/SceneRetirementQueue.h"
 #include "Scene/Objects/IndirectCommandBufferManager.h"
+#include "Scene/Objects/IndirectStateArtifacts.h"
+#include "Scene/Objects/ObjectBufferStateArtifacts.h"
+#include "Scene/Objects/ObjectManager.h"
 #include "BasicRenderer/Streaming/TaskScheduler.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include "Scene/ECS/RendererECSManager.h"
@@ -19,6 +25,7 @@
 #include <algorithm>
 #include <chrono>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <spdlog/spdlog.h>
 
@@ -77,7 +84,7 @@ void Renderer::SetExternalSceneMode(bool enabled) {
     m_externalSceneMode = enabled;
     if (enabled) {
         SetSceneRenderOverlapEnabled(false);
-        InvalidateSceneOverlapState();
+        SettleSceneOverlapState();
         m_warnedNullScene = false;
         m_warnedMissingPrimaryCamera = false;
     }
@@ -132,9 +139,7 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
                 !externalInstanceKnown || meshInstance->GetPerMeshInstanceBufferView() == nullptr;
             if (needsExternalInstanceRegistration && meshInstance->HasSkin() && m_pSkeletonManager) {
                 meshInstance->SetPoseRegistrationService(std::addressof(m_poseInstanceRegistrationService));
-                auto skinInst = meshInstance->GetSkin();
-                m_poseInstanceRegistrationService.Acquire(skinInst);
-                meshInstance->SetSkinningInstanceSlot(skinInst->GetSkinningInstanceSlot());
+                meshInstance->AcquirePose();
                 meshInstance->SyncSkinningStateFromSkeleton();
             }
 
@@ -222,14 +227,13 @@ void Renderer::ApplyPrimaryCameraInput(float elapsedSeconds) {
     horizontalAngle = 0.0f;
 }
 
-void Renderer::InvalidateSceneOverlapState() {
-    m_sceneOverlapEpoch.fetch_add(1, std::memory_order_relaxed);
-    m_sceneTaskCompleted.store(false);
-    {
-        std::scoped_lock lock(m_sceneSnapshotMutex);
-        m_hasCommittedSceneSnapshot = false;
-        m_completedSceneSnapshot.reset();
-    }
+void Renderer::SettleSceneOverlapState() {
+    // An export clears the scene's lists of changed and removed objects, so its snapshot is their only record: it is ingested,
+    // never dropped.
+    WaitForSceneUpdateTask();
+    CommitCompletedSceneSnapshot();
+    std::scoped_lock lock(m_sceneSnapshotMutex);
+    m_hasCommittedSceneSnapshot = false;
 }
 
 void Renderer::SetSceneRenderOverlapEnabled(bool enabled) {
@@ -237,12 +241,8 @@ void Renderer::SetSceneRenderOverlapEnabled(bool enabled) {
         return;
     }
 
-    if (m_sceneTaskInFlight.load()) {
-        spdlog::info("Renderer: scene overlap mode changed while async update was running. Dropping stale async snapshot work.");
-    }
-
+    SettleSceneOverlapState();
     m_sceneRenderOverlapEnabled = enabled;
-    InvalidateSceneOverlapState();
 
     if (!currentScene) {
         return;
@@ -300,7 +300,7 @@ void Renderer::WaitForSceneUpdateTask() {
     }
     const auto waitedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (waitedMs > 50.0) {
-        spdlog::warn("Renderer: a scene mutation hook waited {:.1f} ms for the asynchronous scene update", waitedMs);
+        spdlog::warn("Renderer: waited {:.1f} ms for the asynchronous scene update", waitedMs);
     }
 }
 
@@ -357,7 +357,6 @@ void Renderer::FlushPendingSceneExplorerEdits() {
     if (anyApplied) {
         currentScene->PropagateTransforms();
 
-        InvalidateSceneOverlapState();
         if (m_sceneRenderOverlapEnabled) {
             BootstrapCommittedSceneSnapshot();
         } else {
@@ -373,6 +372,8 @@ void Renderer::BootstrapCommittedSceneSnapshot() {
         return;
     }
 
+    // What the last update task exported comes first: the scene no longer lists those changes, and sequences only go up.
+    CommitCompletedSceneSnapshot();
     auto snapshot = std::make_shared<br::render::SceneFrameSnapshot>(
         m_sceneRenderBridge.ExportSnapshot(*currentScene, m_nextSceneSnapshotSequence++, m_totalFramesRendered));
     m_sceneRenderBridge.IngestSnapshot(*snapshot, GetSceneIngestionServices(),
@@ -437,7 +438,6 @@ void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
     const auto movementSnapshot = movementState;
     const float verticalAngleSnapshot = verticalAngle;
     const float horizontalAngleSnapshot = horizontalAngle;
-    const uint64_t overlapEpoch = m_sceneOverlapEpoch.load(std::memory_order_relaxed);
     const uint64_t snapshotSequence = m_nextSceneSnapshotSequence++;
     const uint64_t sourceFrameNumber = m_totalFramesRendered + 1;
     const auto submitted = std::chrono::steady_clock::now();
@@ -445,7 +445,7 @@ void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
     verticalAngle = 0.0f;
     horizontalAngle = 0.0f;
 
-    TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::General, "SceneUpdateOverlap", [this, scene, applyCameraInput, elapsedSeconds, movementSnapshot, verticalAngleSnapshot, horizontalAngleSnapshot, overlapEpoch, snapshotSequence, sourceFrameNumber, submitted]() mutable {
+    TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::General, "SceneUpdateOverlap", [this, scene, applyCameraInput, elapsedSeconds, movementSnapshot, verticalAngleSnapshot, horizontalAngleSnapshot, snapshotSequence, sourceFrameNumber, submitted]() mutable {
         ZoneScopedN("Renderer::SceneUpdateOverlap");
         const auto taskStart = std::chrono::steady_clock::now();
 
@@ -478,11 +478,6 @@ void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
                 m_sceneRenderBridge.ExportSnapshot(*scene, snapshotSequence, sourceFrameNumber));
         }
 
-        if (overlapEpoch != m_sceneOverlapEpoch.load(std::memory_order_relaxed)) {
-            m_sceneTaskInFlight.store(false);
-            return;
-        }
-
         const auto taskEnd = std::chrono::steady_clock::now();
         const auto durationMs = std::chrono::duration<double, std::milli>(taskEnd - taskStart).count();
 
@@ -498,6 +493,31 @@ void Renderer::ScheduleSceneUpdateTask(float elapsedSeconds) {
         m_sceneTaskCompleted.store(true);
         m_sceneTaskInFlight.store(false);
     });
+}
+
+std::optional<std::uint64_t> Renderer::PublishedDrawSetSequence() const {
+    const auto& published = m_context.publishedRendererState;
+    if (!published) return std::nullopt;
+    const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>();
+    if (!objects) return std::nullopt;
+    const auto version = objects->FindVersion(br::render::kObjectVisibilityGenerationVariant);
+    if (!version) return std::nullopt;
+    // The culling reads the generations its indirect state was built from; while that is an older root, the frame may still draw
+    // what this version lacks.
+    const auto indirect = published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>();
+    const bool current = !indirect || indirect->drawRecordsRoot == published->drawRecords.publicationRoot;
+    return current ? version->writeSequence : std::uint64_t{0};
+}
+
+void Renderer::ReleaseRetiredSceneResources() {
+    if (!m_sceneRetirements || !m_pObjectManager || !m_rendererStateRequests) return;
+    const auto& versions = m_rendererStateRequests->VersionedBuffers();
+    const auto ready = m_sceneRetirements->TakeReady(m_pObjectManager->DrawSetWriteSequence(), PublishedDrawSetSequence(),
+        versions.RetirementEpoch(), versions.SupersededSafeAt());
+    if (ready.empty()) return;
+    // The releases lower the scene world's draw counts, which the update task reads.
+    WaitForSceneUpdateTask();
+    for (const auto& release : ready) release();
 }
 
 bool Renderer::HasCommittedSceneSnapshot() const {

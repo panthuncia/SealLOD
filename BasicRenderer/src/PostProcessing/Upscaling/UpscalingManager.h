@@ -176,7 +176,8 @@ public:
 	bool Evaluate(const UpscalerConfiguration& configuration, rhi::CommandList& commandList,
 		const Components::Camera* camera, uint64_t frameNumber, double elapsedSeconds,
 		const UpscalingInputs& inputs);
-    // Discards temporal history on the next evaluation. Callable from any thread.
+    // Discards the upscaler's history on the next evaluation. Callable from any thread. For a camera cut, which concerns every
+    // temporal pass and must reach the frame that shows it, use Scene::RequestHistoryReset.
     void RequestHistoryReset() { m_resetUpscalerHistory = true; }
 	void Shutdown();
 

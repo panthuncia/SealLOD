@@ -244,6 +244,11 @@ void Renderer::Update(float elapsedSeconds) {
         });
     }
 
+    runCapturedStage("SceneRetirements", [&]() {
+        BT_ZONE_SCOPE("Renderer::Update::SceneRetirements");
+        ReleaseRetiredSceneResources();
+    });
+
     runCapturedStage("AnimationUpdate", [&]() {
 		m_pSkeletonManager->BeginFrame(m_totalFramesRendered);
         if (m_externalSceneMode) {
@@ -615,7 +620,10 @@ void Renderer::Update(float elapsedSeconds) {
     auto res = attachedResolution.render;
     runCapturedStage("PerFrameBuffer", [&]() {
         BT_ZONE_SCOPE("Renderer::Update::PerFrameBuffer");
-        const SunLightSelection sun = m_pLightManager->GetSunLight();
+        // Those of the light tables this frame reads, which trail the scene's lights.
+        const auto publishedLights = m_context.publishedRendererState
+            ? m_context.publishedRendererState->lights.payload.Get<br::render::PublishedLightTableState>() : nullptr;
+        const br::render::FrameLights lights = br::render::SelectFrameLights(publishedLights.get(), m_pLightManager->GetFrameLights());
         // The VSM debug views show the chosen light's virtual shadow map, else the sun's. The lights that have one are
         // published for the menu's choice when they change.
         auto& settings = SettingsManager::GetInstance();
@@ -651,9 +659,9 @@ void Renderer::Update(float elapsedSeconds) {
             ? m_pMaterialManager->ProgramStoragePost(m_context.publishedRendererState.get()) : 0u);
         const uint32_t requestedDebugLight = settings.getSettingGetter<uint32_t>(org::vsm::VsmDebugLightSettingName)();
         const uint32_t vsmDebugLightIndex =
-            std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;
-        resourceManager.UpdatePerFrameBuffer(cameraIndex, m_pLightManager->GetNumLights(), sun.lightIndex, sun.activeSlot,
-            m_pLightManager->GetNumDirectionalLights(), vsmDebugLightIndex, { res.x, res.y },
+            std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : lights.sunLightIndex;
+        resourceManager.UpdatePerFrameBuffer(cameraIndex, lights.lightCount, lights.sunLightIndex, lights.sunLightSlot,
+            lights.directionalLightCount, vsmDebugLightIndex, { res.x, res.y },
             AttachedLightGrid(),
             static_cast<uint32_t>(m_totalFramesRendered), elapsedSeconds);
     });
@@ -699,7 +707,7 @@ void Renderer::Update(float elapsedSeconds) {
         // From the recipe: while path tracing, the settings hold what raster will use (RecipeSettings).
         .screenSpaceAOMode = m_pipelineRecipe.Contains<br::pipeline::GtaoTechnique>() ? br::ambient_occlusion::ReadScreenSpaceAOMode()
             : ScreenSpaceAOMode::Off,
-        .clusteredLightingEnabled = m_clusteredLighting };
+        .clusteredLightingEnabled = AttachedClusteredLighting() };
     {
     BT_ZONE_SCOPE("Renderer::Update::CaptureFrameInputs::Settings");
     updateData.proceduralWind = {
@@ -750,7 +758,7 @@ void Renderer::Update(float elapsedSeconds) {
     updateData.renderResolution = renderRes;
     updateData.outputResolution = outputRes;
     if (m_imageBasedLighting) updateData.globalPSOFlags |= PSOFlags::PSO_IMAGE_BASED_LIGHTING;
-    if (m_clusteredLighting) updateData.globalPSOFlags |= PSOFlags::PSO_CLUSTERED_LIGHTING;
+    if (AttachedClusteredLighting()) updateData.globalPSOFlags |= PSOFlags::PSO_CLUSTERED_LIGHTING;
     if (m_screenSpaceReflections || (m_rayTracedReflections && DeviceManager::GetInstance().GetCLodRayTracingSupported()))
         updateData.globalPSOFlags |= PSOFlags::PSO_SCREENSPACE_REFLECTIONS;
     updateData.deltaTime = elapsedSeconds;
@@ -919,14 +927,17 @@ void Renderer::Update(float elapsedSeconds) {
         const auto lightSourceRevision = (std::max<std::uint64_t>)(
             m_pLightManager->GetPublicationRevision(), 1u);
         const auto lightViewRevision = std::uint64_t{0};
+        const auto uploads = currentRenderGraph ? m_orgRuntime->Uploads() : nullptr;
+        // Tables posted before there was a graph have no buffers: they are posted again with the first one.
         if (lightSourceRevision != m_lastLightSourceRevision ||
-            lightViewRevision != m_lastLightViewFamilyRevision) {
+            lightViewRevision != m_lastLightViewFamilyRevision || (uploads && !m_lightTablesUploaded)) {
+            m_lightTablesUploaded = static_cast<bool>(uploads);
             ++m_lightArtifactRevision;
             m_lastLightSourceRevision = lightSourceRevision;
             m_lastLightViewFamilyRevision = lightViewRevision;
             desiredLights = std::make_shared<br::render::LightTableBuildInput>();
         desiredLights->revision = m_lightArtifactRevision;
-        desiredLights->lightCount = m_pLightManager->GetNumLights();
+        static_cast<br::render::FrameLights&>(*desiredLights) = m_pLightManager->GetFrameLights();
         desiredLights->tableImages = m_pLightManager->CaptureTableImages();
         auto& lightWorld = RendererECSManager::GetInstance().GetWorld();
         auto directionalLights = lightWorld.query_builder<const Components::Light,
@@ -945,7 +956,7 @@ void Renderer::Update(float elapsedSeconds) {
                 desiredLights->retainedResources.push_back(std::move(resource));
         }
         std::vector<br::render::ArtifactRequirement> lightRequirements;
-        if (auto uploads = currentRenderGraph ? m_orgRuntime->Uploads() : nullptr) {
+        if (uploads) {
             const std::array<std::uint32_t, br::render::LightTableFamilyCount> strides{
                 sizeof(LightInfo), sizeof(std::uint32_t), sizeof(std::uint32_t) };
             for (std::size_t i = 0; i < desiredLights->tableImages.size() && i < strides.size(); ++i) {
@@ -1727,18 +1738,11 @@ void Renderer::Update(float elapsedSeconds) {
             br::render::BrCLodInstanceChanges::MaterialFrame materials;
             materials.timeMoved = ResourceManager::GetInstance().MaterialTimeMoved();
             std::optional<std::uint64_t> publishedTransforms;
-            std::optional<std::uint64_t> publishedDrawSet;
+            const std::optional<std::uint64_t> publishedDrawSet = PublishedDrawSetSequence();
             if (const auto& published = m_context.publishedRendererState) {
                 if (const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()) {
                     if (const auto version = objects->FindVersion(br::render::kObjectInstanceTransformVariant))
                         publishedTransforms = version->writeSequence;
-                    if (const auto version = objects->FindVersion(br::render::kObjectVisibilityGenerationVariant)) {
-                        // The culling reads the generations its indirect state was built from; while that is an older root, the
-                        // frame may still draw what this version lacks.
-                        const auto indirect = published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>();
-                        const bool current = !indirect || indirect->drawRecordsRoot == published->drawRecords.publicationRoot;
-                        publishedDrawSet = current ? version->writeSequence : std::uint64_t{0};
-                    }
                 }
                 if (const auto modules = published->modules.payload.Get<br::render::PublishedModuleState>())
                     materials.publishedRoot = modules->revision;

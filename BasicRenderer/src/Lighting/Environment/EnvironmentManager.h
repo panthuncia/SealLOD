@@ -26,6 +26,10 @@ namespace org { class PixelBuffer; }
 namespace org::runtime { class IUploadService; }
 struct TextureSourceData;
 
+// What the cached cubemaps of an environment are named by: its name and which copy of the HDRI they were made from (size and
+// write time), so a replaced file is converted and filtered again.
+std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem::path& hdri);
+
 class EnvironmentManager : public org::IResourceProvider {
 public:
 	using RequestReadbackFn = std::function<void(std::shared_ptr<org::PixelBuffer>, std::wstring, std::function<void()>, bool)>;
@@ -60,7 +64,7 @@ public:
 
 	// Loads the environment's cached cubemap, or its HDRI, through the texture pipeline;
 	// conversion, prefiltering and SH run once it is resident.
-	void SetFromHDRI(Environment* e, std::string hdriPath);
+	void SetFromHDRI(Environment* e, const std::filesystem::path& hdriPath);
 	// Once per frame, ahead of the environment job graph. A loaded texture's upload is only posted to the frame graph's
 	// upload pass, which runs after that job graph. Work reading the texture is parked when the load completes and released
 	// one frame update later, by when the frame between them has recorded the upload.
@@ -109,7 +113,7 @@ private:
 	// queues no SH or prefiltering for it.
 	std::unordered_map<const Environment*, std::shared_ptr<bool>> m_environmentAlive;
 	// cachedPrefiltered: the environment's BC6H prefiltered cubemap, loaded with its cached cubemap; null prefilters it.
-	void ApplyEnvironmentSource(Environment* e, const std::shared_ptr<TextureAsset>& source, bool cachedCubemap,
+	void ApplyEnvironmentSource(Environment* e, const std::wstring& cacheKey, const std::shared_ptr<TextureAsset>& source, bool cachedCubemap,
 		const std::shared_ptr<TextureAsset>& cachedPrefiltered);
 	// Under *m_environmentUpdateMutex: loads the BC6H prefiltered cubemap cache just written and swaps it in once resident.
 	void LoadCompressedPrefilteredCubemap(Environment* e, const std::filesystem::path& path);

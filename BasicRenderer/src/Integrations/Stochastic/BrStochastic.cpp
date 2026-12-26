@@ -125,8 +125,8 @@ namespace br::render {
 			values[2] = rayTracing->GetInstanceRowsSrv();
 		};
 		// A running average restarts when any light's row or the BVH changes. The light tables' revision and the resident texture
-		// bytes are no use here: both change every frame with nothing visible changing (lights are re-uploaded each frame, and
-		// streaming churns), so the rows are hashed, and a texture that streams in sharper does not restart it.
+		// bytes are no use here: the revision also changes with shadow map assignments, which this lighting does not read, and
+		// streaming churns, so the rows are hashed, and a texture that streams in sharper does not restart it.
 		options.sceneRevision = [rayTracing](const org::IHostExecutionData* hostData) -> uint64_t {
 			uint64_t hash = 14695981039346656037ull;
 			const auto* update = hostData ? hostData->Get<UpdateContext>() : nullptr;
@@ -153,6 +153,7 @@ namespace br::render {
 		frame->frameNumber = update.frameNumber;
 		if (update.hasPrimaryCamera) std::memcpy(&frame->camera, &update.primaryCamera.info, sizeof(frame->camera));
 		frame->stagedRun = update.stagedRun;
+		frame->historyLost = update.hasPrimaryCamera && update.primaryCamera.cut;
 		frame->guiding = settings.guiding();
 		frame->normalize = settings.normalize();
 		frame->paired = settings.paired();

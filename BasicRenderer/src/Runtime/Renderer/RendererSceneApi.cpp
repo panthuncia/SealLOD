@@ -24,8 +24,9 @@ std::shared_ptr<Scene>& Renderer::GetCurrentScene() {
 }
 
 void Renderer::SetCurrentScene(std::shared_ptr<Scene> newScene) {
+	// Before the bridge is cleared: the update task writes the bridge's export state.
+	SettleSceneOverlapState();
 	if (!newScene) {
-    InvalidateSceneOverlapState();
         ClearExternalSnapshotMeshRegistrations();
         m_sceneRenderBridge.Clear(GetSceneIngestionServices());
         if (currentScene) {
@@ -44,8 +45,6 @@ void Renderer::SetCurrentScene(std::shared_ptr<Scene> newScene) {
             currentScene->Deactivate();
         }
 	}
-
-    InvalidateSceneOverlapState();
 
 	newScene->GetRoot().add<Components::ActiveScene>();
     currentScene = newScene;

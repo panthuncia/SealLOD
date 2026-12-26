@@ -209,6 +209,10 @@ namespace br::scripting {
         {
             return Guard("camera_set_input_enabled", [&] { return Backend(context).SetCameraInputEnabled(enabled != 0); });
         }
+        static BRScriptStatus BR_SCRIPT_CALL ApiCameraResetHistory(void* context)
+        {
+            return Guard("camera_reset_history", [&] { return Backend(context).ResetCameraHistory(); });
+        }
         static BRScriptStatus BR_SCRIPT_CALL ApiLightCreate(void* context, const BRLightDesc* desc, const BRTransform* transform, const char* name,
             BRScriptHandle* outHandle)
         {
@@ -317,6 +321,7 @@ namespace br::scripting {
         api.setting_get = &Impl::ApiSettingGet;
         api.setting_set = &Impl::ApiSettingSet;
         api.command_invoke = &Impl::ApiCommandInvoke;
+        api.camera_reset_history = &Impl::ApiCameraResetHistory;
 
         impl->callbacks.structSize = sizeof(BRScriptRuntimeCallbacks);
         if (const BRScriptStatus status = initialize(&impl->api, &impl->callbacks); status != BR_SCRIPT_OK) {

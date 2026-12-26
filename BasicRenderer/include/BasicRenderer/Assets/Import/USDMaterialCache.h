@@ -46,7 +46,8 @@ namespace USDMaterialCache {
 // Shaders record's subsurface).
 // Version 25: transmissionDepth and subsurfaceRadius are in metres; same layout.
 // Version 26: the stage's layer files after the source's write time; the manifest holds while none of them changes.
-inline constexpr std::uint32_t kManifestVersion = 26;
+// Version 27: a texture's path is the file USD resolves it to (USDLoader::UsdAssetFile), not the authored text; same layout.
+inline constexpr std::uint32_t kManifestVersion = 27;
 
 struct AssemblyMaterialEntry {
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity;

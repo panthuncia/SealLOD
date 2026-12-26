@@ -16,6 +16,7 @@
 #include <boost/interprocess/mapped_region.hpp>
 #include <boost/interprocess/shared_memory_object.hpp>
 #include <nlohmann/json.hpp>
+#include <ORGModuleServices/PathText.h>
 #include <tracy/Tracy.hpp>
 
 #ifdef _WIN32
@@ -822,9 +823,10 @@ std::optional<UsdAssetPackage> ConvertNifToUsd(const std::string& nifPath, const
     std::string executablePath;
     const auto convertBegin = std::chrono::steady_clock::now();
     const std::string resolvedNifPath = ResolveInputFilePath(nifPath);
+    // JSON is UTF-8; the paths on this side are in the ANSI code page.
     auto response = RunJsonRequest(
         options,
-        json{ { "command", "convert-usd" }, { "path", resolvedNifPath }, { "responseTransport", "shared-memory" } },
+        json{ { "command", "convert-usd" }, { "path", org::PathText(fs::path(resolvedNifPath)) }, { "responseTransport", "shared-memory" } },
         &executablePath,
         errorMessage,
         timingStats);
@@ -873,6 +875,9 @@ std::optional<UsdAssetPackage> ConvertNifToUsd(const std::string& nifPath, const
     }
     package.dependencies = JsonStringArray((*response)["dependencies"]);
     package.textureSearchRoots = JsonStringArray((*response)["textureSearchRoots"]);
+    for (std::string& root : package.textureSearchRoots) {
+        root = org::PathFromText(root).string();
+    }
     package.diagnostics = JsonDiagnostics((*response)["diagnostics"]);
     if (package.rootLayerText.empty()) {
         if (errorMessage) {

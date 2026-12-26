@@ -29,6 +29,7 @@ internal interface IHostApi
     void SetCameraProjection(float fovYRadians, float zNear, float zFar);
     BRCameraProjection GetCameraProjection();
     void SetCameraInputEnabled(bool enabled);
+    void ResetCameraHistory();
 
     ulong CreateLight(in BRLightDesc desc, in Transform transform, string name);
     void SetLight(ulong handle, in BRLightDesc desc);
@@ -238,6 +239,8 @@ internal sealed unsafe class NativeHost : IHostApi
     }
 
     public void SetCameraInputEnabled(bool enabled) => Check(_api->CameraSetInputEnabled(Context, enabled ? 1 : 0), "camera_set_input_enabled");
+
+    public void ResetCameraHistory() => Check(_api->CameraResetHistory(Context), "camera_reset_history");
 
     public ulong CreateLight(in BRLightDesc desc, in Transform transform, string name)
     {

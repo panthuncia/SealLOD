@@ -164,7 +164,7 @@ namespace USDLoader {
 		const auto primPath = prim.GetPath().GetString();
 		ZoneText(primPath.data(), primPath.size());
 		UsdGeomMesh mesh(prim);
-		if (!mesh || IsUnsupportedBrNiflySkinnedMesh(mesh)) {
+		if (!mesh || !USDGeometryExtractor::IsDrawnPurpose(prim) || IsUnsupportedBrNiflySkinnedMesh(mesh)) {
 			return {};
 		}
 		if (IsBrNiflyCollisionMesh(mesh)) {
@@ -180,34 +180,28 @@ namespace USDLoader {
 			ZoneScopedN("USDLoader::ProcessMeshForPayload::GetSkinningQuery");
 			skinningQuery = USDGeometryExtractor::GetSkinningQuery(mesh, skelCache);
 		}
-		UsdSkelBindingAPI bindingAPI(prim);
 		std::shared_ptr<Skeleton> skeleton;
 		VtTokenArray skelJointOrderRaw;
 		VtTokenArray skelJointOrderMapped;
 
-		if (bindingAPI) {
-			UsdSkelSkeleton skel;
-			if (bindingAPI.GetSkeleton(&skel)) {
-				if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-					skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
-				auto skelQuery = skelCache.GetSkelQuery(skel);
-				skelJointOrderRaw = skelQuery.GetJointOrder();
+		if (skinningQuery) {
+			// The skeleton the skinning query is of: the mesh's own or an inherited one.
+			const UsdSkelSkeleton skel = UsdSkelBindingAPI(prim).GetInheritedSkeleton();
+			if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
+				skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+			auto skelQuery = skelCache.GetSkelQuery(skel);
+			skelJointOrderRaw = skelQuery.GetJointOrder();
 
-				if (!skinningQuery) {
-					throw std::runtime_error("Mesh is skinned but no skinning query found.");
-				}
-
-				auto& mapper = skinningQuery->GetJointMapper();
-				if (mapper && !mapper->IsIdentity()) {
-					mapper->Remap(skelJointOrderRaw, &skelJointOrderMapped);
-				}
-				else {
-					skelJointOrderMapped = skelJointOrderRaw;
-				}
-
-				skeleton = BuildPayloadSkeleton(skel, skelJointOrderRaw, skelQuery, metersPerUnit);
-				AddPayloadSkeletonAnimation(skel, skelCache, stage, metersPerUnit, skelJointOrderRaw, skeleton);
+			auto& mapper = skinningQuery->GetJointMapper();
+			if (mapper && !mapper->IsIdentity()) {
+				mapper->Remap(skelJointOrderRaw, &skelJointOrderMapped);
 			}
+			else {
+				skelJointOrderMapped = skelJointOrderRaw;
+			}
+
+			skeleton = BuildPayloadSkeleton(skel, skelJointOrderRaw, skelQuery, metersPerUnit);
+			AddPayloadSkeletonAnimation(skel, skelCache, stage, metersPerUnit, skelJointOrderRaw, skeleton);
 		}
 
 		auto processedMeshes = ProcessMesh(mesh, stage, metersPerUnit, upRot, directory, isUSDZ, skelCache, skelJointOrderRaw, skelJointOrderMapped);
@@ -243,30 +237,33 @@ namespace USDLoader {
 	{
 		ZoneScopedN("USDLoader::ParseImportedAssetPayload");
 		ImportedAssetPayload payload;
-		if (!loadingCache.stageAssemblyMeshes.empty()) {
-			RenderablePartPayload part;
-			// Assembly instance transforms are stored in the cache after conversion
-			// from the stage's authored up-axis into renderer space.
-			part.localMatrix = DirectX::XMMatrixIdentity();
-			part.name = "__CLodAssembly";
-			for (const auto& mesh : loadingCache.stageAssemblyMeshes) {
-				if (!mesh) {
-					continue;
-				}
-				part.meshes.push_back(mesh);
-				payload.meshes.push_back(mesh);
-			}
-			if (!part.meshes.empty()) {
-				payload.parts.push_back(std::move(part));
-				spdlog::info(
-					"USD payload import using point-instancer CLod assembly with {} mesh(es).",
-					payload.meshes.size());
-			}
-			return payload;
-		}
 		std::unordered_set<std::uint64_t> meshIDs;
 		std::uint32_t skinnedShapeIndex = 0;
 		const UsdTimeCode geomTimeCode = GetUsdGeometrySampleTime(stage);
+
+		// A prim's matrix in the imported asset from its parent's, with the stage's up axis corrected once on the way down.
+		const auto placePrim = [&](const UsdPrim& prim, DirectX::XMMATRIX parentMatrix, bool& hasCorrectedAxis) {
+			GfMatrix4d localUsdMatrix(1.0);
+			bool resetsXformStack = false;
+			if (prim.IsA<UsdGeomXformable>()) {
+				UsdGeomXformable xform(prim);
+				xform.GetLocalTransformation(&localUsdMatrix, &resetsXformStack, geomTimeCode);
+				if (IsBrNiflyObjectRootPrim(prim)) {
+					// Skyrim places the loaded NIF root with the reference transform. Treat
+					// the authored top object-root transform as replaceable placement state,
+					// not reusable asset-local geometry offset.
+					localUsdMatrix = GfMatrix4d(1.0);
+				}
+				if (!hasCorrectedAxis || resetsXformStack) {
+					GfMatrix4d rotMat(upRot, GfVec3d(0.0));
+					localUsdMatrix = localUsdMatrix * rotMat;
+					hasCorrectedAxis = true;
+				}
+			}
+
+			const auto localMatrix = DirectXMatrixFromUsdMatrix(localUsdMatrix, metersPerUnit);
+			return resetsXformStack ? localMatrix : localMatrix * parentMatrix;
+		};
 
 		std::function<void(const UsdPrim&, DirectX::XMMATRIX, bool)> recurse =
 			[&](const UsdPrim& prim, DirectX::XMMATRIX parentMatrix, bool hasCorrectedAxis) {
@@ -277,31 +274,12 @@ namespace USDLoader {
 					}
 				}
 
-				GfMatrix4d localUsdMatrix(1.0);
-				bool resetsXformStack = false;
 				bool nextHasCorrectedAxis = hasCorrectedAxis;
-				if (prim.IsA<UsdGeomXformable>()) {
-					UsdGeomXformable xform(prim);
-					xform.GetLocalTransformation(&localUsdMatrix, &resetsXformStack, geomTimeCode);
-					if (IsBrNiflyObjectRootPrim(prim)) {
-						// Skyrim places the loaded NIF root with the reference transform. Treat
-						// the authored top object-root transform as replaceable placement state,
-						// not reusable asset-local geometry offset.
-						localUsdMatrix = GfMatrix4d(1.0);
-					}
-					if (!nextHasCorrectedAxis || resetsXformStack) {
-						GfMatrix4d rotMat(upRot, GfVec3d(0.0));
-						localUsdMatrix = localUsdMatrix * rotMat;
-						nextHasCorrectedAxis = true;
-					}
-				}
-
-				const auto localMatrix = DirectXMatrixFromUsdMatrix(localUsdMatrix, metersPerUnit);
-				const auto worldMatrix = resetsXformStack ? localMatrix : localMatrix * parentMatrix;
+				const DirectX::XMMATRIX worldMatrix = placePrim(prim, parentMatrix, nextHasCorrectedAxis);
 
 				if (prim.IsA<UsdGeomPointInstancer>()) {
 					spdlog::warn(
-						"USD payload import currently skips PointInstancer '{}'; use the scene import path for instanced USD assets.",
+						"USD import skips PointInstancer '{}': only a whole-asset assembly holds instances, and this import uses none.",
 						prim.GetPath().GetString());
 					return;
 				}
@@ -310,6 +288,14 @@ namespace USDLoader {
 				if (!meshResult.meshes.empty()) {
 					RenderablePartPayload part;
 					part.localMatrix = worldMatrix;
+					if (const UsdPrim placement = USDGeometryExtractor::GetPlacementPrim(UsdGeomMesh(prim)); placement != prim) {
+						DirectX::XMMATRIX matrix = DirectX::XMMatrixIdentity();
+						bool correctedAxis = false;
+						for (const SdfPath& path : placement.GetPath().GetPrefixes()) {
+							matrix = placePrim(stage->GetPrimAtPath(path), matrix, correctedAxis);
+						}
+						part.localMatrix = matrix;
+					}
 					part.name = prim.GetName().GetString();
 					part.prototypeGeometries = std::move(meshResult.prototypeGeometries);
 
@@ -509,22 +495,14 @@ namespace USDLoader {
 
 			{
 				const auto begin = std::chrono::steady_clock::now();
-				const auto pointInstancerAssemblyIdentity = BuildPointInstancerAssemblyIdentity(
-					stage, options.sourceIdentifier, GetUsdGeometrySampleTime(stage));
-				if (pointInstancerAssemblyIdentity) {
-					TryLoadPointInstancerAssemblyMesh(
-						stage, GetUsdGeometrySampleTime(stage), options.sourceIdentifier);
-				}
-				if (loadingCache.stageAssemblyMeshes.empty()) {
-					PreprocessAllMeshes(
-						stage,
-						stageContext.metersPerUnit,
-						stageContext.directory,
-						stageContext.isUSDZ,
-						importSettings,
-						options,
-						options.sourceIdentifier);
-				}
+				PreprocessAllMeshes(
+					stage,
+					stageContext.metersPerUnit,
+					stageContext.directory,
+					stageContext.isUSDZ,
+					importSettings,
+					options,
+					options.sourceIdentifier);
 				if (timingStats) {
 					timingStats->meshPreprocessMs += ElapsedMs(begin);
 				}

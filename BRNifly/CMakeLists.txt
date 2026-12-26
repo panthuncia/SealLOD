@@ -46,6 +46,8 @@ if(DEFINED BASICRENDERER_USD_ROOT)
 else()
     set(BRNIFLY_USD_ROOT "${REPO_ROOT}/ThirdParty" CACHE PATH "")
 endif()
+# Only for the header-only ORGModuleServices/PathText.h.
+target_include_directories(BRNifly PRIVATE "${REPO_ROOT}/ORGModuleServices/include")
 target_include_directories(BRNifly BEFORE PRIVATE
     "${BRNIFLY_USD_ROOT}/usd_$<IF:$<CONFIG:Debug>,dbg,rel>/include/"
 )

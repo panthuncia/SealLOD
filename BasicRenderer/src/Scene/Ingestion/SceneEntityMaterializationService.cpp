@@ -8,6 +8,7 @@
 
 #include "Lighting/Lights/LightManager.h"
 #include "Scene/Objects/ObjectManager.h"
+#include "Scene/Views/CameraHistory.h"
 #include "Scene/Views/ViewManager.h"
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
@@ -211,23 +212,6 @@ Components::Camera BuildRendererCamera(
     return rendererCamera;
 }
 
-// Preserve view/projection history maintained by RunRenderResourceSyncStage.
-// The scene camera does not maintain these — its view stays at identity.
-Components::Camera KeepCameraHistory(Components::Camera rendererCamera, const Components::Camera& existing) {
-    rendererCamera.info.view = existing.info.view;
-    rendererCamera.info.viewInverse = existing.info.viewInverse;
-    rendererCamera.info.prevView = existing.info.prevView;
-    rendererCamera.info.jitteredProjection = existing.info.jitteredProjection;
-    rendererCamera.info.prevJitteredProjection = existing.info.prevJitteredProjection;
-    rendererCamera.info.prevUnjitteredProjection = existing.info.prevUnjitteredProjection;
-    rendererCamera.info.viewProjection = existing.info.viewProjection;
-    rendererCamera.info.projectionInverse = existing.info.projectionInverse;
-    rendererCamera.info.positionWorldSpace = existing.info.positionWorldSpace;
-    rendererCamera.jitterPixelSpace = existing.jitterPixelSpace;
-    rendererCamera.jitterNDC = existing.jitterNDC;
-    return rendererCamera;
-}
-
 void SyncCameraDerivedState(
     flecs::entity dst,
     const Components::Camera& sceneCamera,
@@ -255,7 +239,7 @@ void SyncCameraDerivedState(
         dst.set<CameraResourceSignature>(newSignature);
     } else {
         const auto depthMap = dst.get<Components::DepthMap>();
-        dst.set<Components::Camera>(KeepCameraHistory(BuildRendererCamera(sceneCamera, depthMap, renderWidth, renderHeight, lodHeight),
+        dst.set<Components::Camera>(br::render::KeepCameraHistory(BuildRendererCamera(sceneCamera, depthMap, renderWidth, renderHeight, lodHeight),
             dst.get<Components::Camera>()));
     }
 }
@@ -275,7 +259,7 @@ void ReplaceCameraDepthState(
         SyncCameraDerivedState(dst, sceneCamera, isPrimary, viewManager, renderWidth, renderHeight, lodHeight);
         return;
     }
-    auto rendererCamera = KeepCameraHistory(BuildRendererCamera(sceneCamera, depthMap, renderWidth, renderHeight, lodHeight),
+    auto rendererCamera = br::render::KeepCameraHistory(BuildRendererCamera(sceneCamera, depthMap, renderWidth, renderHeight, lodHeight),
         dst.get<Components::Camera>());
     viewManager.AttachDepth(view->viewID, depthMap.depthMap, depthMap.linearDepthMap);
     viewManager.UpdateCamera(view->viewID, rendererCamera.info);
@@ -297,7 +281,8 @@ LightResourceSignature BuildLightSignature(const Components::Light& light, uint1
 void ApplyLightRendererBindings(Components::Light& light, flecs::entity dst) {
     light.lightInfo.shadowViewInfoIndex = -1;
 
-    if (const auto* viewInfo = dst.try_get<Components::LightViewInfo>()) {
+    // A light without shadows has no shadow view to index: 0 would be the sun's.
+    if (const auto* viewInfo = dst.try_get<Components::LightViewInfo>(); viewInfo && light.lightInfo.shadowCaster) {
         light.lightInfo.shadowViewInfoIndex = viewInfo->viewInfoBufferIndex;
     }
 }
@@ -315,6 +300,10 @@ void SyncLightDerivedState(
     const bool signatureChanged = oldSignature == nullptr || !(*oldSignature == newSignature);
 
     Components::Light rendererLight = sceneLight;
+    // The scene's light keeps the pose it was made with; its entity's matrix has where it is now.
+    if (const auto* world = dst.try_get<Components::Matrix>()) {
+        LightManager::PlaceLight(rendererLight.lightInfo, world->matrix);
+    }
 
     if (signatureChanged) {
         DestroyRendererLight(dst, lightManager);

@@ -262,12 +262,20 @@ namespace USDLoader {
 		return value.x == 0.0f && value.y == 0.0f && value.z == 0.0f;
 	}
 
+	static bool HasDriveLetter(std::string_view path)
+	{
+		return path.size() > 1 && path[1] == ':';
+	}
+
 	std::string NormalizeBrniflyTexturePath(std::string value)
 	{
 		for (char& ch : value) {
 			if (ch == '/') {
 				ch = '\\';
 			}
+		}
+		if (HasDriveLetter(value)) {
+			return value; // a file on disk (UsdAssetFile), not a path under the game's data folder
 		}
 		while (!value.empty() && (value.front() == '\\' || value.front() == '/')) {
 			value.erase(value.begin());
@@ -339,7 +347,7 @@ namespace USDLoader {
 	std::optional<std::string> MakeCommunityShadersPbrDisplacementPath(std::string_view diffusePath)
 	{
 		std::string normalized = NormalizeBrniflyTexturePath(std::string(diffusePath));
-		if (!HasTextureExtension(normalized)) {
+		if (HasDriveLetter(normalized) || !HasTextureExtension(normalized)) {
 			return std::nullopt;
 		}
 

@@ -27,8 +27,8 @@ struct AssemblyMeshInstance {
 	std::string assemblyBindJoint;
 };
 
-// Enumerate visible root meshes and expanded PointInstancer prototype meshes
-// in one canonical order and transform space. Both offline and runtime assembly
+// Enumerate drawn (visible, of a drawn purpose) root meshes and expanded PointInstancer
+// prototype meshes in one canonical order and transform space. Both offline and runtime assembly
 // builders consume this to avoid drifting USD traversal/composition behavior.
 std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	const pxr::UsdStageRefPtr& stage,
@@ -62,7 +62,6 @@ struct ExtractOptions {
 	std::string objectSurfaceSamplingConfigHash;
 	bool retainClusterLODArtifacts = false;
 	bool skipCachedClusterLODMeshBuilds = false;
-	bool buildPointInstancerAssemblyCaches = false;
 	bool buildWholeAssetAssemblyCaches = false;
 	bool importSkinningAsRigidBindPose = false;
 	bool enableDoubleSidedNameHeuristic = true;
@@ -103,7 +102,15 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	std::uint32_t tessellationFactor = 1,
 	const ExtractOptions& options = {});
 
-// Build a UsdSkelSkinningQuery for a mesh if it has skinning data.
+// Whether a mesh prim is drawn by its computed purpose: default and render are, proxies (stand-ins for viewports) and guides
+// are not. A prim's purpose says nothing about its children, which may state their own.
+bool IsDrawnPurpose(const pxr::UsdPrim& prim);
+
+// The prim whose local-to-world transform places a mesh's extracted vertices: the skeleton of a skinned mesh, whose vertices are
+// extracted in skeleton space (UsdSkel: geomBindTransform applied, the mesh's own transform ignored), else the mesh.
+pxr::UsdPrim GetPlacementPrim(const pxr::UsdGeomMesh& mesh);
+
+// Build a UsdSkelSkinningQuery for a mesh bound to a skeleton, its own or an inherited one, by joint influences.
 std::optional<pxr::UsdSkelSkinningQuery> GetSkinningQuery(
 	const pxr::UsdGeomMesh& mesh,
 	const pxr::UsdSkelCache& skelCache);
@@ -124,16 +131,15 @@ StageExtractionResult ExtractAllFromStage(
 	std::uint32_t tessellationFactor = 1,
 	const ExtractOptions& options = {});
 
-// Build and persist the synthetic CLod assembly used to represent all
-// PointInstancers in a stage. The supplied submeshes must retain their
-// transient CLod artifacts. This lets runtime importers reuse preprocessing
-// they have already performed instead of expanding PointInstancers on CPU.
+// Build and persist the CLod assembly of the supplied submeshes, one material's, over a stage with
+// PointInstancers. The submeshes must retain their transient CLod artifacts. An import finds it through
+// the assembly material manifest, which stores its identity.
 std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 	const pxr::UsdStageRefPtr& stage,
 	const std::string& sourceIdentifier,
 	pxr::UsdTimeCode geomTimeCode,
 	const std::vector<const MeshPreprocessResult*>& preprocessedSubmeshes,
-	const std::string& identitySuffix = {});
+	const std::string& identitySuffix);
 
 std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAssemblyIdentity(
 	const pxr::UsdStageRefPtr& stage,

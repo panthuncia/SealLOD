@@ -11,6 +11,7 @@
 #include <rhi_interop.h>
 
 #include <BasicTelemetry/Tracy.h>
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
 #include "Runtime/Device/DeviceManager.h"
@@ -96,7 +97,7 @@ void MaterialTextureTransferService::SaveReadbackToDds(InFlightBatch::ReadbackCo
 		image.GetImages(), image.GetImageCount(), image.GetMetadata(),
 		DirectX::DDS_FLAGS_NONE, completion.outputFile.c_str());
 	if (FAILED(result)) {
-		spdlog::error("Material texture external readback failed to save '{}'.", std::filesystem::path(completion.outputFile).string());
+		spdlog::error("Material texture external readback failed to save '{}'.", org::PathText(completion.outputFile));
 	}
 	if (completion.callback) completion.callback();
 }

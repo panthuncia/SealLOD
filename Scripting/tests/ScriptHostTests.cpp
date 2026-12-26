@@ -44,6 +44,7 @@ namespace {
         BRScriptHandle camera = 0;
         BRCameraProjection projection{ 1.0f, 1.5f, 0.1f, 1000.0f };
         bool inputEnabled = true;
+        int historyResets = 0;
         std::string environment;
         std::map<std::string, std::pair<int32_t, uint64_t>> settings{ { "flag", { BR_SCRIPT_SETTING_BOOL, 0 } },
             { "scale", { BR_SCRIPT_SETTING_FLOAT, 0 } }, { "count", { BR_SCRIPT_SETTING_UINT32, 0 } } };
@@ -140,6 +141,11 @@ namespace {
         BRScriptStatus SetCameraInputEnabled(bool enabled) override
         {
             inputEnabled = enabled;
+            return BR_SCRIPT_OK;
+        }
+        BRScriptStatus ResetCameraHistory() override
+        {
+            ++historyResets;
             return BR_SCRIPT_OK;
         }
         BRScriptStatus CreateLight(const BRLightDesc& desc, const BRTransform& t, std::string_view, BRScriptHandle& out) override
@@ -388,6 +394,7 @@ int main(int argc, char** argv)
     Expect(roundTrip == ScenarioState::Passed, std::string("ApiRoundTrip.cs: ") + br::scripting::ToString(roundTrip) + "\n" + host->ResultJson());
     Expect(fake.environment == "sky", "scene_set_environment reached the backend");
     Expect(fake.inputEnabled, "camera input is restored when the scenario finishes");
+    Expect(fake.historyResets == 1, "the script's camera cut reached the backend once");
 
     // Menus: the runtime finds the "gui" extension and draws through it once per DrawGui while the scenario runs.
     {

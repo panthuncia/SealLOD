@@ -45,4 +45,4 @@ if(TARGET BasicRenderer)
 endif()
 # USD's plugin descriptions.
 set_property(TEST Regression_clodbuild_usd-source-change APPEND PROPERTY ENVIRONMENT
-    "PXR_PLUGINPATH_NAME=${CMAKE_BINARY_DIR}/BRNifly/$<CONFIG>/usd")
+    "PXR_PLUGINPATH_NAME=${BASICRENDERER_OUTPUT_ROOT}/usd")

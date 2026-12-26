@@ -8,6 +8,7 @@
 #include "Resources/ResourceGroup.h"
 #include "BasicRenderer/Extensions/Buffers/BufferView.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
+#include "Scene/Ingestion/MeshMaterialUse.h"
 #include "Animation/Skeletons/SkeletonManager.h"
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "BasicRenderer/Assets/Material.h"
@@ -606,7 +607,7 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 		}
 	}
 
-	mesh->SetCurrentMeshManager(this);
+	mesh->SetCurrentMeshManager(this, m_lifetime);
 	(void)useMeshletReorderedVertices;
 
 	// The row carries the mesh's CLod metadata row, so the mesh is activated first.
@@ -623,7 +624,9 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 
 	m_store->AddActiveMeshlets(mesh->GetMesh()->GetCLodMeshletCount());
 
-	auto& overridePerMeshView = mesh->GetPerMeshOverrideBufferView();
+	// A renderer's copy shares the scene instance's use, so it draws with the same override row.
+	const auto& materialUse = mesh->GetMaterialUse();
+	const org::BufferView* overridePerMeshView = materialUse ? materialUse->overrideRow.get() : nullptr;
 	uint32_t perMeshIndex = overridePerMeshView
 		? static_cast<uint32_t>(overridePerMeshView->GetOffset() / sizeof(PerMeshCB))
 		: static_cast<uint32_t>(mesh->GetMesh()->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
@@ -631,7 +634,8 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 
 	const auto meshTemplateIndex = static_cast<uint32_t>(mesh->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
 	{
-		const uint32_t materialRow = mesh->GetMesh()->GetPerMeshCBData().materialDataIndex;
+		const uint32_t materialRow = overridePerMeshView
+			? materialUse->materialRow : mesh->GetMesh()->GetPerMeshCBData().materialDataIndex;
 		NoteMeshStreams(meshTemplateIndex, *mesh->GetMesh(), std::span<const uint32_t>(&materialRow, 1u));
 	}
 	if (activation.registered && m_store->TrackInstance(meshTemplateIndex, asset, activation.wasInactive)) {
@@ -642,6 +646,9 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 
 void MeshManager::RemoveMeshInstance(MeshInstance* mesh) {
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
+	if (mesh->GetPerMeshInstanceBufferView() == nullptr) {
+		return;
+	}
 
 	m_store->ReleaseTemplateRow(mesh->GetPerMeshInstanceBufferView());
 	mesh->SetBufferViews(nullptr);

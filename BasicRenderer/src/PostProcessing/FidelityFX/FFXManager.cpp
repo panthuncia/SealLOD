@@ -52,6 +52,7 @@ std::shared_ptr<FFXManager::SssrContext> FFXManager::AcquireSssrContext(DirectX:
     auto context = std::shared_ptr<SssrContext>(new SssrContext());
     context->m_renderSize = renderSize;
     context->m_native = std::move(native);
+    m_shutDown.store(false, std::memory_order_release); // a device after Shutdown's: its contexts retire again
     m_contexts.push_back(context);
     spdlog::info("FFXManager: SSSR context for {}x{} made in {:.2f} ms", renderSize.x, renderSize.y,
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());

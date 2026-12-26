@@ -31,6 +31,7 @@
 #include <BasicRenderer/Extensions/ResourceComponent.h>
 #include "Resources/PixelBuffer.h"
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
+#include "Scene/Ingestion/MeshMaterialUse.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
 #include <BasicRenderer/Assets/ImportedAsset.h>
 
@@ -65,6 +66,9 @@ namespace {
 			world.component<Components::ActiveScene>().add(flecs::Exclusive);
 			world.component<Components::GlobalMeshLibrary>().add(flecs::Exclusive);
 			world.component<Components::DrawStats>("DrawStats").add(flecs::Exclusive);
+			// Read inside the transform system, where a component can no longer be registered.
+			world.component<Components::PartPlacement>();
+			world.component<Components::InstanceTransforms>();
 			world.component<Components::RenderBridgeSceneDiff>().add(flecs::Exclusive);
 			world.component<Components::RenderBridgeDirtyState>().add(flecs::Exclusive);
 			world.component<Components::ActiveScene>().add(flecs::OnInstantiate, flecs::Inherit);
@@ -170,6 +174,16 @@ namespace {
 					if (matrix != nullptr) {
 						output.matrix = output.matrix * matrix->matrix;
 					}
+					if (const auto* placement = e.try_get<Components::PartPlacement>()) {
+						auto* instances = e.try_get_mut<Components::InstanceTransforms>();
+						if (instances && instances->transforms.size() == placement->instances.size()) {
+							for (std::size_t i = 0; i < placement->instances.size(); ++i) {
+								instances->transforms[i].matrix = placement->instances[i].matrix * output.matrix;
+							}
+							instances->BumpGeneration();
+						}
+						output.matrix = placement->matrix.matrix * output.matrix;
+					}
 					e.remove<Components::TransformDirty>();
 					e.add<Components::TransformUpdatedThisFrame>();
 					auto& dirtyState = e.world().get_mut<Components::RenderBridgeDirtyState>();
@@ -232,7 +246,7 @@ namespace {
 	}
 
 	void UpdateIndirectWorkloadCount(
-		br::render::SceneIngestionServices& managerInterface,
+		const br::render::SceneIngestionServices& managerInterface,
 		const DrawWorkloadKey& workloadKey,
 		unsigned int legacyDrawStatsCount)
 	{
@@ -246,6 +260,24 @@ namespace {
 			: legacyDrawStatsCount;
 
 		workloads->PublishCount(workloadKey, count);
+	}
+
+	// Runs after the last frame that draws the instance, so the counts never drop below what a frame still draws.
+	void ReleaseCountedDraws(const br::render::SceneIngestionServices& services, const std::vector<DrawWorkloadKey>& counted) {
+		if (!br::scene::SceneWorldManager::GetInstance().IsAlive()) {
+			return;
+		}
+		auto& drawStats = GetSceneWorld().get_mut<Components::DrawStats>();
+		for (const auto& workloadKey : counted) {
+			auto& count = drawStats.numDrawsPerTechnique[workloadKey];
+			if (count > 0u) {
+				--count;
+			}
+			UpdateIndirectWorkloadCount(services, workloadKey, count);
+		}
+		if (drawStats.numDrawsInScene > 0u) {
+			--drawStats.numDrawsInScene;
+		}
 	}
 }
 
@@ -348,7 +380,6 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 	//auto blendMeshInstances = entity.try_get<Components::BlendMeshInstances>();
 
 	auto& globalMeshLibrary = world.get_mut<Components::GlobalMeshLibrary>();
-	auto& drawStats = world.get_mut<Components::DrawStats>();
 
 	const bool useMeshletReorderedVertices = true;
 
@@ -359,8 +390,7 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 				const auto skinBegin = std::chrono::steady_clock::now();
 				meshInstance->SetPoseRegistrationService(m_sceneIngestionServices.poseInstances);
 				auto skinInst = meshInstance->GetSkin();
-				m_sceneIngestionServices.poseInstances->Acquire(skinInst);
-				meshInstance->SetSkinningInstanceSlot(skinInst->GetSkinningInstanceSlot());
+				meshInstance->AcquirePose();
 				if (skinInst->GetAnimationCount() > 0u && skinInst->GetActiveAnimationIndex() == size_t(-1)) {
 					skinInst->SetAnimation(0); // TODO: Animation selection
 				}
@@ -375,55 +405,7 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 				meshInstance->SetMaterialOverride(effectiveMaterial);
 			}
 
-			// Register material residency. MaterialManager drains texture/material GPU updates from dirty queues.
-			unsigned int materialDataIndex = 0;
-			if (m_renderableActivationBatchActive) {
-				const auto materialID = effectiveMaterial->GetMaterialID();
-				auto materialIt = m_batchedMaterialUsages.find(materialID);
-				if (materialIt == m_batchedMaterialUsages.end()) {
-					materialDataIndex = m_sceneIngestionServices.renderables->AcquireMaterial(
-						*effectiveMaterial);
-					m_batchedMaterialUsages.emplace(
-						materialID,
-						BatchedMaterialUsage{ effectiveMaterial.get(), materialDataIndex, 0u });
-				} else {
-					materialDataIndex = materialIt->second.slot;
-					++materialIt->second.deferredCount;
-				}
-			} else {
-				materialDataIndex = m_sceneIngestionServices.renderables->AcquireMaterial(
-					*effectiveMaterial);
-			}
-			m_sceneIngestionServices.renderables->MergeReyesUvDensity(
-				*meshInstance->GetMesh(),
-				*effectiveMaterial);
-			m_sceneIngestionServices.renderables->NoteVoxelMaterialRow(*meshInstance->GetMesh(), materialDataIndex);
-			const MaterialRasterFlags runtimeRasterFlags = ComposeRuntimeRasterFlags(*meshInstance->GetMesh(), *effectiveMaterial);
-			unsigned int rasterBucketIndex = 0;
-			if (m_renderableActivationBatchActive) {
-				const auto rasterKey = static_cast<uint32_t>(runtimeRasterFlags);
-				auto rasterIt = m_batchedRasterBucketUsages.find(rasterKey);
-				if (rasterIt == m_batchedRasterBucketUsages.end()) {
-					rasterBucketIndex = m_sceneIngestionServices.renderables->AcquireRasterBucket(runtimeRasterFlags);
-					m_batchedRasterBucketUsages.emplace(
-						rasterKey,
-						BatchedRasterBucketUsage{ runtimeRasterFlags, rasterBucketIndex, 0u });
-				} else {
-					rasterBucketIndex = rasterIt->second.slot;
-					++rasterIt->second.deferredCount;
-				}
-			} else {
-				rasterBucketIndex = m_sceneIngestionServices.renderables->AcquireRasterBucket(runtimeRasterFlags);
-			}
-			if (meshInstance->HasMaterialOverride()) {
-				auto meshData = meshInstance->GetMesh()->GetPerMeshCBData();
-				meshData.materialDataIndex = materialDataIndex;
-				meshData.rasterBucketIndex = rasterBucketIndex;
-				meshInstance->SetPerMeshOverrideBufferView(m_sceneIngestionServices.renderables->AllocateMeshOverride(meshData));
-			} else {
-				meshInstance->GetMesh()->SetMaterialDataIndex(materialDataIndex);
-				meshInstance->GetMesh()->SetRasterBucketIndex(rasterBucketIndex);
-			}
+			AcquireMaterialUse(*meshInstance, effectiveMaterial);
 			m_renderableActivationMaterialUs += ElapsedUs(materialBegin);
 
 			// Register mesh if not already present
@@ -447,27 +429,89 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 
 			// Update draw stats and indirect workload counts
 			const auto workloadBegin = std::chrono::steady_clock::now();
-            auto& mesh = *meshInstance->GetMesh();
-            ForEachMeshDrawWorkload(mesh, *effectiveMaterial, [&](const DrawWorkloadKey& workloadKey) {
-                if (drawStats.numDrawsPerTechnique.find(workloadKey) == drawStats.numDrawsPerTechnique.end()) {
-                    drawStats.numDrawsPerTechnique[workloadKey] = 0;
-                }
-                drawStats.numDrawsPerTechnique[workloadKey]++;
-
-				if (m_renderableActivationBatchActive) {
-					m_batchedActivationWorkloads.insert(workloadKey);
-				} else {
-					UpdateIndirectWorkloadCount(
-						m_sceneIngestionServices,
-						workloadKey,
-						drawStats.numDrawsPerTechnique[workloadKey]);
-				}
-            });
+			CountDraws(*meshInstance);
 			m_renderableActivationWorkloadUs += ElapsedUs(workloadBegin);
-			drawStats.numDrawsInScene++;
-		
 		}
 	}
+}
+
+void Scene::AcquireMaterialUse(MeshInstance& meshInstance, const std::shared_ptr<Material>& material) {
+	auto& residency = *m_sceneIngestionServices.renderables;
+	auto& mesh = *meshInstance.GetMesh();
+	br::render::MeshMaterialUse use;
+	use.material = material;
+
+	// Register material residency. MaterialManager drains texture/material GPU updates from dirty queues.
+	if (m_renderableActivationBatchActive) {
+		const auto materialID = material->GetMaterialID();
+		auto materialIt = m_batchedMaterialUsages.find(materialID);
+		if (materialIt == m_batchedMaterialUsages.end()) {
+			use.materialRow = residency.AcquireMaterial(*material);
+			m_batchedMaterialUsages.emplace(
+				materialID,
+				BatchedMaterialUsage{ material.get(), use.materialRow, 0u });
+		} else {
+			use.materialRow = materialIt->second.slot;
+			++materialIt->second.deferredCount;
+		}
+	} else {
+		use.materialRow = residency.AcquireMaterial(*material);
+	}
+	residency.MergeReyesUvDensity(mesh, *material);
+	residency.NoteVoxelMaterialRow(mesh, use.materialRow);
+	use.rasterFlags = ComposeRuntimeRasterFlags(mesh, *material);
+	unsigned int rasterBucketIndex = 0;
+	if (m_renderableActivationBatchActive) {
+		const auto rasterKey = static_cast<uint32_t>(use.rasterFlags);
+		auto rasterIt = m_batchedRasterBucketUsages.find(rasterKey);
+		if (rasterIt == m_batchedRasterBucketUsages.end()) {
+			rasterBucketIndex = residency.AcquireRasterBucket(use.rasterFlags);
+			m_batchedRasterBucketUsages.emplace(
+				rasterKey,
+				BatchedRasterBucketUsage{ use.rasterFlags, rasterBucketIndex, 0u });
+		} else {
+			rasterBucketIndex = rasterIt->second.slot;
+			++rasterIt->second.deferredCount;
+		}
+	} else {
+		rasterBucketIndex = residency.AcquireRasterBucket(use.rasterFlags);
+	}
+	if (meshInstance.HasMaterialOverride()) {
+		auto meshData = mesh.GetPerMeshCBData();
+		meshData.materialDataIndex = use.materialRow;
+		meshData.rasterBucketIndex = rasterBucketIndex;
+		use.overrideRow = residency.AllocateMeshOverride(meshData);
+	} else {
+		mesh.SetMaterialDataIndex(use.materialRow);
+		mesh.SetRasterBucketIndex(rasterBucketIndex);
+	}
+	meshInstance.SetMaterialUse(residency.HoldMaterialUse(std::move(use)));
+}
+
+void Scene::CountDraws(MeshInstance& meshInstance) {
+	const auto& use = meshInstance.GetMaterialUse();
+	if (!use || use->releaseDraws) {
+		return;
+	}
+	auto& drawStats = GetSceneWorld().get_mut<Components::DrawStats>();
+	ForEachMeshDrawWorkload(*meshInstance.GetMesh(), *use->material, [&](const DrawWorkloadKey& workloadKey) {
+		auto& count = drawStats.numDrawsPerTechnique[workloadKey];
+		++count;
+		use->countedDraws.push_back(workloadKey);
+		if (m_renderableActivationBatchActive) {
+			m_batchedActivationWorkloads.insert(workloadKey);
+		} else {
+			UpdateIndirectWorkloadCount(m_sceneIngestionServices, workloadKey, count);
+		}
+	});
+	++drawStats.numDrawsInScene;
+	// Only the services the counts go to: the rest must not be kept past the scene's own copy.
+	br::render::SceneIngestionServices services;
+	services.sceneEntities = m_sceneIngestionServices.sceneEntities;
+	services.workloadRequests = m_sceneIngestionServices.workloadRequests;
+	use->releaseDraws = [services](const br::render::MeshMaterialUse& released) {
+		ReleaseCountedDraws(services, released.countedDraws);
+	};
 }
 
 void Scene::ActivateLight(flecs::entity& entity) {
@@ -700,8 +744,10 @@ flecs::entity Scene::InstantiateModel(const br::import::ImportedAssetPayload& pa
 		const std::wstring partName = name + L"/" + (part.name.empty() ? std::to_wstring(partNumber) : s2ws(part.name));
 		++partNumber;
 		flecs::entity child;
+		Components::PartPlacement placement;
 		if (part.instanceMatrices.empty()) {
-			child = CreateRenderableEntityECS(part.meshes, partName, std::nullopt, part.localMatrix);
+			child = CreateRenderableEntityECS(part.meshes, partName);
+			placement.matrix = part.localMatrix;
 		} else {
 			std::vector<DirectX::XMMATRIX> instances;
 			instances.reserve(part.instanceMatrices.size());
@@ -709,9 +755,10 @@ flecs::entity Scene::InstantiateModel(const br::import::ImportedAssetPayload& pa
 				instances.push_back(DirectX::XMLoadFloat4x4(&matrix));
 			}
 			child = CreateInstancedRenderableEntityECS(part.meshes, partName, std::nullopt, instances);
+			placement.instances.assign(instances.begin(), instances.end());
 		}
-		// The part's placement becomes local to the root; the transform cascade composes the root's matrix onto it.
-		child.child_of(root).add<ModelPart>().add<Components::TransformDirty>();
+		// The part's placement is local to the root; the transform cascade composes the root's matrix onto it.
+		child.child_of(root).add<ModelPart>().set<Components::PartPlacement>(std::move(placement)).add<Components::TransformDirty>();
 	}
 	root.add<Components::TransformDirty>();
 	return root;
@@ -744,6 +791,7 @@ void Scene::ReleaseRenderableEntityECS(flecs::entity entity) {
 			e.remove<Components::MeshInstances>();
 		}
 		e.remove<Components::InstanceTransforms>();
+		e.remove<Components::PartPlacement>();
 		e.remove<Components::Skinned>();
 		e.remove<Components::SkinningPassEligible>();
 		e.remove<Components::SkipShadowPass>();
@@ -785,58 +833,16 @@ bool Scene::SetMeshInstanceMaterialOverride(flecs::entity entity, std::size_t me
 		&& m_sceneIngestionServices.renderables != nullptr
 		&& m_sceneIngestionServices.renderables->Available();
 
-	if (active && oldMaterial) {
-		m_sceneIngestionServices.renderables->ReleaseRasterBucket(ComposeRuntimeRasterFlags(*mesh, *oldMaterial));
-		m_sceneIngestionServices.renderables->ReleaseMaterial(*oldMaterial);
-	}
-
-	if (active && oldMaterial) {
-		auto& drawStats = GetSceneWorld().get_mut<Components::DrawStats>();
-		ForEachMeshDrawWorkload(*mesh, *oldMaterial, [&](const DrawWorkloadKey& workloadKey) {
-			auto it = drawStats.numDrawsPerTechnique.find(workloadKey);
-			if (it != drawStats.numDrawsPerTechnique.end() && it->second > 0) {
-				--it->second;
-			}
-			if (m_sceneIngestionServices.workloadRequests) {
-				UpdateIndirectWorkloadCount(
-					m_sceneIngestionServices,
-					workloadKey,
-					it != drawStats.numDrawsPerTechnique.end() ? it->second : 0u);
-			}
-		});
-	}
-
 	meshInstance->SetMaterialOverride(material == mesh->material ? nullptr : material);
 
 	if (active) {
-		auto& overrideView = meshInstance->GetPerMeshOverrideBufferView();
-		m_sceneIngestionServices.renderables->ReleaseMeshOverride(overrideView);
-
-		const auto materialDataIndex = m_sceneIngestionServices.renderables->AcquireMaterial(*material);
-		m_sceneIngestionServices.renderables->MergeReyesUvDensity(
-			*mesh,
-			*material);
-		m_sceneIngestionServices.renderables->NoteVoxelMaterialRow(*mesh, materialDataIndex);
-		auto meshData = mesh->GetPerMeshCBData();
-		meshData.materialDataIndex = materialDataIndex;
-		meshData.rasterBucketIndex = m_sceneIngestionServices.renderables->AcquireRasterBucket(ComposeRuntimeRasterFlags(*mesh, *material));
-
-		if (material != mesh->material) {
-			meshInstance->SetPerMeshOverrideBufferView(m_sceneIngestionServices.renderables->AllocateMeshOverride(meshData));
-			meshInstance->SetPerMeshBufferIndex(static_cast<uint32_t>(
-				meshInstance->GetPerMeshOverrideBufferView()->GetOffset() / sizeof(PerMeshCB)));
-		} else if (mesh->GetPerMeshBufferView()) {
-			meshInstance->SetPerMeshBufferIndex(static_cast<uint32_t>(
-				mesh->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB)));
-		}
-
-		if (m_sceneIngestionServices.workloadRequests) {
-			ForEachMeshDrawWorkload(*mesh, *material, [&](const DrawWorkloadKey& workloadKey) {
-				auto& drawStats = GetSceneWorld().get_mut<Components::DrawStats>();
-				auto& count = drawStats.numDrawsPerTechnique[workloadKey];
-				++count;
-				UpdateIndirectWorkloadCount(m_sceneIngestionServices, workloadKey, count);
-			});
+		// The old use goes back once nothing draws with it; the renderer's copy keeps it until the new one is ingested.
+		AcquireMaterialUse(*meshInstance, material);
+		if (meshInstance->GetPerMeshInstanceBufferView()) {
+			const auto& overrideRow = meshInstance->GetMaterialUse()->overrideRow;
+			const auto& row = overrideRow ? overrideRow : mesh->GetPerMeshBufferView();
+			meshInstance->SetPerMeshBufferIndex(static_cast<uint32_t>(row->GetOffset() / sizeof(PerMeshCB)));
+			CountDraws(*meshInstance);
 		}
 
 		spdlog::debug(
@@ -850,7 +856,8 @@ bool Scene::SetMeshInstanceMaterialOverride(flecs::entity entity, std::size_t me
 	}
 
 	meshInstances->BumpGeneration();
-	entity.add<Components::RenderBridgeContentDirty>();
+	// Runs the OnSet observer, which marks the entity and the world's renderables for the next export.
+	entity.modified<Components::MeshInstances>();
 	return true;
 }
 
@@ -887,6 +894,15 @@ void Scene::SetCameraProjection(float fov, float aspect, float zNear, float zFar
 	camera.info.zFar = zFar;
 	camera.info.aspectRatio = aspect;
 	camera.info.fov = fov;
+	m_primaryCamera.set<Components::Camera>(camera);
+}
+
+void Scene::RequestHistoryReset() {
+	if (!HasUsablePrimaryCamera()) {
+		return;
+	}
+	Components::Camera camera = m_primaryCamera.get<Components::Camera>();
+	++camera.historySerial;
 	m_primaryCamera.set<Components::Camera>(camera);
 }
 
@@ -1077,27 +1093,26 @@ void Scene::MakeNonResident() {
 		}
 
 		for (auto& meshInstance : meshInstances->meshInstances) {
-			auto mesh = meshInstance->GetMesh();
-			if (!mesh) {
-				continue;
+			if (meshInstance) {
+				meshInstance->ReleaseResidency();
 			}
-
-			m_sceneIngestionServices.renderables->ReleaseInstance(*meshInstance);
-			auto material = meshInstance->GetEffectiveMaterial();
-			if (!material) {
-				material = mesh->material;
-			}
-			if (material) {
-				m_sceneIngestionServices.renderables->ReleaseRasterBucket(ComposeRuntimeRasterFlags(*mesh, *material));
-				m_sceneIngestionServices.renderables->ReleaseMaterial(*material);
-			}
-			m_sceneIngestionServices.renderables->ReleaseMeshOverride(meshInstance->GetPerMeshOverrideBufferView());
 		}
 	}
 }
 
+static void DeactivateHierarchy(flecs::entity root) {
+	std::vector<flecs::entity> entities{ root };
+	VisitSceneDescendants(root, [&](flecs::entity entity) { entities.push_back(entity); });
+	flecs::world world = root.world();
+	world.defer_begin();
+	for (auto& entity : entities) {
+		entity.remove<Components::Active>();
+	}
+	world.defer_end();
+}
+
 void Scene::Deactivate() {
-	if (!ECSSceneRoot.is_alive()) {
+	if (!br::scene::SceneWorldManager::GetInstance().IsAlive() || !ECSSceneRoot.is_alive()) {
 		m_sceneIngestionServices = {};
 		return;
 	}
@@ -1105,6 +1120,8 @@ void Scene::Deactivate() {
 	if (IsActive()) {
 		MakeNonResident();
 		ECSSceneRoot.remove<Components::ActiveScene>();
+		// All scenes share one world, and the renderer exports whatever is active in it.
+		DeactivateHierarchy(ECSSceneRoot);
 	}
 
 	m_sceneIngestionServices = {};
@@ -1116,6 +1133,10 @@ Scene::~Scene() {
 	m_propagateQueriesBuilt = false;
 	Deactivate();
 	m_renderableEntityPool.Clear();
+	// The world outlives the scene, so the scene's entities go with it.
+	if (br::scene::SceneWorldManager::GetInstance().IsAlive() && ECSSceneRoot.is_alive()) {
+		ECSSceneRoot.destruct();
+	}
 }
 
 void activate_hierarchy(flecs::entity src) {

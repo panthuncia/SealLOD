@@ -18,7 +18,8 @@ struct MaterialGraphSource;
 
 namespace GlTFLoader {
 	// The file's default scene as a payload: one part per mesh node, placed by the node's global matrix within the file.
-	// Skinned parts carry base skeletons built from their joint nodes (no scene entities), with the file's animations.
+	// Skinned parts carry base skeletons built from their joint nodes (no scene entities), with the file's animations, and are
+	// placed by those joints alone (localMatrix is identity).
 	std::optional<br::import::ImportedAssetPayload> LoadImportedAssetFromFile(const std::string& filePath, const br::import::ImportSettings& settings = {});
 	// The texture requests the file's materials make when it loads, one per distinct cache key and without samplers (which
 	// need a device): for offline tools to condition, or confirm streamed from their files, exactly what the runtime loads.

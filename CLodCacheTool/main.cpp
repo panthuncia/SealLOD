@@ -1517,7 +1517,6 @@ static bool ProcessFile(const fs::path& path) {
             USDGeometryExtractor::ExtractOptions extractOptions{};
             extractOptions.retainClusterLODArtifacts = true;
             extractOptions.skipCachedClusterLODMeshBuilds = false;
-            extractOptions.buildPointInstancerAssemblyCaches = false;
             extractOptions.buildWholeAssetAssemblyCaches = true;
             extractOptions.importSkinningAsRigidBindPose = true;
             USDGeometryExtractor::StageExtractionResult result;

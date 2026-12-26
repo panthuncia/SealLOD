@@ -322,7 +322,7 @@ MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& mate
 		TextureAndConstant* binding = BindingFor(result, name);
 		if (!binding) continue;
 		pxr::SdfAssetPath asset; producer.GetInput(pxr::TfToken("file")).Get(&asset);
-		binding->sourcePath = asset.GetAssetPath().empty() ? asset.GetResolvedPath() : asset.GetAssetPath();
+		binding->sourcePath = USDLoader::UsdAssetFile(asset);
 		// The colour space as the importer resolves it, so the cached load decodes as the fresh one.
 		binding->sourceColorSpace = USDLoader::UsdTextureReadsSrgb(producer, binding->sourcePath, producer.GetPrim().GetStage())
 			? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;

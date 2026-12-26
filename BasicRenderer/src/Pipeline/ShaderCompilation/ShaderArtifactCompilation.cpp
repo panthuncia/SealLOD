@@ -17,6 +17,7 @@
 #include <BasicRenderer/Assets/MaterialDescription.h>
 #include <ORGMaterials/ProgramWarmCache.h>
 #include <ORGMaterials/Graph/MaterialHlsl.h>
+#include <ORGModuleServices/PathText.h>
 #include <ORGMaterials/Graph/MaterialProviders.h>
 #include <ORGMaterials/Slab/SlabTables.h>
 
@@ -412,7 +413,7 @@ std::string br::assets::MaterialProgramArchiveProblem()
 	const auto& store = br::render::BrMaterialProgramSources();
 	const ::org::materials::ProgramSetRead read = store.ReadArchive();
 	if (read.archive) return {};
-	return "the material program archive " + store.ArchiveFile().string() + (read.rejected.empty() ? " is missing" : " is not readable: " + read.rejected);
+	return "the material program archive " + org::PathText(store.ArchiveFile()) + (read.rejected.empty() ? " is missing" : " is not readable: " + read.rejected);
 }
 
 namespace {

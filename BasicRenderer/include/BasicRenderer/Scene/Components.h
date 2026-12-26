@@ -82,6 +82,13 @@ namespace Components {
         LightInfo lightInfo;
     };
 
+    // What the last frame was rendered with, apart from what Camera::info keeps: ingestion replaces info.unjitteredProjection.
+    struct RenderedCamera {
+        bool valid = false;
+        uint32_t historySerial = 0;
+        DirectX::XMMATRIX unjitteredProjection = DirectX::XMMatrixIdentity();
+    };
+
     struct Camera {
         Camera() = default;
         Camera(float aspect, float fov, float zNear, float zFar, const CameraInfo& info) : aspect(aspect), fov(fov), zNear(zNear), zFar(zFar), info(info) {}
@@ -92,6 +99,13 @@ namespace Components {
         DirectX::XMFLOAT2 jitterPixelSpace = {};
         DirectX::XMFLOAT2 jitterNDC = {};
         CameraInfo info;
+        // The scene's side of Scene::RequestHistoryReset: each request raises it.
+        uint32_t historySerial = 0;
+
+        // The renderer's side, written once per frame by AdvanceCameraHistory (Scene/Views/CameraHistory.h).
+        // This frame shares nothing with the one before: temporal passes start their history over.
+        bool cut = false;
+        RenderedCamera rendered;
     };
 
     struct ExternalCameraMatrices {
@@ -181,6 +195,14 @@ namespace Components {
         uint64_t generation = 0;
 
         void BumpGeneration() { ++generation; }
+    };
+
+    // A model part's placement within its model, applied before the entity's position, rotation and scale. A matrix, because a
+    // rotated node under a stretched parent has a shear that those three cannot state. With instances, each has its own, and
+    // the transform system writes their world transforms to the entity's InstanceTransforms.
+    struct PartPlacement {
+        Matrix matrix;
+        std::vector<Matrix> instances;
     };
 
 } // namespace Components

@@ -173,7 +173,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
     registerFile(org::hair::kHairSceneInterface, "HairHost/hairScene.hlsli");
     registerFile(org::hair::kHairSurfaceReadInterface, "HairHost/hairSurfaceRead.hlsli");
     {
-        // The light lists, grid and environment, and the CLod virtual shadow map's resources, which exist only while that
+        // The light lists and environment, and the CLod virtual shadow map's resources, which exist only while that
         // shadow path is active (lighting.hlsli reads them when LIGHTING_NO_VIRTUAL_SHADOW_MAPS is not defined). The camera
         // and the per-frame constants it also reads are hair's view imports, which every hair pass declares.
         ShaderInterface lighting;
@@ -184,8 +184,6 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
             Srv(Builtin::Light::ActiveLightIndices),
             Srv(Builtin::Light::InfoBuffer),
             Srv(Builtin::Light::DirectionalLightCascadeBuffer),
-            Srv(Builtin::Light::GridCells),
-            Srv(Builtin::Light::GridIndices),
             Srv(Builtin::Environment::InfoBuffer),
             Srv(Builtin::Environment::IrradianceSHBuffer),
             Srv(Builtin::Noise::BlueNoise2D),
@@ -198,6 +196,12 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
             OptionalSrvView(Builtin::Shadows::VsmPageTable, static_cast<uint32_t>(org::SRVViewType::Texture2DArrayFull)),
         };
         service.RegisterInterface(std::move(lighting));
+        // The light grid, which exists only while clustered lighting is on.
+        ShaderInterface lightGrid;
+        lightGrid.id = std::string(org::hair::kHairLightGridInterface);
+        lightGrid.include = "HairHost/hairLighting.hlsli";
+        lightGrid.resources = { OptionalSrv(Builtin::Light::GridCells), OptionalSrv(Builtin::Light::GridIndices) };
+        service.RegisterInterface(std::move(lightGrid));
     }
     {
         ShaderInterface surfaceWrite;

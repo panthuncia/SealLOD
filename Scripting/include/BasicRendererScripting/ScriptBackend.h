@@ -41,6 +41,7 @@ namespace br::scripting {
         virtual BRScriptStatus SetCameraProjection(float, float, float) { return Unsupported("camera_set_projection"); }
         virtual BRScriptStatus GetCameraProjection(BRCameraProjection&) { return Unsupported("camera_get_projection"); }
         virtual BRScriptStatus SetCameraInputEnabled(bool) { return Unsupported("camera_set_input_enabled"); }
+        virtual BRScriptStatus ResetCameraHistory() { return Unsupported("camera_reset_history"); }
 
         virtual BRScriptStatus CreateLight(const BRLightDesc&, const BRTransform&, std::string_view, BRScriptHandle&) { return Unsupported("light_create"); }
         virtual BRScriptStatus SetLight(BRScriptHandle, const BRLightDesc&) { return Unsupported("light_set"); }

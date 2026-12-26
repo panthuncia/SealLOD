@@ -94,7 +94,6 @@ namespace USDLoader {
 		std::unordered_map<std::string, std::vector<std::shared_ptr<Mesh>>> meshCache;
 		std::unordered_map<std::string, PreprocessedMeshRecord> preprocessedMeshCache;
 		std::unordered_map<std::string, std::string> skippedPreprocessedMeshReasons;
-		std::vector<std::shared_ptr<Mesh>> stageAssemblyMeshes;
 		std::unordered_map<std::string, std::shared_ptr<TextureAsset>> textureCache;
 		std::unordered_set<std::string> unresolvedTextureCache;
 		std::vector<std::string> textureSearchRoots;
@@ -111,7 +110,6 @@ namespace USDLoader {
 			meshCache.clear();
 			preprocessedMeshCache.clear();
 			skippedPreprocessedMeshReasons.clear();
-			stageAssemblyMeshes.clear();
 			textureCache.clear();
 			unresolvedTextureCache.clear();
 			textureSearchRoots.clear();

@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <ORGModuleServices/PathText.h>
 #include <ORGModuleServices/Modules/CommandService.h>
 #include <ORGModuleServices/Modules/DebugPanelService.h>
 #include <ORGModuleServices/Modules/DefaultModuleHost.h>
@@ -390,8 +391,8 @@ public:
 		for (const auto& existing : org::services::ShaderIncludePrefixes()) {
 			if (existing.prefix != prefix) continue;
 			if (SameDirectory(existing.directory, root.directory)) return true;
-			spdlog::error("Module shader root '{}' refused: it is registered for {}, not {}", prefix, existing.directory.string(),
-				root.directory.string());
+			spdlog::error("Module shader root '{}' refused: it is registered for {}, not {}", prefix, org::PathText(existing.directory),
+				org::PathText(root.directory));
 			return false;
 		}
 		br::RegisterShaderIncludePrefix(prefix, root.directory);

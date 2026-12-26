@@ -10,6 +10,8 @@ std::shared_ptr<MeshInstance> MeshInstance::CreateFrozenCopy(const MeshInstance&
     frozen->m_materialOverride = source.m_materialOverride;
     frozen->m_perMeshInstanceBufferData = source.m_perMeshInstanceBufferData;
     frozen->m_animationSpeed = source.m_animationSpeed;
+    frozen->m_materialUse = source.m_materialUse;
+    frozen->m_poseLease = source.m_poseLease;
     if (source.m_skeleton) {
         frozen->m_skeleton = std::make_shared<Skeleton>(*source.m_skeleton);
     } else {
@@ -19,7 +21,15 @@ std::shared_ptr<MeshInstance> MeshInstance::CreateFrozenCopy(const MeshInstance&
 }
 
 MeshInstance::~MeshInstance() {
-    ReleaseSkinningInstance_();
+    ReleaseResidency();
+}
+
+void MeshInstance::ReleaseResidency() {
+    if (m_perMeshInstanceBufferView != nullptr && m_meshManagerLifetime.lock()) {
+        m_pCurrentMeshManager->RemoveMeshInstance(this);
+    }
+    m_materialUse.reset();
+    m_poseLease.reset();
 }
 
 void MeshInstance::InitializeBoundsFromMesh_()
@@ -29,23 +39,12 @@ void MeshInstance::InitializeBoundsFromMesh_()
     }
 }
 
-void MeshInstance::ReleaseSkinningInstance_() {
-    if (m_poseRegistration == nullptr || m_skeleton == nullptr) {
+void MeshInstance::AcquirePose() {
+    const auto lifetime = m_poseRegistrationLifetime.lock();
+    if (m_poseRegistration == nullptr || m_skeleton == nullptr || !lifetime || !lifetime->load(std::memory_order_acquire)) {
         return;
     }
-
-    auto lifetime = m_poseRegistrationLifetime.lock();
-    if (!lifetime || !lifetime->load(std::memory_order_acquire)) {
-        m_poseRegistration = nullptr;
-        m_poseRegistrationLifetime.reset();
-        return;
-    }
-
-    if (m_skeleton->GetSkinningInstanceSlot() == 0xFFFFFFFFu) {
-        return;
-    }
-
-    m_poseRegistration->Release(m_skeleton.get());
+    m_poseLease = m_poseRegistration->Acquire(m_skeleton);
 }
 
 void MeshInstance::SetPoseRegistrationService(br::render::PoseInstanceRegistrationService* service) {
@@ -94,7 +93,10 @@ void MeshInstance::SetBufferViews(std::unique_ptr<org::BufferView> perMeshInstan
 	if (!m_perMeshInstanceBufferView) {
         return; // nothing to update
     }
-    InitializeBoundsFromMesh_();
+    // With a skeleton the bounds are the active animation's (SyncSkinningStateFromSkeleton).
+    if (m_skeleton == nullptr) {
+        InitializeBoundsFromMesh_();
+    }
 
 	if (m_pCurrentMeshManager != nullptr) {
 		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
@@ -103,7 +105,9 @@ void MeshInstance::SetBufferViews(std::unique_ptr<org::BufferView> perMeshInstan
 
 void MeshInstance::SetBufferViewUsingBaseMesh(std::unique_ptr<org::BufferView> perMeshInstanceBufferView) {
 	m_perMeshInstanceBufferView = std::move(perMeshInstanceBufferView);
-    InitializeBoundsFromMesh_();
+    if (m_skeleton == nullptr) {
+        InitializeBoundsFromMesh_();
+    }
 
 	if (m_perMeshInstanceBufferView == nullptr) {
 		return; // no need to update
@@ -120,14 +124,11 @@ void MeshInstance::SetSkeleton(std::shared_ptr<Skeleton> skeleton) {
         return;
     }
 
-    ReleaseSkinningInstance_();
+    m_poseLease.reset();
 	m_skeleton = skeleton;
     if (m_skeleton != nullptr) {
         m_skeleton->SetAnimationSpeed(m_animationSpeed);
-        if (m_poseRegistration != nullptr) {
-            m_poseRegistration->Acquire(m_skeleton);
-            m_perMeshInstanceBufferData.skinningInstanceSlot = m_skeleton->GetSkinningInstanceSlot();
-        }
+        AcquirePose();
     }
     SyncSkinningStateFromSkeleton();
 }

@@ -20,6 +20,7 @@
 #include <ORGModuleServices/Modules/RecordHelpers.h>
 #include <ORGModuleServices/Modules/SettingsService.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceService.h>
+#include <ORGModuleServices/PathText.h>
 
 #include <BasicTelemetry/Tracy.h>
 #include <spdlog/fmt/fmt.h>
@@ -1689,7 +1690,7 @@ ProceduralWindExtension::ProceduralWindExtension(std::shared_ptr<ProceduralWindR
         root.directory = desc.shaderDirectory;
         root.slotPrefixes = { "WindIn::", "Wind::" };
         if (!passHost->pipelines->RegisterShaderRoot(root)) {
-            WarnOnce("shader root", "the host refused the WindShaders/ shader root at '" + desc.shaderDirectory.string() + "'");
+            WarnOnce("shader root", "the host refused the WindShaders/ shader root at '" + org::PathText(desc.shaderDirectory) + "'");
         }
     }
     m_host = std::move(passHost);

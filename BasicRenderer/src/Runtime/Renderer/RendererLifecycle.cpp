@@ -54,6 +54,7 @@
 #include "Scene/ECS/RendererECSManager.h"
 #include "Scene/Views/ViewManager.h"
 #include "Terrain/Residency/TerrainManager.h"
+#include <ORGClusterLOD/Runtime/CLodHost.h>
 #include <ORGClusterLOD/Runtime/CLodRayTracing.h>
 #include "Runtime/Device/DeletionManager.h"
 #include "Render/Runtime/OpenRenderGraphSettings.h"
@@ -74,6 +75,7 @@
 #include "Runtime/Scheduling/TbbTaskService.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Scene/Ingestion/SceneRetirementQueue.h"
 #include "Camera/Lens/LensManager.h"
 #include "Camera/Lens/GhostFlareManager.h"
 
@@ -159,11 +161,23 @@ void Renderer::Cleanup() {
     m_ghostFlareManager.reset();
     if (m_lensManager) m_lensManager->Shutdown();
     m_lensManager.reset();
+	// The update task writes the scene world and the bridge. Its last snapshot is not drawn any more.
+	WaitForSceneUpdateTask();
+	{
+		std::scoped_lock lock(m_sceneSnapshotMutex);
+		m_completedSceneSnapshot.reset();
+	}
 	if (currentScene) {
 		currentScene->Deactivate();
 	}
 	ClearExternalSnapshotMeshRegistrations();
 	m_sceneRenderBridge.Clear(GetSceneIngestionServices());
+	// The device is idle: what departed objects still hold goes back while its managers work. Mesh instances that go later find
+	// the queue gone and give nothing back.
+	if (m_sceneRetirements) {
+		for (const auto& release : m_sceneRetirements->TakeAll()) release();
+		m_sceneRetirements.reset();
+	}
 	m_sceneIngestionServices = {};
 	m_renderSyncObjectQuery = {};
 	m_renderSyncCameraQuery = {};
@@ -288,8 +302,8 @@ void Renderer::Cleanup() {
     m_defaultEnvironmentPrefilteredCubemap.reset();
 	currentScene.reset();
 	m_sceneEntityMaterializationService.Configure(nullptr, nullptr, nullptr, nullptr);
-	m_poseInstanceRegistrationService.Configure(nullptr);
-	m_sceneRenderableResidencyService.Configure(nullptr, nullptr);
+	m_poseInstanceRegistrationService.Configure(nullptr, {});
+	m_sceneRenderableResidencyService.Configure(nullptr, nullptr, {});
 	m_pIndirectCommandBufferManager.reset();
 	m_depthHistory.Clear();
 	m_pViewManager.reset();
@@ -324,6 +338,9 @@ void Renderer::Cleanup() {
     m_presentationColorResources.clear();
     m_buildResolutionObjects.reset();
     m_attachedResolutionObjects.reset();
+    m_lightGridAttached.reset();
+    m_lastLightSourceRevision = 0;
+    m_lightTablesUploaded = false;
     m_backbufferResources.clear();
     renderTargets.clear();
     m_commandLists.clear();
@@ -342,6 +359,7 @@ void Renderer::Cleanup() {
     Material::DestroyDefaultMaterial();
     Menu::GetInstance().Cleanup();
     CommandSignatureManager::GetInstance().Cleanup();
+    org::clod::ReleaseCLodPipelines(); // CLod keeps some of PSOManager's
     PSOManager::GetInstance().Cleanup();
 	FFXManager::GetInstance().Shutdown();
 	UpscalingManager::GetInstance().Shutdown();
@@ -913,8 +931,9 @@ void Renderer::Initialize(
 	m_pSkeletonManager = SkeletonManager::CreateShared(
 		m_orgRuntime->Uploads(), transientWindMatrixCapacity);
 	m_pMeshManager->SetSkeletonManager(m_pSkeletonManager.get());
-	m_poseInstanceRegistrationService.Configure(m_pSkeletonManager.get());
-	m_sceneRenderableResidencyService.Configure(m_pMeshManager.get(), m_pMaterialManager.get());
+	m_sceneRetirements = std::make_shared<br::render::SceneRetirementQueue>();
+	m_poseInstanceRegistrationService.Configure(m_pSkeletonManager.get(), m_sceneRetirements);
+	m_sceneRenderableResidencyService.Configure(m_pMeshManager.get(), m_pMaterialManager.get(), m_sceneRetirements);
     const auto makeFrameTableFamily = [this](std::uint64_t id, const char* name,
         std::uint32_t stride, br::render::PublishedFragmentKind owner,
         std::uint64_t variant, bool unorderedAccess = false) {

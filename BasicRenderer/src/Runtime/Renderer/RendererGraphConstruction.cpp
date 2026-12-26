@@ -596,6 +596,8 @@ std::shared_ptr<br::render::FrameBuildJob> Renderer::StartFrameBuild(br::render:
         // The views as the first frame after the attach has them (MakeBuildUpdateContext: a resize's attach gives the primary view
         // the build's depth maps, visibility buffer and sizes), in both contexts: passes take their values from either.
         render->viewFamily = update->viewFamily;
+        render->globalPSOFlags = update->globalPSOFlags;
+        render->lighting.clusteredLightingEnabled = update->lighting.clusteredLightingEnabled;
         if (frameBuild.inputs.camera) {
             const auto& built = frameBuild.inputs.camera->info;
             for (auto* camera : { &update->primaryCamera, &render->primaryCamera }) {
@@ -1048,7 +1050,7 @@ void Renderer::FinishFrameBuild(std::shared_ptr<br::render::FrameBuildJob> job) 
 // as the first frame after the attach will have them. Null when a view's resources changed since that frame (a resize, a
 // view made or destroyed): the passes then declare as the frame's Update finds them, as before.
 static std::shared_ptr<const UpdateContext> MakeBuildUpdateContextFrom(const UpdateContext* lastFrame, ViewManager& views,
-    const br::render::FrameBuildInputs& in) {
+    const br::render::FrameBuildInputs& in, bool lightGrid) {
     if (!lastFrame || !lastFrame->viewFamily) return nullptr;
     const auto& last = *lastFrame;
     auto family = std::make_shared<br::render::PreparedViewFamilyState>(*last.viewFamily);
@@ -1084,12 +1086,17 @@ static std::shared_ptr<const UpdateContext> MakeBuildUpdateContextFrom(const Upd
     }
     auto update = std::make_shared<UpdateContext>(last);
     update->viewFamily = std::move(family);
+    // The shading variants of the graph being built: it has a light grid when its recipe does.
+    update->lighting.clusteredLightingEnabled = lightGrid;
+    if (lightGrid) update->globalPSOFlags |= PSOFlags::PSO_CLUSTERED_LIGHTING;
+    else update->globalPSOFlags &= ~static_cast<unsigned int>(PSOFlags::PSO_CLUSTERED_LIGHTING);
     return update;
 }
 
 std::shared_ptr<const UpdateContext> Renderer::MakeBuildUpdateContext(const br::render::FrameBuildInputs& in) {
     if (!m_pViewManager) return nullptr;
-    auto update = MakeBuildUpdateContextFrom(m_lastFrameUpdate.get(), *m_pViewManager, in);
+    auto update = MakeBuildUpdateContextFrom(m_lastFrameUpdate.get(), *m_pViewManager, in,
+        m_pipelineRecipe.Contains<br::pipeline::ClusteredLightingTechnique>());
     if (!update && m_lastFrameUpdate)
         spdlog::info("Renderer: the views changed since the last frame; the frame graph build's passes declare at their first Update");
     return update;
@@ -1372,6 +1379,7 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
         const auto& out = build.Outputs(br::render::kShadingEpoch);
         m_pathTraceState = out.pathTraceState;
         m_rayTracedSubsurfaceAttached = out.rayTracedSubsurface;
+        m_lightGridAttached = out.lightGrid;
     }
 }
 
@@ -1903,6 +1911,7 @@ void Renderer::DeclareShadingPasses(const br::render::FramePassDeclaration& d, b
     case ClusteredLighting:
         // Forward runs only when a transparency pass reads them (AVBOIT shading, deep visibility resolve).
         BuildLightClusteringPipeline(&graph, recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>());
+        out.lightGrid = true;
         break;
     case PrimaryLighting:
         // The ray traced sun shadow: trace, then filter into the mask DeferredShadingPass reads. Built where the CLod ray tracing

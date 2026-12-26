@@ -23,6 +23,7 @@
 #include <ORGMaterials/ContributorProgram.h>
 #include <ORGMaterials/Materials.h>
 #include <ORGMaterials/ProviderLibrary.h>
+#include <ORGModuleServices/PathText.h>
 #include <ORGModuleServices/Modules/ShaderInterfaceDeclare.h>
 #if BASICRENDERER_HAS_MTLX
 #include <ORGMaterials/MaterialsMtlx.h>
@@ -69,11 +70,11 @@ namespace br::render {
 			const std::filesystem::path library = BrModuleShaderDirectory(org::terrain::kShaderPrefix) / std::string(org::terrain::kProviderLibrary);
 			const auto registered = ::org::materials::RegisterProviderLibrary(library, org::terrain::kHostShaderPrefix);
 			if (!registered.Ok()) {
-				spdlog::error("Terrain: the provider library {} does not register; terrain renders through the proxy:\n{}", library.string(),
+				spdlog::error("Terrain: the provider library {} does not register; terrain renders through the proxy:\n{}", org::PathText(library),
 					org::materials::graph::FormatDiagnostics(registered.diagnostics));
 				return;
 			}
-			spdlog::info("Terrain: provider library {} registered ({} providers)", library.string(), registered.names.size());
+			spdlog::info("Terrain: provider library {} registered ({} providers)", org::PathText(library), registered.names.size());
 		});
 	}
 
@@ -257,13 +258,13 @@ namespace br::render {
 						if (!material || material->proxy) {
 							std::string why = org::materials::graph::FormatDiagnostics(result.diagnostics);
 							if (material) why += org::materials::graph::FormatDiagnostics(material->diagnostics);
-							made.error += std::string(name) + " does not load from " + document.string() + ":\n" + why;
+							made.error += std::string(name) + " does not load from " + org::PathText(document) + ":\n" + why;
 							continue;
 						}
 						made.forms[form == TerrainMaterialForm::Land ? 1 : 0] = std::make_shared<const org::materials::graph::MaterialGraph>(material->graph);
 					}
 				} catch (const std::exception& e) {
-					made.error = document.string() + ": " + e.what();
+					made.error = org::PathText(document) + ": " + e.what();
 				}
 #else
 				made.error = "this build has no MaterialX (BASICRENDERER_WITH_MATERIALX): the terrain material's document cannot load";

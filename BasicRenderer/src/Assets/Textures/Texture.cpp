@@ -22,6 +22,7 @@
 #include <tracy/Tracy.hpp>
 #include <windows.h>
 
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
 #include <rhi_dx12.h>
@@ -467,22 +468,22 @@ uint32_t CalcMipCountFromDescription(const org::TextureDescription& desc) {
 	return static_cast<uint32_t>((std::max)(size_t(1), desc.imageDimensions.size() / slices));
 }
 
-bool IsDDSFilePath(const std::string& path) {
+bool IsDDSFilePath(const std::filesystem::path& path) {
 	if (path.empty()) {
 		return false;
 	}
 
-	std::wstring extension = std::filesystem::path(path).extension().wstring();
+	std::wstring extension = path.extension().wstring();
 	std::transform(extension.begin(), extension.end(), extension.begin(), towlower);
 	return extension == L".dds";
 }
 
-bool IsConditionedCacheFilePath(const std::string& path) {
+bool IsConditionedCacheFilePath(const std::filesystem::path& path) {
 	if (path.empty()) {
 		return false;
 	}
 
-	std::wstring extension = std::filesystem::path(path).extension().wstring();
+	std::wstring extension = path.extension().wstring();
 	std::transform(extension.begin(), extension.end(), extension.begin(), towlower);
 	return br::processed_texture_cache::IsConditionedCacheExtension(extension);
 }
@@ -632,7 +633,7 @@ struct ConditionedCacheResidentUploadMetadata {
 
 struct ConditionedCacheResidentUploadMetadataCache {
 	std::mutex mutex;
-	std::unordered_map<std::string, std::shared_ptr<const ConditionedCacheResidentUploadMetadata>> byPath;
+	std::unordered_map<std::wstring, std::shared_ptr<const ConditionedCacheResidentUploadMetadata>> byPath;
 };
 
 ConditionedCacheResidentUploadMetadataCache& GetConditionedCacheResidentUploadMetadataCache()
@@ -642,7 +643,7 @@ ConditionedCacheResidentUploadMetadataCache& GetConditionedCacheResidentUploadMe
 }
 
 std::shared_ptr<const ConditionedCacheResidentUploadMetadata> GetConditionedCacheResidentUploadMetadata(
-	const std::string& path,
+	const std::filesystem::path& path,
 	std::string& outError)
 {
 	ZoneScopedN("TextureAsset::GetConditionedCacheResidentUploadMetadata");
@@ -656,13 +657,13 @@ std::shared_ptr<const ConditionedCacheResidentUploadMetadata> GetConditionedCach
 		ZoneScopedN("TextureAsset::GetConditionedCacheResidentUploadMetadata::Lookup");
 		auto& cache = GetConditionedCacheResidentUploadMetadataCache();
 		std::lock_guard lock(cache.mutex);
-		if (auto it = cache.byPath.find(path); it != cache.byPath.end() && it->second) {
+		if (auto it = cache.byPath.find(path.native()); it != cache.byPath.end() && it->second) {
 			return it->second;
 		}
 	}
 
 	auto metadata = std::make_shared<ConditionedCacheResidentUploadMetadata>();
-	metadata->widePath = std::filesystem::path(path).wstring();
+	metadata->widePath = path.wstring();
 	{
 		ZoneScopedN("TextureAsset::GetConditionedCacheResidentUploadMetadata::ReadHeader");
 		if (!ReadProcessedTextureCacheHeader(metadata->widePath, metadata->header, &outError)) {
@@ -680,7 +681,7 @@ std::shared_ptr<const ConditionedCacheResidentUploadMetadata> GetConditionedCach
 		ZoneScopedN("TextureAsset::GetConditionedCacheResidentUploadMetadata::Insert");
 		auto& cache = GetConditionedCacheResidentUploadMetadataCache();
 		std::lock_guard lock(cache.mutex);
-		auto [it, inserted] = cache.byPath.emplace(path, metadata);
+		auto [it, inserted] = cache.byPath.emplace(path.native(), metadata);
 		if (!inserted && it->second) {
 			return it->second;
 		}
@@ -688,14 +689,15 @@ std::shared_ptr<const ConditionedCacheResidentUploadMetadata> GetConditionedCach
 	return metadata;
 }
 
-std::shared_ptr<TextureSourceData> BuildSourceDataFromConditionedCacheFilePath(const std::string& path, const std::string& reason) {
+std::shared_ptr<TextureSourceData> BuildSourceDataFromConditionedCacheFilePath(const std::filesystem::path& file, const std::string& reason) {
 	ZoneScopedN("TextureAsset::BuildSourceDataFromConditionedCacheFilePath");
+	const std::string path = org::PathText(file);
 	ZoneText(path.data(), path.size());
 	if (!reason.empty()) {
 		ZoneText(reason.data(), reason.size());
 	}
 	LogSourceDataBuildAttribution("conditioned_cache", path, reason);
-	const std::wstring widePath = std::filesystem::path(path).wstring();
+	const std::wstring widePath = file.wstring();
 	br::processed_texture_cache::FileHeader header{};
 	std::string error;
 	if (!ReadProcessedTextureCacheHeader(widePath, header, &error)) {
@@ -727,14 +729,14 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromConditionedCacheFilePath(c
 		payloadSize = static_cast<size_t>(header.dataSizeBytes);
 	}
 	else {
-		std::ifstream file(widePath, std::ios::binary);
-		if (!file) {
+		std::ifstream stream(widePath, std::ios::binary);
+		if (!stream) {
 			throw std::runtime_error("failed to open conditioned texture cache payload");
 		}
-		file.seekg(static_cast<std::streamoff>(header.dataOffset), std::ios::beg);
+		stream.seekg(static_cast<std::streamoff>(header.dataOffset), std::ios::beg);
 		payload.resize(static_cast<size_t>(header.dataSizeBytes), 0u);
-		file.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
-		if (!file || static_cast<size_t>(file.gcount()) != payload.size()) {
+		stream.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
+		if (!stream || static_cast<size_t>(stream.gcount()) != payload.size()) {
 			throw std::runtime_error("failed to read conditioned texture cache payload");
 		}
 		payloadBase = payload.data();
@@ -798,7 +800,7 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromConditionedCacheFilePath(c
 }
 
 bool TryBuildConditionedCacheResidentUpload(
-	const std::string& path,
+	const std::filesystem::path& path,
 	uint32_t topMip,
 	bool allowRTV,
 	bool allowUAV,
@@ -1057,8 +1059,9 @@ std::shared_ptr<TextureSourceData> TryBuildSourceDataFromBlockCompressedDDS(
 	return result;
 }
 
-std::shared_ptr<TextureSourceData> BuildSourceDataFromDDSFilePath(const std::string& path, bool preferSRGB, const std::string& reason) {
+std::shared_ptr<TextureSourceData> BuildSourceDataFromDDSFilePath(const std::filesystem::path& file, bool preferSRGB, const std::string& reason) {
 	ZoneScopedN("TextureAsset::BuildSourceDataFromDDSFilePath");
+	const std::string path = org::PathText(file);
 	ZoneText(path.data(), path.size());
 	if (!reason.empty()) {
 		ZoneText(reason.data(), reason.size());
@@ -1066,7 +1069,7 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromDDSFilePath(const std::str
 	LogSourceDataBuildAttribution("dds", path, reason);
 	DirectX::ScratchImage image;
 	DirectX::TexMetadata metadata{};
-	const std::wstring widePath = std::filesystem::path(path).wstring();
+	const std::wstring widePath = file.wstring();
 	HRESULT hr = E_FAIL;
 	std::string mapError;
 	if (auto mapped = MappedFileView::Open(widePath, &mapError)) {
@@ -1131,8 +1134,9 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromDDSFilePath(const std::str
 	return result;
 }
 
-std::shared_ptr<TextureSourceData> BuildSourceDataFromWICFilePath(const std::string& path, bool preferSRGB, const std::string& reason) {
+std::shared_ptr<TextureSourceData> BuildSourceDataFromWICFilePath(const std::filesystem::path& file, bool preferSRGB, const std::string& reason) {
 	ZoneScopedN("TextureAsset::BuildSourceDataFromWICFilePath");
+	const std::string path = org::PathText(file);
 	ZoneText(path.data(), path.size());
 	if (!reason.empty()) {
 		ZoneText(reason.data(), reason.size());
@@ -1141,7 +1145,7 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromWICFilePath(const std::str
 
 	DirectX::ScratchImage image;
 	DirectX::TexMetadata metadata{};
-	const std::wstring widePath = std::filesystem::path(path).wstring();
+	const std::wstring widePath = file.wstring();
 	const auto flags = DirectX::WIC_FLAGS_FORCE_RGB |
 		(preferSRGB ? DirectX::WIC_FLAGS_FORCE_SRGB : DirectX::WIC_FLAGS_FORCE_LINEAR);
 	HRESULT hr = E_FAIL;
@@ -1203,7 +1207,7 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromWICFilePath(const std::str
 }
 
 std::shared_ptr<TextureSourceData> BuildSourceDataFromTextureFilePath(
-	const std::string& path,
+	const std::filesystem::path& path,
 	bool preferSRGB,
 	const std::string& reason)
 {
@@ -1217,12 +1221,13 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromTextureFilePath(
 }
 
 std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCacheFilePathDirectToVRAMAsync(
-	const std::string& path,
+	const std::filesystem::path& file,
 	uint32_t topMip,
 	bool allowRTV,
 	bool allowUAV)
 {
 	ZoneScopedN("TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync");
+	const std::string path = org::PathText(file);
 	if (path.empty()) {
 		RecordDirectStorageTexturePreflight(DirectStorageTexturePreflightResult::InvalidRequest, path, "empty conditioned cache path");
 		return {};
@@ -1240,7 +1245,7 @@ std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCache
 	handle->targetTopMip.store(topMip, std::memory_order_release);
 	handle->state.store(TextureDirectStorageReloadJobState::Queued, std::memory_order_release);
 
-	TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::TextureProcessing, "TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync", [handle, path, topMip, allowRTV, allowUAV]() mutable {
+	TaskSchedulerManager::GetInstance().Submit(TaskLane::Streaming, TaskDomain::TextureProcessing, "TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync", [handle, file, path, topMip, allowRTV, allowUAV]() mutable {
 		ZoneScopedN("TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync::IoTask");
 		if (handle->cancelRequested.load(std::memory_order_acquire)) {
 			handle->state.store(TextureDirectStorageReloadJobState::Failed, std::memory_order_release);
@@ -1256,7 +1261,7 @@ std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCache
 			{
 				ZoneScopedN("TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync::BuildResidentUpload");
 				if (!TryBuildConditionedCacheResidentUpload(
-						path,
+						file,
 						topMip,
 						allowRTV,
 						allowUAV,
@@ -1298,7 +1303,7 @@ std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCache
 			{
 				ZoneScopedN("TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync::EnqueueDirectStorage");
 				requestHandle = DirectStorageManager::GetInstance().EnqueueUploadTextureSubresourceRangeFromFile(
-					std::filesystem::path(path).wstring(),
+					file.wstring(),
 					uploadedImage->GetAPIResource(),
 					range,
 					&directStorageMessage);
@@ -1335,14 +1340,14 @@ std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCache
 }
 
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromConditionedCacheFilePath(
-	const std::string& path,
+	const std::filesystem::path& path,
 	const std::string& reason)
 {
 	return BuildSourceDataFromConditionedCacheFilePath(path, reason);
 }
 
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromDDSFilePath(
-	const std::string& path,
+	const std::filesystem::path& path,
 	bool preferSRGB,
 	const std::string& reason)
 {
@@ -1350,7 +1355,7 @@ std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromDDSFilePath(
 }
 
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromFilePath(
-	const std::string& path,
+	const std::filesystem::path& path,
 	bool preferSRGB,
 	const std::string& reason)
 {
@@ -1428,7 +1433,7 @@ std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromImageBytes(
 std::shared_ptr<TextureDirectStorageReloadJobHandle> br::textures::BeginCacheWindowUpload(
 	const std::wstring& path, std::uint32_t topMip, bool allowRTV, bool allowUAV)
 {
-	return BeginUploadConditionedCacheFilePathDirectToVRAMAsync(std::filesystem::path(path).string(), topMip, allowRTV, allowUAV);
+	return BeginUploadConditionedCacheFilePathDirectToVRAMAsync(path, topMip, allowRTV, allowUAV);
 }
 
 std::shared_ptr<TextureSourceData> br::textures::ShapeSourceForTopMip(

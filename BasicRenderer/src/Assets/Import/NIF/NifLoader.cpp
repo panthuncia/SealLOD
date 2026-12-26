@@ -33,6 +33,7 @@
 #include <Windows.h>
 
 #include <nlohmann/json.hpp>
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 #include <tracy/Tracy.hpp>
 #include <BasicTelemetry/Tracy.h>
@@ -717,14 +718,14 @@ fs::path MakeObjectReyesRecipePayloadCachePath(const fs::path& finalizedCachePat
 
 bool HasAssetCacheSuffix(const fs::path& path)
 {
-    const auto fileName = path.filename().string();
+    const auto fileName = org::PathText(path.filename());
     return fileName.size() >= kNifMetaCacheSuffix.size() &&
         fileName.ends_with(kNifMetaCacheSuffix);
 }
 
 std::string ExtractContentHashFromFileName(const fs::path& path)
 {
-    const auto fileName = path.filename().string();
+    const auto fileName = org::PathText(path.filename());
     const auto marker = fileName.find("__c");
     if (marker == std::string::npos) {
         return {};
@@ -739,7 +740,7 @@ std::string ExtractContentHashFromFileName(const fs::path& path)
 
 std::string ExtractPathHashFromFileName(const fs::path& path)
 {
-    const auto fileName = path.filename().string();
+    const auto fileName = org::PathText(path.filename());
     const auto pathMarker = fileName.find("__p");
     if (pathMarker == std::string::npos) {
         return {};
@@ -994,7 +995,7 @@ void SortNewestFirst(std::vector<fs::path>& paths)
         const auto lhsTime = fs::last_write_time(lhs, lhsEc);
         const auto rhsTime = fs::last_write_time(rhs, rhsEc);
         if (lhsEc || rhsEc || lhsTime == rhsTime) {
-            return lhs.string() > rhs.string();
+            return lhs.native() > rhs.native();
         }
         return lhsTime > rhsTime;
     });
@@ -1009,7 +1010,8 @@ void StoreAssetManifest(const std::unordered_map<std::string, std::vector<fs::pa
         return;
     }
 
-    const fs::path tempPath = manifestPath.string() + ".tmp";
+    fs::path tempPath = manifestPath;
+    tempPath += ".tmp";
     {
         std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
         if (!out) {
@@ -1018,7 +1020,7 @@ void StoreAssetManifest(const std::unordered_map<std::string, std::vector<fs::pa
 
         for (const auto& [pathHash, paths] : byPathHash) {
             for (const auto& path : paths) {
-                out << pathHash << '\t' << path.string() << '\n';
+                out << pathHash << '\t' << org::PathText(path) << '\n';
             }
         }
     }
@@ -1049,7 +1051,13 @@ void LoadAssetManifestLocked(AssetCacheIndex& index)
             }
 
             std::string pathHash = line.substr(0, tab);
-            fs::path path(line.substr(tab + 1));
+            fs::path path;
+            try {
+                path = org::PathFromText(std::string_view(line).substr(tab + 1));
+            }
+            catch (const std::system_error&) {
+                continue; // Not UTF-8: not a path StoreAssetManifest wrote.
+            }
             if (!pathHash.empty() &&
                 HasAssetCacheSuffix(path) &&
                 ExtractPathHashFromFileName(path) == pathHash) {
@@ -2479,7 +2487,8 @@ bool WritePayloadCache(
     }
 
     const fs::path payloadPath = cachePath;
-	const fs::path temporaryPath = fs::path(cachePath.string() + ".tmp");
+	fs::path temporaryPath = cachePath;
+	temporaryPath += ".tmp";
     std::error_code ec;
     fs::create_directories(payloadPath.parent_path(), ec);
     BinaryWriter writer(temporaryPath);
@@ -2634,7 +2643,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     bool loadPrototypeGeometry = true)
 {
     BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache");
-    const auto cachePathText = cachePath.string();
+    const auto cachePathText = org::PathText(cachePath);
     ZoneText(cachePathText.data(), cachePathText.size());
     BinaryReader reader(cachePath);
     if (!reader) {
@@ -2951,7 +2960,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadCachedImportedAsset(std::s
                 spdlog::debug(
                     "nif_meta_cache=skip_candidate game='{}' path='{}' content_hash='{}' reason='object Reyes config hash {} may affect payload'",
                     normalizedCacheKey,
-                    cachePath.string(),
+                    org::PathText(cachePath),
                     loadedContentHash,
                     objectReyesConfig.contentHash);
                 continue;
@@ -2961,14 +2970,14 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadCachedImportedAsset(std::s
                 spdlog::info(
                     "nif_meta_cache=skip_candidate game='{}' path='{}' content_hash='{}' reason='object Reyes payload lacks finalized atlas identity'",
                     normalizedCacheKey,
-                    cachePath.string(),
+                    org::PathText(cachePath),
                     loadedContentHash);
                 continue;
             }
             spdlog::debug(
                 "nif_meta_cache=hit game='{}' path='{}' content_hash='{}'",
                 normalizedCacheKey,
-                cachePath.string(),
+                org::PathText(cachePath),
                 loadedContentHash);
             if (stats) {
                 stats->cacheProbeMs += ElapsedMs(probeBegin, std::chrono::steady_clock::now());
@@ -3121,7 +3130,7 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
                 spdlog::info(
                     "nif_meta_cache=existing game='{}' path='{}' content_hash='{}'",
                     normalizedCacheKey,
-                    finalizedCachePath.string(),
+                    org::PathText(finalizedCachePath),
                     effectiveContentHash);
             }
         }
@@ -3129,7 +3138,7 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
             spdlog::debug(
                 "nif_meta_cache=skip_write game='{}' path='{}' content_hash='{}' reason='payload has meshes without parts or parts without meshes'",
                 normalizedCacheKey,
-                cachePath.string(),
+                org::PathText(cachePath),
                 effectiveContentHash);
         }
         else if (!reusedExisting && !preserveExistingFinalizedPayload) {
@@ -3145,7 +3154,7 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
                     "{} game='{}' path='{}' content_hash='{}' reason='payload write failed'",
                     preBakeRequiresRecipePayload ? "nif_meta_cache=write_object_reyes_recipe_failed" : "nif_meta_cache=write_failed",
                     normalizedCacheKey,
-                    cachePath.string(),
+                    org::PathText(cachePath),
                     effectiveContentHash);
             }
         }
@@ -3165,7 +3174,7 @@ std::optional<USDLoader::ImportedAssetPayload> LoadImportedAssetWithCacheKey(std
                 "{} game='{}' path='{}' content_hash='{}'",
                 preBakeRequiresRecipePayload ? "nif_meta_cache=write_object_reyes_recipe" : "nif_meta_cache=write",
                 normalizedCacheKey,
-                cachePath.string(),
+                org::PathText(cachePath),
                 effectiveContentHash);
         }
     }
@@ -3348,7 +3357,7 @@ bool FinalizeObjectReyesPayloadCache(
 	spdlog::info(
 		"nif_meta_cache=finalized game='{}' path='{}' content_hash='{}' clod_settings=0x{:016x}",
 		normalizedCacheKey,
-		finalizedCachePath.string(),
+		org::PathText(finalizedCachePath),
 		contentHash,
 		clodAssetSettingsHash);
 	if (stagingCachePath != finalizedCachePath) {
@@ -3359,7 +3368,7 @@ bool FinalizeObjectReyesPayloadCache(
 			spdlog::warn(
 				"nif_meta_cache=recipe_cleanup_failed game='{}' path='{}' reason='{}'",
 				normalizedCacheKey,
-				stagingCachePath.string(),
+				org::PathText(stagingCachePath),
 				ec.message());
 		}
 	}

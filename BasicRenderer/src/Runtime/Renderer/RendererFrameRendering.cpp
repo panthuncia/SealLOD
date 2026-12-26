@@ -556,7 +556,7 @@ void Renderer::ExecuteFrameGraph(const org::UpdateExecutionContext& frameContext
             if (m_imageBasedLighting) {
                 globalPSOFlags |= PSOFlags::PSO_IMAGE_BASED_LIGHTING;
             }
-            if (m_clusteredLighting) {
+            if (AttachedClusteredLighting()) {
                 globalPSOFlags |= PSOFlags::PSO_CLUSTERED_LIGHTING;
             }
             if (m_screenSpaceReflections || m_context.rayTracedReflectionsEnabled) {
@@ -841,23 +841,6 @@ void Renderer::HandlePresentModeChange(uint64_t generationAtPresent) {
 			// signalled and the frame index advances as for any other.
 			m_modeChangeSwapchainGeneration = generationAtPresent;
 			m_frameRevisions.RequestOutputSize(clientWidth, clientHeight, "presentation mode change", true);
-			// The RHI made the swapchain again (Vulkan: out of date, at the surface's extent, which is the client's): its
-			// images are new. The backbuffer wrappers take them now, and the presentation copy clips to the smaller size until
-			// the graphs built for the window's size attach (M5 step 8).
-			bool remade = false;
-			for (UINT n = 0; n < m_numFramesInFlight && n < renderTargets.size(); ++n) {
-				const auto image = m_swapChain->Image(n);
-				if (image.index != renderTargets[n].index || image.generation != renderTargets[n].generation) remade = true;
-			}
-			if (remade) {
-				uint32_t width = clientWidth, height = clientHeight;
-				(void)m_swapChain->Extent(width, height);
-				SettingsManager::GetInstance().getSettingSetter<DirectX::XMUINT2>("outputResolution")({ width, height });
-				CreateRTVs();
-				++m_swapchainGeneration;
-				++m_resolutionStats.swapchainResizes;
-				spdlog::info("Renderer: the swapchain was made again at present ({}x{}); the backbuffers follow", width, height);
-			}
 		}
 		else {
 			spdlog::warn("Renderer: presentation reported mode change but no non-zero client extent is available");
@@ -866,6 +849,27 @@ void Renderer::HandlePresentModeChange(uint64_t generationAtPresent) {
 	else {
 		spdlog::warn("Renderer: presentation reported mode change but no non-zero client extent is available");
 	}
+	// The RHI made the swapchain again (Vulkan: out of date, at the surface's extent, which is the client's): its images are new.
+	// The backbuffer wrappers take them now, whatever the window has become since, and the presentation copy clips to the smaller
+	// size until the graphs built for the window's size attach (M5 step 8).
+	bool remade = false;
+	for (UINT n = 0; n < m_numFramesInFlight && n < renderTargets.size(); ++n) {
+		const auto image = m_swapChain->Image(n);
+		if (image.index != renderTargets[n].index || image.generation != renderTargets[n].generation) remade = true;
+	}
+	if (uint32_t width = 0, height = 0; remade && m_swapChain->Extent(width, height)) {
+		SettingsManager::GetInstance().getSettingSetter<DirectX::XMUINT2>("outputResolution")({ width, height });
+		CreateRTVs();
+		++m_swapchainGeneration;
+		++m_resolutionStats.swapchainResizes;
+		spdlog::info("Renderer: the swapchain was made again at present ({}x{}); the backbuffers follow", width, height);
+	}
+}
+
+bool Renderer::WindowShowsNothing() const {
+	if (!m_hwnd) return false;
+	RECT client{};
+	return IsIconic(m_hwnd) || (GetClientRect(m_hwnd, &client) && (client.right <= client.left || client.bottom <= client.top));
 }
 
 void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
@@ -894,6 +898,8 @@ void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
         if (shared.resizeFailed) {
             spdlog::critical("Renderer: the swapchain could not be resized to {}x{} in the attach frame's present", shared.resizedWidth,
                 shared.resizedHeight);
+        } else if (shared.resizeOccluded) {
+            if (!m_pendingSwapchainResize) m_pendingSwapchainResize = PendingSwapchainResize{ shared.resizedWidth, shared.resizedHeight };
         } else {
             auto& settings = SettingsManager::GetInstance();
             const auto size = settings.getSettingGetter<DirectX::XMUINT2>("outputResolution")();
@@ -906,6 +912,15 @@ void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
     // A mode change the previous present reported: handled here, before the next present, with no closure in flight.
     if (shared.modeChanged.exchange(false, std::memory_order_acq_rel)) HandlePresentModeChange(shared.modeChangeGeneration);
 
+    // A minimized window: the frame is neither copied nor presented, and a resize waits for the restore. No Present paces the loop
+    // then, so it runs at about 60 frames a second.
+    const bool hidden = WindowShowsNothing();
+    if (hidden) {
+        BT_ZONE_SCOPE("Renderer::Render::HiddenWindowPace");
+        std::this_thread::sleep_until(m_lastHiddenFrame + std::chrono::milliseconds(16));
+        m_lastHiddenFrame = std::chrono::steady_clock::now();
+    }
+
     const auto sourceSlot = static_cast<size_t>(m_executedPresentationSlot);
     if (sourceSlot >= m_presentationColorResources.size() || sourceSlot >= m_frameFenceValues.size())
         throw std::runtime_error("Presentation tail has incomplete slot ownership");
@@ -916,7 +931,7 @@ void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
     // Closures run in order, so the values are signalled in increasing order.
     const uint64_t fenceValue = ++m_currentFrameFenceValue;
     m_frameFenceValues[sourceSlot] = fenceValue;
-    const auto resize = std::exchange(m_pendingSwapchainResize, std::nullopt);
+    const auto resize = hidden ? std::nullopt : std::exchange(m_pendingSwapchainResize, std::nullopt);
     if (resize) {
         ++m_swapchainGeneration;
         ++m_resolutionStats.swapchainResizes;
@@ -925,7 +940,7 @@ void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
     const bool trace = SettingsManager::GetInstance().getSettingGetter<bool>("renderGraphBatchTraceEnabled")();
     ++m_presentsQueued;
     m_frameHost->EnqueueOnSubmitThread([this, presentationGraph, presentationSource = std::move(presentationSource), fenceValue,
-        vsync = !m_allowTearing, frameNumber = m_totalFramesRendered, generation = m_swapchainGeneration, resize, trace,
+        vsync = !m_allowTearing, frameNumber = m_totalFramesRendered, generation = m_swapchainGeneration, resize, trace, hidden,
         graphicsQueue = deviceManager.GetGraphicsQueue(), backend = deviceManager.GetBackend()]() mutable {
         BT_ZONE_SCOPE("Renderer::PresentOnSubmissionThread");
         auto& shared = *m_presentShared;
@@ -934,13 +949,18 @@ void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
             if (resize) ResizeSwapChainAtPresent(fenceValue, resize->width, resize->height, trace);
             // The presentation graph's execution ran just before this on the thread. Without a present dependency (it failed, or
             // recorded nothing to present) the frame is not presented.
-            if (!presentationGraph->GetLastPresentDependency()) {
+            if (hidden) {
+                basic_telemetry::AddCounter("ORG.PresentationTail.HiddenWindow");
+            } else if (!presentationGraph->GetLastPresentDependency()) {
                 basic_telemetry::AddCounter("ORG.PresentationTail.DeferredForRecording");
                 static auto lastDeferredLog = std::chrono::steady_clock::time_point{};
                 if (const auto now = std::chrono::steady_clock::now(); now - lastDeferredLog > std::chrono::seconds(2)) {
                     lastDeferredLog = now;
                     spdlog::warn("Renderer: frame {} has no present dependency; presentation deferred", frameNumber);
                 }
+            } else if (m_swapChain->ImageStatus() != rhi::Result::Ok) {
+                // No image to copy into (out of date at the acquire). The present makes the swapchain again, or says why it cannot.
+                presentResult = m_swapChain->Present(vsync);
             } else {
                 // The image the swapchain gives now: every present is made on this thread, so it is the one this present uses.
                 const auto image = m_swapChain->CurrentImageIndex();
@@ -977,7 +997,7 @@ void Renderer::EnqueuePresent(org::RenderGraph* presentationGraph) {
         if (presentResult == rhi::Result::ModeChanged) {
             shared.modeChangeGeneration = generation;
             shared.modeChanged.store(true, std::memory_order_release);
-        } else if (presentResult != rhi::Result::Ok) {
+        } else if (presentResult != rhi::Result::Ok && presentResult != rhi::Result::PresentOccluded) {
             spdlog::error("Renderer: swapchain presentation failed with {}", rhi::ResultName(presentResult));
         }
         shared.passed.fetch_add(1, std::memory_order_release);

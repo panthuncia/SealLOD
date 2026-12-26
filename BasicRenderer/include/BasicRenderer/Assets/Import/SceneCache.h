@@ -36,7 +36,7 @@ namespace br::import
 			Embedded,  // in memory (a data URI or an inline buffer): only a live import can read it
 		};
 		Kind kind = Kind::File;
-		// File / FileRange: the file, relative to the source's directory, in generic form; empty is the source itself.
+		// File / FileRange: the file, relative to the source's directory, in generic form and UTF-8; empty is the source itself.
 		std::string file;
 		std::uint64_t offset = 0;
 		std::uint64_t length = 0;
@@ -76,7 +76,8 @@ namespace br::import
 	// KHR_materials_diffuse_transmission in those arguments (OP10.5). 11: ORG_materials_subsurface in those arguments (OP10.6).
 	// 12: KHR_materials_transmission's texture, KHR_materials_volume's thickness and KHR_materials_dispersion in them (OP10.9).
 	// 13: a cut-out's base colour texture states the alpha it is tested against (SceneCacheTexture::alphaCoverageReference).
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 13;
+	// 14: KHR_materials_ior's 0 as an infinite index (kGltfInfiniteIor), not 1; image files as decoded paths, not URIs.
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 14;
 
 	struct SceneCacheMaterial
 	{

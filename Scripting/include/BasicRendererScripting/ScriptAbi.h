@@ -24,7 +24,7 @@ extern "C" {
 #define BR_SCRIPT_CALL
 #endif
 
-#define BR_SCRIPT_ABI_VERSION 2u
+#define BR_SCRIPT_ABI_VERSION 3u
 
 /* Status codes returned by API entries. Negative is failure; BRScriptApiV1::get_last_error describes it. */
 typedef int32_t BRScriptStatus;
@@ -185,6 +185,10 @@ typedef struct BRScriptApiV1 {
     /* Runs a host control command (the control pipe's, TESTING.md): requestJson is {"command": ..., fields...}. Returns
      * the reply document ({"ok": bool, "error"?: ...}), valid until the next call; never NULL. */
     const char*(BR_SCRIPT_CALL* command_invoke)(void* context, const char* requestJson);
+
+    /* --- version 3 --- */
+    /* The camera cuts to another place with the pose set in this tick: temporal passes start their history over. */
+    BRScriptStatus(BR_SCRIPT_CALL* camera_reset_history)(void* context);
 } BRScriptApiV1;
 
 /* Runtime entry points, filled by the managed runtime at initialization. */
@@ -228,7 +232,7 @@ static_assert(sizeof(BRLightDesc) == 40);
 static_assert(sizeof(BRCameraProjection) == 16);
 static_assert(sizeof(BRSceneStatus) == 32);
 #if INTPTR_MAX == INT64_MAX
-static_assert(sizeof(BRScriptApiV1) == 32 + 24 * 8, "BRScriptApiV1 is append-only: update the managed mirror");
+static_assert(sizeof(BRScriptApiV1) == 32 + 25 * 8, "BRScriptApiV1 is append-only: update the managed mirror");
 static_assert(sizeof(BRScriptRuntimeCallbacks) == 8 + 5 * 8, "BRScriptRuntimeCallbacks is append-only: update the managed mirror");
 #endif
 #endif

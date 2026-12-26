@@ -262,6 +262,8 @@ struct FrameBuildOutputs {
     MaterialEvaluationBuildInputs materialEvaluationInputs;
     // Shading: the path tracer's state, which only its own passes and the renderer read.
     std::shared_ptr<PathTraceState> pathTraceState;
+    // Shading: whether the graph has the light grid (PSO_CLUSTERED_LIGHTING).
+    bool lightGrid = false;
     // Shading: whether the graph has the ray traced subsurface passes (PerFrameCB::subsurfaceRayTraced).
     bool rayTracedSubsurface = false;
     // Visibility: the interface's visibility buffer, when the canonical surface was declared (attached to the primary view).

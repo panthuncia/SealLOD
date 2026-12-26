@@ -410,12 +410,16 @@ private:
         std::atomic<bool> modeChanged{false};   // a present reported a mode change
         uint64_t modeChangeGeneration = 0;      // m_swapchainGeneration when that present was queued (written before modeChanged)
         // A resize made in a closure, for the render thread to take up at its next present (written before passed).
-        bool resized = false, resizeFailed = false;
+        // resizeOccluded: the window was minimized, the swapchain is as it was and the resize is asked for again.
+        bool resized = false, resizeFailed = false, resizeOccluded = false;
         UINT resizedWidth = 0, resizedHeight = 0;
         double resizeWaitMs = 0.0, resizeBuffersMs = 0.0;
     };
     std::unique_ptr<PresentShared> m_presentShared;
     uint64_t m_presentsQueued = 0;
+    std::chrono::steady_clock::time_point m_lastHiddenFrame{}; // The last frame of a minimized window, which nothing else paces.
+    // Whether the window is minimized or has no client area, so that no frame of it can be shown.
+    bool WindowShowsNothing() const;
     std::chrono::steady_clock::time_point m_updateBegin{};
     void EnqueuePresent(org::RenderGraph* presentationGraph);
     void HandlePresentModeChange(uint64_t generationAtPresent);
@@ -574,6 +578,7 @@ private:
     std::shared_ptr<const br::render::RendererFrameInputs> m_frameInputs;
     std::uint64_t m_lightArtifactRevision = 1;
     std::uint64_t m_lastLightSourceRevision = 0;
+    bool m_lightTablesUploaded = false; // the last light tables posted had their buffers
     std::uint64_t m_lastLightViewFamilyRevision = 0;
     std::uint64_t m_lastPoseSourceRevision = 0;
     MaterialEvaluationBuildInputs m_materialEvaluationInputs;
@@ -638,6 +643,8 @@ private:
     ShaderVariantRequestService m_shaderVariantRequestService;
 
     br::render::SceneIngestionServices m_sceneIngestionServices;
+    // What departed scene objects still hold in the managers below, until no frame can read it (ReleaseRetiredSceneResources).
+    std::shared_ptr<br::render::SceneRetirementQueue> m_sceneRetirements;
     br::render::PoseInstanceRegistrationService m_poseInstanceRegistrationService;
     br::render::SceneRenderableResidencyService m_sceneRenderableResidencyService;
     br::render::SceneAssetRequestService m_sceneAssetRequestService;
@@ -923,11 +930,17 @@ private:
     void ClearExternalSnapshotMeshRegistrations();
     void ApplyPrimaryCameraInput(float elapsedSeconds);
     void ApplyPrimaryCameraInputToRenderBridge(float elapsedSeconds);
-    void InvalidateSceneOverlapState();
+    // Ends the asynchronous scene update's pending work: waits for the task and ingests the snapshot it exported.
+    void SettleSceneOverlapState();
     void RunRenderResourceSyncStage();
     void FlushPendingSceneExplorerEdits();
     void RunSceneMutationHooks();
     void WaitForSceneUpdateTask();
+    // The draw-set sequence the published state's culling reads: 0 while its indirect state is of an older root, nullopt while
+    // no draw set is published.
+    std::optional<std::uint64_t> PublishedDrawSetSequence() const;
+    // Once per frame, after the scene's changes are ingested (SceneRetirementQueue).
+    void ReleaseRetiredSceneResources();
     void QueueSceneNodePositionEdit(uint64_t stableSceneID, DirectX::XMFLOAT3 position);
     void QueueSceneNodeUniformScaleEdit(uint64_t stableSceneID, float uniformScale);
     void BeginFrameTaskGraphCapture();
@@ -981,6 +994,10 @@ private:
     bool m_rayTracedReflections = false;
     bool m_rayTracedSubsurface = true; // OP10.7: enableRayTracedSubsurface
     bool m_rayTracedSubsurfaceForced = false; // OP10.7: BR_RT_SUBSURFACE=1, the BVH for the subsurface pass alone
+    // Whether the attached graph has the light grid; before the first attach, whether the recipe asks for one. The frames' shading
+    // variants follow it: a frame drawn with the old graph while a build switches clustered lighting has only that graph's resources.
+    bool AttachedClusteredLighting() const { return m_lightGridAttached.value_or(m_clusteredLighting); }
+    std::optional<bool> m_lightGridAttached; // set at the graph's publication
     bool m_rayTracedSubsurfaceAttached = false; // The attached graph has the subsurface passes (PerFrameCB::subsurfaceRayTraced); set at its publication.
     bool m_screenSpaceSubsurface = true; // OP10.8: enableScreenSpaceSubsurface (where the ray traced pass is not built; BR_SS_SUBSURFACE=0 off)
     bool m_pathTracing = false;
@@ -1042,7 +1059,6 @@ private:
     // the task in flight right after the frame scheduled it is the overlap working, not pending work.
     std::atomic<bool> m_sceneTaskBacklogged = false;
     std::atomic<bool> m_sceneTaskCompleted = false;
-    std::atomic<uint64_t> m_sceneOverlapEpoch = 1;
     uint64_t m_nextSceneSnapshotSequence = 1;
     uint64_t m_lastCommittedSceneSnapshotSequence = 0;
     uint64_t m_lastCompletedSceneSnapshotSequence = 0;

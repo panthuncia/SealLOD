@@ -339,7 +339,7 @@ ArtifactBuildResult BuildTextureResidency(const ArtifactBuildContext& context) {
             }
         }
         // DirectStorage cannot serve it: read the window on the CPU.
-        auto source = LoadTextureSourceDataFromConditionedCacheFilePath(ws2s(cachePath), "texture pipeline residency");
+        auto source = LoadTextureSourceDataFromConditionedCacheFilePath(cachePath, "texture pipeline residency");
         return adopt(UploadWindow(*factory, *texture, request, br::textures::ShapeSourceForTopMip(source, topMip)));
     }
     catch (const std::exception& ex) {

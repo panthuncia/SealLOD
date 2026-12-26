@@ -22,6 +22,10 @@
 #ifndef LIGHT_GRID_FORWARD
 #define LIGHT_GRID_FORWARD 0
 #endif
+// Defined 1 by a shader that chooses at run time whether to read the grid, and so also runs in a graph without one.
+#ifndef LIGHT_GRID_OPTIONAL
+#define LIGHT_GRID_OPTIONAL 0
+#endif
 #define LIGHT_GRID_COUNT_MASK 0xFFFFu
 #define LIGHT_GRID_FORWARD_SHIFT 16u
 #define LIGHT_GRID_MAX_CELL_LIGHTS 0xFFFFu
@@ -108,7 +112,11 @@ struct LightGridRange
 
 LightGridRange LightGridLoadRange(float2 pixelCoords, float viewZ, PerFrameBuffer perFrame, Camera camera)
 {
+#if LIGHT_GRID_OPTIONAL
+    StructuredBuffer<uint2> cells = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::Light::GridCells)];
+#else
     StructuredBuffer<uint2> cells = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::GridCells)];
+#endif
     const uint3 cell = LightGridCell(pixelCoords, viewZ, perFrame, camera);
     const uint2 packed = cells[LightGridCellIndex(cell, perFrame)];
     LightGridRange range;
@@ -125,7 +133,11 @@ LightGridRange LightGridLoadRange(float2 pixelCoords, float viewZ, PerFrameBuffe
 // Entry i of a froxel's run: a light buffer index.
 uint LightGridLight(LightGridRange range, uint i)
 {
+#if LIGHT_GRID_OPTIONAL
+    StructuredBuffer<uint> indices = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::Light::GridIndices)];
+#else
     StructuredBuffer<uint> indices = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Light::GridIndices)];
+#endif
     return indices[range.first + i];
 }
 

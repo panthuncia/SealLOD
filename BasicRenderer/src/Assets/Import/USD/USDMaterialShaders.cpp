@@ -497,12 +497,9 @@ namespace USDLoader {
 		return TextureSemantic::Unknown;
 	}
 
-	std::string GetUsdAssetLogicalPath(const SdfAssetPath& asset)
+	std::string UsdAssetFile(const SdfAssetPath& asset)
 	{
-		if (!asset.GetAssetPath().empty()) {
-			return asset.GetAssetPath();
-		}
-		return asset.GetResolvedPath();
+		return asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
 	}
 
 	// The header of the image a texture's logical path resolves to (a file, or bytes inside a package), once per resolved path.
@@ -599,7 +596,7 @@ namespace USDLoader {
 				SdfAssetPath asset;
 				srcShader.GetInput(TfToken("file")).Get(&asset);
 				// Resolve asset path
-				std::string logicalPath = GetUsdAssetLogicalPath(asset);
+				std::string logicalPath = UsdAssetFile(asset);
 
 				// sourceColorSpace as UsdPreviewSurface states it: sRGB, raw, or auto from the file.
 				const bool preferSRGB = UsdTextureReadsSrgb(srcShader, logicalPath, stage);
@@ -679,7 +676,7 @@ namespace USDLoader {
 			SdfAssetPath asset;
 			srcShader.GetInput(TfToken("file")).Get(&asset);
 			// Resolve asset path
-			std::string logicalPath = GetUsdAssetLogicalPath(asset);
+			std::string logicalPath = UsdAssetFile(asset);
 			const bool preferSRGB = UsdTextureReadsSrgb(srcShader, logicalPath, stage);
 			const TextureSemantic semantic = GetTextureSemanticForUsdInput(name);
 			const NormalMapConvention normalConvention = semantic == TextureSemantic::Normal

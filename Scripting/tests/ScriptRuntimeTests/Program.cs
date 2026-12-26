@@ -491,6 +491,9 @@ internal static class Program
             await camera.FlyTo((5, 1, 0), (0, 1, 0), 0.5);
             ctx.CheckNear(camera.Position, (5, 1, 0), 1e-4f, "flew to the eye");
             ctx.CheckNear(camera.Forward, (-1, 0, 0), 1e-4f, "and turned to the target");
+            ctx.Check(((FakeHost)Native.Host!).CameraHistoryResets == 0, "moving the camera is no cut by itself");
+            camera.ResetHistory();
+            ctx.Check(((FakeHost)Native.Host!).CameraHistoryResets == 1, "a cut is asked for");
         });
         Expect(host.CameraInputEnabled, "the fly camera is given back when the scenario ends");
     }

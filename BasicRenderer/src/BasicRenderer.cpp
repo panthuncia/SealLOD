@@ -4138,6 +4138,10 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                 scene->SetCameraProjection(fovDegrees * (XM_PI / 180.0f), camera->aspect, camera->zNear, camera->zFar);
                 camera = scene->GetPrimaryCamera().try_get<Components::Camera>();
             }
+            if (request.args.value("reset_history", false)) {
+                scene->RequestHistoryReset();
+                camera = scene->GetPrimaryCamera().try_get<Components::Camera>();
+            }
             response["fov_deg"] = camera->fov * (180.0f / XM_PI);
             response["aspect"] = camera->aspect;
             return response;

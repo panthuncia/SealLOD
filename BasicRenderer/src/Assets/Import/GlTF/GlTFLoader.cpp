@@ -1,4 +1,5 @@
 #include "Assets/Import/GlTF/GlTFLoader.h"
+#include "Assets/Import/GlTF/GlTFUri.h"
 
 #include <algorithm>
 #include <variant>
@@ -138,7 +139,7 @@ std::string NormalizeSourceKey(const std::filesystem::path& path) {
         normalized = path.lexically_normal();
     }
 
-    auto key = normalized.generic_string();
+    auto key = GlTFUri::Utf8FromPath(normalized);
     std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
         });
@@ -190,11 +191,11 @@ std::string BuildGlTFImageIdentity(
     const auto& image = images[imageIndex];
     if (image.contains("uri")) {
         const std::string uri = image["uri"].get<std::string>();
-        if (uri.rfind("data:", 0) == 0) {
+        if (GlTFUri::IsData(uri)) {
             return sourceKey + "#image-data-uri:" + std::to_string(imageIndex);
         }
 
-        return NormalizeSourceKey(sourcePath.parent_path() / std::filesystem::path(uri));
+        return NormalizeSourceKey(sourcePath.parent_path() / GlTFUri::ToRelativePath(uri));
     }
 
     if (image.contains("bufferView")) {
@@ -417,13 +418,13 @@ std::vector<BufferSource> BuildBufferSources(const json& gltf, const std::filesy
 
         if (buffer.contains("uri")) {
             const std::string uri = buffer["uri"].get<std::string>();
-            if (uri.rfind("data:", 0) == 0) {
+            if (GlTFUri::IsData(uri)) {
                 source.backing = BufferBacking::DataUri;
                 source.inlineBytes = DecodeDataUri(uri);
                 source.fileLength = source.inlineBytes.size();
             }
             else {
-                const std::filesystem::path resolvedPath = sourcePath.parent_path() / std::filesystem::path(uri);
+                const std::filesystem::path resolvedPath = sourcePath.parent_path() / GlTFUri::ToRelativePath(uri);
                 source.backing = BufferBacking::FileSpan;
                 source.filePath = resolvedPath;
                 source.fileLength = GetFileSize(resolvedPath);
@@ -819,11 +820,11 @@ std::vector<uint8_t> ReadImageBytes(
     const auto& image = images[imageIndex];
     if (image.contains("uri")) {
         const std::string uri = image["uri"].get<std::string>();
-        if (uri.rfind("data:", 0) == 0) {
+        if (GlTFUri::IsData(uri)) {
             return DecodeDataUri(uri);
         }
 
-        const auto imagePath = sourcePath.parent_path() / std::filesystem::path(uri);
+        const auto imagePath = sourcePath.parent_path() / GlTFUri::ToRelativePath(uri);
         return ReadFileRange(imagePath, 0, GetFileSize(imagePath));
     }
 
@@ -953,8 +954,8 @@ br::textures::TextureSource GltfImageSource(
     const auto& image = gltf.at("images").at(imageIndex);
     if (image.contains("uri")) {
         const std::string uri = image["uri"].get<std::string>();
-        if (uri.rfind("data:", 0) != 0) {
-            const auto imagePath = sourcePath.parent_path() / std::filesystem::path(uri);
+        if (!GlTFUri::IsData(uri)) {
+            const auto imagePath = sourcePath.parent_path() / GlTFUri::ToRelativePath(uri);
             // KTX2 is recognised by its bytes: exporters label it inconsistently (Zorah says image/png).
             if (br::textures::FileLooksLikeKtx2(imagePath)) {
                 auto source = br::textures::MakeFileTextureSource(imagePath);
@@ -1035,8 +1036,8 @@ std::string GltfTextureImageName(const json& gltf, size_t textureIndex)
     const auto& image = gltf.at("images").at(ResolveTextureImageIndex(textures[textureIndex]));
     if (image.contains("name")) return image["name"].get<std::string>();
     if (image.contains("uri")) {
-        std::string stem = std::filesystem::path(image["uri"].get<std::string>()).stem().string();
-        return stem;
+        const std::string uri = image["uri"].get<std::string>();
+        if (!GlTFUri::IsData(uri)) return GlTFUri::Utf8FromPath(GlTFUri::ToRelativePath(uri).stem());
     }
     return {};
 }
@@ -1106,13 +1107,13 @@ struct GltfSceneDescriber {
         record.sourceImage = static_cast<uint32_t>(imageIndex);
         record.ktx2 = std::holds_alternative<br::textures::ProvidedTextureSource>(source.data);
         const std::string uri = image.value("uri", std::string());
-        if (!uri.empty() && uri.rfind("data:", 0) != 0) {
+        if (!uri.empty() && !GlTFUri::IsData(uri)) {
             record.kind = br::import::SceneCacheImage::Kind::File;
-            record.file = uri;
+            record.file = GlTFUri::Utf8FromPath(GlTFUri::ToRelativePath(uri));
         }
         else if (const auto* file = std::get_if<br::textures::FileTextureSource>(&source.data); file && image.contains("bufferView")) {
             record.kind = br::import::SceneCacheImage::Kind::FileRange;
-            record.file = file->path == sourcePath ? std::string() : file->path.lexically_relative(sourcePath.parent_path()).generic_string();
+            record.file = file->path == sourcePath ? std::string() : GlTFUri::Utf8FromPath(file->path.lexically_relative(sourcePath.parent_path()));
             record.offset = file->offset;
             record.length = file->size;
         }
@@ -1122,7 +1123,7 @@ struct GltfSceneDescriber {
             const auto& buffer = cache.bufferSources.at(bufferView.at("buffer").get<size_t>());
             if (buffer.backing != BufferBacking::FileSpan) throw std::runtime_error("glTF KTX2 image is not in a file");
             record.kind = br::import::SceneCacheImage::Kind::FileRange;
-            record.file = buffer.filePath == sourcePath ? std::string() : buffer.filePath.lexically_relative(sourcePath.parent_path()).generic_string();
+            record.file = buffer.filePath == sourcePath ? std::string() : GlTFUri::Utf8FromPath(buffer.filePath.lexically_relative(sourcePath.parent_path()));
             record.offset = buffer.fileOffset + bufferView.value<uint64_t>("byteOffset", 0);
             record.length = bufferView.at("byteLength").get<uint64_t>();
         }
@@ -1351,7 +1352,10 @@ struct GltfSceneDescriber {
         // specularFactor (orgm_gltf_pbr_base). F90 = specularFactor is not stored: lighting derives F90 from F0 (SlabF90FromF0).
         const json* iorExtension = extension("KHR_materials_ior");
         const json* specular = extension("KHR_materials_specular");
-        if (!unlit && iorExtension) g.ior = (std::max)(iorExtension->value("ior", 1.5f), 1.0f);
+        if (!unlit && iorExtension) {
+            const float ior = iorExtension->value("ior", 1.5f);
+            g.ior = ior == 0.0f ? org::materials::graph::library::kGltfInfiniteIor : (std::max)(ior, 1.0f);
+        }
         if (!unlit && specular) {
             g.specularFactor = std::clamp(specular->value("specularFactor", 1.0f), 0.0f, 1.0f);
             if (specular->contains("specularColorFactor")) g.specularColorFactor = f3(ReadFloat3((*specular)["specularColorFactor"], { 1.0f, 1.0f, 1.0f }));
@@ -1597,7 +1601,7 @@ br::textures::TextureSource RealizeImageSource(
 {
     using Kind = br::import::SceneCacheImage::Kind;
     if (image.kind == Kind::File) {
-        const auto imagePath = sourcePath.parent_path() / std::filesystem::path(image.file);
+        const auto imagePath = sourcePath.parent_path() / GlTFUri::PathFromUtf8(image.file);
         if (!image.ktx2) return br::textures::MakeFileTextureSource(imagePath);
         auto source = br::textures::MakeFileTextureSource(imagePath);
         source.formatHint = "image/ktx2";
@@ -1611,7 +1615,7 @@ br::textures::TextureSource RealizeImageSource(
         source.identity = sourceKey + "#image-bv:" + std::to_string(image.bufferView) + ":" + image.mimeType;
         source.version = GltfFileVersion(sourcePath);
         source.formatHint = image.mimeType;
-        const auto file = image.file.empty() ? sourcePath : sourcePath.parent_path() / std::filesystem::path(image.file);
+        const auto file = image.file.empty() ? sourcePath : sourcePath.parent_path() / GlTFUri::PathFromUtf8(image.file);
         if (image.ktx2) {
             source.formatHint = "image/ktx2";
             source.data = br::textures::ProvidedTextureSource{ br::textures::MakeKtx2TextureMipProvider(
@@ -2429,9 +2433,7 @@ std::optional<br::import::ImportedAssetPayload> LoadImportedAssetFromFile(const 
                 if (meshIndex >= meshes.sharedMeshLists.size()) throw std::runtime_error("Node mesh index out of range");
                 const int skinIndex = node.contains("skin") ? static_cast<int>(node["skin"].get<size_t>()) : -1;
                 br::import::RenderablePartPayload part;
-                part.localMatrix = global;
                 part.name = node.value("name", "glTF_Node_" + std::to_string(nodeIndex));
-                part.instanceMatrices = ReadNodeInstanceMatrices(gltf, meshes.materialCache.bufferSources, node, global);
                 bool skinned = false;
                 for (const auto& mesh : meshes.Binding(meshIndex, skinIndex, skeletons)) {
                     if (!mesh) continue;
@@ -2440,6 +2442,9 @@ std::optional<br::import::ImportedAssetPayload> LoadImportedAssetFromFile(const 
                     if (meshIDs.insert(mesh->GetGlobalID()).second) payload.meshes.push_back(mesh);
                 }
                 if (skinned) part.skinnedShapeIndex = skinnedShapeIndex++;
+                // Only the joints place a skinned mesh (glTF 2.0, 3.7.3.3), and the skeleton has their ancestors' transforms.
+                part.localMatrix = skinned ? XMMatrixIdentity() : global;
+                part.instanceMatrices = ReadNodeInstanceMatrices(gltf, meshes.materialCache.bufferSources, node, part.localMatrix);
                 if (!part.meshes.empty()) payload.parts.push_back(std::move(part));
             }
             if (node.contains("children")) {

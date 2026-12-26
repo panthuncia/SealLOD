@@ -92,8 +92,7 @@ namespace USDLoader {
 			if (v.IsHolding<std::string>()) return v.UncheckedGet<std::string>();
 			if (v.IsHolding<pxr::TfToken>()) return v.UncheckedGet<pxr::TfToken>().GetString();
 			if (v.IsHolding<pxr::SdfAssetPath>()) {
-				const pxr::SdfAssetPath& a = v.UncheckedGet<pxr::SdfAssetPath>();
-				return a.GetAssetPath().empty() ? a.GetResolvedPath() : a.GetAssetPath(); // the logical path, as descriptions name it
+				return UsdAssetFile(v.UncheckedGet<pxr::SdfAssetPath>()); // as descriptions name it
 			}
 			return std::nullopt;
 		}

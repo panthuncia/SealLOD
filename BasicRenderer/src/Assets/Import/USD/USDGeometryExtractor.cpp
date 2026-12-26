@@ -70,7 +70,7 @@ void ApplyCachedBrniflyMetadata(MaterialDescription& desc, const UsdShadeMateria
 }
 
 constexpr size_t kMaxSkinInfluences = 8u;
-constexpr const char* kSkinningPayloadAbiSuffix = "#skinning_payloads=3";
+constexpr const char* kSkinningPayloadAbiSuffix = "#skinning_payloads=4";
 
 class ScopedCLodBuildHeartbeat
 {
@@ -875,6 +875,15 @@ static void LoadGeom(
 	VtArray<GfVec3f> usdPts;
 	mesh.GetPointsAttr().Get(&usdPts, geomTimeCode);
 
+	// UsdSkel: the joints move the points from where geomBindTransform puts them, in skeleton space.
+	const GfMatrix4d geomBind = skinQ ? skinQ->GetGeomBindTransform(geomTimeCode) : GfMatrix4d(1.0);
+	const bool hasGeomBind = geomBind != GfMatrix4d(1.0);
+	if (hasGeomBind) {
+		for (GfVec3f& point : usdPts) {
+			point = GfVec3f(geomBind.TransformAffine(point));
+		}
+	}
+
 	std::vector<float> ctrlPos;
 	FlattenVecArray<GfVec3f>(usdPts, ctrlPos, static_cast<float>(metersPerUnit));
 
@@ -885,7 +894,7 @@ static void LoadGeom(
 
 	TfToken orientation = UsdGeomTokens->rightHanded;
 	mesh.GetOrientationAttr().Get(&orientation);
-	const bool reverseMeshWinding = (orientation == UsdGeomTokens->leftHanded);
+	const bool reverseMeshWinding = (orientation == UsdGeomTokens->leftHanded) != (hasGeomBind && geomBind.GetDeterminant3() < 0.0);
 
 	TfToken subdivisionScheme = UsdGeomTokens->catmullClark;
 	mesh.GetSubdivisionSchemeAttr().Get(&subdivisionScheme);
@@ -995,6 +1004,14 @@ static void LoadGeom(
 		}
 	}
 
+	if (gotNormals && hasGeomBind) {
+		const GfMatrix4d normalTransform = geomBind.GetInverse().GetTranspose();
+		for (size_t i = 0; i + 2u < rawNormals.size(); i += 3u) {
+			const GfVec3f normal(normalTransform.TransformDir(GfVec3f(rawNormals[i], rawNormals[i + 1u], rawNormals[i + 2u])).GetNormalized());
+			std::copy_n(normal.data(), 3, rawNormals.data() + i);
+		}
+	}
+
 	if (!gotNormals && (isPolygonalMesh || previewSubdiv || previewTopology)) {
 		rawNormals = ComputeFacetedNormals(ctrlPos, faceVertCounts, faceVertIndices, reverseMeshWinding);
 		if (!rawNormals.empty()) {
@@ -1090,7 +1107,11 @@ static void LoadGeom(
 			VtArray<GfVec4f> usdTangents;
 			if (tangentPrimvar.ComputeFlattened(&usdTangents, geomTimeCode)) {
 				rawTangents.reserve(usdTangents.size() * 4u);
-				for (const GfVec4f& tangent : usdTangents) {
+				for (GfVec4f tangent : usdTangents) {
+					if (hasGeomBind) {
+						const GfVec3f direction(geomBind.TransformDir(GfVec3f(tangent[0], tangent[1], tangent[2])).GetNormalized());
+						tangent = GfVec4f(direction[0], direction[1], direction[2], geomBind.GetDeterminant3() < 0.0 ? -tangent[3] : tangent[3]);
+					}
 					rawTangents.push_back(tangent[0]);
 					rawTangents.push_back(tangent[1]);
 					rawTangents.push_back(tangent[2]);
@@ -1714,17 +1735,19 @@ BenchmarkStats GetBenchmarkStats()
 	return stats;
 }
 
-std::optional<UsdSkelSkinningQuery> GetSkinningQuery(
-	const UsdGeomMesh& mesh,
-	const UsdSkelCache& skelCache)
+bool IsDrawnPurpose(const UsdPrim& prim)
+{
+	const UsdGeomImageable imageable(prim);
+	if (!imageable) {
+		return true;
+	}
+	const TfToken purpose = imageable.ComputePurpose();
+	return purpose != UsdGeomTokens->proxy && purpose != UsdGeomTokens->guide;
+}
+
+static std::optional<UsdSkelSkinningQuery> BuildSkinningQuery(const UsdGeomMesh& mesh, const UsdSkelSkeleton& skel)
 {
 	UsdSkelBindingAPI bindAPI(mesh.GetPrim());
-	UsdSkelSkeleton skel = bindAPI.GetInheritedSkeleton();
-	if (!skel)
-		return std::nullopt;
-
-	if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-		skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
 	VtTokenArray skelJoints, meshJoints;
 	skel.GetJointsAttr().Get(&skelJoints);
 	bindAPI.GetJointsAttr().Get(&meshJoints);
@@ -1740,8 +1763,36 @@ std::optional<UsdSkelSkinningQuery> GetSkinningQuery(
 		bindAPI.GetJointsAttr(),
 		bindAPI.GetBlendShapesAttr(),
 		bindAPI.GetBlendShapeTargetsRel());
+	// A mesh below a skeleton binding need not be skinned by it.
+	if (!skinQ.HasJointInfluences())
+		return std::nullopt;
 	return skinQ;
 }
+
+UsdPrim GetPlacementPrim(const UsdGeomMesh& mesh)
+{
+	const UsdSkelSkeleton skel = UsdSkelBindingAPI(mesh.GetPrim()).GetInheritedSkeleton();
+	return skel && BuildSkinningQuery(mesh, skel) ? skel.GetPrim() : mesh.GetPrim();
+}
+
+std::optional<UsdSkelSkinningQuery> GetSkinningQuery(
+	const UsdGeomMesh& mesh,
+	const UsdSkelCache& skelCache)
+{
+	const UsdSkelSkeleton skel = UsdSkelBindingAPI(mesh.GetPrim()).GetInheritedSkeleton();
+	if (!skel)
+		return std::nullopt;
+
+	auto skinQ = BuildSkinningQuery(mesh, skel);
+	if (skinQ) {
+		if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
+			skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+	}
+	return skinQ;
+}
+
+std::uint64_t StableHashString64(const std::string& value);
+std::string Hex64(std::uint64_t value);
 
 MeshPreprocessResult ExtractSubMeshGroup(
 	const UsdGeomMesh& mesh,
@@ -1801,6 +1852,11 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		// mesh CLod pages are invalidated too. In particular, simplified trunk
 		// groups carry the joint/weight payload chosen by this build.
 		cacheIdentity.sourceIdentifier += kSkinningPayloadAbiSuffix;
+	}
+	// Two meshes may reference one prim's geometry, which names the entry, and bind it at different places.
+	if (const GfMatrix4d geomBind = skinQ ? skinQ->GetGeomBindTransform(geomTimeCode) : GfMatrix4d(1.0); geomBind != GfMatrix4d(1.0)) {
+		cacheIdentity.sourceIdentifier += "#usd_geom_bind=" +
+			Hex64(StableHashString64(std::string(reinterpret_cast<const char*>(geomBind.GetArray()), 16u * sizeof(double))));
 	}
 	cacheIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	if (options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
@@ -2179,7 +2235,9 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 		if (!pointInstancer) {
 			continue;
 		}
-		pointInstancers.push_back(pointInstancer);
+		if (IsDrawnPurpose(*primIt)) {
+			pointInstancers.push_back(pointInstancer);
+		}
 		SdfPathVector targets;
 		if (pointInstancer.GetPrototypesRel().GetTargets(&targets)) {
 			for (const SdfPath& target : targets) {
@@ -2205,7 +2263,10 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 			imageable && imageable.ComputeVisibility(geomTimeCode) == UsdGeomTokens->invisible) {
 			continue;
 		}
-		instances.push_back({ mesh, xformCache.GetLocalToWorldTransform(mesh.GetPrim()), {} });
+		if (!IsDrawnPurpose(mesh.GetPrim())) {
+			continue;
+		}
+		instances.push_back({ mesh, xformCache.GetLocalToWorldTransform(GetPlacementPrim(mesh)), {} });
 	}
 
 	for (const UsdGeomPointInstancer& pointInstancer : pointInstancers) {
@@ -2262,10 +2323,15 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 						return;
 					}
 				}
-				if (UsdGeomMesh mesh(prim); mesh) {
+				if (UsdGeomMesh mesh(prim); mesh && IsDrawnPurpose(prim)) {
+					// A skeleton outside the prototype is not instanced with it.
+					UsdPrim placement = GetPlacementPrim(mesh);
+					if (!placement.GetPath().HasPrefix(prototypeRoot.GetPath())) {
+						placement = prim;
+					}
 					prototypeMeshes.emplace_back(
 						mesh,
-						xformCache.GetLocalToWorldTransform(mesh.GetPrim()) * prototypeRootWorldInverse);
+						xformCache.GetLocalToWorldTransform(placement) * prototypeRootWorldInverse);
 				}
 				for (const UsdPrim& child : prim.GetFilteredChildren(UsdTraverseInstanceProxies())) {
 					gatherPrototypeMeshes(child);
@@ -2534,7 +2600,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 		const UsdPrim defaultPrim = stage->GetDefaultPrim();
 		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
 		assemblyIdentity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
-		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=9#authored_up_axis_baked=1#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
+		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=10#authored_up_axis_baked=1#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
 		assemblyIdentity.sourceIdentifier += identitySuffix;
 		assemblyIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 
@@ -2566,24 +2632,6 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 		spdlog::warn("  USD CLod assembly cache build failed: {}", e.what());
 	}
 	return std::nullopt;
-}
-
-void AppendPointInstancerAssemblyCaches(
-	const UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	UsdTimeCode geomTimeCode,
-	StageExtractionResult& result)
-{
-	std::vector<const MeshPreprocessResult*> preprocessedSubmeshes;
-	preprocessedSubmeshes.reserve(result.submeshes.size());
-	for (const MeshPreprocessResult& submesh : result.submeshes) {
-		preprocessedSubmeshes.push_back(&submesh);
-	}
-	if (auto assembly = BuildInstancedAssemblyCache(
-		stage, sourceIdentifier, geomTimeCode, preprocessedSubmeshes)) {
-		result.submeshes.push_back(std::move(*assembly));
-		result.cachesBuilt++;
-	}
 }
 
 void AppendWholeAssetAssemblyCaches(
@@ -2700,7 +2748,7 @@ StageExtractionResult ExtractAllFromStage(
 	for (auto primIt = primRange.begin(); primIt != primRange.end(); ++primIt) {
 		++totalPrims;
 		UsdGeomMesh mesh(*primIt);
-		if (!mesh)
+		if (!mesh || !IsDrawnPurpose(*primIt))
 			continue;
 
 		bool doubleSided = false;
@@ -2812,9 +2860,6 @@ StageExtractionResult ExtractAllFromStage(
 		[](const MeshPreprocessResult& submesh) {
 			return submesh.clodCacheBuilt;
 		}));
-	if (options.buildPointInstancerAssemblyCaches) {
-		AppendPointInstancerAssemblyCaches(stage, sourceIdentifier, geomTimeCode, result);
-	}
 	if (options.buildWholeAssetAssemblyCaches) {
 		AppendWholeAssetAssemblyCaches(stage, sourceIdentifier, geomTimeCode, result);
 	}

@@ -11,6 +11,8 @@
 #ifndef LIGHT_GRID_FORWARD
 #define LIGHT_GRID_FORWARD 1
 #endif
+// A graph without clustered lighting has no light grid; hair then lights by the active light list (HAIR_SHADE_FLAG_LIGHT_GRID).
+#define LIGHT_GRID_OPTIONAL 1
 
 #include "HairHost/brHairHostCommon.hlsli"
 #include "include/environmentIrradiance.hlsli"

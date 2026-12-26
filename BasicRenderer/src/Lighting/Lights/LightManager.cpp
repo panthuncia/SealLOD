@@ -23,7 +23,7 @@
 #include "../shaders/PerPassRootConstants/lightCullingRootConstants.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
-#include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -125,8 +125,41 @@ void PublishDirectionalShadowDebug(const std::vector<Cascade>& cascades)
 }
 }
 
+void LightManager::PlaceLight(LightInfo& light, const DirectX::XMMATRIX& world) {
+	using namespace DirectX;
+	light.dirWorldSpace = XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), world));
+	light.posWorldSpace = XMVectorSetW(world.r[3], 1.0f);
+	switch (light.type) {
+	case Components::LightType::Spot:
+		light.boundingSphere = ComputeConeBoundingSphere(light.posWorldSpace, light.dirWorldSpace, light.range, std::acos(light.outerConeCos));
+		break;
+	case Components::LightType::Point:
+		light.boundingSphere = {{ XMVectorGetX(world.r[3]), XMVectorGetY(world.r[3]), XMVectorGetZ(world.r[3]), light.range }};
+		break;
+	default:
+		break;
+	}
+}
+
+bool LightManager::WriteLightRow(uint32_t lightIndex, const LightInfo& row) {
+	if (m_writtenRows.size() <= lightIndex) {
+		m_writtenRows.resize(lightIndex + 1u);
+	}
+	auto& written = m_writtenRows[lightIndex];
+	if (written && std::memcmp(&*written, &row, sizeof(LightInfo)) == 0) {
+		return false;
+	}
+	if (m_lightBuffer->TryUpdateAt(lightIndex, row)) {
+		written = row;
+	}
+	else {
+		written.reset();
+	}
+	return true;
+}
+
 AddLightReturn LightManager::AddLight(LightInfo* lightInfo, uint64_t entityId) {
-    auto lightBufferView = m_lightBuffer->Add(*lightInfo);
+    auto lightBufferView = m_lightBuffer->Add();
     uint32_t lightIndex = static_cast<uint32_t>(lightBufferView->GetOffset() / sizeof(LightInfo));
     m_activeLightIndices->Insert(lightIndex);
     {
@@ -135,7 +168,7 @@ AddLightReturn LightManager::AddLight(LightInfo* lightInfo, uint64_t entityId) {
             m_slotGenerations.resize(lightIndex + 1u, 0u);
         }
         lightInfo->generation = ++m_slotGenerations[lightIndex];
-        m_lightBuffer->UpdateView(lightBufferView.get(), lightInfo);
+        WriteLightRow(lightIndex, *lightInfo);
         m_activeIndices.insert(lightIndex);
         if (lightInfo->type == Components::LightType::Directional) {
             m_directionalLights[lightIndex] = lightInfo->shadowCaster != 0u;
@@ -185,7 +218,7 @@ void LightManager::RemoveLight(flecs::entity light) {
 			}
 			LightInfo retired{};
 			retired.generation = ++m_slotGenerations[lightIndex];
-			m_lightBuffer->UpdateView(viewInfo.lightBufferView.get(), &retired);
+			WriteLightRow(lightIndex, retired);
 		}
 		m_lightBuffer->Remove(viewInfo.lightBufferView.get());
 		std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
@@ -238,7 +271,13 @@ DirectX::XMVECTOR LightManager::HoldShadowDirection(uint32_t lightBufferIndex, c
 	DirectX::XMFLOAT3 direction;
 	DirectX::XMStoreFloat3(&direction, light.dirWorldSpace);
 	std::lock_guard<std::mutex> lock(m_lightUpdateMutex);
-	direction = org::vsm::HoldShadowDirection(m_shadowDirections[lightBufferIndex], direction, getDirectionalVirtualShadowLightStepDegrees());
+	auto& hold = m_shadowDirections[lightBufferIndex];
+	const org::vsm::ShadowDirectionHold before = hold;
+	direction = org::vsm::HoldShadowDirection(hold, direction, getDirectionalVirtualShadowLightStepDegrees());
+	// The published tables carry it (PublishedDirectionalShadowLight::direction).
+	if (!before.valid || before.direction.x != direction.x || before.direction.y != direction.y || before.direction.z != direction.z) {
+		m_publicationRevision.fetch_add(1, std::memory_order_release);
+	}
 	return DirectX::XMLoadFloat3(&direction);
 }
 
@@ -279,6 +318,12 @@ SunLightSelection LightManager::GetSunLight() {
 		selection.lightIndex = 0xFFFFFFFFu;
 	}
 	return selection;
+}
+
+br::render::FrameLights LightManager::GetFrameLights() {
+	const SunLightSelection sun = GetSunLight();
+	return { .lightCount = GetNumLights(), .directionalLightCount = GetNumDirectionalLights(),
+		.sunLightIndex = sun.lightIndex, .sunLightSlot = sun.activeSlot };
 }
 
 std::pair<Components::LightViewInfo, std::optional<Components::FrustumPlanes>>
@@ -420,7 +465,6 @@ void LightManager::UpdateLightViewInfo(flecs::entity light) {
 		UpdateLocalShadowFaceViews(*assignment, lightInfo.lightInfo);
 		return;
 	}
-	m_publicationRevision.fetch_add(1, std::memory_order_release);
 	auto viewInfo = light.get<Components::LightViewInfo>();
 	auto& renderViewIds = viewInfo.viewIDs;
 	bool lightViewInfoChanged = false;
@@ -553,11 +597,12 @@ void LightManager::UpdateLightBufferView(org::BufferView* view, const LightInfo&
 			? static_cast<int>(org::vsm::VsmFirstLocalSlice + it->second.firstFace * org::vsm::VsmLocalSlicesPerFace)
 			: -1;
 	}
-	m_lightBuffer->UpdateView(view, &stamped);
 	if (const auto it = m_directionalLights.find(lightIndex); it != m_directionalLights.end()) {
 		it->second = data.shadowCaster != 0u;
 	}
-	m_publicationRevision.fetch_add(1, std::memory_order_release);
+	if (WriteLightRow(lightIndex, stamped)) {
+		m_publicationRevision.fetch_add(1, std::memory_order_release);
+	}
 }
 
 void LightManager::UpdateLocalShadowFaceViews(const LocalShadowAssignment& assignment, const LightInfo& light) {

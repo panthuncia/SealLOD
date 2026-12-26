@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
 #include "Runtime/Device/DeviceManager.h"
@@ -410,7 +411,7 @@ DirectStorageOpenFileResult DirectStorageManager::PrimeFileHandle(const std::wst
     const HRESULT hr = m_impl->factory->OpenFile(path.c_str(), IID_PPV_ARGS(file.ReleaseAndGetAddressOf()));
     if (FAILED(hr)) {
         result.message = "failed to open file handle";
-        spdlog::warn("DirectStorageManager: failed to prime file handle for '{}' hr=0x{:08X}", std::filesystem::path(path).string(), static_cast<unsigned int>(hr));
+        spdlog::warn("DirectStorageManager: failed to prime file handle for '{}' hr=0x{:08X}", org::PathText(path), static_cast<unsigned int>(hr));
         return result;
     }
 
@@ -645,7 +646,7 @@ bool DirectStorageManager::ReadFileRegionToMemory(
             }
             spdlog::warn(
                 "DirectStorageManager: request failed for '{}' offset={} size={} hr=0x{:08X}",
-                std::filesystem::path(path).string(),
+                org::PathText(path),
                 sourceOffset,
                 sourceSizeBytes,
                 static_cast<unsigned int>(errorRecord.FirstFailure.HResult));
@@ -865,7 +866,7 @@ DirectStorageAsyncRequestHandle DirectStorageManager::EnqueueUploadBufferRegions
     state->pendingMessage = "DirectStorage GPU buffer upload enqueued";
     state->successMessage = "uploaded buffer regions through DirectStorage GPU queue";
     state->failureMessage = "DirectStorage GPU buffer upload failed";
-    state->debugLabel = std::filesystem::path(path).string();
+    state->debugLabel = org::PathText(path);
     state->fenceValue = kFenceValue;
     state->statusArray = std::move(statusArray);
     state->fence = std::move(fence);
@@ -1352,7 +1353,7 @@ DirectStorageAsyncRequestHandle DirectStorageManager::EnqueueUploadTextureRegion
     state->pendingMessage = "DirectStorage GPU texture upload enqueued";
     state->successMessage = "uploaded texture subresources through DirectStorage GPU queue";
     state->failureMessage = "DirectStorage GPU upload failed";
-    state->debugLabel = std::filesystem::path(path).string();
+    state->debugLabel = org::PathText(path);
     state->fenceValue = kFenceValue;
     state->statusArray = std::move(statusArray);
     state->fence = std::move(fence);
@@ -1616,7 +1617,7 @@ DirectStorageAsyncRequestHandle DirectStorageManager::EnqueueUploadTextureSubres
     state->pendingMessage = "DirectStorage GPU texture range upload enqueued";
     state->successMessage = "uploaded texture subresource range through DirectStorage GPU queue";
     state->failureMessage = "DirectStorage GPU upload failed";
-    state->debugLabel = std::filesystem::path(path).string();
+    state->debugLabel = org::PathText(path);
     state->fenceValue = kFenceValue;
     state->statusArray = std::move(statusArray);
     state->fence = std::move(fence);

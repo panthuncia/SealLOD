@@ -486,7 +486,7 @@ void Mesh::EnsureAnimatedBoundingSpheresBuilt_() const
 void Mesh::SetMaterialDataIndex(unsigned int index) {
 	const unsigned int previousIndex = m_perMeshBufferData.materialDataIndex;
 	if (previousIndex != index && previousIndex != 0u && m_perMeshBufferView != nullptr) {
-		spdlog::warn(
+		spdlog::debug(
 			"Mesh material slot changed for resident mesh globalID={} oldSlot={} newSlot={} perMeshOffset={}",
 			GetGlobalID(),
 			previousIndex,

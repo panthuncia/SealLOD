@@ -227,4 +227,6 @@ private:
 
 	ViewManager* m_pViewManager;
 	std::unique_ptr<MeshManagerCLodGeometryStorage> m_clodGeometryStorage;
+	// Last, so it goes first: mesh instances that outlive the manager see it expired (MeshInstance::ReleaseResidency).
+	std::shared_ptr<const void> m_lifetime = std::make_shared<char>();
 };

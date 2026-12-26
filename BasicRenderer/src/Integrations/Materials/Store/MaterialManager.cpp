@@ -18,6 +18,7 @@
 #include "Utilities/Utilities.h"
 #include "Runtime/Publication/BrModulePublicationService.h"
 #include <ORGMaterials/MaterialsModule.h>
+#include <ORGModuleServices/PathText.h>
 #include "Assets/Textures/Streaming/TextureBindingArtifacts.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Diagnostics/ReadbackCaptures.h>
@@ -1355,7 +1356,7 @@ void MaterialManager::ProcessPendingMaterialUpdates(uint64_t frameIndex) {
 						spdlog::info(
 							"SARP material texture trace: completed late base-color readback resource={} output='{}'.",
 							resourceID,
-							std::filesystem::path(lateReadbackPath).string());
+							org::PathText(lateReadbackPath));
 					});
 			}
 		}
@@ -2027,7 +2028,7 @@ void MaterialManager::FlushDirtyMaterial(Material& material, bool refreshTexture
 							spdlog::info(
 								"SARP material texture trace: completed published base-color readback resource={} output='{}'.",
 								resourceID,
-								std::filesystem::path(readbackPath).string());
+								org::PathText(readbackPath));
 						});
 				}
 			}

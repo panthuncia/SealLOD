@@ -36,6 +36,7 @@ internal sealed class FakeHost : IHostApi
         ["maxShadowCascades"] = (SettingTypes.UInt32, 4u),
     };
     public bool CameraInputEnabled = true;
+    public int CameraHistoryResets;
     public string? Environment;
     public ulong PendingWork;
     public ulong Signature = 7;
@@ -122,6 +123,7 @@ internal sealed class FakeHost : IHostApi
 
     public BRCameraProjection GetCameraProjection() => _projection;
     public void SetCameraInputEnabled(bool enabled) => CameraInputEnabled = enabled;
+    public void ResetCameraHistory() => ++CameraHistoryResets;
 
     public ulong CreateLight(in BRLightDesc desc, in Transform transform, string name)
     {

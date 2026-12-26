@@ -305,6 +305,19 @@ SceneFrameSnapshot SceneRenderBridge::ExportSnapshot(Scene& scene, uint64_t snap
         sceneDiff->removedRenderableIDs.clear();
         sceneDiff->removedCameraIDs.clear();
         sceneDiff->removedLightIDs.clear();
+
+        // Before the changed entities are collected: an ID that was removed and is present again is a new entity, so it is
+        // exported in full and stays in the alive sets.
+        for (const auto stableSceneID : snapshot.removedRenderableIDs) {
+            m_lastExportedAliveRenderableIDs.erase(stableSceneID);
+            m_lastExportedMeshGeneration.erase(stableSceneID);
+        }
+        for (const auto stableSceneID : snapshot.removedCameraIDs) {
+            m_lastExportedAliveCameraIDs.erase(stableSceneID);
+        }
+        for (const auto stableSceneID : snapshot.removedLightIDs) {
+            m_lastExportedAliveLightIDs.erase(stableSceneID);
+        }
     }
 
     auto* dirtyState = sceneWorld.try_get_mut<Components::RenderBridgeDirtyState>();
@@ -595,16 +608,6 @@ SceneFrameSnapshot SceneRenderBridge::ExportSnapshot(Scene& scene, uint64_t snap
     if (!snapshot.removedRenderableIDs.empty() || !snapshot.removedCameraIDs.empty() || !snapshot.removedLightIDs.empty()) {
         ZoneScopedN("SceneRenderBridge::ExportSnapshot::ApplyRemovedDiffs");
         snapshot.aliveSetsChanged = true;
-        for (const auto stableSceneID : snapshot.removedRenderableIDs) {
-            m_lastExportedAliveRenderableIDs.erase(stableSceneID);
-            m_lastExportedMeshGeneration.erase(stableSceneID);
-        }
-        for (const auto stableSceneID : snapshot.removedCameraIDs) {
-            m_lastExportedAliveCameraIDs.erase(stableSceneID);
-        }
-        for (const auto stableSceneID : snapshot.removedLightIDs) {
-            m_lastExportedAliveLightIDs.erase(stableSceneID);
-        }
         m_lastRenderableCount = m_lastExportedAliveRenderableIDs.size();
         m_lastCameraCount = m_lastExportedAliveCameraIDs.size();
         m_lastLightCount = m_lastExportedAliveLightIDs.size();
@@ -822,6 +825,28 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
         }
     }
 
+    // Removals first: an ID that is both removed and present in this snapshot was replaced, and the new entity must survive.
+    if (!snapshot.removedRenderableIDs.empty() || !snapshot.removedCameraIDs.empty() || !snapshot.removedLightIDs.empty()) {
+        ZoneScopedN("SceneRenderBridge::IngestSnapshot::RemovedEntityDiffs");
+        auto destroyByStableID = [&](uint64_t stableSceneID) {
+            auto it = m_bridgedEntities.find(stableSceneID);
+            if (it == m_bridgedEntities.end()) {
+                return;
+            }
+            DestroyBridgedEntity(renderWorld, it->second.renderEntityId, services);
+            m_bridgedEntities.erase(it);
+        };
+        for (const auto stableSceneID : snapshot.removedRenderableIDs) {
+            destroyByStableID(stableSceneID);
+        }
+        for (const auto stableSceneID : snapshot.removedCameraIDs) {
+            destroyByStableID(stableSceneID);
+        }
+        for (const auto stableSceneID : snapshot.removedLightIDs) {
+            destroyByStableID(stableSceneID);
+        }
+    }
+
     // Process only renderables that actually changed (transform, mesh, or new)
     {
         ZoneScopedN("SceneRenderBridge::IngestSnapshot::ChangedRenderables");
@@ -956,27 +981,6 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
     m_lastDirectionalShadowSceneExtent = directionalShadowSceneExtent;
     m_lastHasPrimaryCamera = snapshot.hasPrimaryCamera;
     m_hasLightResourceSettings = true;
-
-    if (!snapshot.removedRenderableIDs.empty() || !snapshot.removedCameraIDs.empty() || !snapshot.removedLightIDs.empty()) {
-        ZoneScopedN("SceneRenderBridge::IngestSnapshot::RemovedEntityDiffs");
-        auto destroyByStableID = [&](uint64_t stableSceneID) {
-            auto it = m_bridgedEntities.find(stableSceneID);
-            if (it == m_bridgedEntities.end()) {
-                return;
-            }
-            DestroyBridgedEntity(renderWorld, it->second.renderEntityId, services);
-            m_bridgedEntities.erase(it);
-        };
-        for (const auto stableSceneID : snapshot.removedRenderableIDs) {
-            destroyByStableID(stableSceneID);
-        }
-        for (const auto stableSceneID : snapshot.removedCameraIDs) {
-            destroyByStableID(stableSceneID);
-        }
-        for (const auto stableSceneID : snapshot.removedLightIDs) {
-            destroyByStableID(stableSceneID);
-        }
-    }
 
     if (snapshot.aliveSetsChanged && snapshot.aliveSetsComplete) {
         ZoneScopedN("SceneRenderBridge::IngestSnapshot::RemoveStaleEntities");

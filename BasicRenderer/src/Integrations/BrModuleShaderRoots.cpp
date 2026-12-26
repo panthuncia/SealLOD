@@ -10,6 +10,7 @@
 #include <ORGTerrainRVT/Terrain.h>
 #include <ORGVirtualShadowMaps/VsmNames.h>
 
+#include <ORGModuleServices/PathText.h>
 #include <ORGModuleServices/Programs/ShaderIncludePrefixes.h>
 
 #include "BasicRenderer/Extensions/ShaderCompilationTypes.h"
@@ -81,9 +82,9 @@ namespace br {
 			{ .stagedRoot = br::shaderstore::SourceRoot(), .generatedRoot = br::shaderstore::SourceRoot() / L"generated" });
 		if (!roots.kindsWritten) {
 			spdlog::error("slab kinds: cannot write the registered kinds' dispatch to '{}'; registered kinds will not compile",
-				roots.kindsDirectory.string());
+				org::PathText(roots.kindsDirectory));
 		} else if (roots.registeredClosureKinds != 0) {
-			spdlog::info("slab kinds: {} registered closure kind(s), dispatch in '{}'", roots.registeredClosureKinds, roots.kindsDirectory.string());
+			spdlog::info("slab kinds: {} registered closure kind(s), dispatch in '{}'", roots.registeredClosureKinds, org::PathText(roots.kindsDirectory));
 		}
 	}
 

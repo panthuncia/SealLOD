@@ -125,5 +125,10 @@ std::string NormalizeCacheSourcePath(const std::string& path) {
 		canonical = std::filesystem::weakly_canonical(source, ec);
 		if (ec) return path; // if canonicalisation fails, use original
 	}
-	return RemapBuildOutputAssetPath(canonical).generic_string(); // forward-slash, absolute
+	try {
+		return RemapBuildOutputAssetPath(canonical).generic_string(); // forward-slash, absolute
+	}
+	catch (const std::system_error&) {
+		return path; // the working directory has characters the system code page lacks
+	}
 }

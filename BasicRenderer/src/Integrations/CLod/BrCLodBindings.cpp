@@ -97,6 +97,9 @@ namespace br::render {
 		using org::modules::ShaderInterfaceResource;
 
 		ShaderInterfaceResource Srv(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource }; }
+		ShaderInterfaceResource OptionalSrv(std::string_view name) {
+			return { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource, .optional = true };
+		}
 		ShaderInterfaceResource Uav(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::UnorderedAccess }; }
 		ShaderInterfaceResource Cbv(std::string_view name) { return { .name = std::string(name), .access = ShaderInterfaceAccess::ConstantBuffer }; }
 
@@ -228,8 +231,10 @@ namespace br::render {
 				Srv(Builtin::Light::ActiveLightIndices),
 				Srv(Builtin::Light::InfoBuffer),
 				Srv(Builtin::Light::DirectionalLightCascadeBuffer),
-				Srv(Builtin::Light::GridCells),
-				Srv(Builtin::Light::GridIndices),
+				// Without clustered lighting the graph has no light grid, and lighting.hlsli loops over the light list instead: the
+				// shading pipelines are compiled for the attached graph's PSO_CLUSTERED_LIGHTING (BrShadingDefines).
+				OptionalSrv(Builtin::Light::GridCells),
+				OptionalSrv(Builtin::Light::GridIndices),
 				Srv(Builtin::Noise::BlueNoise2D),
 				// D160: the opaque background a thick specular transmission refracts (TransmissionBackgroundPass.h).
 				Srv(Builtin::Color::TransmissionBackground),

@@ -1,5 +1,7 @@
 #include <BasicRenderer/Assets/Import/GlTFGeometryExtractor.h>
 
+#include "Assets/Import/GlTF/GlTFUri.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -880,14 +882,14 @@ ParsedDocument ParseDocument(const std::string& filePath) {
 
 		if (buffer.contains("uri")) {
 			const std::string uri = buffer["uri"].get<std::string>();
-			if (uri.rfind("data:", 0) == 0) {
+			if (GlTFUri::IsData(uri)) {
 				source.backing = BufferBacking::DataUri;
 				source.dataUri = uri;
 				source.fileLength = buffer.value<uint64_t>("byteLength", static_cast<uint64_t>(0));
 			}
 			else {
 				source.backing = BufferBacking::FileSpan;
-				source.filePath = parent / std::filesystem::path(uri);
+				source.filePath = parent / GlTFUri::ToRelativePath(uri);
 				source.fileOffset = 0;
 				const uint64_t actualLength = GetFileSize(source.filePath);
 				const uint64_t declaredLength = buffer.value<uint64_t>("byteLength", actualLength);
@@ -1101,8 +1103,8 @@ std::vector<uint8_t> ReadImageBytes(const json& gltf, const std::filesystem::pat
 		const json& image = gltf["images"][imageIndex];
 		if (image.contains("uri")) {
 			const std::string uri = image["uri"].get<std::string>();
-			if (uri.rfind("data:", 0) == 0) return DecodeDataUri(uri);
-			const std::filesystem::path file = sourcePath.parent_path() / std::filesystem::path(uri);
+			if (GlTFUri::IsData(uri)) return DecodeDataUri(uri);
+			const std::filesystem::path file = sourcePath.parent_path() / GlTFUri::ToRelativePath(uri);
 			return ReadFileRange(file, 0, GetFileSize(file));
 		}
 		if (!image.contains("bufferView") || !gltf.contains("bufferViews")) return {};
@@ -1113,12 +1115,12 @@ std::vector<uint8_t> ReadImageBytes(const json& gltf, const std::filesystem::pat
 		const json& buffer = gltf["buffers"][view.bufferIndex];
 		if (buffer.contains("uri")) {
 			const std::string uri = buffer["uri"].get<std::string>();
-			if (uri.rfind("data:", 0) == 0) {
+			if (GlTFUri::IsData(uri)) {
 				const std::vector<uint8_t> bytes = DecodeDataUri(uri);
 				if (view.byteOffset + view.byteLength > bytes.size()) return {};
 				return std::vector<uint8_t>(bytes.begin() + view.byteOffset, bytes.begin() + view.byteOffset + view.byteLength);
 			}
-			return ReadFileRange(sourcePath.parent_path() / std::filesystem::path(uri), view.byteOffset, view.byteLength);
+			return ReadFileRange(sourcePath.parent_path() / GlTFUri::ToRelativePath(uri), view.byteOffset, view.byteLength);
 		}
 		const uint64_t fileSize = GetFileSize(sourcePath);
 		for (const GLBChunkSpan& chunk : ReadGLBChunkSpans(sourcePath, fileSize)) {

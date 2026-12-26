@@ -8,14 +8,17 @@
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
+#include <system_error>
 #include <unordered_map>
 
 #include <objbase.h>
 
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
 #include "Assets/Textures/Pipeline/TexturePipelineStages.h"
 #include "Assets/Textures/Processing/TextureProcessingManager.h"
+#include <BasicRenderer/Assets/CachePaths.h>
 
 namespace br::textures
 {
@@ -29,15 +32,15 @@ namespace br::textures
 		std::vector<std::uint8_t> ReadFileRange(const FileTextureSource& file)
 		{
 			std::ifstream stream(file.path, std::ios::binary | std::ios::ate);
-			if (!stream) throw std::runtime_error("cannot open texture source '" + file.path.string() + "'");
+			if (!stream) throw std::runtime_error("cannot open texture source '" + org::PathText(file.path) + "'");
 			const auto fileSize = static_cast<std::uint64_t>(stream.tellg());
-			if (file.offset > fileSize) throw std::runtime_error("texture source range past the end of '" + file.path.string() + "'");
+			if (file.offset > fileSize) throw std::runtime_error("texture source range past the end of '" + org::PathText(file.path) + "'");
 			const auto size = file.size == 0 ? fileSize - file.offset : file.size;
-			if (file.offset + size > fileSize) throw std::runtime_error("texture source range past the end of '" + file.path.string() + "'");
+			if (file.offset + size > fileSize) throw std::runtime_error("texture source range past the end of '" + org::PathText(file.path) + "'");
 			std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
 			stream.seekg(static_cast<std::streamoff>(file.offset));
 			stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-			if (!stream) throw std::runtime_error("cannot read texture source '" + file.path.string() + "'");
+			if (!stream) throw std::runtime_error("cannot read texture source '" + org::PathText(file.path) + "'");
 			return bytes;
 		}
 
@@ -82,8 +85,12 @@ namespace br::textures
 	{
 		TextureSource source;
 		// The processed cache versions a file identity by its write time itself.
-		source.identity = path.string();
-		source.formatHint = path.extension().string();
+		try {
+			source.identity = path.string();
+		} catch (const std::system_error&) {
+			source.identity = ws2s(path.native()); // the name has characters the system code page lacks
+		}
+		source.formatHint = ws2s(path.extension().native());
 		source.data = FileTextureSource{ .path = path };
 		return source;
 	}
@@ -218,7 +225,7 @@ namespace br::textures
 		if (ProvidedPassthroughShape(request)) return ReadProvidedTextureMips(request, 0);
 		ConditionTextureOnCpu(texture);
 		const auto path = std::filesystem::path(TextureProcessingManager::ConditionedCachePath(texture->PipelineCacheKey()));
-		auto data = LoadTextureSourceDataFromConditionedCacheFilePath(path.string(), "prepared on the CPU");
+		auto data = LoadTextureSourceDataFromConditionedCacheFilePath(path, "prepared on the CPU");
 		if (!data) throw std::runtime_error("LoadPreparedTextureOnCpu: could not read the cache for '" + request.source.identity + "'");
 		return data;
 	}
@@ -227,11 +234,11 @@ namespace br::textures
 	{
 		const auto& source = request.source;
 		if (const auto* file = std::get_if<FileTextureSource>(&source.data)) {
-			auto extension = file->path.extension().string();
+			auto extension = org::PathText(file->path.extension());
 			std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			const bool wicCannotRead = extension == ".hdr" || extension == ".tga";
 			if (file->offset == 0 && file->size == 0 && !wicCannotRead) {
-				return LoadTextureSourceDataFromFilePath(file->path.string(), request.preferSRGB, "texture pipeline");
+				return LoadTextureSourceDataFromFilePath(file->path, request.preferSRGB, "texture pipeline");
 			}
 			const auto bytes = ReadFileRange(*file);
 			return LoadTextureSourceDataFromImageBytes(bytes.data(), bytes.size(), request.preferSRGB, source.formatHint, source.identity);

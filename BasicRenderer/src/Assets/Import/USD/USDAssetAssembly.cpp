@@ -1008,7 +1008,7 @@ namespace USDLoader {
 				// A skeleton authored on the assembly root is already a complete, assembly-space
 				// hierarchy. Every part inherits it, but that does not make it a part-local
 				// skeleton that should be transformed and duplicated for every mesh instance.
-				return skeletonXformCache.GetLocalToWorldTransform(skeletonRoot.GetPrim()) *
+				return skeletonXformCache.GetLocalToWorldTransform(skeletonPrim) *
 					GfMatrix4d(stageContext.upRot, GfVec3d(0.0));
 			}
 			return meshInstanceTransform;

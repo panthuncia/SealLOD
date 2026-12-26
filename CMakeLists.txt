@@ -637,7 +637,8 @@ find_package(directx-headers CONFIG REQUIRED)
 set(BR_REGRESSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 set(BASICRENDERER_OUTPUT_ROOT "${CMAKE_BINARY_DIR}/BasicRenderer")
 foreach(_area IN ITEMS bruse clodbuild clodrt hair matcore matrt oms orggraph orgres rhidx12 rhivk screen stoter vsm
-    access fixhigh layout life limits parity rev seq)
+    access fixhigh layout life limits parity rev seq
+    asset flight frame host light material object)
     include("${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/cmake/${_area}.cmake")
 endforeach()
 # One target that builds them, for a parent project that leaves this directory out of its `all`; and the renderer's DLLs for each.
@@ -646,7 +647,9 @@ list(FILTER _regression_targets INCLUDE REGEX "^Regression_")
 add_custom_target(BasicRendererRegressionTests DEPENDS ${_regression_targets})
 get_property(_regression_tests DIRECTORY PROPERTY TESTS)
 list(FILTER _regression_tests INCLUDE REGEX "^Regression_")
+# Tracy listens for a viewer in every process that links it. On all interfaces, Windows asks about each new executable: a firewall
+# dialog per test, each of which holds the GPU, until no device can be created.
 foreach(_test IN LISTS _regression_tests)
     set_property(TEST "${_test}" APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=path_list_append:${BASICRENDERER_OUTPUT_ROOT}"
-        "PATH=path_list_append:${BR_REGRESSION_ROOT}/ThirdParty/NvPerf/bin/x64")
+        "PATH=path_list_append:${BR_REGRESSION_ROOT}/ThirdParty/NvPerf/bin/x64" "TRACY_ONLY_LOCALHOST=set:1")
 endforeach()

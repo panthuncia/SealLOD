@@ -37,6 +37,10 @@ Fields worth knowing:
 first shadow-casting directional light by buffer index, else the first directional one; both are `LIGHT_INDEX_NONE`
 without one (`LightManager::GetSunLight`). Shaders use these instead of scanning the light list.
 
+A light's row is written, and the tables published, only when the light changes (`LightManager::GetPublicationRevision`).
+The tables publish a little later than the scene changes, so the per-frame light counts and the sun are taken from the
+publication the frame reads (`SelectFrameLights`), not from the scene.
+
 ## The light model
 
 `shaders/Include/lightModel.hlsli` is the one definition of what a light delivers to a point:

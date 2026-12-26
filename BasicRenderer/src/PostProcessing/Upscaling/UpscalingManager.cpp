@@ -117,11 +117,6 @@ namespace {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
-    // In renderer world units, which are Skyrim units in SARP (about 14 m). Well
-    // above what a player or the benchmark flight covers in one frame, even at low
-    // frame rates. Cuts shorter than this need RequestHistoryReset.
-    constexpr float kRayReconstructionCameraCutDistance = 1000.0f;
-
     UpscalingMode ResolveEffectiveUpscalingMode(UpscalingMode requestedMode, bool dlssSupported, bool rayReconstructionSupported) {
         if (requestedMode == UpscalingMode::DLSSRayReconstruction && (!IsStreamlineEnabledSetting() || !rayReconstructionSupported)) {
             requestedMode = UpscalingMode::DLSS;
@@ -305,6 +300,12 @@ inline void StoreFloat4x4(const DirectX::XMMATRIX& m, sl::float4x4& target, bool
 
 void UpscalingManager::InitializeAdapter()
 {
+    // A device after Shutdown's: its configurations are prepared and freed again.
+    m_shutDown.store(false, std::memory_order_release);
+    {
+        std::scoped_lock lock(m_preparationMutex);
+        m_stopPreparation = false;
+    }
     SyncSettingsFromSettingsManager();
     const rhi::Backend backend = DeviceManager::GetInstance().GetBackend();
     if (!IsStreamlineEnabledSetting()) {
@@ -1157,13 +1158,8 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
         ? sl::Boolean::eTrue
         : sl::Boolean::eFalse;
     consts.motionVectorsJittered = sl::Boolean::eFalse;
-    bool cameraCut = false;
-    if (rayReconstruction) {
-        const DirectX::XMVECTOR cameraStep = DirectX::XMVectorSubtract(camera->info.viewInverse.r[3], viewPrevInverse.r[3]);
-        cameraCut = DirectX::XMVectorGetX(DirectX::XMVector3Length(cameraStep)) > kRayReconstructionCameraCutDistance;
-    }
     // A configuration's first evaluation starts its history: its sizes or mode are new.
-    const bool resetHistory = m_resetUpscalerHistory || configuration.m_firstEvaluation || cameraCut;
+    const bool resetHistory = m_resetUpscalerHistory || configuration.m_firstEvaluation;
     consts.reset = resetHistory ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 
     if (SL_FAILED(result, slSetConstants(consts, *frameToken, myViewport))) // constants are changing per frame so frame index is required
@@ -1644,6 +1640,8 @@ bool UpscalingManager::Evaluate(const UpscalerConfiguration& configuration, rhi:
     m_lastEvaluatedMode.store(effectiveMode, std::memory_order_relaxed);
     m_lastEvaluatedFrame.store(frameNumber, std::memory_order_relaxed);
     m_evaluations.fetch_add(1, std::memory_order_relaxed);
+    // A request, not this evaluation's own flag: if this evaluation fails, the next one that runs still starts over.
+    if (camera && camera->cut) m_resetUpscalerHistory = true;
     switch (effectiveMode)
     {
 	    case UpscalingMode::None:

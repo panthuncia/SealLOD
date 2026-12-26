@@ -61,7 +61,14 @@ namespace br::staticimport
 		std::error_code error;
 		auto path = std::filesystem::absolute(std::filesystem::path(filePath), error);
 		if (error) path = std::filesystem::path(filePath);
-		auto key = path.lexically_normal().generic_string();
+		std::string key;
+		try {
+			key = path.lexically_normal().generic_string();
+		}
+		catch (const std::system_error&) {
+			// The working directory has characters the system code page lacks; the given name has none.
+			key = std::filesystem::path(filePath).lexically_normal().generic_string();
+		}
 		std::ranges::transform(key, key.begin(), [](unsigned char c) {
 			return static_cast<char>(std::tolower(c));
 		});

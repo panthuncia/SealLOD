@@ -6,7 +6,7 @@ namespace BasicRenderer.Scripting.Interop;
 
 internal static class AbiConstants
 {
-    public const uint Version = 2;
+    public const uint Version = 3;
 
     public const int Ok = 0;
     public const int InvalidArgument = -1;
@@ -119,6 +119,9 @@ internal unsafe struct BRScriptApiV1
     public delegate* unmanaged[Cdecl]<void*, byte*, int, void*, int> SettingSet;
 
     public delegate* unmanaged[Cdecl]<void*, byte*, byte*> CommandInvoke;
+
+    // --- version 3 ---
+    public delegate* unmanaged[Cdecl]<void*, int> CameraResetHistory;
 }
 
 [StructLayout(LayoutKind.Sequential)]

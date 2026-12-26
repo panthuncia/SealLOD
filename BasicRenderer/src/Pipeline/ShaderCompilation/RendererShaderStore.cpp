@@ -14,6 +14,7 @@
 
 #include <Windows.h>
 #include <nlohmann/json.hpp>
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/CachePaths.h>
@@ -93,7 +94,7 @@ void RetireOldCache()
         }
         if (removed) {
             spdlog::info("Shader store: deleted {} files ({} MB) of the old shader cache in {}", removed, bytes >> 20,
-                (GetCacheRootPath() / L"shaders").string());
+                org::PathText(GetCacheRootPath() / L"shaders"));
         }
     }).detach();
 }
@@ -136,11 +137,11 @@ org::services::ShaderStore& OpenStore()
         };
         auto* created = new org::services::ShaderStore(std::move(options));
         if (!created->OwnsIndex()) {
-            spdlog::warn("Shader store: another process owns {}; this one uses it but does not save its index", StoreDirectory().string());
+            spdlog::warn("Shader store: another process owns {}; this one uses it but does not save its index", org::PathText(StoreDirectory()));
         }
         const auto info = created->IndexInfo();
         spdlog::info("Shader store opened at {} (sources under {}): {} variants, {} artifacts, {} MB, {} evicted, limit {} MB, {}",
-            StoreDirectory().string(), SourceRoot().string(), info.variants, info.artifactsAtStart, info.artifactBytesAtStart >> 20,
+            org::PathText(StoreDirectory()), org::PathText(SourceRoot()), info.variants, info.artifactsAtStart, info.artifactBytesAtStart >> 20,
             info.artifactsEvicted, MaxBytes() >> 20, DescribeProtectedSet(info));
         if (info.overCapBytes) {
             spdlog::warn("Shader store is {} MB over its limit, not counting its protected set, because the last starts used all of it. "
@@ -367,8 +368,8 @@ std::string DescribeJson()
     }
     const nlohmann::json json{
         { "summary", store.Summary() },
-        { "directory", StoreDirectory().string() },
-        { "source_root", SourceRoot().string() },
+        { "directory", org::PathText(StoreDirectory()) },
+        { "source_root", org::PathText(SourceRoot()) },
         { "owns_index", store.OwnsIndex() },
         { "generation", store.Generation() },
         { "requests", stats.requests },
@@ -470,7 +471,7 @@ fs::path ManifestPath()
         out.close();
         if (out) {
             g_oldManifestMerged = true;
-            spdlog::info("Shader store: moved {} lines of the old compile manifest into {}", added, path.string());
+            spdlog::info("Shader store: moved {} lines of the old compile manifest into {}", added, org::PathText(path));
         }
     });
     return path;

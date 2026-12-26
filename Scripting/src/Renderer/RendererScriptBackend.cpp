@@ -164,6 +164,7 @@ namespace br::scripting {
                     if (record.kind != Kind::Camera) record.destroyRequested = true;
                 });
                 m_pendingProjection.reset();
+                m_pendingHistoryReset = false;
                 RestoreCameraInput();
             }
 
@@ -325,6 +326,12 @@ namespace br::scripting {
                 return BR_SCRIPT_OK;
             }
 
+            BRScriptStatus ResetCameraHistory() override
+            {
+                m_pendingHistoryReset = true;
+                return BR_SCRIPT_OK;
+            }
+
             // --- Lights ------------------------------------------------------------------------------------------
 
             BRScriptStatus CreateLight(const BRLightDesc& desc, const BRTransform& transform, std::string_view name, BRScriptHandle& out) override
@@ -461,6 +468,10 @@ namespace br::scripting {
                         scene.SetCameraProjection(p.fovYRadians, m_cameraCache->projection.aspect, p.zNear, p.zFar);
                         m_cameraCache->projection = { p.fovYRadians, m_cameraCache->projection.aspect, p.zNear, p.zFar };
                         m_pendingProjection.reset();
+                    }
+                    if (m_pendingHistoryReset && scene.HasUsablePrimaryCamera()) {
+                        scene.RequestHistoryReset();
+                        m_pendingHistoryReset = false;
                     }
                 } catch (const std::exception& e) {
                     spdlog::error("[script] applying scene changes failed: {}", e.what());
@@ -706,6 +717,7 @@ namespace br::scripting {
             BRScriptHandle m_cameraHandle = 0;
             std::optional<CameraCache> m_cameraCache;
             std::optional<BRCameraProjection> m_pendingProjection;
+            bool m_pendingHistoryReset = false;
             std::optional<bool> m_inputBeforeScript;
             uint64_t m_sceneID = 0;
         };

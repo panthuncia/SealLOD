@@ -5,6 +5,7 @@
 #include <variant>
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <ORGModuleServices/CompileFlightRegistry.h>
+#include <ORGModuleServices/PathText.h>
 
 #include <algorithm>
 #include <numeric>
@@ -384,7 +385,7 @@ public:
         std::filesystem::path path(fileName);
         // Generated code (br::shaderstore::SetGeneratedSource) is found by file name in any folder, without a dependency:
         // the request's defines name it, hash included.
-        if (const auto generated = br::shaderstore::GeneratedSource(path.filename().string())) {
+        if (const auto generated = br::shaderstore::GeneratedSource(org::PathText(path.filename()))) {
             ComPtr<IDxcBlobEncoding> blob;
             const HRESULT result = m_utils.CreateBlob(generated->data(), static_cast<UINT32>(generated->size()), CP_UTF8, &blob);
             if (FAILED(result)) return result;
@@ -891,7 +892,7 @@ Microsoft::WRL::ComPtr<ID3DBlob> PSOManager::PreprocessShaderSource(
     // the blob LoadFile returned corrupted the heap. The mark is dropped.
     const std::string* bytes = includes.Open(fullPath);
     if (!bytes) {
-        throw std::runtime_error("Shader source file not found: " + fullPath.string());
+        throw std::runtime_error("Shader source file not found: " + org::PathText(fullPath));
     }
     std::string_view text(*bytes);
     if (text.size() >= 3 && std::memcmp(text.data(), "\xEF\xBB\xBF", 3) == 0) text.remove_prefix(3);
@@ -2593,12 +2594,12 @@ void PSOManager::DumpCompiledShader(
 
     const std::string base = std::format(
         "{}.{}.{:016X}",
-        std::filesystem::path(filename).stem().string(),
+        org::PathText(std::filesystem::path(filename).stem()),
         ws2s(entryPoint),
         hash);
-    const std::filesystem::path stem = *directory / base;
-    std::ofstream(stem.string() + ".hlsl", std::ios::binary).write(sourceText.data(), sourceText.size());
-    std::ofstream(stem.string() + ".args.txt", std::ios::binary) << argumentText;
+    const auto dumpFile = [stem = *directory / org::PathFromText(base)](const char* suffix) { auto file = stem; file += suffix; return file; };
+    std::ofstream(dumpFile(".hlsl"), std::ios::binary).write(sourceText.data(), sourceText.size());
+    std::ofstream(dumpFile(".args.txt"), std::ios::binary) << argumentText;
 
     if (!emitSpirv && object) {
         const DxcBuffer objectBuffer{ object->GetBufferPointer(), object->GetBufferSize(), 0 };
@@ -2607,11 +2608,11 @@ void PSOManager::DumpCompiledShader(
         if (SUCCEEDED(pCompiler->Disassemble(&objectBuffer, IID_PPV_ARGS(disassembly.GetAddressOf())))
             && SUCCEEDED(disassembly->GetOutput(DXC_OUT_DISASSEMBLY, IID_PPV_ARGS(text.GetAddressOf()), nullptr))
             && text) {
-            std::ofstream(stem.string() + ".dxil.txt", std::ios::binary)
+            std::ofstream(dumpFile(".dxil.txt"), std::ios::binary)
                 .write(text->GetStringPointer(), text->GetStringLength());
         }
     }
-    spdlog::info("Shader dump: {}", stem.string());
+    spdlog::info("Shader dump: {}", org::PathText(dumpFile("")));
 }
 
 std::vector<LPCWSTR> PSOManager::BuildArguments(
@@ -2855,7 +2856,7 @@ void PSOManager::WriteDebugArtifacts(
 
     auto write = [&](const std::filesystem::path& path, IDxcBlob* blob) {
         std::ofstream f(path, std::ios::binary);
-        if (!f) spdlog::error("Failed to open {} for writing", path.string());
+        if (!f) spdlog::error("Failed to open {} for writing", org::PathText(path));
         else    f.write((char*)blob->GetBufferPointer(), blob->GetBufferSize());
         };
 

@@ -1,5 +1,6 @@
 #include <BasicRenderer/Renderer.h>
 #include "OpenRenderGraph/GraphHost.h"
+#include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 #include <rhi_debug.h>
 #include "Utilities/Utilities.h"
@@ -264,8 +265,9 @@ void Renderer::ResizeSwapChainAtPresent(uint64_t fenceValue, UINT width, UINT he
     const auto resizeEnd = std::chrono::steady_clock::now();
     shared.resizeWaitMs = std::chrono::duration<double, std::milli>(resizeBegin - waitBegin).count();
     shared.resizeBuffersMs = std::chrono::duration<double, std::milli>(resizeEnd - resizeBegin).count();
-    shared.resizeFailed = result != rhi::Result::Ok;
-    if (!shared.resizeFailed) {
+    shared.resizeOccluded = result == rhi::Result::PresentOccluded;
+    shared.resizeFailed = result != rhi::Result::Ok && !shared.resizeOccluded;
+    if (result == rhi::Result::Ok) {
         // A Vulkan surface's extent is the window's, which a drag may have changed since the size was asked for.
         if (uint32_t w = 0, h = 0; m_swapChain->Extent(w, h) && w && h) {
             width = w;
@@ -278,7 +280,7 @@ void Renderer::ResizeSwapChainAtPresent(uint64_t fenceValue, UINT width, UINT he
     shared.resized = true;
     spdlog::info("Renderer: swapchain resize {}x{} in the attach frame's present on the submission thread: {:.2f} ms waiting for the "
         "frames that used the backbuffers, {:.2f} ms in ResizeBuffers{}; {:.1f} ms after the last Present returned (it took {:.1f} ms)",
-        width, height, shared.resizeWaitMs, shared.resizeBuffersMs, shared.resizeFailed ? " (failed)" : "", sincePresent, m_lastPresentMs);
+        width, height, shared.resizeWaitMs, shared.resizeBuffersMs, shared.resizeFailed ? " (failed)" : shared.resizeOccluded ? " (put off: the window is minimized)" : "", sincePresent, m_lastPresentMs);
 }
 
 bool Renderer::ResizeSwapChain(UINT newWidth, UINT newHeight) {
@@ -332,6 +334,12 @@ bool Renderer::ResizeSwapChain(UINT newWidth, UINT newHeight) {
         slots,
         std::chrono::duration<double, std::milli>(waitBegin - m_lastPresentReturned).count(),
         m_lastPresentMs);
+    if (resizeResult == rhi::Result::PresentOccluded) {
+        // Minimized: the images are as they were. The first present after the restore resizes.
+        m_pendingSwapchainResize = PendingSwapchainResize{ newWidth, newHeight };
+        m_swapChainReady = true;
+        return true;
+    }
     if (resizeResult != rhi::Result::Ok) {
         spdlog::critical(
             "Renderer: ResizeBuffers failed for {}x{} result={} frameIndex={} totalFramesRendered={}",
@@ -605,7 +613,7 @@ void Renderer::SetEnvironmentInternal(std::wstring name) {
 		m_warnedUsingFallbackEnvironment = false;
 		m_preFrameDeferredFunctions.defer([envpath, name, this]() { // Don't change this during rendering
             m_currentEnvironment = m_pEnvironmentManager->CreateEnvironment(name);
-            m_pEnvironmentManager->SetFromHDRI(m_currentEnvironment.get(), envpath.string());
+            m_pEnvironmentManager->SetFromHDRI(m_currentEnvironment.get(), envpath);
 			::ResourceManager::GetInstance().SetActiveEnvironmentIndex(m_currentEnvironment->GetEnvironmentIndex());
 			});
     }
@@ -614,7 +622,7 @@ void Renderer::SetEnvironmentInternal(std::wstring name) {
         ::ResourceManager::GetInstance().SetActiveEnvironmentIndex(0);
         RequestGraphRebuild("environment missing, using the blank one");
         if (!m_warnedUsingFallbackEnvironment) {
-            spdlog::warn("Environment file not found: {}. Falling back to blank environment resources.", envpath.string());
+            spdlog::warn("Environment file not found: {}. Falling back to blank environment resources.", org::PathText(envpath));
             m_warnedUsingFallbackEnvironment = true;
         }
     }

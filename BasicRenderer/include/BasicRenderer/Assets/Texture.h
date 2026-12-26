@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -116,15 +117,15 @@ struct TextureSourceData {
 };
 
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromConditionedCacheFilePath(
-    const std::string& path,
+    const std::filesystem::path& path,
 	const std::string& reason = {});
 void ReleaseSharedProcessingPlaceholderTextures();
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromDDSFilePath(
-    const std::string& path,
+    const std::filesystem::path& path,
     bool preferSRGB,
     const std::string& reason = {});
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromFilePath(
-    const std::string& path,
+    const std::filesystem::path& path,
     bool preferSRGB,
     const std::string& reason = {});
 // Decodes an encoded image (DDS, HDR, TGA, or anything WIC reads) held in memory.

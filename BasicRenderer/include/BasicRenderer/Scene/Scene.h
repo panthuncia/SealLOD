@@ -20,6 +20,7 @@
 namespace org { class DynamicGloballyIndexedResource; }
 namespace br::import { struct ImportedAssetPayload; }
 class Material;
+class MeshInstance;
 
 class Scene {
 public:
@@ -74,6 +75,10 @@ public:
     void SetCamera(XMFLOAT3 pos, XMFLOAT3 lookAt, DirectX::XMFLOAT3 up, float fov, float aspect, float zNear, float zFar);
     // Changes the primary camera's lens in place, keeping its view and its renderer state.
     void SetCameraProjection(float fov, float aspect, float zNear, float zFar);
+    // The primary camera's next frame shares nothing with the one before (a cut): temporal passes start their history over. It
+    // travels with the camera's pose, so call it when setting the new one. Steps longer than br::render::kCameraCutDistance
+    // are taken as cuts without it; a changed field of view is never one.
+    void RequestHistoryReset();
     flecs::entity& GetPrimaryCamera();
     bool HasUsablePrimaryCamera() const;
     Components::Position& GetPrimaryCameraPosition();
@@ -131,6 +136,10 @@ private:
     void MakeNonResident();
     flecs::entity CreateLightECS(std::wstring name, Components::LightType type, DirectX::XMFLOAT3 position, DirectX::XMFLOAT3 color, float intensity, float range, float sourceRadius, DirectX::XMFLOAT3 direction, float innerConeAngle, float outerConeAngle, bool shadowCasting);
     void ActivateRenderable(flecs::entity& entity);
+    // What an active instance holds besides its mesh and its template row: the material use (br::render::MeshMaterialUse), and
+    // in it the draws CountDraws counted. Both are given back when the instance drops the use (MeshInstance::ReleaseResidency).
+    void AcquireMaterialUse(MeshInstance& meshInstance, const std::shared_ptr<Material>& material);
+    void CountDraws(MeshInstance& meshInstance);
     void ActivateLight(flecs::entity& entity);
     void ActivateCamera(flecs::entity& entity);
 
