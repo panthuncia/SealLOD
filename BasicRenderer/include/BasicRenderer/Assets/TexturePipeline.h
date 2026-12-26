@@ -3,7 +3,8 @@
 // The texture pipeline: the one way textures are loaded.
 //
 // A texture is requested from a source and a preparation, and loads as graph work
-// (src/Assets/Textures/Pipeline). A LoadOnly texture is decoded and uploaded as it is. A
+// (src/Assets/Textures/Pipeline). A LoadOnly texture is decoded and uploaded as it is (a
+// cut-out's missing mips are generated first, keeping its coverage). A
 // Processed one is looked up in the processed cache by the request's cache key: on a hit
 // its mip window uploads from the cache file; on a miss the source is decoded and processed
 // (CPU, GPU mips, BC7), shown from that result, and written to the cache in the background.
@@ -141,11 +142,12 @@ namespace br::textures
 	{
 		TextureSource source;
 		TexturePreparation preparation = TexturePreparation::Processed;
-		// Used by Processed (LoadOnly uses only maxMipLevels).
+		// Used by Processed (LoadOnly uses only maxMipLevels and, with generateMipMaps, alphaCoverageReference).
 		TextureProcessingSettings processing;
 		// Processed: stream the mip window by sampling feedback (off keeps every mip resident).
 		bool mipStreaming = true;
-		// LoadOnly: a source without a full mip chain gets one generated on the GPU at upload.
+		// LoadOnly: a source without a full mip chain gets one generated on the GPU at upload, or on the CPU when its mips
+		// keep a cut-out's coverage.
 		bool generateMipMaps = false;
 		bool preferSRGB = false;
 		bool allowRTV = false;
@@ -187,8 +189,8 @@ namespace br::textures
 	TextureConditionResult ConditionTextureOnCpu(const std::shared_ptr<TextureAsset>& texture);
 	// A pipeline texture's pixels as the renderer streams them, every mip on the CPU: its processed cache entry,
 	// conditioned on the calling thread first when it's missing (ConditionTextureOnCpu). A LoadOnly texture is its
-	// decoded source. For offline consumers that must see what the device samples (the opacity micromap bake). Throws
-	// on failure.
+	// decoded source, with the mips generated on the CPU. For offline consumers that must see what the device samples
+	// (the opacity micromap bake). Throws on failure.
 	[[nodiscard]] std::shared_ptr<TextureSourceData> LoadPreparedTextureOnCpu(const std::shared_ptr<TextureAsset>& texture);
 
 	// One level of an RGBA8 mip chain (sRGB or not, as the BC7 it encodes to; BC4 reads red, BC5 red and green), rows

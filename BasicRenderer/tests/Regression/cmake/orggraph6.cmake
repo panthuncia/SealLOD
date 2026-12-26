@@ -39,8 +39,8 @@ if(WIN32)
     endif()
     if(EXISTS "${BR_REGRESSION_ROOT}/BasicRenderer/WinPixEventRuntime.dll")
         add_custom_command(TARGET ${_regression_target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${BR_REGRESSION_ROOT}/BasicRenderer/WinPixEventRuntime.dll"
-                "$<TARGET_FILE_DIR:${_regression_target}>" VERBATIM)
+            COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:${_regression_target}>"
+                -P "${BR_REGRESSION_ROOT}/ORGModuleServices/cmake/StageFiles.cmake" "${BR_REGRESSION_ROOT}/BasicRenderer/WinPixEventRuntime.dll" VERBATIM)
     endif()
     add_test(NAME ${_regression_target} COMMAND ${_regression_target})
     set_tests_properties(${_regression_target} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)

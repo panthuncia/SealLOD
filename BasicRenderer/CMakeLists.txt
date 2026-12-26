@@ -1686,7 +1686,7 @@ if(EXISTS "${_br_tbbmalloc_dll}")
     foreach(_br_dxc_target ${BASICRENDERER_DEMO_TARGET} DxcCompileBench PipelineRecipeTests)
         if(TARGET ${_br_dxc_target})
             add_custom_command(TARGET ${_br_dxc_target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_br_tbbmalloc_dll}" "$<TARGET_FILE_DIR:${_br_dxc_target}>"
+                COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:${_br_dxc_target}>" -P "${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/StageFiles.cmake" "${_br_tbbmalloc_dll}"
                 VERBATIM)
         endif()
     endforeach()
@@ -2042,10 +2042,8 @@ endif()
 if(BASICRENDERER_ENABLE_NVPERF AND NVPERF_GRFX_HOST_DLL)
     add_custom_command(TARGET ${BASICRENDERER_DEMO_TARGET} POST_BUILD
         COMMENT "Copying NVIDIA Nsight Perf SDK host DLL"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${BASICRENDERER_DEMO_TARGET}>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:${BASICRENDERER_DEMO_TARGET}>" -P "${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/StageFiles.cmake"
             "${NVPERF_GRFX_HOST_DLL}"
-            "$<TARGET_FILE_DIR:${BASICRENDERER_DEMO_TARGET}>/nvperf_grfx_host.dll"
         VERBATIM
     )
 endif()
@@ -2327,9 +2325,9 @@ if(WIN32)
     foreach(_pipeline_runtime_dll WinPixEventRuntime.dll dxcompiler.dll dxil.dll hlsl.dll)
         if(EXISTS "${BASICRENDERER_SOURCE_ROOT}/${_pipeline_runtime_dll}")
             add_custom_command(TARGET PipelineRecipeTests POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:PipelineRecipeTests>" -P "${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/StageFiles.cmake"
                     "${BASICRENDERER_SOURCE_ROOT}/${_pipeline_runtime_dll}"
-                    "$<TARGET_FILE_DIR:PipelineRecipeTests>")
+                VERBATIM)
         endif()
     endforeach()
     set_tests_properties(PipelineRecipeTests PROPERTIES
@@ -2337,8 +2335,8 @@ if(WIN32)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_OUTPUT_ROOT}")
     if(BASICRENDERER_ENABLE_NVPERF AND NVPERF_GRFX_HOST_DLL)
         add_custom_command(TARGET PipelineRecipeTests POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NVPERF_GRFX_HOST_DLL}"
-                "$<TARGET_FILE_DIR:PipelineRecipeTests>"
+            COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:PipelineRecipeTests>" -P "${BASICRENDERER_REPO_ROOT}/ORGModuleServices/cmake/StageFiles.cmake"
+                "${NVPERF_GRFX_HOST_DLL}"
             VERBATIM)
     endif()
 endif()

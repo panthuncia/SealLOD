@@ -58,4 +58,22 @@ ScreenSpaceSubsurfaceProfile ScreenSpaceSubsurfaceUnpack(uint4 words)
     return p;
 }
 
+// The w of a pixel's moments: the frame's taps (at most 64) and the low 16 bits of the frame index, a whole number a float holds
+// exactly. The pass writes only subsurface pixels, so a texel can be older than last frame.
+float ScreenSpaceSubsurfacePackTaps(uint taps, uint frameIndex)
+{
+    return float(taps + 256u * (frameIndex & 0xffffu));
+}
+
+float ScreenSpaceSubsurfaceTaps(float packed)
+{
+    return float(uint(packed) & 0xffu);
+}
+
+// Whether the texel is last frame's.
+bool ScreenSpaceSubsurfaceIsLastFrame(float packed, uint frameIndex)
+{
+    return (uint(packed) >> 8) == ((frameIndex - 1u) & 0xffffu);
+}
+
 #endif // SCREEN_SPACE_SUBSURFACE_HLSLI

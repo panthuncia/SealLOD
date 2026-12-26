@@ -667,6 +667,17 @@ namespace USDLoader {
 			}
 		}
 
+		if (shader) {
+			for (const char* kind : { "lightingShader", "effectShader" }) {
+				const auto attributes = shader->find(kind);
+				if (attributes == shader->end() || !attributes->is_object()) continue;
+				const auto mode = attributes->find("textureClampMode");
+				if (mode != attributes->end() && mode->is_number_unsigned() && mode->get<std::uint64_t>() <= 3u) {
+					result.textureClampMode = mode->get<std::uint8_t>();
+				}
+			}
+		}
+
 		if (alpha) {
 			const uint32_t alphaFlags = alpha->value("flags", 0u);
 			const bool alphaBlend = (alphaFlags & 0x0001u) != 0u;
@@ -915,13 +926,14 @@ namespace USDLoader {
 	}
 
 	std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention,
-		bool preservePackedChannels, bool keepNormalAlpha, std::uint8_t alphaCoverageReference)
+		bool preservePackedChannels, bool keepNormalAlpha, std::uint8_t alphaCoverageReference, std::uint8_t textureClampMode)
 	{
 		return logicalPath + "|semantic:" + std::to_string(static_cast<uint32_t>(semantic)) +
 			(preferSRGB ? "|srgb" : "|linear") +
 			"|normalconv:" + std::to_string(static_cast<uint32_t>(normalConvention)) + (preservePackedChannels ? "|packed" : "") +
 			(keepNormalAlpha ? "|normalalpha" : "") +
-			(alphaCoverageReference != 0u ? "|coverage:" + std::to_string(alphaCoverageReference) : std::string());
+			(alphaCoverageReference != 0u ? "|coverage:" + std::to_string(alphaCoverageReference) : std::string()) +
+			(textureClampMode != 3u ? "|clamp:" + std::to_string(textureClampMode) : std::string());
 	}
 
 	std::shared_ptr<TextureAsset> LoadUsdTextureAsset(
@@ -932,14 +944,15 @@ namespace USDLoader {
 		NormalMapConvention normalConvention,
 		bool preservePackedChannels,
 		bool keepNormalAlpha,
-		std::uint8_t alphaCoverageReference)
+		std::uint8_t alphaCoverageReference,
+		std::uint8_t textureClampMode)
 	{
 		if (logicalPath.empty()) {
 			return nullptr;
 		}
 
 		const std::string cacheKey = BuildUsdTextureCacheKey(logicalPath, semantic, preferSRGB, normalConvention, preservePackedChannels,
-			keepNormalAlpha, alphaCoverageReference);
+			keepNormalAlpha, alphaCoverageReference, textureClampMode);
 		if (auto it = loadingCache.textureCache.find(cacheKey); it != loadingCache.textureCache.end()) {
 			return it->second;
 		}
@@ -970,6 +983,7 @@ namespace USDLoader {
 		request.processing.keepNormalAlpha = keepNormalAlpha;
 		request.processing.alphaCoverageReference = alphaCoverageReference;
 		request.preferSRGB = preferSRGB;
+		request.sampler = TextureClampModeSampler(textureClampMode);
 		request.debugName = logicalPath;
 		if (std::error_code ec; std::filesystem::is_regular_file(resolvedPath, ec)) {
 			request.source = br::textures::MakeFileTextureSource(resolvedPath);
@@ -995,6 +1009,7 @@ namespace USDLoader {
 
 	void LoadSourcePathTextureBinding(
 		TextureAndConstant& binding,
+		std::uint8_t textureClampMode,
 		const UsdStageRefPtr& stage,
 		TextureSemantic semantic,
 		bool preferSRGB,
@@ -1008,7 +1023,8 @@ namespace USDLoader {
 		if (binding.sourceColorSpace != TextureSourceColorSpace::Default) {
 			preferSRGB = binding.sourceColorSpace == TextureSourceColorSpace::Srgb;
 		}
-		binding.texture = LoadUsdTextureAsset(binding.sourcePath, stage, semantic, preferSRGB, normalConvention, false, keepNormalAlpha);
+		binding.texture = LoadUsdTextureAsset(binding.sourcePath, stage, semantic, preferSRGB, normalConvention, false, keepNormalAlpha, 0,
+			textureClampMode);
 	}
 
 	void KeepCutOutCoverage(MaterialDescription& result, const UsdStageRefPtr& stage)
@@ -1020,7 +1036,7 @@ namespace USDLoader {
 		}
 		const bool srgb = result.baseColor.sourceColorSpace != TextureSourceColorSpace::Raw;
 		if (auto texture = LoadUsdTextureAsset(result.baseColor.sourcePath, stage, TextureSemantic::BaseColor, srgb, NormalMapConvention::DirectX,
-				false, false, reference)) {
+				false, false, reference, MaterialTextureClampMode(result))) {
 			result.baseColor.texture = std::move(texture);
 		}
 	}
@@ -1031,44 +1047,47 @@ namespace USDLoader {
 			return;
 		}
 
+		const std::uint8_t clampMode = MaterialTextureClampMode(result);
 		// A Community Shaders PBR material's packed maps (OP11.5b, ApplyBrniflyCommunityShadersPbr), loaded as SARP's MaterialBridge
 		// loads them: the RMAOS as metallic-roughness and the feature maps as colour, every channel kept and linear, so each
 		// binding's channel reads the packed texel (a per-semantic load would keep one channel and read 0 for the others).
 		if (result.skyrimPbr) {
 			for (TextureAndConstant* packed : { &result.roughness, &result.metallic, &result.aoMap }) {
 				if (!packed->texture && !packed->sourcePath.empty()) {
-					packed->texture = LoadUsdTextureAsset(packed->sourcePath, stage, TextureSemantic::MetallicRoughness, false, NormalMapConvention::DirectX, true);
+					packed->texture = LoadUsdTextureAsset(packed->sourcePath, stage, TextureSemantic::MetallicRoughness, false, NormalMapConvention::DirectX, true,
+						false, 0, clampMode);
 				}
 			}
 			for (TextureAndConstant* packed : { &result.openPBRTextures.coatColor, &result.openPBRTextures.coatWeight, &result.openPBRTextures.fuzzColor,
 					 &result.openPBRTextures.fuzzWeight }) {
 				if (!packed->texture && !packed->sourcePath.empty()) {
-					packed->texture = LoadUsdTextureAsset(packed->sourcePath, stage, TextureSemantic::OpenPBRColor, false, NormalMapConvention::DirectX, true);
+					packed->texture = LoadUsdTextureAsset(packed->sourcePath, stage, TextureSemantic::OpenPBRColor, false, NormalMapConvention::DirectX, true, false, 0,
+						clampMode);
 				}
 			}
 		}
 
-		LoadSourcePathTextureBinding(result.baseColor, stage, TextureSemantic::BaseColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.baseColor, clampMode, stage, TextureSemantic::BaseColor, true, NormalMapConvention::DirectX);
 		KeepCutOutCoverage(result, stage);
-		LoadSourcePathTextureBinding(result.metallic, stage, TextureSemantic::Metallic, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.roughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.emissive, stage, TextureSemantic::Emissive, true, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.opacity, stage, TextureSemantic::Opacity, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.aoMap, stage, TextureSemantic::AO, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.heightMap, stage, TextureSemantic::Height, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.normal, stage, TextureSemantic::Normal, false, NormalMapConvention::DirectX, skyrim);
-		LoadSourcePathTextureBinding(result.openPBRTextures.coatColor, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.openPBRTextures.coatWeight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.openPBRTextures.coatRoughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzColor, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzWeight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzRoughness, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.skyrimTextures.softLight, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.skyrimTextures.environmentMask, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.skyrimTextures.innerLayer, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
-		LoadSourcePathTextureBinding(result.skyrimTextures.backlight, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.metallic, clampMode, stage, TextureSemantic::Metallic, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.roughness, clampMode, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.emissive, clampMode, stage, TextureSemantic::Emissive, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.opacity, clampMode, stage, TextureSemantic::Opacity, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.aoMap, clampMode, stage, TextureSemantic::AO, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.heightMap, clampMode, stage, TextureSemantic::Height, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.normal, clampMode, stage, TextureSemantic::Normal, false, NormalMapConvention::DirectX, skyrim);
+		LoadSourcePathTextureBinding(result.openPBRTextures.coatColor, clampMode, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.openPBRTextures.coatWeight, clampMode, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.openPBRTextures.coatRoughness, clampMode, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzColor, clampMode, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzWeight, clampMode, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.openPBRTextures.fuzzRoughness, clampMode, stage, TextureSemantic::Roughness, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.softLight, clampMode, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.environmentMask, clampMode, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.innerLayer, clampMode, stage, TextureSemantic::OpenPBRColor, true, NormalMapConvention::DirectX);
+		LoadSourcePathTextureBinding(result.skyrimTextures.backlight, clampMode, stage, TextureSemantic::OpenPBRScalar, false, NormalMapConvention::DirectX);
 		for (auto& additional : result.additionalTextures) {
-			LoadSourcePathTextureBinding(additional.binding, stage,
+			LoadSourcePathTextureBinding(additional.binding, clampMode, stage,
 				additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color, NormalMapConvention::DirectX);
 		}
 
@@ -1122,7 +1141,11 @@ namespace USDLoader {
 					stage,
 					TextureSemantic::Height,
 					false,
-					NormalMapConvention::DirectX);
+					NormalMapConvention::DirectX,
+					false,
+					false,
+					0,
+					MaterialTextureClampMode(result));
 			}
 
 			spdlog::info(
@@ -1358,6 +1381,7 @@ namespace USDLoader {
 			std::to_string(resolvedDesc.brniflyDecal ? 1 : 0) + "|" +
 			std::to_string(resolvedDesc.brniflyDynamicDecal ? 1 : 0) + "|" +
 			std::to_string(resolvedDesc.brniflyModelSpaceNormals ? 1 : 0) + "|" +
+			std::to_string(resolvedDesc.textureClampMode) + "|" +
 			std::to_string(resolvedDesc.geometricDisplacementOptIn ? 1 : 0) + "|" +
 			std::to_string(static_cast<std::uint32_t>(resolvedDesc.objectSurfaceSamplingMode)) + "|" +
 			std::to_string(resolvedDesc.objectSurfaceUseTriplanarProjection ? 1 : 0) + "|" +

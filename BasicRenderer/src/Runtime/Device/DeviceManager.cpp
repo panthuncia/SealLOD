@@ -353,6 +353,13 @@ void DeviceManager::Cleanup() {
     }
 }
 
+void DeviceManager::DisableCLodRayTracing(std::string reason) {
+    if (!m_clodRayTracingSupported) return;
+    m_clodRayTracingSupported = false;
+    spdlog::warn("DeviceManager clustered ray tracing turned off: {}", reason);
+    if (m_pathTracingUnsupportedReason.empty()) m_pathTracingUnsupportedReason = std::move(reason);
+}
+
 void DeviceManager::CheckGPUFeatures() {
     m_meshShadersSupported = false;
     m_rayTracingFeatures = {};

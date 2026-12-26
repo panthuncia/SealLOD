@@ -1499,7 +1499,7 @@ struct GltfSceneDescriber {
         // transmissionFactor x transmissionTexture.r. Transmission is never alpha: the surface keeps its coverage. Volume's
         // attenuationColor at attenuationDistance is the absorption sigma_a = -ln(color) / distance in metres; infinite distance
         // absorbs nothing. thicknessFactor 0 is a thin-walled surface. Volume without transmission does nothing, as the extension
-        // says. thicknessTexture is not read: the path tracer has the geometry, raster takes thicknessFactor alone.
+        // says. Raster's thickness is thicknessFactor x thicknessTexture.g; the path tracer has the geometry.
         if (const json* transmission = unlit ? nullptr : extension("KHR_materials_transmission")) {
             const float weight = std::clamp(transmission->value("transmissionFactor", 0.0f), 0.0f, 1.0f);
             if (weight > 0.0f || transmission->contains("transmissionTexture")) {
@@ -1519,7 +1519,11 @@ struct GltfSceneDescriber {
                     g.attenuationDistance = absorbs ? distance : 0.0f;
                     g.thicknessFactor = volume->value("thicknessFactor", 0.0f);
                     g.thinWalled = g.thicknessFactor <= 0.0f;
-                    if (volume->contains("thicknessTexture")) notRead.push_back("KHR_materials_volume.thicknessTexture");
+                    if (!g.thinWalled && volume->contains("thicknessTexture")) {
+                        const json& info = (*volume)["thicknessTexture"];
+                        bind(g.thicknessTexture, info, Texture(info.at("index").get<size_t>(), false, TextureSemantic::OpenPBRScalar, true),
+                            org::materials::graph::ColorSpace::Data, { 1, 1, 2, 3 });
+                    }
                 }
                 // KHR_materials_dispersion (OP10.9, lifting OP9 Q3's refusal: owner Q7): 20 / V_d, on the transmission.
                 if (const json* dispersion = extension("KHR_materials_dispersion")) {

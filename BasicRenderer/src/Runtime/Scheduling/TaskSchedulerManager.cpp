@@ -1105,13 +1105,15 @@ bool TaskSchedulerManager::ScheduleAfter(const TaskScope& scope, std::chrono::st
     TaskLane lane, TaskDomain domain, std::string_view name, std::function<void(const TaskContext&)>&& body) {
     if (!m_runtimeState || !scope.m_state || !scope.m_state->accepting.load()) return false;
     {
-        // Again, under the lock Cancel takes its count of delayed tasks with: a task counted after that would hold the scope's Wait.
-        std::lock_guard lock(scope.m_state->mutex);
-        if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
-        ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding;
-    }
-    {
         std::lock_guard lock(m_runtimeState->timerMutex);
+        // Cleanup drops the timers once the timer thread ended: a later one would never run, and would hold the scope's Wait.
+        if (m_runtimeState->stopping.load(std::memory_order_relaxed)) return false;
+        {
+            // Again, under the lock Cancel takes its count of delayed tasks with: a task counted after that would hold the scope's Wait.
+            std::lock_guard scopeLock(scope.m_state->mutex);
+            if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
+            ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding;
+        }
         TaskTraceMetadata trace{};
         std::uint64_t traceTaskID = 0;
         if (TaskTraceActive()) {
@@ -1129,13 +1131,15 @@ bool TaskSchedulerManager::ScheduleBlockingIoAfter(const TaskScope& scope, std::
     TaskDomain domain, std::string_view name, std::function<void(const TaskContext&)>&& operation) {
     if (!m_runtimeState || !scope.m_state || !scope.m_state->accepting.load()) return false;
     {
-        // Again, under the lock Cancel takes its count of delayed tasks with: a task counted after that would hold the scope's Wait.
-        std::lock_guard lock(scope.m_state->mutex);
-        if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
-        ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding;
-    }
-    {
         std::lock_guard lock(m_runtimeState->timerMutex);
+        // Cleanup drops the timers once the timer thread ended: a later one would never run, and would hold the scope's Wait.
+        if (m_runtimeState->stopping.load(std::memory_order_relaxed)) return false;
+        {
+            // Again, under the lock Cancel takes its count of delayed tasks with: a task counted after that would hold the scope's Wait.
+            std::lock_guard scopeLock(scope.m_state->mutex);
+            if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
+            ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding;
+        }
         m_runtimeState->timers.push({ std::chrono::steady_clock::now() + delay, ++m_runtimeState->nextTimer,
             { scope.m_state, TaskLane::Background, domain, std::string(name), std::move(operation),
                 std::chrono::steady_clock::now(), {}, 0 }, true });
@@ -1147,9 +1151,16 @@ bool TaskSchedulerManager::SubmitBlockingIo(const TaskScope& scope, TaskDomain d
     std::function<void(const TaskContext&)>&& operation, TaskLane continuationLane,
     std::function<void(const TaskContext&)>&& continuation) {
     if (!m_runtimeState || !scope.m_state || !scope.m_state->accepting.load()) return false;
-    { std::lock_guard lock(scope.m_state->mutex); ++scope.m_state->outstanding; }
     {
         std::lock_guard lock(m_runtimeState->blockingMutex);
+        // The blocking threads run what is queued when Cleanup stops them, and end: nothing would run a later operation.
+        if (m_runtimeState->stopping.load(std::memory_order_relaxed)) return false;
+        {
+            // Again, under the lock Wait reads the count with: an operation counted after a Cancel and Wait would outlive the scope's owner.
+            std::lock_guard scopeLock(scope.m_state->mutex);
+            if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
+            ++scope.m_state->outstanding;
+        }
         m_runtimeState->blockingQueue.push_back({ scope.m_state, domain, std::string(name), std::move(operation), continuationLane, std::move(continuation) });
     }
     m_runtimeState->blockingCv.notify_one(); return true;

@@ -1495,6 +1495,17 @@ TextureProcessingManager::ProcessedSource TextureProcessingManager::Process(
 	};
 }
 
+std::shared_ptr<TextureSourceData> TextureProcessingManager::WithCoverageMips(
+	const std::shared_ptr<TextureSourceData>& source, const TextureFileMeta& meta)
+{
+	if (!source || source->hasFullMipChain || IsSourceBlockCompressed(*source)) return source;
+	ScratchImage image;
+	if (FAILED(InitializeScratchImageFromSource(*source, image))) {
+		throw std::runtime_error("TextureProcessingManager: failed to initialize working scratch image");
+	}
+	return BuildSourceDataFromScratchImage(GenerateProcessedMipChain(image, meta, 0u));
+}
+
 std::shared_ptr<TextureSourceData> TextureProcessingManager::FinalizeOnCpu(
 	const std::shared_ptr<TextureSourceData>& prepared, const TextureFileMeta& meta)
 {

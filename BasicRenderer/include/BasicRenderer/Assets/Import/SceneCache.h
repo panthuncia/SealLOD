@@ -77,7 +77,8 @@ namespace br::import
 	// 12: KHR_materials_transmission's texture, KHR_materials_volume's thickness and KHR_materials_dispersion in them (OP10.9).
 	// 13: a cut-out's base colour texture states the alpha it is tested against (SceneCacheTexture::alphaCoverageReference).
 	// 14: KHR_materials_ior's 0 as an infinite index (kGltfInfiniteIor), not 1; image files as decoded paths, not URIs.
-	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 14;
+	// 15: KHR_materials_volume's thicknessTexture.
+	inline constexpr std::uint32_t kSceneCacheMaterialVersion = 15;
 
 	struct SceneCacheMaterial
 	{

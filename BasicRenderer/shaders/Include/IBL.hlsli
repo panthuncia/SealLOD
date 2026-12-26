@@ -110,7 +110,7 @@ float3 prefilteredRadianceAnisotropic(float3 t, float3 b, float3 n, float3 v, fl
 {
     const float3 wo = float3(dot(v, t), dot(v, b), dot(v, n));
 #ifdef IBL_ANISOTROPIC_REFERENCE
-    // A brute-force reference for the taps (W171), off by default: 1024 stratified samples of the lobe's visible normals
+    // A brute-force reference for the taps, off by default: 1024 stratified samples of the lobe's visible normals
     // (Heitz 2018), each a lookup of the probe's roughness-1/11 mip, weighted by G1(l) (the lobe's l-density over the VNDF's
     // h-density; F is left to the albedo, as the split sum leaves it). Define it for every lighting shader, then preprocess.
     {

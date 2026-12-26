@@ -184,6 +184,7 @@ bool SyncRenderableDerivedStateForBulk(
 
     if (signatureChanged) {
         auto renderable = dst.get<Components::RenderableObject>();
+        renderable.perObjectCB.objectFlags = dst.has<Components::SkipShadowPass>() ? OBJECT_FLAG_SKIP_SHADOW_PASS : 0u;
         objectBuildInfo = { renderable.perObjectCB, meshInstances, instanceTransforms };
         dst.set<RenderableSignature>(newSignature);
     }

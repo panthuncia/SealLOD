@@ -1339,6 +1339,14 @@ std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCache
 }
 }
 
+std::shared_ptr<org::Sampler> TextureClampModeSampler(std::uint8_t textureClampMode)
+{
+	if ((textureClampMode & 3u) == 3u) return nullptr;
+	rhi::SamplerDesc desc = org::Sampler::GetDefaultSampler()->GetDesc();
+	SetTextureClampMode(desc, textureClampMode);
+	return org::Sampler::CreateSampler(desc);
+}
+
 std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromConditionedCacheFilePath(
 	const std::filesystem::path& path,
 	const std::string& reason)

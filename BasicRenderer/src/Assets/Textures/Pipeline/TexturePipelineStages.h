@@ -16,6 +16,10 @@ namespace br::textures
 	// The processing description of a request; it keys the processed cache.
 	TextureFileMeta TextureProcessingMeta(const TextureRequest& request);
 
+	// What a LoadOnly request uploads: its decoded source, with coverage-keeping mips when it asks for them (generateMipMaps
+	// and processing.alphaCoverageReference).
+	std::shared_ptr<TextureSourceData> DecodeLoadOnlyTexture(const TextureRequest& request);
+
 	// Who loads LoadTexture's textures: the texture streaming manager, while it runs.
 	using TextureLoader = std::function<void(const std::shared_ptr<TextureAsset>&, std::function<void(bool)>)>;
 	void SetTextureLoader(TextureLoader loader);

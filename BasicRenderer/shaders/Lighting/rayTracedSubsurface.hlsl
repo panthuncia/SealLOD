@@ -221,6 +221,7 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
         untraced.weight = 0.0f;
         untraced.depth = depth;
         untraced.normal = shadingNormal;
+        untraced.frame = perFrame.frameIndex;
         reservoirs[index] = RtSubsurfacePackReservoir(untraced);
         signal[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.5f);
         return;
@@ -280,7 +281,7 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     const int2 neighbour = RtSubsurfacePreviousPixel(id.xy, resolution) + int2(min(int(pick.x * 3.0f), 2) - 1, min(int(pick.y * 3.0f), 2) - 1);
     if (all(neighbour >= 0) && all(neighbour < int2(resolution))) {
         const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(previous[uint(neighbour.y) * perFrame.screenResX + uint(neighbour.x)]);
-        if (RtSubsurfaceSimilar(r, depth, storedNormal) && r.weight > 0.0f && isfinite(r.weight) && r.direction.z > 0.0f) {
+        if (RtSubsurfaceSimilar(r, depth, storedNormal, perFrame.frameIndex) && r.weight > 0.0f && isfinite(r.weight) && r.direction.z > 0.0f) {
             const CLodRtHit exit = RtSubsurfaceTraceInside(scene, inside, -(t * r.direction.x + b * r.direction.y + n * r.direction.z), inset, 1.0e20f);
             const float target = RtSubsurfaceTarget(r.direction.z, exit.hit, exit.t, sigmaT, q);
             const float reused = target * r.weight;
@@ -299,6 +300,7 @@ void RtSubsurfaceTracePixel(uint2 id, bool trace)
     stored.weight = W;
     stored.depth = depth;
     stored.normal = storedNormal;
+    stored.frame = perFrame.frameIndex;
     reservoirs[index] = RtSubsurfacePackReservoir(stored);
 
     // ---- The estimate: one branch, the profile's (probability P) or the traced orders'.

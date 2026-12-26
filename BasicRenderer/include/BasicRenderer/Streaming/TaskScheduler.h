@@ -156,6 +156,8 @@ public:
     // offline compile) keeps arena tasks of the lower lanes from starting, ScheduleAfter's included.
     bool ScheduleBlockingIoAfter(const TaskScope&, std::chrono::steady_clock::duration, TaskDomain,
         std::string_view, std::function<void(const TaskContext&)>&& blockingOperation);
+    // On a blocking I/O thread, then the continuation in the lane. False, and neither runs, for a cancelled scope and once
+    // Cleanup stops the blocking threads. What was queued by then still runs, and Cleanup waits for it.
     bool SubmitBlockingIo(const TaskScope&, TaskDomain, std::string_view,
         std::function<void(const TaskContext&)>&& blockingOperation, TaskLane continuationLane,
         std::function<void(const TaskContext&)>&& continuation);

@@ -95,7 +95,7 @@ void RtSubsurfaceResolveCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 g
         const float w = (o.x ? f.x : 1.0f - f.x) * (o.y ? f.y : 1.0f - f.y);
         const RtSubsurfaceReservoir r = RtSubsurfaceUnpackReservoir(previous[uint(back.y) * perFrame.screenResX + uint(back.x)]);
         const float4 h = previousHistory[uint2(back)];
-        if (w > 0.0f && RtSubsurfaceSimilar(r, here.depth, here.normal) && all(isfinite(h)) && h.a >= 1.0f) {
+        if (w > 0.0f && RtSubsurfaceSimilar(r, here.depth, here.normal, perFrame.frameIndex) && all(isfinite(h)) && h.a >= 1.0f) {
             held += h * w;
             heldWeight += w;
         }

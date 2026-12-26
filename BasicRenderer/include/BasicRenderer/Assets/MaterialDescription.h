@@ -212,6 +212,8 @@ struct MaterialDescription {
 	bool brniflyDynamicDecal = false;
 	bool brniflyModelSpaceNormals = false;
 	bool heightMapFromBaseColorAlpha = false;
+	// How the material's textures repeat, a NIF shader property's TexClampMode: bit 1 set wraps u, bit 0 set wraps v, clear clamps.
+	std::uint8_t textureClampMode = 3;
 	ObjectSurfaceSamplingMode objectSurfaceSamplingMode = ObjectSurfaceSamplingMode::None;
 	bool objectSurfaceUseTriplanarProjection = false;
 	bool objectSurfaceUseTripleTapStochastic = false;
@@ -244,6 +246,11 @@ struct MaterialDescription {
     // without one. Not serialized with the description: the payload and the manifest store it in the Skyrim source.
     std::shared_ptr<const org::materials::skyrim::CommunityShadersPbrInputs> skyrimPbr;
 };
+
+// The clamp mode the material's textures are sampled with. A surface projected or offset in object space needs them to repeat.
+inline std::uint8_t MaterialTextureClampMode(const MaterialDescription& desc) {
+    return desc.objectSurfaceUseTriplanarProjection || desc.objectSurfaceUseTripleTapStochastic ? std::uint8_t{ 3 } : desc.textureClampMode;
+}
 
 inline OpenPBRMaterialParameters TranslateLegacyMaterialDescriptionToOpenPBR(const MaterialDescription& desc) {
     OpenPBRMaterialParameters result = {};

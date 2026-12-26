@@ -44,6 +44,7 @@ void Renderer::RunRenderResourceSyncStage() {
         Components::ObjectDrawInfo* drawInfo;
         Components::MeshInstances* meshInstances;
         const Components::InstanceTransforms* instanceTransforms;
+        bool skipShadowPass;
     };
     std::vector<ObjectSyncItem> objectItems;
     {
@@ -60,7 +61,8 @@ void Renderer::RunRenderResourceSyncStage() {
                         &objects[i],
                         &drawInfos[i],
                         &meshInstances[i],
-                        it.entity(i).try_get<Components::InstanceTransforms>()
+                        it.entity(i).try_get<Components::InstanceTransforms>(),
+                        it.entity(i).has<Components::SkipShadowPass>()
                     });
                 }
             }
@@ -128,6 +130,7 @@ void Renderer::RunRenderResourceSyncStage() {
                 auto* worldMatrix = item.worldMatrix;
                 auto* object = item.object;
                 auto* drawInfo = item.drawInfo;
+                const unsigned int shadowFlag = item.skipShadowPass ? OBJECT_FLAG_SKIP_SHADOW_PASS : 0u;
                 const auto computeNormalMatrix = [](const XMMATRIX& modelMatrix) {
                     const XMMATRIX upperLeft3x3 = XMMatrixSet(
                         XMVectorGetX(modelMatrix.r[0]), XMVectorGetY(modelMatrix.r[0]), XMVectorGetZ(modelMatrix.r[0]), 0.0f,
@@ -202,7 +205,7 @@ void Renderer::RunRenderResourceSyncStage() {
                         }
                         perObject.modelInverseMatrix = XMMatrixInverse(nullptr, instanceTransform.matrix);
                         const XMVECTOR det = XMMatrixDeterminant(instanceTransform.matrix);
-                        perObject.objectFlags = (XMVectorGetX(det) < 0.0f) ? OBJECT_FLAG_REVERSE_WINDING : 0u;
+                        perObject.objectFlags = shadowFlag | ((XMVectorGetX(det) < 0.0f) ? OBJECT_FLAG_REVERSE_WINDING : 0u);
                         writeRow(rowIndex, perObject);
                     }
                     if (!item.instanceTransforms->transforms.empty()) {
@@ -215,7 +218,7 @@ void Renderer::RunRenderResourceSyncStage() {
                     object->perObjectCB.modelMatrix = worldMatrix->matrix;
                     object->perObjectCB.modelInverseMatrix = XMMatrixInverse(nullptr, worldMatrix->matrix);
                     const XMVECTOR det = XMMatrixDeterminant(worldMatrix->matrix);
-                    object->perObjectCB.objectFlags = (XMVectorGetX(det) < 0.0f) ? OBJECT_FLAG_REVERSE_WINDING : 0u;
+                    object->perObjectCB.objectFlags = shadowFlag | ((XMVectorGetX(det) < 0.0f) ? OBJECT_FLAG_REVERSE_WINDING : 0u);
                     writeRow(0, object->perObjectCB);
                 }
             });

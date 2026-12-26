@@ -349,6 +349,7 @@ public:
         material->SetLogicalTextureSourcePaths(desc);
         material->m_additionalTextures = desc.additionalTextures;
         material->m_skyrimTextures = desc.skyrimTextures;
+        material->m_textureClampMode = desc.textureClampMode;
         material->m_skyrimShader = desc.skyrimShader;
         material->m_skyrimPbr = desc.skyrimPbr;
         material->RecordProgramSource(desc);
@@ -491,6 +492,7 @@ private:
     OpenPBRTextureBindings m_openPBRTextures = {};
     std::vector<MaterialAdditionalTexture> m_additionalTextures;
     SkyrimTextureBindings m_skyrimTextures; // the description's Skyrim slots (OP11.4b), for ToCacheDescription
+    std::uint8_t m_textureClampMode = 3; // MaterialDescription::textureClampMode, for ToCacheDescription
     std::shared_ptr<const org::materials::skyrim::ShaderInputs> m_skyrimShader;
     std::shared_ptr<const org::materials::skyrim::CommunityShadersPbrInputs> m_skyrimPbr; // MaterialDescription::skyrimPbr
     bool m_brniflyVertexAlpha = false;

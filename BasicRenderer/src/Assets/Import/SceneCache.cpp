@@ -105,6 +105,7 @@ namespace br::import
 			v("iridescenceTexture", g.iridescenceTexture); v("iridescenceThicknessTexture", g.iridescenceThicknessTexture);
 			v("anisotropyTexture", g.anisotropyTexture); v("diffuseTransmissionTexture", g.diffuseTransmissionTexture);
 			v("diffuseTransmissionColorTexture", g.diffuseTransmissionColorTexture); v("transmissionTexture", g.transmissionTexture);
+			v("thicknessTexture", g.thicknessTexture);
 		}
 
 		json Material(const SceneCacheMaterial& material)

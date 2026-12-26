@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -59,6 +60,10 @@ struct ReadbackCaptureResult {
 
 using ReadbackCaptureCallback = std::function<void(ReadbackCaptureResult&&)>;
 
+// Set once a frame has taken the request to copy for it. Until the graph has the request's copy pass no frame does, and the first one
+// that can takes every request made meanwhile. Null for a request that was refused.
+using ReadbackCaptureTaken = std::shared_ptr<const std::atomic<bool>>;
+
 // The anchor name of an after-graph capture.
 inline constexpr const char* kReadbackAfterGraph = "__rg_end__";
 // The prefix of an anchor that captures before the named pass ("before:UpscalingPass").
@@ -73,7 +78,7 @@ public:
 	// A graph resource by its identifier, after a named pass. The copy reads whatever the identifier names in the graph that
 	// runs, so the capture survives the rebuild that its new site causes (a rebuild makes new graph-owned resources, and
 	// a request holding the old resource would copy memory the new graph aliases elsewhere). Prefer this for graph resources.
-	virtual void RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier, const org::RangeSpec& range,
+	virtual ReadbackCaptureTaken RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier, const org::RangeSpec& range,
 		ReadbackCaptureCallback callback) = 0;
 	void RequestReadbackCaptureAfterGraph(org::Resource* resource, const org::RangeSpec& range, ReadbackCaptureCallback callback,
 		org::QueueKind preferredQueueKind = org::QueueKind::Graphics) {

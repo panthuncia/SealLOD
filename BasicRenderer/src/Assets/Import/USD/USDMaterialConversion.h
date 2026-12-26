@@ -79,11 +79,12 @@ namespace USDLoader {
     // maps; OP11.5b), not the semantic's reduced format.
     std::string BuildUsdTextureCacheKey(const std::string& logicalPath, TextureSemantic semantic, bool preferSRGB,
         NormalMapConvention normalConvention, bool preservePackedChannels = false, bool keepNormalAlpha = false,
-        std::uint8_t alphaCoverageReference = 0);
-    // keepNormalAlpha and alphaCoverageReference: TextureProcessingSettings' (Assets/Texture.h).
+        std::uint8_t alphaCoverageReference = 0, std::uint8_t textureClampMode = 3);
+    // keepNormalAlpha and alphaCoverageReference: TextureProcessingSettings' (Assets/Texture.h). textureClampMode:
+    // MaterialDescription's.
     std::shared_ptr<TextureAsset> LoadUsdTextureAsset(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage,
         TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention, bool preservePackedChannels = false,
-        bool keepNormalAlpha = false, std::uint8_t alphaCoverageReference = 0);
+        bool keepNormalAlpha = false, std::uint8_t alphaCoverageReference = 0, std::uint8_t textureClampMode = 3);
     std::string NormalizeObjectReyesWhitelistPath(std::string_view path);
     bool MaterialUsesWhitelistedTexture(const MaterialDescription& desc,
         const std::vector<std::string>& textureWhitelist);

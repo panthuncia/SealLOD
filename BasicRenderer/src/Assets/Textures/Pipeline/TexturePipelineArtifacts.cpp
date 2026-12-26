@@ -141,7 +141,7 @@ ArtifactBuildResult BuildTextureProcessed(const ArtifactBuildContext& context) {
         }
 
         if (input->request->preparation == br::textures::TexturePreparation::LoadOnly) {
-            return ProcessedReady(input->cacheKey, br::textures::DecodeTextureSource(*input->request), {});
+            return ProcessedReady(input->cacheKey, br::textures::DecodeLoadOnlyTexture(*input->request), {});
         }
 
         // A provided texture that needs no processing has no cache entry: its shape is all this step makes.
@@ -290,7 +290,7 @@ ArtifactBuildResult BuildTextureResidency(const ArtifactBuildContext& context) {
             // Loaded as it is, and its pixels are dropped after the upload. Residency can be built again for the same
             // processed texture (an environment switched away and back asks for its cached textures anew), and then
             // the source is decoded again: with nothing left to load, the environment failed and stayed blank (BF-13).
-            if (!data) return adopt(UploadWindow(*factory, *texture, request, br::textures::DecodeTextureSource(request)));
+            if (!data) return adopt(UploadWindow(*factory, *texture, request, br::textures::DecodeLoadOnlyTexture(request)));
             auto result = adopt(UploadWindow(*factory, *texture, request, data));
             std::lock_guard lock(processed->result->mutex);
             processed->result->data.reset();

@@ -558,9 +558,58 @@ void ObjectManager::StopDesiredBufferStatePublish() {
 	m_rendererStateRequests = nullptr;
 }
 
+std::uint64_t ObjectManager::BufferRevisionLocked(std::uint64_t variant, std::uint64_t writeSequence) const {
+	const auto failed = m_failedBufferBuilds.find(variant);
+	return (std::max<std::uint64_t>)(writeSequence, 1u) + (failed != m_failedBufferBuilds.end() ? failed->second : 0u);
+}
+
+bool ObjectManager::RetireFailedBufferStateLocked() {
+	const auto now = std::chrono::steady_clock::now();
+	const auto ended = [this](const br::render::ArtifactVersionHandle& handle) {
+		if (!handle) return false;
+		const auto readiness = m_rendererStateRequests->Snapshot(handle.version).readiness;
+		return readiness == br::render::ArtifactReadiness::Failed ||
+			readiness == br::render::ArtifactReadiness::Cancelled ||
+			readiness == br::render::ArtifactReadiness::Superseded;
+	};
+	const auto activeRevision = m_activeObjectBufferStateRevision.load(std::memory_order_acquire);
+	if (m_objectBufferStateRevision != 0 && activeRevision == m_objectBufferStateRevision) m_failedObjectBufferRoots = 0;
+	if (activeRevision >= m_objectBufferStateRevision || !ended(m_objectBufferStateVersion)) return now >= m_objectBufferRetryAt;
+
+	// The root may have failed because a version it depends on did.
+	const auto retire = [&](std::uint64_t variant, br::render::ArtifactVersionID& version, br::render::ArtifactVersionHandle& handle) {
+		if (!ended(handle)) return;
+		++m_failedBufferBuilds[variant];
+		version = {};
+		handle = {};
+	};
+	for (auto& binding : m_graphBufferBindings) retire(binding.catalogVariant, binding.submittedVersion, binding.submittedHandle);
+	retire(br::render::kObjectVisibilityGenerationVariant, m_visibilityGenerationSubmittedVersion, m_visibilityGenerationSubmittedHandle);
+	retire(br::render::kObjectSkinnedPlacementVariant, m_skinnedPlacementSubmittedVersion, m_skinnedPlacementSubmittedHandle);
+	retire(br::render::kObjectActiveSkinnedPlacementVariant, m_activeSkinnedPlacementSubmittedVersion,
+		m_activeSkinnedPlacementSubmittedHandle);
+	if (ended(m_geometryCoverageGate)) {
+		m_geometryCoverageGate = {};
+		++m_geometryCoverageGateRevision;
+	}
+	// Doubles up to 4 s: a failure that persists must not cost a full build every frame.
+	const auto delay = std::chrono::milliseconds(250) * (1u << (std::min)(m_failedObjectBufferRoots, 4u));
+	++m_failedObjectBufferRoots;
+	m_objectBufferRetryAt = now + delay;
+	spdlog::warn("Object buffer state revision {} failed to build ({} in a row); building it again in {} ms",
+		m_objectBufferStateRevision, m_failedObjectBufferRoots, delay.count());
+	// Without a root nothing depends on the failed versions: static cuts and the indirect state wait for the next one.
+	m_objectBufferStateVersion = {};
+	m_objectBufferCutVersions.clear();
+	m_objectBufferFingerprint = 0;
+	m_objectBufferGraphDirty.store(true, std::memory_order_release);
+	return false;
+}
+
 std::uint64_t ObjectManager::PublishDesiredBufferState() {
 	if (!m_rendererStateRequests || !m_uploadService || m_graphBufferBindings.empty()) return 0;
 	std::lock_guard graphStateLock(m_objectBufferGraphStateMutex);
+	if (!RetireFailedBufferStateLocked()) return m_objectBufferStateRevision;
 	// The versioned journals are the desired-state mailbox. Keep at most one
 	// coherent DrawRecords root awaiting its immediate indirect consumer at a
 	// time; mutations arriving in that interval remain coalesced in the journals.
@@ -579,7 +628,7 @@ std::uint64_t ObjectManager::PublishDesiredBufferState() {
 	// the complete current image. Once a data-bearing cut has been submitted,
 	// retain the strict one-root-at-a-time consumer gate.
 	if (m_objectBufferSubmittedMutationGeneration != 0 &&
-		m_objectBufferStateRevision != 0 &&
+		m_objectBufferStateVersion &&
 		m_activeObjectBufferStateRevision.load(std::memory_order_acquire) <
 		m_objectBufferStateRevision) {
 		m_objectBufferGraphDirty.store(true, std::memory_order_release);
@@ -628,7 +677,7 @@ std::uint64_t ObjectManager::PublishDesiredBufferState() {
 	for (std::size_t bindingIndex = 0; bindingIndex < m_graphBufferBindings.size(); ++bindingIndex) {
 		auto& binding = m_graphBufferBindings[bindingIndex];
 		const auto& capture = snapshotCut->buffers[bindingIndex];
-		const auto revision = (std::max<std::uint64_t>)(capture.writeSequence, 1u);
+		const auto revision = BufferRevisionLocked(binding.catalogVariant, capture.writeSequence);
 		desiredRevisions[bindingIndex] = revision;
 		if (binding.submittedVersion.revision != revision) {
 			auto input = std::make_shared<br::render::VersionedGpuBufferBuildInput>();
@@ -658,7 +707,7 @@ std::uint64_t ObjectManager::PublishDesiredBufferState() {
 	// states timing-dependent.
 	const auto& visibilityCapture = snapshotCut->visibility;
 	const auto visibilityRevision =
-		(std::max<std::uint64_t>)(visibilityCapture.writeSequence, 1u);
+		BufferRevisionLocked(br::render::kObjectVisibilityGenerationVariant, visibilityCapture.writeSequence);
 	const br::render::ArtifactKey visibilityKey{
 		br::render::ArtifactKind::BufferVersion, 0x4f424a4255460000ull,
 		br::render::kObjectVisibilityGenerationVariant };
@@ -714,7 +763,7 @@ std::uint64_t ObjectManager::PublishDesiredBufferState() {
 		std::uint64_t variant, std::uint32_t stride, std::string_view debugName,
 		const std::shared_ptr<br::render::VersionedGpuBufferBackingPool>& backingPool,
 		br::render::ArtifactVersionID& submittedVersion, br::render::ArtifactVersionHandle& submittedHandle) {
-		const auto revision = (std::max<std::uint64_t>)(capture.writeSequence, 1u);
+		const auto revision = BufferRevisionLocked(variant, capture.writeSequence);
 		if (submittedVersion.revision == revision) return true;
 		auto input = std::make_shared<br::render::VersionedGpuBufferBuildInput>();
 		input->uploadOwner = m_uploadService;
@@ -773,7 +822,7 @@ std::uint64_t ObjectManager::PublishDesiredBufferState() {
 			gateInput->coverage = coverage;
 			gateInput->resident = m_residentGeometryCoverage;
 			const auto gate = m_rendererStateRequests->RequestExact(
-				{ br::render::ArtifactKind::GeometryCoverageGate, coverage, 0 }, 1u, {},
+				{ br::render::ArtifactKind::GeometryCoverageGate, coverage, 0 }, m_geometryCoverageGateRevision, {},
 				br::render::ArtifactPayload::Make<br::render::GeometryCoverageGateInput>(std::move(gateInput)),
 				coverage);
 			if (!gate) {
@@ -813,7 +862,7 @@ std::uint64_t ObjectManager::PublishDesiredBufferState() {
 		std::uint64_t variant, std::uint32_t stride) {
 		rootInput->buffers.push_back({
 			{ br::render::ArtifactKind::BufferVersion, 0x4f424a4255460000ull, variant },
-			(std::max<std::uint64_t>)(capture.writeSequence, 1u), stride, variant });
+			BufferRevisionLocked(variant, capture.writeSequence), stride, variant });
 		requirements.push_back(br::render::Exact(
 			version, br::render::ArtifactReadiness::UploadSubmitted));
 	};
@@ -1748,7 +1797,8 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 				perObject.prevModelMatrix = transform.matrix;
 				perObject.modelInverseMatrix = DirectX::XMMatrixInverse(nullptr, transform.matrix);
 				const auto determinant = DirectX::XMMatrixDeterminant(transform.matrix);
-				perObject.objectFlags = (DirectX::XMVectorGetX(determinant) < 0.0f) ? OBJECT_FLAG_REVERSE_WINDING : 0u;
+				perObject.objectFlags = (perObject.objectFlags & ~OBJECT_FLAG_REVERSE_WINDING) |
+					((DirectX::XMVectorGetX(determinant) < 0.0f) ? OBJECT_FLAG_REVERSE_WINDING : 0u);
 				perObjectCBs.push_back(perObject);
 				normalMatrices.push_back(ComputeNormalMatrixStorage(transform.matrix));
 			}

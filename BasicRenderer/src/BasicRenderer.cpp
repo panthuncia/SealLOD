@@ -1131,7 +1131,7 @@ public:
             std::scoped_lock lock(job->mutex);
             if (job->state == State::Published || job->state == State::Failed) continue;
             if (now >= job->deadline) {
-                if (job->state == State::Reading) Fail(*job, "timed out waiting for the readback");
+                if (job->state == State::Reading || job->outstanding > 0u) Fail(*job, "timed out waiting for the readback");
                 else if (job->atFrame != 0u && renderer.GetTotalFramesRendered() < job->atFrame)
                     Fail(*job, "timed out waiting for frame " + std::to_string(job->atFrame) + " (at frame " +
                         std::to_string(renderer.GetTotalFramesRendered()) + ")");
@@ -1139,6 +1139,9 @@ public:
                 continue;
             }
             if (job->state != State::Waiting) continue;
+            // The next frame's reads wait until a frame has taken the last raw ones: a new raw read waits for the graph that has its
+            // copy pass, and whatever is requested meanwhile would copy that graph's first frame again.
+            if (std::ranges::any_of(job->lastReads, [](const br::ReadbackCaptureTaken& taken) { return taken && !*taken; })) continue;
             if (job->atFrame != 0u) {
                 const auto rendered = renderer.GetTotalFramesRendered();
                 if (rendered < job->atFrame) continue;
@@ -1166,9 +1169,10 @@ private:
         bool accumulation = true;
         std::string target;
         // Several targets over consecutive frames (not the accumulation): each frame's readbacks are requested on its own
-        // frame, so the frames are consecutive unless one passes without a graph.
+        // frame, so the frames are consecutive unless one passes without a graph. They count from the first frame that copies.
         std::vector<std::string> targets;
         std::uint32_t frames = 1, issuedFrames = 0, outstanding = 0, written = 0;
+        std::vector<br::ReadbackCaptureTaken> lastReads; // the last issued frame's raw reads
         // "average": each target's frames summed (RGBA32F) by its output path, written once all of them are in.
         bool average = false;
         struct Sum { std::vector<float> rgba; std::uint32_t frames = 0; std::uint32_t width = 0, height = 0; };
@@ -1289,6 +1293,7 @@ private:
             reads.push_back({ std::move(hdr), kAnchor, target });
         }
         const std::uint32_t frame = ++job->issuedFrames;
+        job->lastReads.clear();
         for (auto& read : reads) {
             ++job->outstanding;
             std::string fileTarget = read.target;
@@ -1303,7 +1308,7 @@ private:
             };
             if (read.raw) {
                 // By identifier: the copy pass finds the resource in the graph it is built into.
-                readbacks->RequestGraphResourceCapture(read.anchor, read.identifier, org::RangeSpec{}, std::move(callback));
+                job->lastReads.push_back(readbacks->RequestGraphResourceCapture(read.anchor, read.identifier, org::RangeSpec{}, std::move(callback)));
             } else {
                 readbacks->RequestReadbackCapture(read.anchor, read.resource.get(), org::RangeSpec{}, std::move(callback));
             }
@@ -3350,15 +3355,27 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     binding.compileOptions = "plain";
     // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound):
     // no argument.
-    // Class 2 coverage is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which the
-    // reference reads through their CPU twin. `mask_size` (default 256) squared texels.
-    if (compiled.program->alphaMode == org::materials::graph::AlphaMode::Mask && compiled.program->coverage.cls == org::materials::graph::CoverageClass::Bakeable) {
+    // Coverage of classes 1 and 2 is baked here, before the bind (OP6.2b): the binding's textures are the procedural ones, which
+    // the alpha tests cannot read and the reference reads through their CPU twin. `mask_size` (default 256) squared texels.
+    if (compiled.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
+        (compiled.program->coverage.cls == org::materials::graph::CoverageClass::Canonical ||
+            compiled.program->coverage.cls == org::materials::graph::CoverageClass::Bakeable)) {
         const uint32_t size = std::clamp(args.value("mask_size", 256u), 4u, 4096u);
         const auto start = std::chrono::steady_clock::now();
         auto mask = std::make_shared<org::materials::graph::CoverageMask>(
             org::materials::graph::BakeCoverageMask(*compiled.program, compiled.instance, providers, proceduralTexels, { size, size }));
+        if (!mask->ok) {
+            // A uniform coverage reads no texture: its row is the whole test, beside a texel nothing samples.
+            org::materials::graph::CoverageRow row = org::materials::graph::DeriveCoverageRow(*compiled.program, compiled.instance, providers);
+            if (row.exact && row.reads.empty()) {
+                mask->ok = true;
+                mask->width = mask->height = 1u;
+                mask->texels.assign(1u, 255u);
+                mask->row = std::move(row);
+            }
+        }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        if (mask->ok) spdlog::info("material.program: '{}' coverage baked into a {}x{} mask ({}) in {:.1f} ms", source->name, size, size, mask->wrap ? "wrap" : "clamp", ms);
+        if (mask->ok) spdlog::info("material.program: '{}' coverage baked into a {}x{} mask ({}) in {:.1f} ms", source->name, mask->width, mask->height, mask->wrap ? "wrap" : "clamp", ms);
         else spdlog::error("material.program: '{}' coverage does not bake: {}", source->name, mask->reason);
         // `mask_out`: the mask as a binary PGM, row 0 at v = 0.
         if (const std::string out = args.value("mask_out", std::string()); !out.empty() && mask->ok) {
@@ -3679,7 +3696,7 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
         // Materials_Program_Bins.md). Textures the document names are procedural (the fixtures' placeholder files). The demo
         // loads MaterialX here because it is an importer; the renderer library never links it (OD14). `expect`: a CSV path the
         // CPU reference's stored surface is written to over an `expect_grid` (default 64) square grid of texture coordinates (header, guide texels), for
-        // checking captured surface targets (Materials_Program_Bins.md, "Validation"). Class 2 coverage is baked here into a
+        // checking captured surface targets (Materials_Program_Bins.md, "Validation"). Class 1 or 2 coverage is baked here into a
         // `mask_size` (default 256) square mask before the bind (OP6.2b); `mask_out` writes it as a PGM.
         m_commands.Register("material.program", [&renderer](const br::diagnostics::ControlRequest& request) {
             return BindScriptProgram(renderer, request.args);

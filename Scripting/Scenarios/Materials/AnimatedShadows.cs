@@ -73,7 +73,8 @@ public sealed class AnimatedShadows : Scenario
         }
         await Capture(ctx, "t4_stepped");
 
-        // The first capture of a target puts its readback in the frame graph, and repeats one frame until that graph is attached.
+        // The first capture of a target rebuilds the frame graph and starts once that graph is attached. Taken here, so that the
+        // moving captures start at the step they name.
         await ctx.Commands.RunJob("capture.hdr", new { path = Path.Combine(_root, "warm", "{target}.{frame}.bin"), frames = 1, targets = MotionTargets });
         await ctx.Frames(20);
         await Moving(ctx, "moving_time", 8, 8, i => ctx.Commands.Invoke("material.time", new { seconds = 4.0 + 8.0 * i / Steps }));

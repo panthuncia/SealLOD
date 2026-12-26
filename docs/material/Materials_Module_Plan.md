@@ -48,7 +48,7 @@ The owner delegated these (2026-12-08). Each records why.
 
 - **`MaterialModule.h`**:
   - `materials::System`, one per renderer. It owns the program registry, the binding-span allocator, the kind registry and the lookup tables.
-  - `RegisterResources(IModuleHost&)` registers the tables (`FonAlbedo`, `GgxAlbedo`, `FuzzTable`, `SpecularMoments`) under module names.
+  - `RegisterResources(IModuleHost&)` registers the tables (`FonAlbedo`, `GgxAlbedo`, `FuzzTable`, `DielectricAlbedo`) under module names.
   - `MakeEvaluationExtension(Options)` creates the classification and evaluation passes. The options carry the module host, the `System`, the insert point, the posted `EvaluationFrame`, and the names of the host's published row tables.
 - **`MaterialPrograms.h`**:
   - `LowerProgram(const slab::SlabGraph&) -> ProgramSelection { template, tier, closureCount, row, reasons }`. This replaces `SelectSlab`, `SlabProgramTemplateFor` and `BuildSlabMaterialRow` (now in `Material.cpp`).

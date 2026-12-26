@@ -456,11 +456,13 @@ metadata records it, and `OutdatedByBuilder` says which older entries the change
 appearance enters through the mesh's identity (`|appearance=<hash>`, above), and settings a host passes in enter there too
 (`BuilderSettingsCacheKey`), not the build key.
 
-### The single cache format (schema 86)
+### The single cache format (schema 87)
 
-The cache schema is `kSchemaVersion = 86` ([CLodCache.h](../Plugins/ClusterLOD/include/ORGClusterLOD/CLodCache.h)). A binary reads only
+The cache schema is `kSchemaVersion = 87` ([CLodCache.h](../Plugins/ClusterLOD/include/ORGClusterLOD/CLodCache.h)). A binary reads only
 its own version: older caches are rejected and rebuilt.
 
+- **87**: page locators carry their page's checksum, checked when the page is read (a page that does not match counts as a failed
+  load), and node skinning infos say when a node has static parts beside its bones.
 - **86**: the metadata stores the vertex format the mesh was built from (flags and sizes), so a mesh made from its entry alone is
   skinned exactly when a fresh build is.
 - **84**: one metadata layout for every mesh. The appearance block counts (`uvRemapClusters`, `uvRemapBytes`,

@@ -1,6 +1,7 @@
 #include "Integrations/Hair/BrHairShaderInterfaces.h"
 
 #include "ORGHair/HairExtension.h"
+#include <ORGMaterials/ClosureLighting.h>
 #include <ORGMaterials/Materials.h>
 #include <ORGMaterials/SurfaceContract.h>
 
@@ -219,13 +220,7 @@ void RegisterBrHairShaderInterfaces(org::modules::IModuleHost& host, const std::
         // tables its kernel reads.
         surfaceWrite.defines = HairProgramDefines();
         if (!surfaceWrite.defines.empty()) {
-            surfaceWrite.resources.insert(surfaceWrite.resources.end(), {
-                Srv(::org::materials::res::Slab::GgxAlbedo),
-                Srv(::org::materials::res::Slab::FonAlbedo),
-                Srv(::org::materials::res::Slab::SpecularMoments),
-                Srv(::org::materials::res::Slab::FuzzTable),
-                Srv(::org::materials::res::Slab::DielectricAlbedo),
-            });
+            for (const std::string_view table : ::org::materials::ClosureTableNames()) surfaceWrite.resources.push_back(Srv(table));
         }
         service.RegisterInterface(std::move(surfaceWrite));
     }

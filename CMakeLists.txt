@@ -640,7 +640,8 @@ foreach(_area IN ITEMS bruse clodbuild clodrt hair matcore matrt oms orggraph or
     access fixhigh layout life limits parity rev seq
     asset flight frame host light material object
     pclod pfiles pgraph pshader hcore hhost
-    bruse6 clodbuild6 clodrt6 clodvox6 hair6 matcore6 matrt6 oms6 orggraph6 orgres6 rhidx126 rhivk6 screen6 slab6 stoter6 vsm6)
+    bruse6 clodbuild6 clodrt6 clodvox6 hair6 matcore6 matrt6 oms6 orggraph6 orgres6 rhidx126 rhivk6 screen6 slab6 stoter6 vsm6
+    drows_clod drows_core drows_files drows_material drows_scene drows_shadows drows_tools)
     include("${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/cmake/${_area}.cmake")
 endforeach()
 # One target that builds them, for a parent project that leaves this directory out of its `all`; and the renderer's DLLs for each.

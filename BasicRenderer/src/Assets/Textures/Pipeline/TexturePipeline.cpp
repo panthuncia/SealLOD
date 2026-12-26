@@ -79,6 +79,12 @@ namespace br::textures
 			}
 			return meta;
 		}
+
+		// Whether a LoadOnly request's missing mips are generated to keep a cut-out's coverage.
+		bool KeepsCoverageOnLoad(const TextureRequest& request)
+		{
+			return request.generateMipMaps && request.processing.alphaCoverageReference != 0u;
+		}
 	}
 
 	TextureSource MakeFileTextureSource(const std::filesystem::path& path)
@@ -100,7 +106,8 @@ namespace br::textures
 		if (request.preparation == TexturePreparation::LoadOnly) {
 			// Not a processed-cache key (nothing is cached); it only identifies the load.
 			return "load#" + request.source.identity + "@" + request.source.version +
-				(request.preferSRGB ? "#srgb" : "#linear");
+				(request.preferSRGB ? "#srgb" : "#linear") +
+				(KeepsCoverageOnLoad(request) ? "#coverage:" + std::to_string(request.processing.alphaCoverageReference) : std::string());
 		}
 		return TextureProcessingManager::GetInstance().CacheKey(CacheMeta(request));
 	}
@@ -221,13 +228,22 @@ namespace br::textures
 	{
 		if (!texture || !texture->IsPipelineTexture()) throw std::runtime_error("LoadPreparedTextureOnCpu: not a pipeline texture");
 		const TextureRequest& request = *texture->PipelineRequest();
-		if (request.preparation == TexturePreparation::LoadOnly) return DecodeTextureSource(request);
+		if (request.preparation == TexturePreparation::LoadOnly) {
+			const ScopedCom com;
+			return DecodeLoadOnlyTexture(request);
+		}
 		if (ProvidedPassthroughShape(request)) return ReadProvidedTextureMips(request, 0);
 		ConditionTextureOnCpu(texture);
 		const auto path = std::filesystem::path(TextureProcessingManager::ConditionedCachePath(texture->PipelineCacheKey()));
 		auto data = LoadTextureSourceDataFromConditionedCacheFilePath(path, "prepared on the CPU");
 		if (!data) throw std::runtime_error("LoadPreparedTextureOnCpu: could not read the cache for '" + request.source.identity + "'");
 		return data;
+	}
+
+	std::shared_ptr<TextureSourceData> DecodeLoadOnlyTexture(const TextureRequest& request)
+	{
+		auto source = DecodeTextureSource(request);
+		return KeepsCoverageOnLoad(request) ? TextureProcessingManager::WithCoverageMips(source, CacheMeta(request)) : source;
 	}
 
 	std::shared_ptr<TextureSourceData> DecodeTextureSource(const TextureRequest& request)

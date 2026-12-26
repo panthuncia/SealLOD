@@ -664,6 +664,7 @@ MaterialDescription Material::ToCacheDescription() const
     desc.staticTextureOverrideSourceName = m_staticTextureOverrideSourceName;
     desc.uvTransform = m_uvTransform;
     desc.extensionKind = m_extensionKind;
+    desc.textureClampMode = m_textureClampMode;
     desc.skyrimShader = m_skyrimShader;
     desc.skyrimPbr = m_skyrimPbr;
     desc.brniflyVertexAlpha = m_brniflyVertexAlpha;

@@ -13,7 +13,7 @@
 //     variance of the diffusion that the temporal moments hold (a disoccluded pixel takes 64). The floor is 4, not the plan's 8:
 //     with the temporal accumulation 4 matched 8 on every check, at 1.55 ms against 2.41 on the full-screen card (OP10.8);
 //   - temporal accumulation of the diffusion over up to SS_SUBSURFACE_HISTORY_MAX frames, reprojected by the motion vectors and kept
-//     where last frame's pixel was the same depth.
+//     where that pixel was written last frame, at the same depth.
 // The result adds w E_ms (accumulated diffusion - E(x)) to the HDR target: the local term lighting kept is replaced by the spread one.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
@@ -111,7 +111,8 @@ void SsSubsurfaceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         RWTexture2D<float4> previousMoments = ResourceDescriptorHeap[odd ? SS_SUBSURFACE_MOMENTS0_UAV : SS_SUBSURFACE_MOMENTS1_UAV];
         held = previousHistory[uint2(back)];
         heldMoments = previousMoments[uint2(back)];
-        same = held.a >= 1.0f && all(isfinite(held)) && heldMoments.z > 0.0f && abs(heldMoments.z - z0) <= 0.02f * z0;
+        same = held.a >= 1.0f && all(isfinite(held)) && ScreenSpaceSubsurfaceIsLastFrame(heldMoments.w, perFrame.frameIndex) &&
+            heldMoments.z > 0.0f && abs(heldMoments.z - z0) <= 0.02f * z0;
     }
     // Xie et al. 2020: the per-tap relative variance (one frame's variance times its taps, over the mean squared) over the target
     // error squared. Without a history, or past the light, the most.
@@ -119,7 +120,7 @@ void SsSubsurfaceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
     if (same && held.a >= 4.0f) {
         const float mean = heldMoments.x;
         const float variance = max(heldMoments.y - mean * mean, 0.0f);
-        const float perTap = variance * max(heldMoments.w, 1.0f) / max(mean * mean, 1.0e-12f);
+        const float perTap = variance * max(ScreenSpaceSubsurfaceTaps(heldMoments.w), 1.0f) / max(mean * mean, 1.0e-12f);
         taps = mean > 1.0e-6f ? (uint)clamp(ceil(perTap / (SS_SUBSURFACE_TARGET_ERROR * SS_SUBSURFACE_TARGET_ERROR)), (float)SS_SUBSURFACE_MIN_TAPS,
             (float)SS_SUBSURFACE_MAX_TAPS) : SS_SUBSURFACE_MIN_TAPS;
     }
@@ -170,7 +171,7 @@ void SsSubsurfaceCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         m = lerp(heldMoments.xy, m, 1.0f / count);
     }
     history[pixel] = float4(accumulated, count);
-    moments[pixel] = float4(m, z0, float(taps));
+    moments[pixel] = float4(m, z0, ScreenSpaceSubsurfacePackTaps(taps, perFrame.frameIndex));
 
     RWTexture2D<float4> hdr = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
     const float4 lit = hdr[pixel];

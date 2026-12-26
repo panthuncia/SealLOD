@@ -161,6 +161,7 @@ static_assert(sizeof(PerFrameCB) == 224, "PerFrameCB layout mismatch.");
 
 // Object flags (shared with HLSL OBJECT_FLAG_* defines)
 static constexpr unsigned int OBJECT_FLAG_REVERSE_WINDING = 1u << 0;
+static constexpr unsigned int OBJECT_FLAG_SKIP_SHADOW_PASS = 1u << 1; // Components::SkipShadowPass
 
 struct PerObjectCB {
     DirectX::XMMATRIX modelMatrix;

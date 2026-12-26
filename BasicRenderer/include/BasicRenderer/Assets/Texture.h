@@ -85,6 +85,16 @@ inline std::uint8_t AlphaCoverageReference(bool alphaTested, float cutoff, float
     return static_cast<std::uint8_t>((std::clamp)(reference * 255.0f + 0.5f, 1.0f, 254.0f));
 }
 
+// Sets a sampler's address modes to a MaterialDescription::textureClampMode.
+inline void SetTextureClampMode(rhi::SamplerDesc& sampler, std::uint8_t textureClampMode)
+{
+    sampler.addressU = (textureClampMode & 2u) != 0u ? rhi::AddressMode::Wrap : rhi::AddressMode::Clamp;
+    sampler.addressV = (textureClampMode & 1u) != 0u ? rhi::AddressMode::Wrap : rhi::AddressMode::Clamp;
+}
+
+// The default sampler with a clamp mode's address modes, one per mode; null (the default sampler itself) when both axes wrap.
+std::shared_ptr<org::Sampler> TextureClampModeSampler(std::uint8_t textureClampMode);
+
 inline TextureProcessingSettings MakeMaterialTextureProcessingSettings(
     TextureSemantic semantic,
     bool preferSRGB,

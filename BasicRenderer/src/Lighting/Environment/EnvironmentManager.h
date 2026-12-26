@@ -30,6 +30,10 @@ struct TextureSourceData;
 // write time), so a replaced file is converted and filtered again.
 std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem::path& hdri);
 
+// Deletes the environment's cached cubemaps in the directory that this build does not read under cacheKey: those of another copy
+// of its HDRI and those of older file names. Other environments' files stay.
+void RemoveSupersededEnvironmentCaches(const std::filesystem::path& directory, const std::wstring& name, const std::wstring& cacheKey);
+
 class EnvironmentManager : public org::IResourceProvider {
 public:
 	using RequestReadbackFn = std::function<void(std::shared_ptr<org::PixelBuffer>, std::wstring, std::function<void()>, bool)>;

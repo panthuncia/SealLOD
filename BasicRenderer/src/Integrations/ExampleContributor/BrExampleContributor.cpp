@@ -11,6 +11,7 @@
 #include <BasicRenderer/Extensions/FrameEpochs.h>
 #include <BasicRenderer/Pipeline/PipelineRecipe.h>
 #include <ExampleContributor/ExampleContributor.h>
+#include <ORGMaterials/ClosureLighting.h>
 #include <ORGMaterials/ContributorProgram.h>
 #include <ORGMaterials/Materials.h>
 #include <ORGModuleServices/Modules/ModuleHost.h>
@@ -114,13 +115,10 @@ namespace br::example_contributor {
 			Resource(Builtin::PrimaryCamera::LinearDepthMap, ShaderInterfaceAccess::UnorderedAccess, kMip0),
 			Resource(Builtin::PrimaryCamera::ProjectedDepthTexture, ShaderInterfaceAccess::UnorderedAccess),
 			Resource(Builtin::Surface::DeviceDepth, ShaderInterfaceAccess::UnorderedAccess),
-			// The slab tables the program's kernel reads.
-			Resource(::org::materials::res::Slab::GgxAlbedo, ShaderInterfaceAccess::ShaderResource),
-			Resource(::org::materials::res::Slab::FonAlbedo, ShaderInterfaceAccess::ShaderResource),
-			Resource(::org::materials::res::Slab::SpecularMoments, ShaderInterfaceAccess::ShaderResource),
-			Resource(::org::materials::res::Slab::FuzzTable, ShaderInterfaceAccess::ShaderResource),
-			Resource(::org::materials::res::Slab::DielectricAlbedo, ShaderInterfaceAccess::ShaderResource),
 		};
+		// The slab tables the program's kernel reads.
+		for (const std::string_view table : ::org::materials::ClosureTableNames())
+			view.resources.push_back(Resource(table, ShaderInterfaceAccess::ShaderResource));
 		interfaces->RegisterInterface(std::move(view));
 	}
 

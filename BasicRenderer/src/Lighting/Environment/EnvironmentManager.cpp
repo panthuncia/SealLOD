@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <regex>
+#include <string_view>
 #include <DirectXTex.h>
 #include <DirectXPackedVector.h>
 #include <BasicTelemetry/Tracy.h>
@@ -229,8 +231,9 @@ void CachePrefilteredCubemap(const EnvironmentManager::RequestReadbackFn& readba
 // Per environment and resolution; the skybox cache it was filtered from is per environment too. "hdr2": written from the
 // RGBA16F prefilter (OP9.5d) with the sun disc apart (D190). Older files are ignored: "_prefiltered_hdr_" holds the sun as speckles,
 // "_prefiltered_<res>_bc6h" the RGBA8 prefilter, clamped at 1.
+constexpr std::wstring_view kPrefilteredCacheName = L"_prefiltered_hdr2_";
 std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& cacheKey, unsigned int resolution) {
-	return GetCacheFilePath(cacheKey + L"_prefiltered_hdr2_" + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
+	return GetCacheFilePath(cacheKey + std::wstring(kPrefilteredCacheName) + std::to_wstring(resolution) + L"_bc6h.dds", L"environments");
 }
 
 } // namespace
@@ -279,6 +282,22 @@ std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem
 	return name + L"_" + std::to_wstring(size) + L"_" + std::to_wstring(writeTime.time_since_epoch().count());
 }
 
+void RemoveSupersededEnvironmentCaches(const std::filesystem::path& directory, const std::wstring& name, const std::wstring& cacheKey) {
+	// What follows the name: the HDRI copy's size and write time (older files have none), then which cubemap it is.
+	static const std::wregex cacheFile(LR"((?:\d+_\d+_)?(?:environment|environment_bc6h|prefiltered_(?:hdr2?_)?\d+_bc6h)\.dds)");
+	std::vector<std::filesystem::path> superseded;
+	std::error_code error;
+	for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+		const std::wstring file = it->path().filename().wstring();
+		if (!file.starts_with(name + L"_") || !std::regex_match(file.substr(name.size() + 1u), cacheFile)) continue;
+		if (file.starts_with(cacheKey + L"_environment") || file.starts_with(cacheKey + std::wstring(kPrefilteredCacheName))) continue;
+		superseded.push_back(it->path());
+	}
+	for (const auto& path : superseded) {
+		if (std::filesystem::remove(path, error)) spdlog::info("EnvironmentManager: removed the superseded cache '{}'", org::PathText(path.filename()));
+	}
+}
+
 EnvironmentManager::~EnvironmentManager() {
 	if (m_skyboxCompression.valid()) m_skyboxCompression.wait();
 	std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
@@ -290,6 +309,7 @@ void EnvironmentManager::SetFromHDRI(Environment* e, const std::filesystem::path
 	const std::wstring cacheKey = EnvironmentCacheKey(e->GetName(), hdriPath);
 	const auto skyboxPath = GetCacheFilePath(cacheKey + L"_environment.dds", L"environments");
 	const auto compressedSkyboxPath = GetCacheFilePath(cacheKey + L"_environment_bc6h.dds", L"environments");
+	RemoveSupersededEnvironmentCaches(std::filesystem::path(skyboxPath).parent_path(), e->GetName(), cacheKey);
 	const bool compressedCubemap = std::filesystem::exists(compressedSkyboxPath);
 	const bool cachedCubemap = compressedCubemap || std::filesystem::exists(skyboxPath);
 	br::textures::TextureRequest request;

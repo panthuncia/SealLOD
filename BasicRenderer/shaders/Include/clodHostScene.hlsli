@@ -53,7 +53,7 @@ ClodInstanceTransform ClodHostLoadInstanceTransform(uint instanceTransformIndex)
     transform.model = object.model;
     transform.prevModel = object.prevModel;
     transform.modelInverse = object.modelInverse;
-    transform.flags = object.objectFlags & CLOD_INSTANCE_FLAG_REVERSE_WINDING; // BR's bit 0 is the same flag
+    transform.flags = object.objectFlags & (CLOD_INSTANCE_FLAG_REVERSE_WINDING | CLOD_INSTANCE_FLAG_NO_SHADOW); // BR's bits are the same (OBJECT_FLAG_*)
     transform.stableSceneIdLo = object.stableSceneIdLo;
     transform.stableSceneIdHi = object.stableSceneIdHi;
     return transform;

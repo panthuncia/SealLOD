@@ -585,8 +585,9 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 		spdlog::warn("Material programs: '{}' keeps its phases on {} row(s): the program is {} and the material is not. Bind it to a material "
 			"of its alpha mode to draw it as it should", binding.material, otherPhases,
 			alphaMode == org::materials::graph::AlphaMode::Blend ? "blended" : "opaque or masked");
-	// The coverage: a baked mask's row (class 2, OP6.2b); none for an opaque program; else the description's, as scripted bindings
-	// name procedural textures the alpha tests cannot read (Materials_Cutover.md stage 10). Class 2 without a mask is an error: it runs as the projection.
+	// The coverage: a baked mask's row (classes 1 and 2, OP6.2b), as scripted bindings name procedural textures the alpha tests
+	// cannot read (Materials_Cutover.md stage 10); none for an opaque program; else the material's own row, an error for a class
+	// that bakes.
 	SlotCoverage coverage;
 	if (error.empty() && mask) {
 		coverage.bound = true;
@@ -601,10 +602,11 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 			binding.coverageMask->width, binding.coverageMask->height, binding.coverageMask->wrap ? "wrap" : "clamp", coverage.row.uvSet,
 			coverage.row.cutoff, rows.size());
 	} else if (error.empty() && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
-		binding.program->coverage.cls == org::materials::graph::CoverageClass::Bakeable) {
+		(binding.program->coverage.cls == org::materials::graph::CoverageClass::Canonical ||
+			binding.program->coverage.cls == org::materials::graph::CoverageClass::Bakeable)) {
 		m_contentProgramStats.coverageMasksMissing += static_cast<uint32_t>(rows.size());
-		spdlog::error("Material programs: '{}' has class 2 coverage and no baked mask ({}); its alpha tests keep the material's row",
-			binding.material, binding.coverageMask ? binding.coverageMask->reason : std::string("the binding carries none"));
+		spdlog::error("Material programs: '{}' has class {} coverage and no baked mask ({}); its alpha tests keep the material's row",
+			binding.material, static_cast<uint32_t>(binding.program->coverage.cls), binding.coverageMask ? binding.coverageMask->reason : std::string("the binding carries none"));
 	}
 	coverage.programmable = error.empty() && !mask && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
 		binding.program->coverage.cls == org::materials::graph::CoverageClass::Programmable;

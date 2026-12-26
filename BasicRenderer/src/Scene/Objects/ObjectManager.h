@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <array>
+#include <chrono>
 #include <memory>
 #include <limits>
 #include <optional>
@@ -240,6 +241,11 @@ private:
 
 	std::uint64_t SealDesiredBufferStateLocked();
 	void RecordGeometryRequirementLocked();
+	// Forgets a submitted root that ended without being built, and the versions it depended on that ended too, so that the
+	// next cut submits them again under new revisions. False until the wait before that attempt is over.
+	bool RetireFailedBufferStateLocked();
+	// The revision a buffer's version is submitted as: its journal position, past the builds of it that failed.
+	std::uint64_t BufferRevisionLocked(std::uint64_t variant, std::uint64_t writeSequence) const;
 
 	struct DeferredBufferRangeRetire {
 		std::shared_ptr<org::DynamicBuffer> buffer;
@@ -342,8 +348,12 @@ private:
 	br::render::ArtifactVersionHandle m_skinnedPlacementSubmittedHandle{};
 	br::render::ArtifactVersionHandle m_activeSkinnedPlacementSubmittedHandle{};
 	std::vector<br::render::ArtifactVersionHandle> m_objectBufferCutVersions;
+	std::unordered_map<std::uint64_t, std::uint64_t> m_failedBufferBuilds; // by catalog variant
+	std::uint32_t m_failedObjectBufferRoots = 0; // in a row
+	std::chrono::steady_clock::time_point m_objectBufferRetryAt{};
 	std::shared_ptr<br::render::ResidentGeometryCoverage> m_residentGeometryCoverage;
 	br::render::ArtifactVersionHandle m_geometryCoverageGate{};
+	std::uint64_t m_geometryCoverageGateRevision = 1;
 	std::shared_ptr<br::render::VersionedGpuBufferBackingPool> m_skinnedPlacementBackingPool;
 	std::shared_ptr<br::render::VersionedGpuBufferBackingPool> m_activeSkinnedPlacementBackingPool;
 	std::shared_ptr<const br::render::PublishedGpuBufferVersion> m_skinnedPlacementPublished;

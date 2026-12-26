@@ -20,6 +20,7 @@
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <BasicRenderer/Assets/ContributorProgram.h>
+#include <ORGMaterials/ClosureLighting.h>
 #include <ORGMaterials/ContributorProgram.h>
 #include <ORGMaterials/Materials.h>
 #include <ORGMaterials/ProviderLibrary.h>
@@ -326,10 +327,12 @@ namespace br::render {
 				b.defines.push_back({ L"MATERIALS_PROGRAM_INLINE_BLOCK", rows == 0 ? std::wstring(L"uint4(0u,0u,0u,0u)") : block });
 				b.declare = [](org::PassBuilder& builder) {
 					using org::modules::ShaderInterfaceAccess;
-					for (const std::string_view name : { ::org::materials::res::Slab::GgxAlbedo, ::org::materials::res::Slab::FonAlbedo,
-							 ::org::materials::res::Slab::SpecularMoments, ::org::materials::res::Slab::FuzzTable, ::org::materials::res::Slab::DielectricAlbedo, org::terrain::kLayerListRecordsExport,
-							 org::terrain::kLayerListStateExport })
+					const auto declare = [&](std::string_view name) {
 						org::modules::DeclareShaderInterfaceResource(builder, { .name = std::string(name), .access = ShaderInterfaceAccess::ShaderResource });
+					};
+					for (const std::string_view table : ::org::materials::ClosureTableNames()) declare(table);
+					declare(org::terrain::kLayerListRecordsExport);
+					declare(org::terrain::kLayerListStateExport);
 				};
 				spdlog::info("Terrain: the RVT bakes the land form's program {:016x} ({} block rows)", program.key, rows);
 				return b;

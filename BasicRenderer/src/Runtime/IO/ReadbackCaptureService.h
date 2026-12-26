@@ -36,7 +36,7 @@ public:
 
 	void RequestReadbackCapture(const std::string& passName, org::Resource* resource, const org::RangeSpec& range,
 		ReadbackCaptureCallback callback, org::QueueKind preferredQueueKind = org::QueueKind::Graphics) override;
-	void RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier, const org::RangeSpec& range,
+	ReadbackCaptureTaken RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier, const org::RangeSpec& range,
 		ReadbackCaptureCallback callback) override;
 	void RequestReadbackAndFillAfterGraph(org::Resource* buffer, uint32_t word, ReadbackCaptureCallback callback) override;
 
@@ -77,7 +77,7 @@ private:
 	// Sites by (anchor, resource): "#<global id>" for a resource, the identifier for a graph resource by identifier. The
 	// extension reads them at each build.
 	std::map<std::pair<std::string, std::string>, std::shared_ptr<Site>> m_sites;
-	void AddPendingLocked(const std::string& passName, std::string key, std::string identifier, const std::shared_ptr<org::Resource>& resource,
+	ReadbackCaptureTaken AddPendingLocked(const std::string& passName, std::string key, std::string identifier, const std::shared_ptr<org::Resource>& resource,
 		std::shared_ptr<Request> request);
 	std::vector<std::shared_ptr<Request>> m_afterGraph;
 	// Requests whose copy could not be made. ProcessCompleted answers them as failed.

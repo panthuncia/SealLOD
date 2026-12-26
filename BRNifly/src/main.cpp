@@ -344,7 +344,7 @@ void Install()
 }
 #endif
 
-constexpr std::string_view kUsdContentIdentityVersion = "brnifly-usd-content-v8";
+constexpr std::string_view kUsdContentIdentityVersion = "brnifly-usd-content-v9";
 
 struct Diagnostic {
     std::string level;
@@ -1857,6 +1857,7 @@ void ReadShapeMaterial(const NiflyApi& api, void* nifHandle, void* shapeHandle, 
                 {"falloffStartOpacity", attrs.falloffStartOpacity},
                 {"falloffStopOpacity", attrs.falloffStopOpacity},
                 {"softFalloffDepth", attrs.softFalloffDepth},
+                {"textureClampMode", attrs.texClampMode & 0xFFu}, // the bytes above it are other fields
                 {"envMapScale", attrs.envMapScale}
             };
         }

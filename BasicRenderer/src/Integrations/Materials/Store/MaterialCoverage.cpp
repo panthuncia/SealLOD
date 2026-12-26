@@ -12,7 +12,9 @@
 #include <ORGMaterials/Graph/MaterialCompiler.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <string>
 
 namespace br::render {
 
@@ -22,11 +24,17 @@ namespace br::render {
 		if (coverage.program && coverage.coverageClass == static_cast<uint32_t>(org::materials::graph::CoverageClass::Programmable)) return 0u;
 		org::clod::CLodCache::OpacityMicromapCoverageKey key{};
 		if (coverage.reads.size() > key.reads.size()) return 0u;
+		std::array<std::string, std::tuple_size_v<decltype(key.reads)>> textures; // the key only refers to them
 		for (size_t i = 0; i < coverage.reads.size(); ++i) {
 			const MaterialCoverageRead& read = coverage.reads[i];
 			// The bake reads processed caches only, and finds them by this key.
 			if (!read.texture || !read.texture->IsPipelineTexture()) return 0u;
-			key.reads[i].texture = read.texture->PipelineCacheKey();
+			textures[i] = read.texture->PipelineCacheKey();
+			// A clamped axis reads other texels past the texture's edge than a repeating one.
+			const rhi::SamplerDesc& sampler = read.texture->SamplerState().GetDesc();
+			if (sampler.addressU == rhi::AddressMode::Clamp) textures[i] += "|clamp-u";
+			if (sampler.addressV == rhi::AddressMode::Clamp) textures[i] += "|clamp-v";
+			key.reads[i].texture = textures[i];
 			key.reads[i].channel = read.channel;
 		}
 		key.readCount = static_cast<uint32_t>(coverage.reads.size());

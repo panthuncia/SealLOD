@@ -788,7 +788,8 @@ fs::path AssetManifestPath()
 // 62: OpenPBRMaterialParameters::transmissionThickness; the source's argument block is version 6 (a Community Shaders record's
 // subsurface).
 // 63: which copy of the NIF the payload was made from (ImportedAssetPayload::cacheSourceVersion), after the content hash.
-constexpr std::uint32_t kPayloadCacheVersion = 63u;
+// 64: MaterialDescription::textureClampMode.
+constexpr std::uint32_t kPayloadCacheVersion = 64u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -908,6 +909,7 @@ std::uint64_t ComputeMaterialHash(const MaterialDescription& desc)
     HashPod(hash, desc.brniflyDynamicDecal);
     HashPod(hash, desc.brniflyModelSpaceNormals);
     HashPod(hash, desc.heightMapFromBaseColorAlpha);
+    HashPod(hash, desc.textureClampMode);
     HashPod(hash, desc.objectSurfaceSamplingMode);
     HashPod(hash, desc.objectSurfaceUseTriplanarProjection);
     HashPod(hash, desc.objectSurfaceUseTripleTapStochastic);
@@ -1851,6 +1853,7 @@ bool ReadTextureBinding(
     bool preferSRGB,
     const std::vector<std::string>& textureSearchRoots,
     bool loadMaterialTextures,
+    std::uint8_t textureClampMode,
     std::uint8_t alphaCoverageReference = 0)
 {
     ZoneScopedN("NifLoader::ReadTextureBinding");
@@ -1893,6 +1896,7 @@ bool ReadTextureBinding(
             request.processing.keepNormalAlpha = semantic == TextureSemantic::Normal; // a Skyrim normal map's alpha is its specular mask
             request.processing.alphaCoverageReference = alphaCoverageReference;
             request.preferSRGB = processing.isParticipatingMaterialTexture ? processing.preferSRGB : preferSRGB;
+            request.sampler = TextureClampModeSampler(textureClampMode);
             request.debugName = texturePath;
             binding.texture = br::textures::RequestTexture(std::move(request));
             if (binding.texture) {
@@ -1993,6 +1997,7 @@ void WriteMaterialDescription(BinaryWriter& writer, const MaterialDescription& d
     writer.Pod(desc.brniflyDynamicDecal);
     writer.Pod(desc.brniflyModelSpaceNormals);
     writer.Pod(desc.heightMapFromBaseColorAlpha);
+    writer.Pod(desc.textureClampMode);
     writer.Pod(static_cast<std::uint32_t>(desc.objectSurfaceSamplingMode));
     writer.Pod(desc.objectSurfaceUseTriplanarProjection);
     writer.Pod(desc.objectSurfaceUseTripleTapStochastic);
@@ -2072,22 +2077,23 @@ bool ReadMaterialDescriptionTail(
         return false;
     }
     desc.sourceFamily = static_cast<MaterialSourceFamily>(sourceFamily);
+    const std::uint8_t clampMode = MaterialTextureClampMode(desc);
     desc.additionalTextures.assign(additionalCount, {});
     for (MaterialAdditionalTexture& additional : desc.additionalTextures) {
         if (!reader.Pod(additional.role) || !reader.Pod(additional.color) ||
             !ReadTextureBinding(reader, additional.binding,
                 additional.color ? TextureSemantic::OpenPBRColor : TextureSemantic::OpenPBRScalar, additional.color,
-                textureSearchRoots, loadMaterialTextures)) {
+                textureSearchRoots, loadMaterialTextures, clampMode)) {
             return false;
         }
     }
     return reader.String(desc.extensionKind.name) && reader.PodVector(desc.extensionKind.parameters) &&
         desc.extensionKind.parameters.size() <= 64u &&
-        ReadTextureBinding(reader, desc.skyrimTextures.softLight, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
+        ReadTextureBinding(reader, desc.skyrimTextures.softLight, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures, clampMode) &&
         ReadTextureBinding(reader, desc.skyrimTextures.environmentMask, TextureSemantic::OpenPBRScalar, false, textureSearchRoots,
-            loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.skyrimTextures.innerLayer, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.skyrimTextures.backlight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures);
+            loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.skyrimTextures.innerLayer, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.skyrimTextures.backlight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures, clampMode);
 }
 
 bool ReadMaterialDescription(
@@ -2119,6 +2125,7 @@ bool ReadMaterialDescription(
         !reader.Pod(desc.brniflyDynamicDecal) ||
         !reader.Pod(desc.brniflyModelSpaceNormals) ||
         !reader.Pod(desc.heightMapFromBaseColorAlpha) ||
+        !reader.Pod(desc.textureClampMode) || desc.textureClampMode > 3u ||
         !reader.Pod(objectSurfaceSamplingMode) ||
         !reader.Pod(desc.objectSurfaceUseTriplanarProjection) ||
         !reader.Pod(desc.objectSurfaceUseTripleTapStochastic) ||
@@ -2130,25 +2137,26 @@ bool ReadMaterialDescription(
     desc.materialModel = static_cast<MaterialModel>(model);
     desc.objectSurfaceSamplingMode = static_cast<ObjectSurfaceSamplingMode>(objectSurfaceSamplingMode);
     desc.blendState = static_cast<BlendState>(blend);
+    const std::uint8_t clampMode = MaterialTextureClampMode(desc);
     // The opacity factor is not read yet: a cut-out with one below 1 keeps its coverage at the cutoff of a factor of 1.
     const std::uint8_t alphaCoverage = AlphaCoverageReference(desc.blendState == BlendState::BLEND_STATE_MASK, desc.alphaCutoff, desc.diffuseColor.w);
-    return ReadTextureBinding(reader, desc.baseColor, TextureSemantic::BaseColor, true, textureSearchRoots, loadMaterialTextures, alphaCoverage) &&
-        ReadTextureBinding(reader, desc.metallic, TextureSemantic::Metallic, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.roughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.emissive, TextureSemantic::Emissive, true, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.opacity, TextureSemantic::Opacity, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.aoMap, TextureSemantic::AO, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.heightMap, TextureSemantic::Height, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.normal, TextureSemantic::Normal, false, textureSearchRoots, loadMaterialTextures) &&
+    return ReadTextureBinding(reader, desc.baseColor, TextureSemantic::BaseColor, true, textureSearchRoots, loadMaterialTextures, clampMode, alphaCoverage) &&
+        ReadTextureBinding(reader, desc.metallic, TextureSemantic::Metallic, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.roughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.emissive, TextureSemantic::Emissive, true, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.opacity, TextureSemantic::Opacity, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.aoMap, TextureSemantic::AO, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.heightMap, TextureSemantic::Height, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.normal, TextureSemantic::Normal, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
         ReadOpenPBRParameters(reader, desc.openPBR) &&
         reader.Pod(desc.glintEnabled) &&
         reader.Pod(desc.glint) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.coatColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.coatWeight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.coatRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.fuzzColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.fuzzWeight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures) &&
-        ReadTextureBinding(reader, desc.openPBRTextures.fuzzRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures) &&
+        ReadTextureBinding(reader, desc.openPBRTextures.coatColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.openPBRTextures.coatWeight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.openPBRTextures.coatRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.openPBRTextures.fuzzColor, TextureSemantic::OpenPBRColor, true, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.openPBRTextures.fuzzWeight, TextureSemantic::OpenPBRScalar, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
+        ReadTextureBinding(reader, desc.openPBRTextures.fuzzRoughness, TextureSemantic::Roughness, false, textureSearchRoots, loadMaterialTextures, clampMode) &&
         ReadMaterialDescriptionTail(reader, desc, textureSearchRoots, loadMaterialTextures);
 }
 

@@ -22,7 +22,8 @@ if(WIN32)
     set(_screen6_pix_dll "${BR_REGRESSION_ROOT}/BasicRenderer/WinPixEventRuntime.dll")
     if(EXISTS "${_screen6_pix_dll}")
         add_custom_command(TARGET Regression_screen6_WindField POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_screen6_pix_dll}" "$<TARGET_FILE_DIR:Regression_screen6_WindField>" VERBATIM)
+            COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:Regression_screen6_WindField>"
+                -P "${BR_REGRESSION_ROOT}/ORGModuleServices/cmake/StageFiles.cmake" "${_screen6_pix_dll}" VERBATIM)
     endif()
     foreach(_screen6_id IN ITEMS 3 4)
         add_test(NAME Regression_screen6_${_screen6_id} COMMAND Regression_screen6_WindField screen-${_screen6_id})

@@ -27,18 +27,22 @@ float3 RtSubsurfaceUnpackUnit(uint packed)
 }
 
 // A reservoir (16 bytes): x the direction in the entry's frame (t, b, n; z the cosine into the medium), y its weight W, z the
-// pixel's linear depth (0: no subsurface pixel), w its normal. M is 1.
+// pixel's linear depth (0: no subsurface pixel) with the low 8 bits of its frame's index in place of its own, w its normal. M is 1.
 struct RtSubsurfaceReservoir
 {
     float3 direction;
     float weight;
     float depth;
     float3 normal;
+    uint frame; // the low 8 bits of the frame index it was written in
 };
+
+#define RT_SUBSURFACE_FRAME_MASK 0xffu
 
 uint4 RtSubsurfacePackReservoir(RtSubsurfaceReservoir r)
 {
-    return uint4(RtSubsurfacePackUnit(r.direction), asuint(r.weight), asuint(r.depth), RtSubsurfacePackUnit(r.normal));
+    return uint4(RtSubsurfacePackUnit(r.direction), asuint(r.weight),
+        (asuint(r.depth) & ~RT_SUBSURFACE_FRAME_MASK) | (r.frame & RT_SUBSURFACE_FRAME_MASK), RtSubsurfacePackUnit(r.normal));
 }
 
 RtSubsurfaceReservoir RtSubsurfaceUnpackReservoir(uint4 words)
@@ -46,15 +50,18 @@ RtSubsurfaceReservoir RtSubsurfaceUnpackReservoir(uint4 words)
     RtSubsurfaceReservoir r;
     r.direction = RtSubsurfaceUnpackUnit(words.x);
     r.weight = asfloat(words.y);
-    r.depth = asfloat(words.z);
+    r.depth = asfloat(words.z & ~RT_SUBSURFACE_FRAME_MASK);
+    r.frame = words.z & RT_SUBSURFACE_FRAME_MASK;
     r.normal = RtSubsurfaceUnpackUnit(words.w);
     return r;
 }
 
-// Whether last frame's pixel stands for the same surface: its depth within 5% and its normal within about 25 degrees.
-bool RtSubsurfaceSimilar(RtSubsurfaceReservoir r, float depth, float3 normal)
+// Whether last frame's pixel stands for the same surface: written last frame (only subsurface pixels are written, so a reservoir can
+// be older), its depth within 5% and its normal within about 25 degrees.
+bool RtSubsurfaceSimilar(RtSubsurfaceReservoir r, float depth, float3 normal, uint frameIndex)
 {
-    return r.depth > 0.0f && isfinite(r.depth) && abs(r.depth - depth) <= 0.05f * depth && dot(r.normal, normal) > 0.9f;
+    return r.frame == ((frameIndex - 1u) & RT_SUBSURFACE_FRAME_MASK) && r.depth > 0.0f && isfinite(r.depth) &&
+        abs(r.depth - depth) <= 0.05f * depth && dot(r.normal, normal) > 0.9f;
 }
 
 // The pixel a thread takes: the deferred classification's subsurface pixel list (every SUBSURFACE pixel, any class;

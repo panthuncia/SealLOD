@@ -20,8 +20,8 @@ if(WIN32)
     endif()
     if(EXISTS "${_regression_orgres6_br}/BasicRenderer/WinPixEventRuntime.dll")
         add_custom_command(TARGET Regression_orgres6_host POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_regression_orgres6_br}/BasicRenderer/WinPixEventRuntime.dll"
-                "$<TARGET_FILE_DIR:Regression_orgres6_host>" VERBATIM)
+            COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:Regression_orgres6_host>"
+                -P "${BR_REGRESSION_ROOT}/ORGModuleServices/cmake/StageFiles.cmake" "${_regression_orgres6_br}/BasicRenderer/WinPixEventRuntime.dll" VERBATIM)
     endif()
     # F1 lookup, F2 pinned, F3 dropped, F4 older. All need WARP (GPU).
     foreach(_regression_orgres6_case IN ITEMS lookup pinned dropped older)

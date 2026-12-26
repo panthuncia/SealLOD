@@ -48,6 +48,7 @@ struct FrameReadbackCaptures::Request {
 	uint32_t submissions = 0; // after-graph: the submissions it went out in (a failed queued one is retried)
 	uint32_t failures = 0; // after-graph: its submissions that failed. From the first on it goes out on its own.
 	bool unrecordable = false; // RecordCapture could not copy it.
+	std::shared_ptr<std::atomic<bool>> taken = std::make_shared<std::atomic<bool>>(false); // after a pass: ReadbackCaptureTaken
 };
 
 struct FrameReadbackCaptures::Site {
@@ -152,6 +153,7 @@ struct TakenCaptures {
 		if (requests.empty()) return;
 		if (auto owner = site.lock()) {
 			std::scoped_lock lock(owner->mutex);
+			for (const auto& request : requests) request->taken->store(false, std::memory_order_release);
 			owner->pending.insert(owner->pending.begin(), requests.begin(), requests.end());
 		}
 	}
@@ -180,6 +182,7 @@ public:
 		auto taken = std::make_shared<TakenCaptures>();
 		taken->site = bindings.site;
 		taken->requests.swap(site.pending);
+		for (const auto& request : taken->requests) request->taken->store(true, std::memory_order_release);
 		auto resource = bindings.resource;
 		if (bindings.resolver)
 			if (auto current = bindings.resolver->Resolve(); !current.empty() && current.front()) resource = std::move(current.front());
@@ -330,18 +333,18 @@ rhi::ResourceHandle FrameReadbackCaptures::FillSourceFor(uint32_t word, uint64_t
 	return source.buffer->GetHandle();
 }
 
-void FrameReadbackCaptures::RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier,
+ReadbackCaptureTaken FrameReadbackCaptures::RequestGraphResourceCapture(const std::string& passName, const std::string& resourceIdentifier,
 	const org::RangeSpec& range, ReadbackCaptureCallback callback) {
-	if (resourceIdentifier.empty() || !callback || passName == kReadbackAfterGraph) return;
+	if (resourceIdentifier.empty() || !callback || passName == kReadbackAfterGraph) return nullptr;
 	auto request = std::make_shared<Request>();
 	request->callback = std::move(callback);
 	request->result.desc.range = range;
 	std::scoped_lock lock(m_mutex);
-	if (!m_accepting) return;
-	AddPendingLocked(passName, resourceIdentifier, resourceIdentifier, nullptr, std::move(request));
+	if (!m_accepting) return nullptr;
+	return AddPendingLocked(passName, resourceIdentifier, resourceIdentifier, nullptr, std::move(request));
 }
 
-void FrameReadbackCaptures::AddPendingLocked(const std::string& passName, std::string key, std::string identifier,
+ReadbackCaptureTaken FrameReadbackCaptures::AddPendingLocked(const std::string& passName, std::string key, std::string identifier,
 	const std::shared_ptr<org::Resource>& resource, std::shared_ptr<Request> request) {
 	auto& site = m_sites[std::make_pair(passName, key)];
 	if (!site || (site->identifier.empty() && site->resource.expired())) {
@@ -356,8 +359,10 @@ void FrameReadbackCaptures::AddPendingLocked(const std::string& passName, std::s
 		spdlog::info("ReadbackCapture: adding a copy of '{}' at '{}'; the frame graph rebuilds once",
 			resource ? resource->GetName() : key, passName);
 	}
+	ReadbackCaptureTaken taken = request->taken;
 	std::scoped_lock siteLock(site->mutex);
 	site->pending.push_back(std::move(request));
+	return taken;
 }
 
 std::unique_ptr<org::IRenderGraphExtension> FrameReadbackCaptures::CreateExtension() {

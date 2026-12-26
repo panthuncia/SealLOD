@@ -10,11 +10,6 @@
 #include <span>
 #include <system_error>
 
-#include <pxr/base/gf/vec3f.h>
-#include <pxr/usd/sdf/assetPath.h>
-#include <pxr/usd/usdShade/connectableAPI.h>
-#include <pxr/usd/usdShade/shader.h>
-#include <pxr/usd/usdShade/tokens.h>
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/Import/CLodCache.h>
@@ -118,6 +113,7 @@ void WriteMaterial(Writer& out, MaterialDescription value) {
 	out.Pod(value.negateNormals); out.Pod(value.invertNormalGreen); out.Pod(value.forceDoubleSided); out.Pod(value.enableGeometricDisplacement);
 	out.Pod(value.geometricDisplacementOptIn); out.Pod(value.brniflyVertexAlpha); out.Pod(value.brniflyZBufferWrite); out.Pod(value.brniflyDecal);
 	out.Pod(value.brniflyDynamicDecal); out.Pod(value.brniflyModelSpaceNormals); out.Pod(value.heightMapFromBaseColorAlpha);
+	out.Pod(value.textureClampMode);
 	out.Pod(value.objectSurfaceSamplingMode); out.Pod(value.objectSurfaceUseTriplanarProjection); out.Pod(value.objectSurfaceUseTripleTapStochastic);
 	out.Pod(value.objectSurfaceTexelDensity); out.String(value.staticTextureOverrideSourceName); out.Pod(value.forceVoxelMaterial); out.Pod(value.blendState);
 	// Version 9: the program textures' roles precede the bindings, so the reader can size them (P3.3).
@@ -140,6 +136,7 @@ bool ReadMaterial(Reader& in, MaterialDescription& value) {
 		!in.Pod(value.negateNormals) || !in.Pod(value.invertNormalGreen) || !in.Pod(value.forceDoubleSided) || !in.Pod(value.enableGeometricDisplacement) ||
 		!in.Pod(value.geometricDisplacementOptIn) || !in.Pod(value.brniflyVertexAlpha) || !in.Pod(value.brniflyZBufferWrite) || !in.Pod(value.brniflyDecal) ||
 		!in.Pod(value.brniflyDynamicDecal) || !in.Pod(value.brniflyModelSpaceNormals) || !in.Pod(value.heightMapFromBaseColorAlpha) ||
+		!in.Pod(value.textureClampMode) || value.textureClampMode > 3u ||
 		!in.Pod(value.objectSurfaceSamplingMode) || !in.Pod(value.objectSurfaceUseTriplanarProjection) || !in.Pod(value.objectSurfaceUseTripleTapStochastic) ||
 		!in.Pod(value.objectSurfaceTexelDensity) || !in.String(value.staticTextureOverrideSourceName) || !in.Pod(value.forceVoxelMaterial) || !in.Pod(value.blendState)) return false;
 	std::uint32_t additionalCount = 0;
@@ -257,89 +254,14 @@ std::int64_t SourceWriteTime(const std::string& sourceIdentifier) {
 	return ec ? 0 : static_cast<std::int64_t>(time.time_since_epoch().count());
 }
 
-pxr::UsdShadeShader ResolveShader(const pxr::UsdShadeConnectableAPI& source, const pxr::TfToken& output, unsigned depth = 0) {
-	if (!source || depth > 16) return pxr::UsdShadeShader();
-	if (pxr::UsdShadeShader shader(source.GetPrim()); shader) return shader;
-	const pxr::UsdShadeOutput sourceOutput = source.GetOutput(output);
-	if (!sourceOutput) return pxr::UsdShadeShader();
-	const auto connected = sourceOutput.GetConnectedSources();
-	if (connected.empty()) return pxr::UsdShadeShader();
-	return ResolveShader(connected.front().source, connected.front().sourceName, depth + 1);
-}
-
-TextureAndConstant* BindingFor(MaterialDescription& value, std::string_view name) {
-	if (name == "diffuseColor" || name == "baseColor") return &value.baseColor;
-	if (name == "metallic" || name == "base_metalness") return &value.metallic;
-	if (name == "roughness" || name == "specular_roughness") return &value.roughness;
-	if (name == "emissiveColor" || name == "emission_color") return &value.emissive;
-	if (name == "opacity" || name == "geometry_opacity") return &value.opacity;
-	if (name == "normal") return &value.normal;
-	return nullptr;
-}
-
-std::vector<std::uint32_t> Swizzle(std::string_view value) {
-	std::vector<std::uint32_t> result;
-	for (char ch : value) {
-		if (ch == 'r' || ch == 'x') result.push_back(0); else if (ch == 'g' || ch == 'y') result.push_back(1);
-		else if (ch == 'b' || ch == 'z') result.push_back(2); else if (ch == 'a' || ch == 'w') result.push_back(3);
-	}
-	return result;
-}
-
 } // namespace
 
 MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& material) {
-	MaterialDescription result;
-	if (!material) return result;
-	result.name = material.GetPrim().GetPath().GetString();
-	result.alphaCutoff = 0.0f;
-	const auto surface = material.GetSurfaceOutput(pxr::UsdShadeTokens->universalRenderContext);
-	if (!surface) return result;
-	const auto sources = surface.GetConnectedSources();
-	if (sources.empty()) return result;
-	const pxr::UsdShadeShader shader = ResolveShader(sources.front().source, sources.front().sourceName);
-	if (!shader) return result;
-	pxr::TfToken shaderId; shader.GetIdAttr().Get(&shaderId);
-	const bool openPbr = shaderId.GetString().find("OpenPBR") != std::string::npos;
-	if (openPbr) result.materialModel = MaterialModel::OpenPBR;
-
-	for (const pxr::UsdShadeInput& input : shader.GetInputs()) {
-		const std::string name = input.GetBaseName().GetString();
-		const auto connected = input.GetConnectedSources();
-		if (connected.empty()) {
-			pxr::GfVec3f color;
-			float scalar = 0.0f;
-			if ((name == "diffuseColor" || name == "base_color") && input.Get(&color)) result.diffuseColor = { color[0], color[1], color[2], 1.0f };
-			else if ((name == "emissiveColor" || name == "emission_color") && input.Get(&color)) result.emissiveColor = { color[0], color[1], color[2], 1.0f };
-			else if ((name == "metallic" || name == "base_metalness") && input.Get(&scalar)) result.metallic.factor = scalar;
-			else if ((name == "roughness" || name == "specular_roughness") && input.Get(&scalar)) result.roughness.factor = scalar;
-			else if ((name == "opacity" || name == "geometry_opacity") && input.Get(&scalar)) result.opacity.factor = scalar;
-			else if (name == "opacityThreshold" && input.Get(&scalar)) result.alphaCutoff = scalar;
-			continue;
-		}
-		const pxr::UsdShadeShader producer = ResolveShader(connected.front().source, connected.front().sourceName);
-		pxr::TfToken producerId; if (!producer || !producer.GetIdAttr().Get(&producerId) || producerId != pxr::TfToken("UsdUVTexture")) continue;
-		TextureAndConstant* binding = BindingFor(result, name);
-		if (!binding) continue;
-		pxr::SdfAssetPath asset; producer.GetInput(pxr::TfToken("file")).Get(&asset);
-		binding->sourcePath = USDLoader::UsdAssetFile(asset);
-		// The colour space as the importer resolves it, so the cached load decodes as the fresh one.
-		binding->sourceColorSpace = USDLoader::UsdTextureReadsSrgb(producer, binding->sourcePath, producer.GetPrim().GetStage())
-			? TextureSourceColorSpace::Srgb : TextureSourceColorSpace::Raw;
-		binding->channels = Swizzle(connected.front().sourceName.GetString());
-		if ((name == "diffuseColor" || name == "base_color") && binding->channels.size() == 3) binding->channels.push_back(3);
-		const auto st = producer.GetInput(pxr::TfToken("st"));
-		if (!st) continue;
-		const auto stSources = st.GetConnectedSources();
-		if (!stSources.empty()) {
-			const pxr::UsdShadeShader reader = ResolveShader(stSources.front().source, stSources.front().sourceName);
-			pxr::TfToken uvName; if (reader) reader.GetInput(pxr::TfToken("varname")).Get(&uvName);
-			binding->uvSetName = uvName.GetString();
-		}
-	}
-	// The displacement as the importer reads it (ParseUsdShadeMaterial, ReadUsdMaterialSource), so both store the same height map,
-	// scale and range.
-	USDLoader::ReadUsdDisplacement(material, material.GetPrim().GetStage(), false, result);
+	if (!material) return {};
+	// As the importer reads it (ProcessMaterial, ReadUsdMaterialSource), without loading a texture. BRNifly's preview surfaces
+	// state nothing but a constant opacity beside their metadata, which this reads too.
+	MaterialDescription result = USDLoader::ParseUsdShadeMaterial(material, {}, material.GetPrim().GetStage(), false, false);
+	if (result.name.empty()) result.name = material.GetPrim().GetName().GetString();
 	if (const auto source = USDLoader::ReadMaterialNetwork(material); source && source->displacement) {
 		if (const auto displacement = USDLoader::ReadMaterialNetworkDisplacement(material)) {
 			USDLoader::ApplyMaterialNetworkDisplacement(*displacement, result);

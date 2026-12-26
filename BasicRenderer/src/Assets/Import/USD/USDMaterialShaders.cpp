@@ -1,7 +1,7 @@
 // The USD materials a NIF never has: UsdShade networks (textures, primvar readers, OpenPBR surfaces, displacement), and the
 // network and document sources (USDMaterialNetwork.h). Only the USD converter's fingerprint covers this file, so nothing here
-// may change what a converted NIF gives (USDMaterialConversion.cpp IsBrniflyPreviewMaterial): the headless extractor calls
-// ReadUsdDisplacement for its materials too, which state no displacement.
+// may change a converted NIF's payload (USDMaterialConversion.cpp IsBrniflyPreviewMaterial). The headless extractor reads its
+// materials here too (USDMaterialCache.cpp), into the material manifest, which carries the USD converter's fingerprint.
 #include "Assets/Import/USD/USDMaterialShaders.h"
 
 #include <algorithm>

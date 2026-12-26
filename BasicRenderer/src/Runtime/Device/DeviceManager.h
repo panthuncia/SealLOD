@@ -61,6 +61,8 @@ public:
     bool GetCLodRayTracingSupported() const {
         return m_clodRayTracingSupported;
     }
+    // The features are there, but the acceleration structures could not be set up. Every reader then renders without ray tracing.
+    void DisableCLodRayTracing(std::string reason);
 
     // What the path tracer needs: clustered ray tracing on D3D12, ray tracing pipelines launched indirectly, and shader
     // execution reordering (shader model 6.9). Opacity micromaps and DLSS Ray Reconstruction are used when present.

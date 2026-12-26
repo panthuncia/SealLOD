@@ -30,7 +30,8 @@ target_include_directories(Regression_orgres_late PRIVATE "${_regression_orgres_
 set(_regression_orgres_pix_dll "${BR_REGRESSION_ROOT}/BasicRenderer/WinPixEventRuntime.dll")
 if(EXISTS "${_regression_orgres_pix_dll}")
     add_custom_command(TARGET Regression_orgres_registry POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_regression_orgres_pix_dll}" "$<TARGET_FILE_DIR:Regression_orgres_registry>" VERBATIM)
+        COMMAND ${CMAKE_COMMAND} "-DTO=$<TARGET_FILE_DIR:Regression_orgres_registry>"
+            -P "${BR_REGRESSION_ROOT}/ORGModuleServices/cmake/StageFiles.cmake" "${_regression_orgres_pix_dll}" VERBATIM)
     add_dependencies(Regression_orgres_warp Regression_orgres_registry)
     add_dependencies(Regression_orgres_late Regression_orgres_registry)
 endif()
