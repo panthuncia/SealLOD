@@ -942,6 +942,7 @@ namespace br::render {
 				// The runtime refreshes the instance's family data with it.
 				m_runtime.ReplaceInstance(found->second.instance, programIndex, binding.instance, resolve);
 				++m_rowRepacks[materialRow];
+				m_repackedRows.insert(materialRow); // it may close other gates now
 				// A row live on a family parent repacks its instance there too (stage 5d).
 				if (m_runtime.HasFamilyData(found->second.instance) && !binding.instance.familyBlock.empty()) {
 					if (const auto live = m_liveRows.find(materialRow); live != m_liveRows.end()) {
@@ -1121,6 +1122,22 @@ namespace br::render {
 			m_bindingWords[2u * materialRow] = 0u;
 			m_bindingWords[2u * materialRow + 1u] = 0u;
 			m_dirty = true;
+		}
+	}
+
+	void BrMaterialProgramTable::SetRowMaterial(uint32_t materialRow, uint32_t materialID) {
+		const auto [row, added] = m_materialRows.try_emplace(materialID, materialRow);
+		if (!added && row->second == materialRow) return;
+		row->second = materialRow;
+		if (m_composeMaterials.contains(materialID)) m_dirty = true;
+	}
+
+	void BrMaterialProgramTable::RetireRow(uint32_t materialRow, uint32_t materialID) {
+		UnbindRow(materialRow);
+		if (m_dynamicValues.erase(materialRow) != 0u) m_dirty = true;
+		if (const auto row = m_materialRows.find(materialID); row != m_materialRows.end() && row->second == materialRow) {
+			m_materialRows.erase(row);
+			if (m_composeMaterials.contains(materialID)) m_dirty = true;
 		}
 	}
 
@@ -1355,28 +1372,15 @@ namespace br::render {
 			}
 			// D193 (b): an instance that closes gates lists under the program's gate variant bin for them, acquired here and live
 			// once published; the binding waits for it.
-			const uint32_t closed = m_runtime.ClosedGates(it->instance);
-			if (closed != 0u) {
-				Program::GateBin& gate = program.gateBins[closed];
-				const MaterialBinKey gateKey = MaterialProgramGateBinKey(program.key, closed);
-				if (gate.bin == UINT32_MAX) {
-					gate.bin = acquireSlot(gateKey);
-					if (gate.bin >= m_binRecordWords.size()) m_binRecordWords.resize(gate.bin + 1u, 0u);
-					m_dirty = true;
-				}
-				if (!gate.live && published(gateKey)) {
-					gate.live = true;
-					spdlog::info("Material programs: {} gate variant {:#x} (closed gates) live in bin {}", program.rt->name, closed, gate.bin);
-				}
-				if (!gate.live) {
-					++it;
-					continue;
-				}
+			const uint32_t bin = LiveBinFor(program, m_runtime.ClosedGates(it->instance), acquireSlot, published);
+			if (bin == UINT32_MAX) {
+				++it;
+				continue;
 			}
 			for (const uint32_t row : it->materialRows) {
 				if (2u * row + 1u >= m_bindingWords.size()) m_bindingWords.resize(2u * row + 2u, 0u);
 				m_bindingWords[2u * row] = it->instance.Row() + 1u;
-				m_bindingWords[2u * row + 1u] = program.BinFor(closed);
+				m_bindingWords[2u * row + 1u] = bin;
 				// The row's live binding holds a use; the one it replaces gives its use back.
 				AddInstanceUse(it->instance);
 				if (const auto live = m_liveRows.find(row); live != m_liveRows.end()) ReleaseInstanceUse(live->second);
@@ -1391,6 +1395,7 @@ namespace br::render {
 			it = m_pending.erase(it);
 			m_dirty = true;
 		}
+		RebinRepackedRows(acquireSlot, published);
 		// Coalescing (stage 5d): the last pixel counts read back, and the rows of coalesced programs moved to their parents.
 		Coalesce();
 		// Forward/AVBOIT (stage 6): blended programs' buckets.
@@ -1647,6 +1652,52 @@ namespace br::render {
 			if (c.geometryVariants[v].live && !p.geometryVariants[v].live) return false;
 		}
 		return true;
+	}
+
+	uint32_t BrMaterialProgramTable::LiveBinFor(Program& program, uint32_t closed, const std::function<unsigned(MaterialBinKey)>& acquireSlot,
+		const std::function<bool(MaterialBinKey)>& published) {
+		if (closed == 0u) return program.bin;
+		Program::GateBin& gate = program.gateBins[closed];
+		const MaterialBinKey gateKey = MaterialProgramGateBinKey(program.key, closed);
+		if (gate.bin == UINT32_MAX) {
+			gate.bin = acquireSlot(gateKey);
+			if (gate.bin >= m_binRecordWords.size()) m_binRecordWords.resize(gate.bin + 1u, 0u);
+			m_dirty = true;
+		}
+		if (!gate.live && published(gateKey)) {
+			gate.live = true;
+			spdlog::info("Material programs: {} gate variant {:#x} (closed gates) live in bin {}", program.rt->name, closed, gate.bin);
+		}
+		return gate.live ? gate.bin : UINT32_MAX;
+	}
+
+	void BrMaterialProgramTable::RebinRepackedRows(const std::function<unsigned(MaterialBinKey)>& acquireSlot,
+		const std::function<bool(MaterialBinKey)>& published) {
+		for (auto it = m_repackedRows.begin(); it != m_repackedRows.end();) {
+			const uint32_t row = *it;
+			const auto live = m_liveRows.find(row);
+			const uint32_t index = live != m_liveRows.end() ? m_runtime.ProgramOf(live->second) : ::org::materials::kNoProgram;
+			// A row that is not live, or live on the proxy, takes its bin when its binding goes live.
+			if (index >= m_programs.size() || index == m_proxyProgram) {
+				it = m_repackedRows.erase(it);
+				continue;
+			}
+			Program& program = *m_programs[index];
+			const uint32_t closed = m_runtime.ClosedGates(live->second);
+			// On a family parent it takes a gate bin the parent already has, as MoveLiveRow: coalescing is there to save bins.
+			const auto target = m_rowInstances.find(row);
+			const bool own = target != m_rowInstances.end() && target->second.program == index;
+			const uint32_t bin = own ? LiveBinFor(program, closed, acquireSlot, published) : program.BinFor(closed);
+			if (bin == UINT32_MAX) {
+				++it; // stays in its bin, which runs the same program, until the gate bin is published
+				continue;
+			}
+			if (m_bindingWords[2u * row + 1u] != bin) {
+				m_bindingWords[2u * row + 1u] = bin;
+				m_dirty = true;
+			}
+			it = m_repackedRows.erase(it);
+		}
 	}
 
 	void BrMaterialProgramTable::MoveLiveRow(uint32_t materialRow, ::org::materials::InstanceHandle instance, uint32_t program) {
@@ -2052,10 +2103,14 @@ namespace br::render {
 		std::ranges::copy(m_publishedBucketFlags, bucketFlags.begin());
 		// The row records: one per material row the bindings or the proxies name (at least 1024, as each table had).
 		size_t recordCount = std::max(entries.size(), proxies.size());
-		for (const auto& [row, sources] : m_composeRows) recordCount = std::max<size_t>(recordCount, size_t{ row } + 1u);
+		std::vector<uint32_t> composeRows; // of the opted-in materials in use
+		for (const auto& [material, sources] : m_composeMaterials) {
+			if (const auto row = m_materialRows.find(material); row != m_materialRows.end()) composeRows.push_back(row->second);
+		}
+		for (const uint32_t row : composeRows) recordCount = std::max<size_t>(recordCount, size_t{ row } + 1u);
 		std::vector<RowRecord> records(recordCount);
 		// The compose word (OP7.6): an object drawing the row opted into a Field source, so its pixels list for the compose pass.
-		for (const auto& [row, sources] : m_composeRows) records[row].compose = 1u;
+		for (const uint32_t row : composeRows) records[row].compose = 1u;
 		for (size_t row = 0; row < records.size(); ++row) {
 			RowRecord& record = records[row];
 			if (row < entries.size()) {
@@ -2127,31 +2182,32 @@ namespace br::render {
 		m_dirty = true;
 	}
 
-	bool BrMaterialProgramTable::SetInstanceOverlay(uint64_t objectId, const ::org::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows) {
+	bool BrMaterialProgramTable::SetInstanceOverlay(uint64_t objectId, const ::org::materials::OverlayBinding* binding, std::span<const uint32_t> materialIDs) {
 		if (binding && !MaterialOverlaySources()->Find(binding->source)) return false;
 		m_runtime.SetObjectOverlay(objectId, binding ? ::org::materials::PackOverlayRecord(*binding) : std::vector<std::array<uint32_t, 4>>{});
-		// The rows the object draws list their pixels for the compose pass while any object drawing them opts in (the row records'
-		// compose word, OP7.6): no program changes, nothing compiles.
-		if (const auto previous = m_objectOverlayRows.find(objectId); previous != m_objectOverlayRows.end()) {
-			for (const uint32_t row : previous->second.rows) {
-				if (const auto sources = m_composeRows.find(row); sources != m_composeRows.end()) {
+		// The rows of the materials the object draws list their pixels for the compose pass while any object drawing them opts in (the
+		// row records' compose word, OP7.6): no program changes, nothing compiles. Kept by material: a material's row can change
+		// while the object stays opted in.
+		if (const auto previous = m_objectOverlays.find(objectId); previous != m_objectOverlays.end()) {
+			for (const uint32_t material : previous->second.materials) {
+				if (const auto sources = m_composeMaterials.find(material); sources != m_composeMaterials.end()) {
 					if (const auto count = sources->second.find(previous->second.source); count != sources->second.end() && --count->second == 0u)
 						sources->second.erase(count);
-					if (sources->second.empty()) m_composeRows.erase(sources);
+					if (sources->second.empty()) m_composeMaterials.erase(sources);
 				}
 			}
-			m_objectOverlayRows.erase(previous);
+			m_objectOverlays.erase(previous);
 		}
 		if (binding) {
-			std::vector<uint32_t> rows(materialRows.begin(), materialRows.end());
-			std::ranges::sort(rows);
-			rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
-			for (const uint32_t row : rows) {
-				++m_composeRows[row][binding->source];
+			std::vector<uint32_t> materials(materialIDs.begin(), materialIDs.end());
+			std::ranges::sort(materials);
+			materials.erase(std::unique(materials.begin(), materials.end()), materials.end());
+			for (const uint32_t material : materials) {
+				++m_composeMaterials[material][binding->source];
 			}
-			m_objectOverlayRows[objectId] = { binding->source, std::move(rows) };
+			m_objectOverlays[objectId] = { binding->source, std::move(materials) };
 		}
-		if (!m_composeRows.empty()) g_composeRowsSeen.store(true, std::memory_order_release);
+		if (!m_composeMaterials.empty()) g_composeRowsSeen.store(true, std::memory_order_release);
 		m_dirty = true;
 		return true;
 	}

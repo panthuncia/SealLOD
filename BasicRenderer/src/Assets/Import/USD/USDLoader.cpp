@@ -445,7 +445,7 @@ namespace USDLoader {
 						options.sourceIdentifier, manifest.size(), payload.meshes.size());
 					return std::nullopt;
 				}
-				if (!USDMaterialCache::SaveAssemblyMaterialManifest(options.sourceIdentifier, manifest)) {
+				if (!USDMaterialCache::SaveAssemblyMaterialManifest(options.sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage))) {
 					spdlog::error(
 						"USD payload whole-asset assembly manifest save failed for '{}'.",
 						options.sourceIdentifier);

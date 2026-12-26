@@ -291,11 +291,14 @@ std::uint64_t BrModulePublicationService::CompletedRootRevision() const {
 }
 
 bool BrModulePublicationService::Ready(const PublishedRendererState* state) const {
-	{
-		std::scoped_lock lock(m_mutex);
-		if (m_rootRevision == 0 || m_closed) return true;
+	const auto published = state ? state->modules.payload.Get<PublishedModuleState>() : nullptr;
+	std::scoped_lock lock(m_mutex);
+	if (m_rootRevision == 0 || m_closed) return true;
+	if (!published) return false;
+	for (std::size_t index = 0; index < m_families.size(); ++index) {
+		if (m_families[index].version.revision != 0 && !published->Find(static_cast<FamilyId>(index + 1))) return false;
 	}
-	return state && state->modules.payload.Get<PublishedModuleState>() != nullptr;
+	return true;
 }
 
 std::uint64_t BrModulePublicationService::ElementCount(const PublishedRendererState* state, FamilyId family) {

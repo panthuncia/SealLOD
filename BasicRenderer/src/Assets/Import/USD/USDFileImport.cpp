@@ -215,20 +215,27 @@ namespace USDLoader {
 		}
 
 		static std::mutex memoizedAssemblyGuard;
-		static std::unordered_map<std::string, org::clod::CLodCacheLoader::MeshCacheIdentity> memoizedAssemblyIdentities;
+		struct MemoizedAssembly {
+			org::clod::CLodCacheLoader::MeshCacheIdentity identity;
+			std::vector<org::clod::CLodCacheLoader::SourceFile> sourceFiles;
+		};
+		static std::unordered_map<std::string, MemoizedAssembly> memoizedAssemblyIdentities;
 		auto tryLoadMemoizedAssembly = [&]() -> std::optional<ImportedAssetPayload> {
-			std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> identity;
+			std::optional<MemoizedAssembly> memoized;
 			{
 				std::lock_guard memoLock(memoizedAssemblyGuard);
 				if (const auto it = memoizedAssemblyIdentities.find(canonicalFileKey);
 					it != memoizedAssemblyIdentities.end()) {
-					identity = it->second;
+					memoized = it->second;
 				}
 			}
-			if (!identity) {
+			if (!memoized) {
 				return std::nullopt;
 			}
-			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
+			std::optional<org::clod::ClusterLODPrebuiltData> prebuilt;
+			if (org::clod::CLodCacheLoader::AreSourceFilesCurrent(memoized->sourceFiles)) {
+				prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(memoized->identity);
+			}
 			if (!prebuilt || prebuilt->assemblyInstances.empty()) {
 				std::lock_guard memoLock(memoizedAssemblyGuard);
 				memoizedAssemblyIdentities.erase(canonicalFileKey);
@@ -274,7 +281,8 @@ namespace USDLoader {
 				stage, options.sourceIdentifier, GetUsdGeometrySampleTime(stage));
 				identity && org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity).has_value()) {
 				std::lock_guard memoLock(memoizedAssemblyGuard);
-				memoizedAssemblyIdentities.insert_or_assign(canonicalFileKey, std::move(*identity));
+				memoizedAssemblyIdentities.insert_or_assign(
+					canonicalFileKey, MemoizedAssembly{ std::move(*identity), org::clod::CLodCacheLoader::StageSourceFiles(stage) });
 			}
 		}
 		return payload;

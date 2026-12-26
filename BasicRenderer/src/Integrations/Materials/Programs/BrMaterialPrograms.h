@@ -418,13 +418,19 @@ namespace br::render {
 		// Acceptance domain. The row renders through its own variant again (its material was released, or no longer converts).
 		// Its instance rows are freed for reuse.
 		void UnbindRow(uint32_t materialRow);
+		// Acceptance domain. The material whose row this is, given when its row lands (material ids are never reused, rows are);
+		// RetireRow ends it. The overlay opt-ins find their rows by it.
+		void SetRowMaterial(uint32_t materialRow, uint32_t materialID);
+		// Acceptance domain. The material is no longer in use and its row may go to another: UnbindRow, and the row's dynamic
+		// values go with the material.
+		void RetireRow(uint32_t materialRow, uint32_t materialID);
 		// Acceptance domain. The raster key of a row whose program's raster flags differ from its material's (OP6.5): `flags` are
 		// the MaterialRasterFlags the program's metadata gives (BrMaterialProgramKeyFlags), nullopt when they match or the row has
 		// no such program. The row's clusters draw in that key's raster bucket once its pipelines are built (the row records'
 		// forwardBuckets, as forward and coverage buckets do). Uploaded with the next commit.
 		void SetRowRasterKeys(uint32_t materialRow, std::optional<uint32_t> flags);
 		// Acceptance domain. Sets (value) or clears (nullopt) a per-frame dynamic value of the material row: `slot` is the declaration
-		// name ("material.uvOffset"). The value follows the row to whichever program it binds; a program without that slot ignores
+		// name ("material.uvOffset"). The value follows the row to whichever program it binds until RetireRow; a program without that slot ignores
 		// it, and a slot never set reads the program's default. Components past the slot's type are ignored; integer and boolean
 		// slots take the first component. Uploaded with the next commit.
 		void SetDynamicValue(uint32_t materialRow, const std::string& slot, std::optional<std::array<float, 4>> value);
@@ -435,10 +441,10 @@ namespace br::render {
 		void SetInstanceValue(uint64_t objectId, const std::string& slot, std::optional<std::array<float, 4>> value);
 		// Acceptance domain. Sets (binding) or clears (null) one object's overlay opt-in (ORGMaterials/OverlaySources.h; OP7.1): its
 		// pixels compose the binding's source with its weight policy in the compose pass, whichever program draws them (OP7.6).
-		// `materialRows`: the material rows the object draws, whose pixels the classification lists for that pass while an object
-		// drawing them opts in (the row records' compose word). No program changes and nothing compiles. False (and nothing set)
+		// `materialIDs`: the materials the object draws, in use or not, whose rows' pixels the classification lists for that pass
+		// while an object drawing them opts in (the row records' compose word). No program changes and nothing compiles. False (and nothing set)
 		// when the source is not registered (MaterialOverlaySources). Uploaded with the next commit.
-		bool SetInstanceOverlay(uint64_t objectId, const ::org::materials::OverlayBinding* binding, std::span<const uint32_t> materialRows);
+		bool SetInstanceOverlay(uint64_t objectId, const ::org::materials::OverlayBinding* binding, std::span<const uint32_t> materialIDs);
 
 		// Acceptance domain, after a commit: the rows whose drawn shape follows time or changed with that commit's post
 		// (BrMaterialShapes.h), when any did since the last call or the rows that follow time or displace are not the same.
@@ -523,6 +529,12 @@ namespace br::render {
 		// variants are live where a child's are.
 		bool ProgramLive(uint32_t programIndex) const;
 		bool CoversVariants(uint32_t parent, uint32_t child) const;
+		// The bin an instance of `program` closing `closed` lists under: the program's, or its gate bin for them, acquired here
+		// when it is new. UINT32_MAX until that one is published.
+		uint32_t LiveBinFor(Program& program, uint32_t closed, const std::function<unsigned(MaterialBinKey)>& acquireSlot,
+			const std::function<bool(MaterialBinKey)>& published);
+		// Moves the live rows whose instance was repacked in place to the bin of the gates it closes now.
+		void RebinRepackedRows(const std::function<unsigned(MaterialBinKey)>& acquireSlot, const std::function<bool(MaterialBinKey)>& published);
 		// Moves a row's live binding to a new instance of program `program` in its bin.
 		void MoveLiveRow(uint32_t materialRow, ::org::materials::InstanceHandle instance, uint32_t program);
 		void RequestPixelCountReadback();
@@ -541,14 +553,15 @@ namespace br::render {
 		std::unordered_map<uint32_t, ::org::materials::InstanceHandle> m_rowProxies; // material row -> its proxy instance, while it is bound
 		std::unordered_set<uint32_t> m_scriptedRows; // material rows a scripted binding (Bind) holds, until UnbindRow
 		struct ObjectOverlay {
-			std::string source;         // the source it opts into
-			std::vector<uint32_t> rows; // the material rows it draws
+			std::string source;              // the source it opts into
+			std::vector<uint32_t> materials; // the ids of the materials it draws
 		};
-		std::unordered_map<uint64_t, ObjectOverlay> m_objectOverlayRows; // opted-in object -> its source and rows
-		std::unordered_map<uint32_t, std::map<std::string, uint32_t>> m_composeRows; // material row -> per source, opted-in objects drawing it
+		std::unordered_map<uint64_t, ObjectOverlay> m_objectOverlays; // opted-in object -> its source and materials
+		std::unordered_map<uint32_t, std::map<std::string, uint32_t>> m_composeMaterials; // material id -> per source, opted-in objects drawing it
+		std::unordered_map<uint32_t, uint32_t> m_materialRows; // material id -> its row, while in use (SetRowMaterial)
 		uint32_t m_proxyProgram = UINT32_MAX;
 		bool m_proxyTried = false;
-		std::unordered_map<uint32_t, ::org::materials::ProgramRuntime::Values> m_dynamicValues; // per material row
+		std::unordered_map<uint32_t, ::org::materials::ProgramRuntime::Values> m_dynamicValues; // per material row, until RetireRow
 		std::vector<uint32_t> m_bindingWords; // 2 per material row
 		// The rows whose program can change the drawn shape (a displacement, a coverage the program runs or that reads a per-frame
 		// value), with what their shape depends on, as of the last post.
@@ -560,6 +573,7 @@ namespace br::render {
 		};
 		std::unordered_map<uint32_t, RowShape> m_rowShapes;
 		std::unordered_map<uint32_t, uint32_t> m_rowRepacks; // material row: how often its instance was repacked in place
+		std::unordered_set<uint32_t> m_repackedRows;         // repacked since their bin was last chosen (RebinRepackedRows)
 		std::unordered_set<uint64_t> m_shapeObjects;         // objects whose per-instance values a coverage slice reads changed
 		std::optional<MaterialShapeChanges> m_shapeChanges;  // until TakeShapeChanges
 		void NoteShapes(std::unordered_map<uint32_t, RowShape> shapes);

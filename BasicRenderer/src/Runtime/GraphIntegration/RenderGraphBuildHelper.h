@@ -187,13 +187,19 @@ inline void BuildCORTAOPipeline(org::RenderGraph* graph) {
     }
 }
 
+// The light grid's shape settings: tile size and depth slices.
+inline DirectX::XMUINT2 ReadLightGridSettings() {
+    auto& settings = SettingsManager::GetInstance();
+    return { settings.getSettingGetter<uint32_t>(LightGridTileSizeSettingName)(), settings.getSettingGetter<uint32_t>(LightGridSlicesSettingName)() };
+}
+
 // The light grid (docs/lighting.md "The light grid"): its buffers, sized from the render resolution, the grid settings and
 // the capacities Renderer::Update grows, and its three passes.
 inline void BuildLightClusteringPipeline(org::RenderGraph* graph, bool forwardLists) {
     auto& settings = SettingsManager::GetInstance();
     const auto resolution = settings.getSettingGetter<DirectX::XMUINT2>("renderResolution")();
-    const LightGridShape shape = MakeLightGridShape(resolution.x, resolution.y,
-        settings.getSettingGetter<uint32_t>(LightGridTileSizeSettingName)(), settings.getSettingGetter<uint32_t>(LightGridSlicesSettingName)());
+    const auto grid = ReadLightGridSettings();
+    const LightGridShape shape = MakeLightGridShape(resolution.x, resolution.y, grid.x, grid.y);
     LightGridCapacities capacities;
     capacities.indices = std::max(LightGridMinIndexCapacity, settings.getSettingGetter<uint32_t>(LightGridIndexCapacitySettingName)());
     capacities.records = std::max(LightGridMinRecordCapacity, settings.getSettingGetter<uint32_t>(LightGridRecordCapacitySettingName)());

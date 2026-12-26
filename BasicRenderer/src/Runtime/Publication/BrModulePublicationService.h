@@ -95,8 +95,8 @@ public:
 
 	// Owner thread, after a commit: the state's versions became the published ones of their families.
 	void Acknowledge(const PublishedRendererState& state);
-	// Whether frames may run: nothing was posted yet, or a module state is published. Frames wait for the first one, so no frame
-	// binds a fallback in place of posted contents.
+	// Whether frames may run: the state holds a version, of any age, of every family that was posted. Frames wait for each
+	// family's first one, so no frame binds a fallback in place of posted contents.
 	[[nodiscard]] bool Ready(const PublishedRendererState* state) const;
 	// Owner thread, each frame after its lease is installed, when Config::validate: every group of the lease's module state holds
 	// the versions of one post, and each family's resolver resolves the version the state names. Counted in GetStats.

@@ -147,7 +147,9 @@ bool SyncRenderableDerivedStateForBulk(
     const auto perPassMeshes = BuildPerPassMeshes(meshInstances);
     const auto* oldSignature = dst.try_get<RenderableSignature>();
     const bool signatureChanged = oldSignature == nullptr || oldSignature->meshInstanceKeys != newSignature.meshInstanceKeys;
-    const auto* matrix = dst.try_get<Components::Matrix>();
+
+    // Before the meshes are replaced: shadow invalidation reads the bounds of the object that goes (BrCLodInstanceChanges).
+    if (signatureChanged) DestroyRendererObject(dst, objectManager);
 
     if (meshInstances) {
         dst.set<Components::MeshInstances>(*meshInstances);
@@ -164,7 +166,7 @@ bool SyncRenderableDerivedStateForBulk(
 
     if (!dst.has<Components::RenderableObject>()) {
         Components::RenderableObject renderable{};
-        if (matrix) {
+        if (const auto* matrix = dst.try_get<Components::Matrix>()) {
             renderable.perObjectCB.modelMatrix = matrix->matrix;
             renderable.perObjectCB.prevModelMatrix = matrix->matrix;
             renderable.perObjectCB.modelInverseMatrix = DirectX::XMMatrixInverse(nullptr, matrix->matrix);
@@ -180,7 +182,6 @@ bool SyncRenderableDerivedStateForBulk(
     }
 
     if (signatureChanged) {
-        DestroyRendererObject(dst, objectManager);
         auto renderable = dst.get<Components::RenderableObject>();
         objectBuildInfo = { renderable.perObjectCB, meshInstances, instanceTransforms };
         dst.set<RenderableSignature>(newSignature);

@@ -49,6 +49,7 @@ ArtifactBuildResult BuildTerrainState(const ArtifactBuildContext& context) {
             layer.normalTextureIndex = binding->imageDescriptorIndex;
             layer.normalSamplerIndex = binding->samplerDescriptorIndex;
             layer.normalStreamingTextureID = binding->streamingTextureID;
+            layer.normalChannels = kTerrainLayerNormalChannels;
             break;
         case TerrainTextureTargetSlot::Height:
             layer.heightTextureIndex = binding->imageDescriptorIndex;

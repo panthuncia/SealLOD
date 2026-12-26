@@ -1,12 +1,12 @@
+#include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
 
-cbuffer SphereParams : register(b0) {
-    float4 center;
-    float radius;
-    uint objectBufferIndex;
-    uint cameraBufferDescriptorIndex;
-    uint objectBufferDescriptorIndex;
-}
+// DebugSpherePass::Record's constants.
+static const float3 kSphereCenter = asfloat(uint3(UintRootConstant0, UintRootConstant1, UintRootConstant2));
+static const float kSphereRadius = asfloat(UintRootConstant3);
+static const uint kObjectIndex = UintRootConstant4;
+static const uint kCameraBufferDescriptorIndex = UintRootConstant5;
+static const uint kObjectBufferDescriptorIndex = UintRootConstant6;
 
 struct SpherePSInput {
     float4 position : SV_Position;
@@ -68,7 +68,7 @@ void MSMain(
     };
     
     // Scale and translate vertices to match the sphere's center and radius
-    float3 thisPosition = positions[uGroupThreadID] * radius + center.xyz;
+    float3 thisPosition = positions[min(uGroupThreadID, 41u)] * kSphereRadius + kSphereCenter;
 
     const uint3 indices[80] = {
         uint3(0, 12, 14),
@@ -158,10 +158,10 @@ void MSMain(
     if (uGroupThreadID < 42) {
         
         ConstantBuffer<PerFrameBuffer> perFrameBuffer = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-        StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[cameraBufferDescriptorIndex];
-        StructuredBuffer<PerObjectBuffer> objects = ResourceDescriptorHeap[objectBufferDescriptorIndex];
+        StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[kCameraBufferDescriptorIndex];
+        StructuredBuffer<PerObjectBuffer> objects = ResourceDescriptorHeap[kObjectBufferDescriptorIndex];
         
-        PerObjectBuffer object = objects[objectBufferIndex];
+        PerObjectBuffer object = objects[kObjectIndex];
         Camera camera = cameras[perFrameBuffer.mainCameraIndex];
         
         SpherePSInput vertex;
@@ -169,7 +169,7 @@ void MSMain(
         float4 worldPosition = mul(mul(pos, object.model), camera.view);
         vertex.position = mul(worldPosition, camera.projection);
         
-        float4 normal = float4(normalize(thisPosition - center.xyz), 1.0);
+        float4 normal = float4(normalize(thisPosition - kSphereCenter), 1.0);
         vertex.normal = normalize(mul(mul(normal, camera.view), camera.projection).xyz);
         outputVertices[uGroupThreadID] = vertex;
     }

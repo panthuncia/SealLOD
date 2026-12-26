@@ -206,6 +206,9 @@ struct FrameBuildInputs {
     // per-frame values follow them from the attach (Renderer::AttachedResolution).
     DirectX::XMUINT2 renderResolution{};
     DirectX::XMUINT2 outputResolution{};
+    // The light grid settings (tile size, slices) Shading's graph sizes the grid's buffers with. Per-frame values follow them
+    // from the attach too (Renderer::AttachedLightGrid): the live ones may already ask for a larger grid than its buffers hold.
+    DirectX::XMUINT2 lightGridSettings{};
     // The objects of those sizes (ResolutionObjects): the build registers these, and its attach makes them current.
     std::shared_ptr<ResolutionObjects> resolution;
 

@@ -1,0 +1,42 @@
+# Regression tests of the 2026-12-26 review, area clodrt. Include from the SARP root CMakeLists.txt after add_subdirectory(BasicRenderer), with the
+# renderer host enabled and Windows as the target.
+set(_clodrt_br "${BR_REGRESSION_ROOT}")
+set(_clodrt_clod "${_clodrt_br}/Plugins/ClusterLOD")
+set(_clodrt_tests "${_clodrt_clod}/tests/Regression")
+
+# F1, F2, F4. Modelled on GraphJobTests (a WARP device over the renderer library) and AsyncStateGraphTests (CLod's private
+# headers), BasicRenderer/BasicRenderer/CMakeLists.txt.
+add_executable(Regression_clodrt_streaming "${_clodrt_tests}/clodrt_streaming_tests.cpp")
+target_link_libraries(Regression_clodrt_streaming PRIVATE BasicRenderer ORGModuleServices::ORGModuleServices d3d12 dxgi)
+target_include_directories(Regression_clodrt_streaming PRIVATE "${_clodrt_clod}/src/Runtime")
+target_compile_features(Regression_clodrt_streaming PRIVATE cxx_std_23)
+target_compile_definitions(Regression_clodrt_streaming PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set(_clodrt_cases)
+foreach(_id F1 F2 F4)
+    add_test(NAME Regression_clodrt_${_id} COMMAND Regression_clodrt_streaming ${_id})
+    list(APPEND _clodrt_cases Regression_clodrt_${_id})
+endforeach()
+
+# F3. Modelled on RenderingModuleGpuTests, same file. WARP by default; unset BR_GPU_TESTS_WARP to run on the hardware adapter.
+add_executable(Regression_clodrt_dispatch_args "${_clodrt_tests}/clodrt_dispatch_args_gpu_test.cpp")
+target_link_libraries(Regression_clodrt_dispatch_args PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)
+target_include_directories(Regression_clodrt_dispatch_args PRIVATE "${_clodrt_br}/BasicRenderer/tests" "${_clodrt_br}/BasicRenderer/include")
+target_compile_features(Regression_clodrt_dispatch_args PRIVATE cxx_std_23)
+target_compile_definitions(Regression_clodrt_dispatch_args PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "COMPUTE_CULLING_SHADER=\"${_clodrt_clod}/shaders/computeCulling.hlsl\""
+    "CLOD_ROOT_CONSTANTS_DIR=L\"${_clodrt_clod}/include/ORGClusterLOD/RootConstants\""
+    "ORG_MODULE_SHADERS_DIR=L\"${_clodrt_br}/ORGModuleServices/shaders/Modules\"")
+add_test(NAME Regression_clodrt_F3 COMMAND Regression_clodrt_dispatch_args)
+set_tests_properties(Regression_clodrt_F3 PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
+list(APPEND _clodrt_cases Regression_clodrt_F3)
+
+set_tests_properties(${_clodrt_cases} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+# As _basicrenderer_runtime_tests: the renderer's DLLs and dxcompiler.dll are in its runtime directory.
+if(BASICRENDERER_TEST_RUNTIME_DIR)
+    set_tests_properties(${_clodrt_cases} PROPERTIES
+        WORKING_DIRECTORY "${BASICRENDERER_TEST_RUNTIME_DIR}"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
+endif()
+# The renderer's DLLs.
+set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F3 PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_OUTPUT_ROOT}")

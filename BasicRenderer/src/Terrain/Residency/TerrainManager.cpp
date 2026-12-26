@@ -342,9 +342,6 @@ namespace {
         return result;
     }
 
-    // z is always rebuilt from x and y: a map can be compressed to two channels after it is bound, and its z then reads -1.
-    constexpr org::terrain::gpu::uint3 kLayerNormalChannels{ 0u, 1u, 4u };
-
     bool UploadTerrainTexture(
         const std::shared_ptr<TextureAsset>& texture,
         TextureFactory* textureFactory,
@@ -614,7 +611,7 @@ std::uint32_t TerrainManager::SetActiveTerrain(const TerrainMaterialDesc& desc, 
                     layer.normalTextureIndex,
                     layer.normalSamplerIndex,
                     true)) {
-                layer.normalChannels = kLayerNormalChannels;
+                layer.normalChannels = kTerrainLayerNormalChannels;
                 ++uploadedNormalLayerCount;
             }
             layer.normalStreamingTextureID = TerrainStreamingTextureID(source.normal);
@@ -1210,11 +1207,8 @@ void TerrainManager::ClearActiveTerrain()
     m_streamingBindingIDs.clear();
     m_textureStreamingManager = nullptr;
     if (m_textureGroup) {
-        for (auto& texture : m_layerTextures) {
-            if (texture && texture->ImagePtr()) {
-                m_textureGroup->RemoveResource(texture->ImagePtr().get());
-            }
-        }
+        // Everything, not the textures' current images: streaming may have replaced an image since it was added.
+        m_textureGroup->ClearResources();
     }
     m_layerTextures.clear();
     m_layerData.clear();

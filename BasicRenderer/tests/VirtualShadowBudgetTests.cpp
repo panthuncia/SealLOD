@@ -100,6 +100,13 @@ void RunCasterExtensionCases()
         batch.bounds[1].clipmapMask != 0xFFFFFFF8u || queue.GetOverflowCount() != 1u) {
         throw std::runtime_error("virtual-shadow bounds invalidation policy failed");
     }
+    if (queue.Drain(3u).invalidateAllActiveClipmaps) {
+        throw std::runtime_error("virtual-shadow invalidation of every page did not end with its drain");
+    }
+    queue.InvalidateAll();
+    if (!queue.Drain(3u).invalidateAllActiveClipmaps) {
+        throw std::runtime_error("a writer could not invalidate every virtual-shadow page");
+    }
 
     if (VirtualShadowCasterUsesDynamicLayer(VirtualShadowCasterMobility::Rigid, 0x4u) ||
         !VirtualShadowCasterUsesDynamicLayer(VirtualShadowCasterMobility::SkinnedOrDeformable, 0x4u) ||

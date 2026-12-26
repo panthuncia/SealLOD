@@ -67,7 +67,7 @@ node) still compile; `proxy` says the material renders as its proxy.
      representative, static literals by value, slots and bindings by source token) and, for external nodes, the whole
      declaration and its binding. Commutative primitives (`add`, `multiply`, `min`, `max`, `dotproduct`, `and`, `or`
      with operands of one type) sort their operand keys. Impure custom nodes never merge. An image's `default` is ignored
-     unless an address mode is `constant` (only then can it be read).
+     unless an address mode is `constant` or its file is a handle from data, which may be empty (only then can it be read).
    - *Constant substitution.* A constant node read once, a binding constant and a static constant read by at most one
      weight become literals on their readers. Shared slot constants stay nodes, so one slot serves every reader.
    - *Order.* Nodes are emitted in a depth-first post-order from the outputs (surface, coverage, cutoff, displacement,

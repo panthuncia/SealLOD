@@ -81,6 +81,7 @@ struct IRenderGraphExtension;
 struct UpdateExecutionContext;
 }
 class SettingsSnapshot;
+struct LightGridShape;
 namespace br::render {
 struct FrameBuild;
 struct MaterialProgramBinding;
@@ -666,6 +667,9 @@ private:
     // the first attach.
     FrameResolution AttachedResolution() const;
     std::optional<FrameResolution> m_attachedResolution;
+    // The light grid the attached Shading graph's buffers hold: its settings (tile size, slices) at the attached render size.
+    LightGridShape AttachedLightGrid() const;
+    std::optional<DirectX::XMUINT2> m_attachedLightGridSettings;
     // The resolution revision's consumption, for renderer.revisions (M5 step 4).
     struct ResolutionStatistics {
         uint64_t consumed = 0;          // consolidation points that took a request

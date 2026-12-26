@@ -447,11 +447,12 @@ without a default feature, set its variable to `0`.
 
 ### The cache key
 
-The build key (`ComputeBuildConfigHash` in [CLodCache.cpp](../Plugins/ClusterLOD/src/Cache/CLodCache.cpp)) covers the builder's
-revision, the schema version, the page layout's hash (generated from the format's schema) and the **effective** value of every
+The build key (`ComputeBuildConfigHash` in [CLodCache.cpp](../Plugins/ClusterLOD/src/Cache/CLodCache.cpp)) covers the oldest builder
+revision in use, the schema version, the page layout's hash (generated from the format's schema) and the **effective** value of every
 setting that changes the output (`HashBuilderSettings`): the struct defaults, then the asset's rule in the settings document, then the
 environment. A variable or a rule that sets a default keys the same caches as leaving it unset, and changing a default invalidates the
-caches built under the old one. Bump `kBuilderRevision` when the output changes for the same settings and layout. The material
+caches built under the old one. Bump `kBuilderRevision` when the output changes for the same settings and layout: the
+metadata records it, and `OutdatedByBuilder` says which older entries the change concerns (those are rebuilt). The material
 appearance enters through the mesh's identity (`|appearance=<hash>`, above), and settings a host passes in enter there too
 (`BuilderSettingsCacheKey`), not the build key.
 

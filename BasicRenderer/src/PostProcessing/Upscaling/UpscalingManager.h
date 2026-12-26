@@ -284,7 +284,8 @@ private:
     void Retire(uint32_t viewport, ffx::Context fsrContext);
 	bool EvaluateDLSS(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
 		uint64_t frameNumber, const UpscalingInputs& inputs, bool rayReconstruction);
-    void EvaluateFSR3(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
+    // False: nothing wrote the output, which the pass clears.
+    bool EvaluateFSR3(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
         double elapsedSeconds, const UpscalingInputs& inputs);
 	void EvaluateNone(rhi::CommandList& commandList, const Components::Camera* camera, const UpscalingInputs& inputs);
     // A DLSS evaluation that didn't run leaves the aliased output undefined. HandleFailedEvaluation counts and logs it (at

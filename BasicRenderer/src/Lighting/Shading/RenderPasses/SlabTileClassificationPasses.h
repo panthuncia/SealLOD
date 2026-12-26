@@ -117,7 +117,8 @@ namespace br::render::slab_tiles {
 			builder.ShaderResource(Builtin::Surface::SlabHeader);
 			builder.UnorderedAccess(Builtin::SlabTiles::TileArgs, Builtin::SlabTiles::TileList, Builtin::SlabTiles::PixelList);
 			builder.ConstantBuffer(Builtin::PerFrameBuffer);
-			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileClassifyCS", "SlabTileClassifyPSO")) };
+			m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileClassifyCS", "SlabTileClassifyPSO"));
+			return { m_pipeline };
 		}
 		void TakeFrameValues(const org::UpdateExecutionContext& execution) override {
 			const auto* update = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
@@ -129,6 +130,7 @@ namespace br::render::slab_tiles {
 		void Revision(std::vector<uint64_t>& out) const {
 			out.push_back(static_cast<uint64_t>(m_frame.mode));
 			out.push_back((uint64_t(m_frame.groupsX) << 32u) | m_frame.groupsY);
+			br::render::AppendPipelineRevision(out, m_pipeline);
 		}
 		ClassifyFrame Prepare(const PipelineBindings&, const org::PassPrepareContext&) const { return m_frame; }
 		static void Record(const PipelineBindings& bindings, const ClassifyFrame& frame, org::PassRecordContext& context) {
@@ -143,6 +145,7 @@ namespace br::render::slab_tiles {
 	private:
 		DeferredDispatch m_mode;
 		ClassifyFrame m_frame{};
+		br::PipelineState m_pipeline;
 	};
 
 	struct FinalizeFrame {
@@ -155,7 +158,8 @@ namespace br::render::slab_tiles {
 		PipelineBindings Declare(org::PassBuilder& builder) {
 			builder.PreferQueue(org::QueueKind::Compute);
 			builder.UnorderedAccess(Builtin::SlabTiles::TileArgs, Builtin::SlabTiles::PixelList);
-			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO")) };
+			m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO"));
+			return { m_pipeline };
 		}
 		void TakeFrameValues(const org::UpdateExecutionContext& execution) override {
 			const auto* update = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
@@ -166,6 +170,7 @@ namespace br::render::slab_tiles {
 		}
 		void Revision(std::vector<uint64_t>& out) const {
 			out.push_back(m_frame.generalBase);
+			br::render::AppendPipelineRevision(out, m_pipeline);
 		}
 		FinalizeFrame Prepare(const PipelineBindings&, const org::PassPrepareContext&) const { return m_frame; }
 		static void Record(const PipelineBindings& bindings, const FinalizeFrame& frame, org::PassRecordContext& context) {
@@ -176,6 +181,7 @@ namespace br::render::slab_tiles {
 
 	private:
 		FinalizeFrame m_frame{};
+		br::PipelineState m_pipeline;
 	};
 
 } // namespace br::render::slab_tiles

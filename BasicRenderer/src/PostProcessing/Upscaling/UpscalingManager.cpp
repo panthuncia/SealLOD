@@ -1357,7 +1357,7 @@ bool UpscalingManager::EvaluateDLSS(const UpscalerConfiguration& configuration, 
     }
 }
 
-void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
+bool UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, rhi::CommandList& commandList, const Components::Camera* camera,
     double elapsedSeconds, const UpscalingInputs& inputs) {
     const UpscalingTexture& pHDRTarget = inputs.color;
     const UpscalingTexture& pUpscaledHDRTarget = inputs.output;
@@ -1366,7 +1366,7 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
     ffx::Context context = configuration.m_feature->fsrContext; // prepared: Evaluate waited
     if (context == nullptr) {
         spdlog::warn("UpscalingManager::EvaluateFSR3 skipped dispatch because configuration {} has no FSR context", configuration.Serial());
-        return;
+        return false;
     }
 
     ffx::DispatchDescUpscale dispatchUpscale{};
@@ -1375,7 +1375,7 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
     dispatchUpscale.commandList = fidelityfx_backend::api::GetCommandList(backend, commandList);
     if (dispatchUpscale.commandList == nullptr) {
         spdlog::warn("UpscalingManager::EvaluateFSR3 skipped dispatch because no command list adapter is available for backend {}", static_cast<uint32_t>(backend));
-        return;
+        return false;
     }
 
     dispatchUpscale.color = fidelityfx_backend::api::GetResource(backend, pHDRTarget.resource, *pHDRTarget.description, L"UpscaleColorIn", FFX_API_RESOURCE_STATE_COMPUTE_READ);
@@ -1399,8 +1399,10 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
     // Divide by 2 because NDC spans 2 units for full screen width/height.
     dispatchUpscale.motionVectorScale.x = -static_cast<float>(renderRes.x) / 2.0f;
     dispatchUpscale.motionVectorScale.y = static_cast<float>(renderRes.y) / 2.0f;
-    // A configuration's first dispatch starts its history (a new context has none; this also covers a requested reset).
-    dispatchUpscale.reset = configuration.m_firstEvaluation || m_resetUpscalerHistory;
+    // A configuration's first dispatch starts its history (a new context has none), and a requested reset applies to one
+    // dispatch: every one that resets starts accumulating again.
+    const bool resetRequested = m_resetUpscalerHistory.exchange(false);
+    dispatchUpscale.reset = configuration.m_firstEvaluation || resetRequested;
     configuration.m_firstEvaluation = false;
     dispatchUpscale.enableSharpening = false;
     //dispatchUpscale.sharpness = m_Sharpness;
@@ -1424,7 +1426,11 @@ void UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
     const ffx::ReturnCode dispatchResult = fidelityfx_backend::api::Dispatch(context, dispatchUpscale);
     if (dispatchResult != ffx::ReturnCode::Ok) {
         spdlog::error("UpscalingManager::EvaluateFSR3 dispatch failed: {}", static_cast<uint32_t>(dispatchResult));
+        // The next one that runs starts over: its history misses this frame, or was never reset.
+        m_resetUpscalerHistory = true;
+        return false;
     }
+    return true;
 }
 
 void UpscalingManager::EvaluateNone(rhi::CommandList& commandList, const Components::Camera* camera, const UpscalingInputs& inputs) {
@@ -1648,8 +1654,7 @@ bool UpscalingManager::Evaluate(const UpscalerConfiguration& configuration, rhi:
         case UpscalingMode::DLSSRayReconstruction:
 			return EvaluateDLSS(configuration, commandList, camera, frameNumber, inputs, true);
         case UpscalingMode::FSR3:
-			EvaluateFSR3(configuration, commandList, camera, elapsedSeconds, inputs);
-            break;
+			return EvaluateFSR3(configuration, commandList, camera, elapsedSeconds, inputs);
 	}
     return true;
 }

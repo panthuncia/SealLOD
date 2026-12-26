@@ -34,6 +34,8 @@ public:
 	}
 	void Add(const std::string& text) { AddRange(text); }
 	void Add(const std::wstring& text) { AddRange(text); }
+	template<class... T> requires (sizeof...(T) > 1)
+	void Add(const T&... values) { (Add(values), ...); }
 	uint64_t Value() const noexcept { return m_hash; }
 
 private:
@@ -45,10 +47,12 @@ private:
 	uint64_t m_hash = 0xCBF29CE484222325ull;
 };
 
+// The functions below take a description apart with a structured binding that names every field: adding a field to one of
+// these structs then fails to compile here, until the hash covers it.
+
 void HashShader(ContentHasher& hash, const PipelineShaderSource& shader) {
-	hash.Add(shader.path);
-	hash.Add(shader.entry);
-	hash.Add(shader.target);
+	const auto& [path, entry, target] = shader;
+	hash.Add(path, entry, target);
 }
 
 void HashShader(ContentHasher& hash, const std::optional<PipelineShaderSource>& shader) {
@@ -64,32 +68,74 @@ void HashDefines(ContentHasher& hash, const std::vector<PipelineShaderDefine>& d
 	}
 }
 
-void HashSampler(ContentHasher& hash, const rhi::SamplerDesc& s) {
-	hash.Add(s.minFilter); hash.Add(s.magFilter); hash.Add(s.mipFilter);
-	hash.Add(s.addressU); hash.Add(s.addressV); hash.Add(s.addressW);
-	hash.Add(s.mipLodBias); hash.Add(s.minLod); hash.Add(s.maxLod);
-	hash.Add(s.maxAnisotropy); hash.Add(s.compareEnable); hash.Add(s.compareOp); hash.Add(s.reduction);
-	hash.Add(s.borderPreset);
-	for (const auto channel : s.borderColor) hash.Add(channel);
-	hash.Add(s.unnormalizedCoordinates);
+void HashSampler(ContentHasher& hash, const rhi::SamplerDesc& sampler) {
+	const auto& [minFilter, magFilter, mipFilter, addressU, addressV, addressW, mipLodBias, minLod, maxLod, maxAnisotropy,
+		compareEnable, compareOp, reduction, borderPreset, borderColor, unnormalizedCoordinates] = sampler;
+	hash.Add(minFilter, magFilter, mipFilter, addressU, addressV, addressW, mipLodBias, minLod, maxLod, maxAnisotropy,
+		compareEnable, compareOp, reduction, borderPreset, unnormalizedCoordinates);
+	for (const auto channel : borderColor) hash.Add(channel);
 }
 
 void HashLayoutSpec(ContentHasher& hash, const PipelineLayoutSpec& spec) {
-	hash.Add(spec.flags);
-	hash.Add(spec.ranges.size());
-	for (const auto& r : spec.ranges) {
-		hash.Add(r.set); hash.Add(r.binding); hash.Add(r.count); hash.Add(r.readOnly); hash.Add(r.visibility); hash.Add(r.source);
-		hash.Add(r.addressRootIndex); hash.Add(r.addressOffset32); hash.Add(r.recordOffset); hash.Add(r.samplers);
+	// The name only labels the layout.
+	const auto& [ranges, pushConstants, staticSamplers, flags, name] = spec;
+	(void)name;
+	hash.Add(flags);
+	hash.Add(ranges.size());
+	for (const auto& range : ranges) {
+		const auto& [set, binding, count, readOnly, visibility, source, addressRootIndex, addressOffset32, recordOffset, samplers,
+			shaderResources] = range;
+		hash.Add(set, binding, count, readOnly, visibility, source, addressRootIndex, addressOffset32, recordOffset, samplers,
+			shaderResources);
 	}
-	hash.Add(spec.pushConstants.size());
-	for (const auto& p : spec.pushConstants) {
-		hash.Add(p.visibility); hash.Add(p.num32BitValues); hash.Add(p.set); hash.Add(p.binding); hash.Add(p.type);
+	hash.Add(pushConstants.size());
+	for (const auto& range : pushConstants) {
+		const auto& [visibility, num32BitValues, set, binding, type, descriptorIndices] = range;
+		hash.Add(visibility, num32BitValues, set, binding, type, descriptorIndices);
 	}
-	hash.Add(spec.staticSamplers.size());
-	for (const auto& s : spec.staticSamplers) {
-		HashSampler(hash, s.sampler);
-		hash.Add(s.visibility); hash.Add(s.set); hash.Add(s.binding); hash.Add(s.arrayCount);
+	hash.Add(staticSamplers.size());
+	for (const auto& staticSampler : staticSamplers) {
+		const auto& [sampler, visibility, set, binding, arrayCount] = staticSampler;
+		HashSampler(hash, sampler);
+		hash.Add(visibility, set, binding, arrayCount);
 	}
+}
+
+void HashRaster(ContentHasher& hash, const rhi::RasterState& raster) {
+	const auto& [fill, cull, frontCCW, depthBias, depthBiasClamp, slopeScaledDepthBias, conservative, depthClip, viewportCount] = raster;
+	hash.Add(fill, cull, frontCCW, depthBias, depthBiasClamp, slopeScaledDepthBias, conservative, depthClip, viewportCount);
+}
+
+void HashBlend(ContentHasher& hash, const rhi::BlendState& blend) {
+	const auto& [alphaToCoverage, independentBlend, numAttachments, attachments, logicOpEnable, logicOp, sampleMask] = blend;
+	hash.Add(alphaToCoverage, independentBlend, numAttachments, logicOpEnable, logicOp, sampleMask);
+	for (const auto& attachment : attachments) {
+		const auto& [enable, srcColor, dstColor, colorOp, srcAlpha, dstAlpha, alphaOp, writeMask] = attachment;
+		hash.Add(enable, srcColor, dstColor, colorOp, srcAlpha, dstAlpha, alphaOp, writeMask);
+	}
+}
+
+void HashStencilFace(ContentHasher& hash, const rhi::StencilFaceState& face) {
+	const auto& [failOp, depthFailOp, passOp, func] = face;
+	hash.Add(failOp, depthFailOp, passOp, func);
+}
+
+void HashDepthStencil(ContentHasher& hash, const rhi::DepthStencilState& state) {
+	const auto& [depthEnable, depthWrite, depthFunc, stencilEnable, stencilReadMask, stencilWriteMask, front, back] = state;
+	hash.Add(depthEnable, depthWrite, depthFunc, stencilEnable, stencilReadMask, stencilWriteMask);
+	HashStencilFace(hash, front);
+	HashStencilFace(hash, back);
+}
+
+void HashRenderTargets(ContentHasher& hash, const rhi::RenderTargets& targets) {
+	const auto& [count, formats] = targets;
+	hash.Add(count);
+	for (const auto format : formats) hash.Add(format);
+}
+
+void HashSample(ContentHasher& hash, const rhi::SampleDesc& sample) {
+	const auto& [count, quality] = sample;
+	hash.Add(count, quality);
 }
 
 void HashLayout(ContentHasher& hash, const PipelineLayoutRef& layout) {
@@ -158,37 +204,29 @@ uint64_t PipelineContentHash(const PipelineDesc& desc) {
 	hash.Add(desc.index());
 	std::visit([&](const auto& value) {
 		using T = std::decay_t<decltype(value)>;
-		hash.Add(value.name);
-		HashDefines(hash, value.defines);
-		HashLayout(hash, value.layout);
 		if constexpr (std::is_same_v<T, ComputePipelineDesc>) {
-			HashShader(hash, value.shader);
+			const auto& [shader, name, defines, layout] = value;
+			hash.Add(name);
+			HashDefines(hash, defines);
+			HashLayout(hash, layout);
+			HashShader(hash, shader);
 		} else {
-			HashShader(hash, value.vertex);
-			HashShader(hash, value.amplification);
-			HashShader(hash, value.mesh);
-			HashShader(hash, value.pixel);
-			HashOptional(hash, value.raster, [&](const rhi::RasterState& r) {
-				hash.Add(r.fill); hash.Add(r.cull); hash.Add(r.frontCCW); hash.Add(r.depthBias);
-				hash.Add(r.depthBiasClamp); hash.Add(r.slopeScaledDepthBias); hash.Add(r.conservative);
-			});
-			HashOptional(hash, value.blend, [&](const rhi::BlendState& b) {
-				hash.Add(b.alphaToCoverage); hash.Add(b.independentBlend); hash.Add(b.numAttachments);
-				for (const auto& a : b.attachments) {
-					hash.Add(a.enable); hash.Add(a.srcColor); hash.Add(a.dstColor); hash.Add(a.colorOp);
-					hash.Add(a.srcAlpha); hash.Add(a.dstAlpha); hash.Add(a.alphaOp); hash.Add(a.writeMask);
-				}
-			});
-			HashOptional(hash, value.depth, [&](const rhi::DepthStencilState& d) {
-				hash.Add(d.depthEnable); hash.Add(d.depthWrite); hash.Add(d.depthFunc);
-			});
-			HashOptional(hash, value.renderTargets, [&](const rhi::RenderTargets& t) {
-				hash.Add(t.count);
-				for (const auto format : t.formats) hash.Add(format);
-			});
-			HashOptional(hash, value.depthFormat, [&](rhi::Format f) { hash.Add(f); });
-			HashOptional(hash, value.sample, [&](const rhi::SampleDesc& s) { hash.Add(s.count); hash.Add(s.quality); });
-			HashOptional(hash, value.topology, [&](rhi::PrimitiveTopology t) { hash.Add(t); });
+			const auto& [vertex, amplification, mesh, pixel, name, defines, layout, raster, blend, depth, renderTargets, depthFormat,
+				sample, topology] = value;
+			hash.Add(name);
+			HashDefines(hash, defines);
+			HashLayout(hash, layout);
+			HashShader(hash, vertex);
+			HashShader(hash, amplification);
+			HashShader(hash, mesh);
+			HashShader(hash, pixel);
+			HashOptional(hash, raster, [&](const rhi::RasterState& state) { HashRaster(hash, state); });
+			HashOptional(hash, blend, [&](const rhi::BlendState& state) { HashBlend(hash, state); });
+			HashOptional(hash, depth, [&](const rhi::DepthStencilState& state) { HashDepthStencil(hash, state); });
+			HashOptional(hash, renderTargets, [&](const rhi::RenderTargets& targets) { HashRenderTargets(hash, targets); });
+			HashOptional(hash, depthFormat, [&](rhi::Format format) { hash.Add(format); });
+			HashOptional(hash, sample, [&](const rhi::SampleDesc& samples) { HashSample(hash, samples); });
+			HashOptional(hash, topology, [&](rhi::PrimitiveTopology primitive) { hash.Add(primitive); });
 		}
 	}, desc);
 	return hash.Value();
@@ -196,19 +234,25 @@ uint64_t PipelineContentHash(const PipelineDesc& desc) {
 
 uint64_t CommandSignatureContentHash(const CommandSignatureDesc& desc) {
 	ContentHasher hash;
-	hash.Add(desc.name);
-	hash.Add(desc.byteStride);
-	hash.Add(desc.unorderedSequences);
-	hash.Add(desc.explicitPreprocess);
-	HashLayout(hash, desc.layout);
-	hash.Add(desc.args.size());
-	for (const auto& arg : desc.args) {
+	const auto& [args, byteStride, layout, unorderedSequences, explicitPreprocess, name] = desc;
+	hash.Add(name, byteStride, unorderedSequences, explicitPreprocess);
+	HashLayout(hash, layout);
+	hash.Add(args.size());
+	for (const auto& arg : args) {
 		hash.Add(arg.kind);
-		if (arg.kind == rhi::IndirectArgKind::VertexBuffer) hash.Add(arg.u.vertexBuffer.slot);
-		if (arg.kind == rhi::IndirectArgKind::Constant) {
-			hash.Add(arg.u.rootConstants.rootIndex);
-			hash.Add(arg.u.rootConstants.destOffset32);
-			hash.Add(arg.u.rootConstants.num32);
+		// The union's member that the kind uses.
+		switch (arg.kind) {
+		case rhi::IndirectArgKind::VertexBuffer:
+			hash.Add(arg.u.vertexBuffer.slot);
+			break;
+		case rhi::IndirectArgKind::Constant:
+			hash.Add(arg.u.rootConstants.rootIndex, arg.u.rootConstants.destOffset32, arg.u.rootConstants.num32);
+			break;
+		case rhi::IndirectArgKind::ConstantBuffer:
+			hash.Add(arg.u.constantBuffer.set, arg.u.constantBuffer.binding);
+			break;
+		default:
+			break;
 		}
 	}
 	return hash.Value();
@@ -628,6 +672,13 @@ std::vector<uint64_t> PipelineLibrary::RetainedGenerations(const PipelineLibrary
 	std::scoped_lock lock(m_mutex);
 	for (const auto& retained : entry->m_history) generations.push_back(retained.generation);
 	return generations;
+}
+
+void PipelineLibrary::DiscardRebuilt(const PipelineLibraryEntryPtr& entry, uint64_t generation) {
+	std::scoped_lock lock(m_mutex);
+	std::erase_if(m_finishedRebuilds, [&](const FinishedRebuild& rebuild) {
+		return !rebuild.activation && rebuild.entry == entry && rebuild.generation == generation;
+	});
 }
 
 size_t PipelineLibrary::PublishRebuilt() {

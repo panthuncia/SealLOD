@@ -258,7 +258,7 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
   per group; a manifest fragment holds one root address, so one root for all families was simpler and also atomic.
 - `Resolver(family)` is a `PublishedStateResourceResolver` on the family's catalog key: a frame binds what its lease selected.
   The renderer acknowledges each committed state (`Acknowledge`), so superseded backings return to their pools.
-- **Frames wait for the first module publication** once anything was posted (`Ready`, in the renderer's publication gate),
+- **Frames wait for each family's first publication** once it was posted (`Ready`, in the renderer's publication gate),
   so no frame binds a fallback in place of posted contents. The interface's "frames bind an empty buffer until the first
   version" still holds for a family nobody posted to.
 - **A journal per family**, as in the default service. A family whose bytes did not change keeps its version; a post that

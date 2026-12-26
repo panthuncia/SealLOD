@@ -318,7 +318,7 @@ such a program the compiler runs `ApplyFitPlan` itself and puts the result into 
 
 - **When.** The tier's plan has steps; every closure is Slab or Fuzz without an extension, and all share one normal; nothing emits
   (its emission is exactly 0); the alpha mode is not blend; and every parameter, weight and thickness is a literal or arithmetic on
-  literals. Normal maps and textured occlusion or opacity stay per pixel and do not prevent it.
+  literals (a space transform is not: it reads the object's matrices). Normal maps and textured occlusion or opacity stay per pixel and do not prevent it.
 - **What it holds.** Three rows for each closure the plan leaves, five when one is a cover or has a medium, and a row for each split's
   weight. They are ordinary slots after the graph's own, so uploads and instance edits work as before. A value edit keeps the program
   and recomputes the rows.

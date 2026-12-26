@@ -655,8 +655,7 @@ void Renderer::Update(float elapsedSeconds) {
             std::ranges::find(debugLightIndices, requestedDebugLight) != debugLightIndices.end() ? requestedDebugLight : sun.lightIndex;
         resourceManager.UpdatePerFrameBuffer(cameraIndex, m_pLightManager->GetNumLights(), sun.lightIndex, sun.activeSlot,
             m_pLightManager->GetNumDirectionalLights(), vsmDebugLightIndex, { res.x, res.y },
-            MakeLightGridShape(res.x, res.y, settings.getSettingGetter<uint32_t>(LightGridTileSizeSettingName)(),
-                settings.getSettingGetter<uint32_t>(LightGridSlicesSettingName)()),
+            AttachedLightGrid(),
             static_cast<uint32_t>(m_totalFramesRendered), elapsedSeconds);
     });
 
@@ -688,9 +687,7 @@ void Renderer::Update(float elapsedSeconds) {
     updateData.tonemapType = SettingsManager::GetInstance()
         .getSettingGetter<unsigned int>("tonemapType")();
     {
-        const LightGridShape lightGrid = MakeLightGridShape(renderRes.x, renderRes.y,
-            SettingsManager::GetInstance().getSettingGetter<uint32_t>(LightGridTileSizeSettingName)(),
-            SettingsManager::GetInstance().getSettingGetter<uint32_t>(LightGridSlicesSettingName)());
+        const LightGridShape lightGrid = AttachedLightGrid();
         updateData.lightClusterSize = { lightGrid.tilesX, lightGrid.tilesY, lightGrid.slices };
     }
     updateData.lighting = {
@@ -1730,15 +1727,23 @@ void Renderer::Update(float elapsedSeconds) {
             br::render::BrCLodInstanceChanges::MaterialFrame materials;
             materials.timeMoved = ResourceManager::GetInstance().MaterialTimeMoved();
             std::optional<std::uint64_t> publishedTransforms;
+            std::optional<std::uint64_t> publishedDrawSet;
             if (const auto& published = m_context.publishedRendererState) {
                 if (const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()) {
                     if (const auto version = objects->FindVersion(br::render::kObjectInstanceTransformVariant))
                         publishedTransforms = version->writeSequence;
+                    if (const auto version = objects->FindVersion(br::render::kObjectVisibilityGenerationVariant)) {
+                        // The culling reads the generations its indirect state was built from; while that is an older root, the
+                        // frame may still draw what this version lacks.
+                        const auto indirect = published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>();
+                        const bool current = !indirect || indirect->drawRecordsRoot == published->drawRecords.publicationRoot;
+                        publishedDrawSet = current ? version->writeSequence : std::uint64_t{0};
+                    }
                 }
                 if (const auto modules = published->modules.payload.Get<br::render::PublishedModuleState>())
                     materials.publishedRoot = modules->revision;
             }
-            m_clodInstanceChanges->BeginFrame(publishedTransforms, materials);
+            m_clodInstanceChanges->BeginFrame(publishedTransforms, materials, publishedDrawSet);
         }
         ExecuteFrameGraph(context);
     });

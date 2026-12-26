@@ -45,7 +45,8 @@ namespace USDMaterialCache {
 // Version 24: OpenPBRMaterialParameters::transmissionThickness; the Skyrim source's argument block is version 6 (a Community
 // Shaders record's subsurface).
 // Version 25: transmissionDepth and subsurfaceRadius are in metres; same layout.
-inline constexpr std::uint32_t kManifestVersion = 25;
+// Version 26: the stage's layer files after the source's write time; the manifest holds while none of them changes.
+inline constexpr std::uint32_t kManifestVersion = 26;
 
 struct AssemblyMaterialEntry {
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity;
@@ -62,7 +63,8 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 
 bool SaveAssemblyMaterialManifest(
 	const std::string& sourceIdentifier,
-	const std::vector<AssemblyMaterialEntry>& entries);
+	const std::vector<AssemblyMaterialEntry>& entries,
+	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles = {});
 
 void RemoveAssemblyMaterialManifest(const std::string& sourceIdentifier);
 

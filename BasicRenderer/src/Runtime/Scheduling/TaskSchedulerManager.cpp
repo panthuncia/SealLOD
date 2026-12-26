@@ -1104,7 +1104,12 @@ void TaskSchedulerManager::DispatchSceneGraphWork() {
 bool TaskSchedulerManager::ScheduleAfter(const TaskScope& scope, std::chrono::steady_clock::duration delay,
     TaskLane lane, TaskDomain domain, std::string_view name, std::function<void(const TaskContext&)>&& body) {
     if (!m_runtimeState || !scope.m_state || !scope.m_state->accepting.load()) return false;
-    { std::lock_guard lock(scope.m_state->mutex); ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding; }
+    {
+        // Again, under the lock Cancel takes its count of delayed tasks with: a task counted after that would hold the scope's Wait.
+        std::lock_guard lock(scope.m_state->mutex);
+        if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
+        ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding;
+    }
     {
         std::lock_guard lock(m_runtimeState->timerMutex);
         TaskTraceMetadata trace{};
@@ -1123,7 +1128,12 @@ bool TaskSchedulerManager::ScheduleAfter(const TaskScope& scope, std::chrono::st
 bool TaskSchedulerManager::ScheduleBlockingIoAfter(const TaskScope& scope, std::chrono::steady_clock::duration delay,
     TaskDomain domain, std::string_view name, std::function<void(const TaskContext&)>&& operation) {
     if (!m_runtimeState || !scope.m_state || !scope.m_state->accepting.load()) return false;
-    { std::lock_guard lock(scope.m_state->mutex); ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding; }
+    {
+        // Again, under the lock Cancel takes its count of delayed tasks with: a task counted after that would hold the scope's Wait.
+        std::lock_guard lock(scope.m_state->mutex);
+        if (!scope.m_state->accepting.load(std::memory_order_relaxed)) return false;
+        ++scope.m_state->outstanding; ++scope.m_state->delayedOutstanding;
+    }
     {
         std::lock_guard lock(m_runtimeState->timerMutex);
         m_runtimeState->timers.push({ std::chrono::steady_clock::now() + delay, ++m_runtimeState->nextTimer,
@@ -1302,7 +1312,12 @@ void TaskSchedulerManager::Cleanup() {
     if (!m_initialized.exchange(false) || !m_runtimeState) return;
     auto& state = *m_runtimeState;
     for (auto& scope : state.processScopes) TaskScope(scope).Cancel();
-    state.stopping.store(true); state.timerCv.notify_all(); state.blockingCv.notify_all();
+    {
+        // Under the waiters' locks: a thread between its check and its wait would miss the notify and never leave.
+        std::scoped_lock lock(state.timerMutex, state.blockingMutex);
+        state.stopping.store(true);
+    }
+    state.timerCv.notify_all(); state.blockingCv.notify_all();
     if (state.timerThread.joinable()) state.timerThread.join();
     {
         std::lock_guard lock(state.timerMutex);

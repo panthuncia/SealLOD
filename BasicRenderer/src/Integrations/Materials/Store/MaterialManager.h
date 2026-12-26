@@ -118,7 +118,8 @@ public:
 	void UnbindContentPrograms(std::string name, std::function<void(std::size_t)> done);
 	// Any thread: sets (value) or clears (nullopt) a per-frame dynamic value (material.*) of every material in use named `name`
 	// ("*": every material); `slot` is the declaration name with or without its "material." prefix
-	// (BrMaterialProgramTable::SetDynamicValue). `done` runs on the acceptance domain with the number of materials changed.
+	// (BrMaterialProgramTable::SetDynamicValue). A material that goes out of use loses its values. `done` runs on the acceptance
+	// domain with the number of materials changed.
 	void SetDynamicMaterialValue(std::string name, std::string slot, std::optional<std::array<float, 4>> value, std::function<void(std::size_t)> done);
 	// Any thread: sets (value) or clears (nullopt) a per-instance value (instance.*) of each object in `objectIds` (stable scene
 	// ids); `slot` is the declaration name with or without its "instance." prefix (BrMaterialProgramTable::SetInstanceValue).

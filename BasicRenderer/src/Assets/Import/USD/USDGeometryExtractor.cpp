@@ -2388,6 +2388,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 		? defaultPrim.GetPath().GetString() + "/" + kAssetAssemblyPrimName
 		: std::string("/") + kAssetAssemblyPrimName;
 	identity.subsetName = kAssetAssemblySubsetName;
+	identity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
 	identity.sourceIdentifier += kAssetAssemblyAbiSuffix;
 	identity.sourceIdentifier += kSkinningPayloadAbiSuffix;
 	identity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
@@ -2532,6 +2533,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 		}
 		const UsdPrim defaultPrim = stage->GetDefaultPrim();
 		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
+		assemblyIdentity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
 		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=9#authored_up_axis_baked=1#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
 		assemblyIdentity.sourceIdentifier += identitySuffix;
 		assemblyIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
@@ -2655,7 +2657,7 @@ void AppendWholeAssetAssemblyCaches(
 			manifest.size(),
 			materialBuckets.size());
 	}
-	else if (manifest.empty() || !USDMaterialCache::SaveAssemblyMaterialManifest(sourceIdentifier, manifest)) {
+	else if (manifest.empty() || !USDMaterialCache::SaveAssemblyMaterialManifest(sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage))) {
 		spdlog::warn("USD assembly material manifest save failed for '{}'.", sourceIdentifier);
 	}
 	else {

@@ -665,12 +665,7 @@ void MaterialManager::SetInstanceMaterialOverlay(std::vector<std::pair<uint64_t,
 		std::size_t changed = 0;
 		if (m_programTable) {
 			for (const auto& [objectId, materialIds] : objects) {
-				// The rows of the object's materials in use (OP7.4: they bind to their programs' compose variants).
-				std::vector<uint32_t> rows;
-				for (const uint32_t materialID : materialIds) {
-					if (m_activeMaterialsByID.contains(materialID)) rows.push_back(GetMaterialSlot(materialID));
-				}
-				changed += m_programTable->SetInstanceOverlay(objectId, binding.get(), rows) ? 1u : 0u;
+				changed += m_programTable->SetInstanceOverlay(objectId, binding.get(), materialIds) ? 1u : 0u;
 			}
 		}
 		if (done) done(changed);
@@ -1837,6 +1832,7 @@ bool MaterialManager::ApplyMaterialRowArtifactLocked(const br::render::MaterialR
 	UpdateRowRasterKeys(row.materialSlot);
 	JournalMaterialRow(row.materialSlot);
 	m_rowsApplied.fetch_add(1, std::memory_order_relaxed);
+	if (m_programTable) m_programTable->SetRowMaterial(row.materialSlot, row.materialID);
 	OfferRowToContentPrograms(row);
 	++m_materialRowsAppliedSinceGraphSnapshot;
 	basic_telemetry::AddCounter("SARP.Material.RowApplyAccepted");
@@ -2266,7 +2262,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 
 	// Authoring half: texture tracking, the upload signature and the journal.
 	const auto retire = [this, materialID, materialSlot](const Material& target) {
-		if (m_programTable) m_programTable->UnbindRow(materialSlot);
+		if (m_programTable) m_programTable->RetireRow(materialSlot, materialID);
 		if (materialSlot < m_slotCoverage.size()) m_slotCoverage[materialSlot] = {};
 		UpdateMaterialTextureUsage(target, -1);
 		UntrackMaterialTextureAssets(materialID);
@@ -2297,7 +2293,7 @@ void MaterialManager::DecrementMaterialUsageCount(const Material& material) {
 			if (mapping != m_materialIDSlotMapping.end() && mapping->second == materialSlot &&
 				materialSlot < m_materialUsageCounts.size() && m_materialUsageCounts[materialSlot] != 0u) return;
 		}
-		if (m_programTable) m_programTable->UnbindRow(materialSlot);
+		if (m_programTable) m_programTable->RetireRow(materialSlot, materialID);
 		if (materialSlot < m_slotCoverage.size()) m_slotCoverage[materialSlot] = {};
 		auto& tracked = m_trackedMaterialTextures[materialID];
 		tracked.clear();

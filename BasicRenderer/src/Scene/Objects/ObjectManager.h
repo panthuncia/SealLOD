@@ -139,6 +139,9 @@ public:
 	std::uint64_t InstanceTransformWriteSequence() const {
 		return m_perInstanceTransformBuffers ? m_perInstanceTransformBuffers->VersionedGraphWriteSequence() : 0u;
 	}
+	// The same for the draw records' visibility generations (kObjectVisibilityGenerationVariant), which every removal advances:
+	// culling with a published version at or past it draws no object removed so far.
+	std::uint64_t DrawSetWriteSequence() const { return m_visibilityGenerationJournal.DesiredSequence(); }
 	std::uint64_t GetResidentInstanceTransformCount() const {
 		return m_perInstanceTransformBuffers
 			? m_perInstanceTransformBuffers->GetBufferSize() / sizeof(PerInstanceTransformCB)

@@ -1,6 +1,8 @@
 #include "Integrations/CLod/BrCLodInstanceChanges.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <span>
 #include <utility>
 
@@ -34,6 +36,19 @@ namespace br::render {
 				if (material) visit(static_cast<uint32_t>(material->GetMaterialID()));
 			}
 		}
+
+		// An object-space sphere under a model matrix, as CLod's moved caster invalidation computes it (clodVsmWriter.hlsl).
+		org::vsm::InvalidationBounds WorldBounds(const DirectX::XMFLOAT4& sphere, float padding, DirectX::FXMMATRIX model) {
+			using namespace DirectX;
+			XMFLOAT3 center{};
+			XMStoreFloat3(&center, XMVector3Transform(XMVectorSet(sphere.x, sphere.y, sphere.z, 1.0f), model));
+			const float scale = std::sqrt((std::max)({ XMVectorGetX(XMVector3LengthSq(model.r[0])),
+				XMVectorGetX(XMVector3LengthSq(model.r[1])), XMVectorGetX(XMVector3LengthSq(model.r[2])) }));
+			org::vsm::InvalidationBounds bounds;
+			bounds.center = { center.x, center.y, center.z };
+			bounds.radius = (std::max)(0.0f, sphere.w + padding) * scale;
+			return bounds;
+		}
 	}
 
 	std::shared_ptr<BrCLodInstanceChanges::Query> BrCLodInstanceChanges::MakeMovedShadowCasterQuery() {
@@ -45,8 +60,66 @@ namespace br::render {
 				.build());
 	}
 
-	BrCLodInstanceChanges::BrCLodInstanceChanges(std::shared_ptr<Query> query, WriteSequence writeSequence, std::shared_ptr<BrMaterialShapes> shapes)
-		: m_query(query ? std::move(query) : MakeMovedShadowCasterQuery()), m_writeSequence(std::move(writeSequence)), m_shapes(std::move(shapes)) {}
+	BrCLodInstanceChanges::BrCLodInstanceChanges(std::shared_ptr<Query> query, WriteSequence writeSequence, std::shared_ptr<BrMaterialShapes> shapes,
+		Departures departures)
+		: m_query(query ? std::move(query) : MakeMovedShadowCasterQuery()), m_writeSequence(std::move(writeSequence)),
+		m_departures(std::move(departures)), m_shapes(std::move(shapes)) {
+		if (m_departures.invalidations && m_departures.drawSetSequence) ObserveDepartures();
+	}
+
+	BrCLodInstanceChanges::~BrCLodInstanceChanges() {
+		for (const flecs::observer& observer : m_departureObservers) observer.destruct();
+	}
+
+	void BrCLodInstanceChanges::ObserveDepartures() {
+		// Each fires while the entity still has the rest of what made it a caster, its meshes and its transform included.
+		flecs::world& world = RendererECSManager::GetInstance().GetWorld();
+		m_departureObservers.push_back(world.observer().with<Components::ObjectDrawInfo>().event(flecs::OnRemove).each([this](flecs::entity entity) {
+			if (entity.has<Components::Active>() && !entity.has<Components::SkipShadowPass>()) NoteDeparted(entity);
+		}));
+		m_departureObservers.push_back(world.observer().with<Components::Active>().event(flecs::OnRemove).each([this](flecs::entity entity) {
+			if (entity.has<Components::ObjectDrawInfo>() && !entity.has<Components::SkipShadowPass>()) NoteDeparted(entity);
+		}));
+		m_departureObservers.push_back(world.observer().with<Components::SkipShadowPass>().event(flecs::OnAdd).each([this](flecs::entity entity) {
+			if (entity.has<Components::ObjectDrawInfo>() && entity.has<Components::Active>()) NoteDeparted(entity);
+		}));
+	}
+
+	void BrCLodInstanceChanges::NoteDeparted(flecs::entity entity) {
+		const auto* object = entity.try_get<Components::RenderableObject>();
+		const auto* meshes = entity.try_get<Components::MeshInstances>();
+		if (!object || !meshes) return;
+		const auto* instances = entity.try_get<Components::InstanceTransforms>();
+		std::scoped_lock lock(m_mutex);
+		const float padding = BoundsPadding(entity);
+		for (const auto& mesh : meshes->meshInstances) {
+			if (!mesh) continue;
+			const DirectX::XMFLOAT4 sphere = mesh->GetPerMeshInstanceBufferData().boundingSphere.sphere;
+			if (instances && !instances->transforms.empty()) {
+				for (const auto& transform : instances->transforms) m_departedNow.push_back(WorldBounds(sphere, padding, transform.matrix));
+				continue;
+			}
+			// The previous transform too: the pages may still hold the object where its last move started.
+			m_departedNow.push_back(WorldBounds(sphere, padding, object->perObjectCB.modelMatrix));
+			if (std::memcmp(&object->perObjectCB.modelMatrix, &object->perObjectCB.prevModelMatrix, sizeof(DirectX::XMMATRIX)) != 0)
+				m_departedNow.push_back(WorldBounds(sphere, padding, object->perObjectCB.prevModelMatrix));
+		}
+	}
+
+	void BrCLodInstanceChanges::EnqueueDepartures(std::optional<std::uint64_t> publishedDrawSet) {
+		if (!m_departedNow.empty()) {
+			const std::uint64_t removed = m_departures.drawSetSequence();
+			for (const auto& bounds : m_departedNow) m_departed.push_back({ bounds, removed });
+			m_departedNow.clear();
+		}
+		// Past its capacity the queue invalidates every page, so the rest of a long list needs no entries.
+		bool full = false;
+		for (const Departed& departed : m_departed) {
+			if (full) break;
+			full = !m_departures.invalidations->Enqueue(departed.bounds);
+		}
+		std::erase_if(m_departed, [&](const Departed& departed) { return !publishedDrawSet || *publishedDrawSet >= departed.drawSetSequence; });
+	}
 
 	float BrCLodInstanceChanges::BoundsPadding(flecs::entity entity) const {
 		float padding = 0.0f;
@@ -138,9 +211,11 @@ namespace br::render {
 		}
 	}
 
-	void BrCLodInstanceChanges::BeginFrame(std::optional<std::uint64_t> publishedWriteSequence, const MaterialFrame& materials) {
+	void BrCLodInstanceChanges::BeginFrame(std::optional<std::uint64_t> publishedWriteSequence, const MaterialFrame& materials,
+		std::optional<std::uint64_t> publishedDrawSet) {
 		if (!m_query || !m_writeSequence) return;
 		std::scoped_lock lock(m_mutex);
+		if (m_departures.invalidations) EnqueueDepartures(publishedDrawSet);
 		const std::uint64_t written = m_writeSequence();
 		// This frame's writes: a change (RenderTransformUpdated alone) or its convergence upload (with
 		// RenderTransformNeedsConvergence, RendererFrameUpdate's cleanup), which is the write the object settles on.

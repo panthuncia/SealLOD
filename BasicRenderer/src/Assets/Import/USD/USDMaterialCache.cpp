@@ -356,7 +356,8 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 	return source;
 }
 
-bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std::vector<AssemblyMaterialEntry>& entries) {
+bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std::vector<AssemblyMaterialEntry>& entries,
+	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles) {
 	const auto path = ManifestPath(sourceIdentifier);
 	const std::string canonicalSourceIdentifier = CanonicalSourceIdentifier(sourceIdentifier);
 	std::error_code ec; std::filesystem::create_directories(path.parent_path(), ec);
@@ -364,6 +365,8 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	Writer out(temp); out.Pod(kMagic); out.Pod(kManifestVersion); out.Pod(br::generated::kUsdConverterFingerprint);
 	out.String(canonicalSourceIdentifier);
 	out.Pod(SourceWriteTime(sourceIdentifier));
+	out.Pod(static_cast<std::uint64_t>(sourceFiles.size()));
+	for (const auto& file : sourceFiles) { out.String(file.path); out.Pod(file.size); out.Pod(file.writeTime); }
 	const std::uint64_t count = entries.size(); out.Pod(count);
 	for (const auto& entry : entries) {
 		spdlog::info(
@@ -397,7 +400,15 @@ std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(c
 	if (!in.Pod(magic) || !in.Pod(version) || magic != kMagic || version != kManifestVersion || !in.Pod(fingerprint) ||
 		fingerprint != br::generated::kUsdConverterFingerprint || !in.String(storedSource) ||
 		CanonicalSourceIdentifier(std::move(storedSource)) != CanonicalSourceIdentifier(sourceIdentifier) || !in.Pod(writeTime) ||
-		writeTime != SourceWriteTime(sourceIdentifier) || !in.Pod(count) || count > 4096) return std::nullopt;
+		writeTime != SourceWriteTime(sourceIdentifier)) return std::nullopt;
+	std::uint64_t fileCount = 0;
+	if (!in.Pod(fileCount)) return std::nullopt;
+	for (std::uint64_t i = 0; i < fileCount; ++i) {
+		org::clod::CLodCacheLoader::SourceFile file;
+		if (!in.String(file.path) || !in.Pod(file.size) || !in.Pod(file.writeTime) ||
+			!org::clod::CLodCacheLoader::AreSourceFilesCurrent({ &file, 1u })) return std::nullopt;
+	}
+	if (!in.Pod(count) || count > 4096) return std::nullopt;
 	std::vector<AssemblyMaterialEntry> entries(static_cast<std::size_t>(count));
 	for (auto& entry : entries) {
 		if (!in.String(entry.identity.sourceIdentifier) || !in.String(entry.identity.primPath) || !in.String(entry.identity.subsetName) ||

@@ -196,8 +196,9 @@ light's range.
 - Each face's mip comes from the receiver's pixel footprint: `log2(pixel / (texelWorldSize · viewDepth)) + bias`,
   where the bias is `clodLocalVirtualShadowLodBias`. The lookup uses the same function, so marking and lookup pick the
   same mip.
-- A tile's nearest and farthest samples are marked separately. Across a depth edge, one rectangle spanning both would
-  request large areas at every mip in between.
+- A tile records which of 32 bins of its depth range hold a pixel (`VsmMarkDepthBin`). Marking walks spans of those bins,
+  for the sun's clips and for the faces, and marks one rectangle per span. A floor that runs through several clips gets
+  its pages all the way, and a tile across a depth edge gets none for the empty depths in between.
 - Only receivers request pages, as for the sun's clips. No page is requested for a fallback: a coarse page covers a
   large part of the face, and rendering it draws every caster there, including ones that shadow nothing on screen.
 

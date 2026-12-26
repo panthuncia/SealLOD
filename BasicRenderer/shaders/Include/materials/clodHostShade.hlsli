@@ -56,6 +56,8 @@ ClodHostShadingOptions ClodHostMakeShadingOptions(bool shadowMap, bool punctualL
     return MakeDirectLightingOptions(punctualLights, shadowMap ? SHADOWING_MODE_VIRTUAL_SHADOW_MAPS : SHADOWING_MODE_NONE);
 }
 
+float ClodHostSurfaceCoverage(ClodHostSurface surface) { return surface.tree.coverage; }
+
 float3 ClodHostSurfaceThrough(ClodHostSurface surface)
 {
     float3 through = MaterialsTreeThroughput(surface.tree);

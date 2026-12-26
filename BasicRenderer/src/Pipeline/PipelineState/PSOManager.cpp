@@ -3111,7 +3111,12 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
 
     // The library's pipelines, on every device they were built for. The caller stalled the GPU and rebuilds the graph after.
     br::PipelineLibrary* library = GetPipelineLibrary();
-    size_t libraryRebuilt = 0;
+    std::vector<std::pair<br::PipelineLibraryEntryPtr, uint64_t>> libraryRebuilds;
+    // A reload publishes everything or nothing: what it built for the library must not publish after another pipeline failed,
+    // since no new graph would declare the changed interfaces.
+    const auto discardLibraryRebuilds = [&] {
+        for (const auto& [entry, generation] : libraryRebuilds) library->DiscardRebuilt(entry, generation);
+    };
     if (error.empty() && library) {
         auto pipelines = ListLibraryPipelines();
         auto remaining = std::make_shared<std::atomic<size_t>>(pipelines.size());
@@ -3128,16 +3133,17 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
                 }
                 if (remaining->fetch_sub(1, std::memory_order_acq_rel) == 1) remaining->notify_all();
             };
-            library->Rebuild(pipeline.entry, std::move(rebuild));
+            const auto generation = library->Rebuild(pipeline.entry, std::move(rebuild));
+            libraryRebuilds.emplace_back(pipeline.entry, generation);
         }
         for (auto left = remaining->load(); left; left = remaining->load()) remaining->wait(left);
         std::scoped_lock failureLock(*failureMutex);
         error = *failure;
-        libraryRebuilt = pipelines.size();
     }
 
     std::scoped_lock lock(m_livePipelineMutex);
     if (!error.empty()) {
+        discardLibraryRebuilds();
         for (const RebuildTarget& target : targets) {
             if (auto entry = m_livePipelines.find(target.id); entry != m_livePipelines.end()) {
                 entry->second.compiling = false;
@@ -3161,6 +3167,7 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
         payload->label = "global-rebuild-" + std::to_string(nextGeneration);
     }
     if (!error.empty()) {
+        discardLibraryRebuilds();
         for (const RebuildTarget& target : targets) {
             if (auto entry = m_livePipelines.find(target.id); entry != m_livePipelines.end()) {
                 entry->second.compiling = false;
@@ -3191,7 +3198,7 @@ bool PSOManager::RebuildAllPipelines(std::string& error) {
     }
     if (library) library->PublishRebuilt();
     m_pipelineEpoch.fetch_add(1, std::memory_order_acq_rel);
-    spdlog::info("PSOManager: globally rebuilt {} registered and {} described pipelines", candidates.size(), libraryRebuilt);
+    spdlog::info("PSOManager: globally rebuilt {} registered and {} described pipelines", candidates.size(), libraryRebuilds.size());
     return true;
 }
 

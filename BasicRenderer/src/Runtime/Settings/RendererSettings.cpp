@@ -957,6 +957,10 @@ void Renderer::SetSettings() {
             (void)newValue;
             RequestGraphRebuild(std::string("setting ") + std::string(org::vsm::VsmDirectionalMaxBackingResolutionSettingName), VisibilityShadingEpochs());
             }));
+        m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::vsm::VsmDirectionalMaxPhysicalPagesSettingName, [this](const uint32_t& newValue) {
+            (void)newValue;
+            RequestGraphRebuild(std::string("setting ") + std::string(org::vsm::VsmDirectionalMaxPhysicalPagesSettingName), VisibilityShadingEpochs());
+            }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::clod::CLodReyesResourceBudgetBytesSettingName, [this](const uint32_t& newValue) {
         (void)newValue;
         RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodReyesResourceBudgetBytesSettingName), VisibilityShadingEpochs());

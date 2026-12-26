@@ -257,6 +257,8 @@ TextureBC7CompressionFrame TextureFactory::BC7CompressionPass::Prepare(
                 transition.job->stage.store(BC7CompressionJob::Stage::CompressionRecorded,
                     std::memory_order_release);
             });
+        // Listed until it was submitted, when the next preparation drops it: one that is abandoned is prepared again.
+        waiting.push_back(job);
     }
     m_pending = std::move(waiting);
     return frame;
@@ -361,6 +363,7 @@ TextureFactory::BC7CompressionCopyFrameData TextureFactory::BC7CompressionCopyPa
                 transition.job->stage.store(BC7CompressionJob::Stage::CopyRecorded,
                     std::memory_order_release);
             });
+        waiting.push_back(job); // As the compressed ones: dropped once submitted.
     }
     m_pending = std::move(waiting);
     return frame;

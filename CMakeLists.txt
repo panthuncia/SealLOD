@@ -630,3 +630,22 @@ if(BASICRENDERER_BUILD_BRNIFLY)
   add_subdirectory("BRNifly")
 endif()
 add_subdirectory("UsdPlugins")
+
+# Regression tests: bugs found by review, one fragment per area. Sources are in their module's tests/Regression, or in BasicRenderer's
+# where the test needs the host as well (a module's own tests may not include one).
+find_package(directx-headers CONFIG REQUIRED)
+set(BR_REGRESSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+set(BASICRENDERER_OUTPUT_ROOT "${CMAKE_BINARY_DIR}/BasicRenderer")
+foreach(_area IN ITEMS bruse clodbuild clodrt hair matcore matrt oms orggraph orgres rhidx12 rhivk screen stoter vsm)
+    include("${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/cmake/${_area}.cmake")
+endforeach()
+# One target that builds them, for a parent project that leaves this directory out of its `all`; and the renderer's DLLs for each.
+get_property(_regression_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+list(FILTER _regression_targets INCLUDE REGEX "^Regression_")
+add_custom_target(BasicRendererRegressionTests DEPENDS ${_regression_targets})
+get_property(_regression_tests DIRECTORY PROPERTY TESTS)
+list(FILTER _regression_tests INCLUDE REGEX "^Regression_")
+foreach(_test IN LISTS _regression_tests)
+    set_property(TEST "${_test}" APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=path_list_append:${BASICRENDERER_OUTPUT_ROOT}"
+        "PATH=path_list_append:${BR_REGRESSION_ROOT}/ThirdParty/NvPerf/bin/x64")
+endforeach()

@@ -329,7 +329,8 @@ The estimator is three kernels, each its own render-graph pass.
    by slot (`WavePrefixCountBits`, one `InterlockedAdd` per wave), so a trace wave holds the same sample of 32 neighbouring
    pixels, which with sorted set numbers is mostly one set.
 2. **Trace** (`StochasticTracePass`, `stochasticTrace.hlsl`). A one-thread kernel turns the ray count into indirect dispatch
-   arguments (`Stochastic.TraceArgs.PSO`), then `Stochastic.Trace.PSO` runs one thread per ray, 64 to a group. The ray's
+   arguments (`Stochastic.TraceArgs.PSO`), split over X and Y past the 65535 groups a dimension takes (`orgDispatch.hlsli`), then
+   `Stochastic.Trace.PSO` runs one thread per ray, 64 to a group. The ray's
    origin is rebuilt from the surface history (linear depth and octahedral normal) exactly as selection built it; a ray
    that reaches its light sets its slot's bit in the sampled pixel's word (`InterlockedOr`). With visibility gradients a third
    dispatch traces the matched rays (`StochasticTraceGradientCS`, `Stochastic.TraceGradient.PSO`; "Visibility gradients").

@@ -208,24 +208,26 @@ public:
             run.frameNumber, run.deltaTime, inputs);
         recording.RestoreDescriptorHeaps();
         if (!written && data.service->Backend() == rhi::Backend::D3D12 && inputs.output) {
-            ClearOutput(recording, *bindings.output.resource, inputs.output.resource);
+            // FSR's output is declared as an unordered access view, the others' as legacy interop, which has no view.
+            ClearOutput(recording, *bindings.output.resource, inputs.output.resource, bindings.output.view.has_value());
         }
     }
 
 private:
-    // DLSS didn't run (UpscalingManager::HandleFailedEvaluation) and nothing could stand in for it: the output is aliased, so
-    // black rather than whatever the memory held. After RestoreDescriptorHeaps, since Streamline may have bound its own. The
-    // output is declared as legacy interop, left in the common state; its clear views are the declared resource's.
-    static void ClearOutput(org::PassRecordContext& recording, org::ResourceBindingToken token, rhi::Resource output) {
+    // The upscaler didn't run (UpscalingManager::HandleFailedEvaluation, EvaluateFSR3) and nothing could stand in for it: the
+    // output is aliased, so black rather than whatever the memory held. After RestoreDescriptorHeaps, since the SDK may have
+    // bound its own. The output is in the state its declaration gave it, common for legacy interop or unordered access, and is
+    // left in it; its clear views are the declared resource's.
+    static void ClearOutput(org::PassRecordContext& recording, org::ResourceBindingToken token, rhi::Resource output, bool unorderedAccess) {
         rhi::CommandList& commands = recording.Commands();
         rhi::TextureBarrier barrier{};
         barrier.texture = output.GetHandle();
         barrier.range = { 0, 1, 0, 1 };
         barrier.beforeSync = rhi::ResourceSyncState::All;
         barrier.afterSync = rhi::ResourceSyncState::ClearUnorderedAccessView;
-        barrier.beforeAccess = rhi::ResourceAccessType::Common;
+        barrier.beforeAccess = unorderedAccess ? rhi::ResourceAccessType::UnorderedAccess : rhi::ResourceAccessType::Common;
         barrier.afterAccess = rhi::ResourceAccessType::UnorderedAccessClear;
-        barrier.beforeLayout = rhi::ResourceLayout::Common;
+        barrier.beforeLayout = unorderedAccess ? rhi::ResourceLayout::UnorderedAccess : rhi::ResourceLayout::Common;
         barrier.afterLayout = rhi::ResourceLayout::UnorderedAccess;
         rhi::BarrierBatch batch{};
         batch.textures = { &barrier };

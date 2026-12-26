@@ -179,6 +179,9 @@ public:
 	// Publishes the finished rebuilds and activations into their handles; returns how many. Recordings retain what they bound,
 	// so the old payloads go when the last one retires. Called between frames.
 	size_t PublishRebuilt();
+	// Drops a finished rebuild (the generation Rebuild returned) that was not published, for a host that publishes several
+	// together or none.
+	void DiscardRebuilt(const PipelineLibraryEntryPtr& entry, uint64_t generation);
 	// Builds requested and not yet finished, queued ones included.
 	uint32_t BuildsPending() const noexcept { return m_buildsPending.load(std::memory_order_acquire); }
 

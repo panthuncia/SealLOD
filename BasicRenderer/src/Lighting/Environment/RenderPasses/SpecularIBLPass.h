@@ -63,8 +63,10 @@ public:
         return {m_simplePipeline, m_complexPipeline, m_fourClosurePipeline, builder.RenderTarget(org::ResourceIdentifier{Builtin::Color::HDRColorTarget}),
             m_screenSpaceAOMode};
     }
-    // Kept recordings (M6 step 5): the target's size is the graph's, so only the pipelines' builds name the recording.
+    // Kept recordings (M6 step 5): the target's size is the graph's, so the pipelines' builds and the four-closure draw, which
+    // a committed material turns on without a rebuild, name the recording.
     void Revision(std::vector<uint64_t>& out) const {
+        br::render::AppendRevision(out, br::render::BrMaxStoredClosures() > 3u);
         br::render::AppendPipelineRevision(out, m_simplePipeline);
         br::render::AppendPipelineRevision(out, m_complexPipeline);
         br::render::AppendPipelineRevision(out, m_fourClosurePipeline);

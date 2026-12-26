@@ -14,6 +14,8 @@
 //   float3 ClodHostSurfaceThrough(ClodHostSurface surface)            the throughput Q per channel: the share of light behind the
 //                                                                     surface that passes straight through it (oit.fragment's
 //                                                                     "through"; callers saturate it); reads the surface alone
+//   float ClodHostSurfaceCoverage(ClodHostSurface surface)            the share of the pixel the surface covers; 0: nothing to
+//                                                                     shade. A clear surface covers and has a throughput of 1
 //   float3 ClodHostShadeSurface(ClodHostSurface surface, ClodCamera camera, uint2 pixel, bool isFrontFace,
 //                               ClodHostShadingOptions options)       the radiance the surface sends towards the camera,
 //                                                                     premultiplied by its coverage (oit.fragment's

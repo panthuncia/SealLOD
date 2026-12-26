@@ -561,6 +561,7 @@ std::shared_ptr<br::render::FrameBuildJob> Renderer::StartFrameBuild(br::render:
             SettingsManager::GetInstance().OverrideInSnapshot(*settings, "outputResolution", resolution.output);
         }
         SettingsSnapshotScope settingsScope(settings);
+        frameBuild.inputs.lightGridSettings = ReadLightGridSettings();
         MakeFrameBuild(frameBuild, primaryCameraEntity);
         frameBuild.inputs.settings = std::move(settings);
         // The host's factories are fixed per id; only a change of the recipe's extension ids changes them. Owner thread, and
@@ -610,9 +611,10 @@ std::shared_ptr<br::render::FrameBuildJob> Renderer::StartFrameBuild(br::render:
         if (const auto& sizes = frameBuild.inputs.resolution; sizes && sizes->render.x && sizes->render.y) {
             update->renderResolution = render->renderResolution = sizes->render;
             update->outputResolution = render->outputResolution = sizes->output;
-            auto& settings = SettingsManager::GetInstance();
-            const LightGridShape grid = MakeLightGridShape(sizes->render.x, sizes->render.y,
-                settings.getSettingGetter<uint32_t>(LightGridTileSizeSettingName)(), settings.getSettingGetter<uint32_t>(LightGridSlicesSettingName)());
+            // A build without Shading keeps the attached Shading graph's grid settings.
+            const auto gridSettings = frameBuild.Declares(br::render::kShadingEpoch) || !m_attachedLightGridSettings
+                ? frameBuild.inputs.lightGridSettings : *m_attachedLightGridSettings;
+            const LightGridShape grid = MakeLightGridShape(sizes->render.x, sizes->render.y, gridSettings.x, gridSettings.y);
             update->lightClusterSize = render->lightClusterSize = { grid.tilesX, grid.tilesY, grid.slices };
         }
         // Runs after the first: a view whose depth map is new (a resize's) has its history from the second run on, as the frames'
@@ -1195,11 +1197,15 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
 
     if (m_pipelineRecipe.Contains<ClusterLodShadowTechnique>()) {
         if (!m_clodInstanceChanges) {
-            // Moves are reported against the transforms the frame's published object buffers hold.
+            // Moves are reported against the transforms the frame's published object buffers hold, and removals against its draw set.
+            auto& invalidations = m_producerPersistentState->virtualShadowInvalidations;
+            if (!invalidations) invalidations = std::make_shared<VirtualShadowInvalidationQueue>();
             m_clodInstanceChanges = std::make_shared<br::render::BrCLodInstanceChanges>(
                 br::render::BrCLodInstanceChanges::MakeMovedShadowCasterQuery(),
                 [this] { return m_pObjectManager ? m_pObjectManager->InstanceTransformWriteSequence() : std::uint64_t{0}; },
-                m_pMaterialManager ? m_pMaterialManager->MaterialShapes() : nullptr);
+                m_pMaterialManager ? m_pMaterialManager->MaterialShapes() : nullptr,
+                br::render::BrCLodInstanceChanges::Departures{ invalidations,
+                    [this] { return m_pObjectManager ? m_pObjectManager->DrawSetWriteSequence() : std::uint64_t{0}; } });
         }
         in.movedShadowCasters = m_clodInstanceChanges;
     }
@@ -1316,6 +1322,12 @@ void Renderer::PublishResourceEntityWrites(br::render::FrameBuild& build) {
     writes.clear();
 }
 
+LightGridShape Renderer::AttachedLightGrid() const {
+    const auto resolution = AttachedResolution().render;
+    const auto grid = m_attachedLightGridSettings ? *m_attachedLightGridSettings : ReadLightGridSettings();
+    return MakeLightGridShape(resolution.x, resolution.y, grid.x, grid.y);
+}
+
 void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
     BT_ZONE_SCOPE("Renderer::PublishFrameBuild");
     PublishResourceEntityWrites(build);
@@ -1325,6 +1337,7 @@ void Renderer::PublishFrameBuild(br::render::FrameBuild& build) {
     SwitchResolutionObjects(build.inputs.resolution);
     // Per-frame values (the render context's resolutions, the light grid shape, jitter) follow the attached graphs' sizes.
     m_attachedResolution = FrameResolution{ build.inputs.renderResolution, build.inputs.outputResolution };
+    if (build.Declares(br::render::kShadingEpoch)) m_attachedLightGridSettings = build.inputs.lightGridSettings;
     // The upscaler configuration the build's graphs evaluate with is current from their attach (M5 step 3): jitter and the status
     // follow it. Waits for its preparation if that is still running (the build usually outlasts it).
     if (build.inputs.upscaling) UpscalingManager::GetInstance().MakeCurrent(build.inputs.upscaling->Configuration());
