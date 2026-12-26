@@ -50,7 +50,7 @@ struct RayTracedReflectionsBindings {
     bool trace = true;
     br::PipelineState tracePipeline, clearPipeline;                                    // Trace
     br::PipelineState programShadePipeline;                                            // Shade
-    org::DeclaredViewToken outputShader, outputCpu, hits;
+    org::DeclaredViewToken outputShader, hits;
 };
 
 class RayTracedReflectionsPass
@@ -105,9 +105,7 @@ public:
                 L"CLodRtReflectionTraceCS", "CLod.RayTracing.ReflectionTrace.PSO"));
             bindings.clearPipeline = br::render::DeclarePipeline(br::render::CLodRtComputePipeline(L"Shaders/Reflections/rayTracedReflections.hlsl",
                 L"CLodRtReflectionClearCS", "CLod.RayTracing.ReflectionClear.PSO"));
-            const auto output = builder.UnorderedAccessClear(Builtin::PostProcessing::ScreenSpaceReflections);
-            bindings.outputShader = output.View(0);
-            bindings.outputCpu = output.View(1);
+            bindings.outputShader = builder.UnorderedAccess(Builtin::PostProcessing::ScreenSpaceReflections).View();
             return bindings;
         }
         // The program hits' shade: the hit surface under the surface's names.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
+#include "Render/PassBuilders.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
@@ -8,6 +9,7 @@
 #include "../shaders/PerPassRootConstants/luminanceHistogramAverageRootConstants.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Pipeline/PassSupport/PassRevision.h"
+#include "PostProcessing/Exposure/ExposureRange.h"
 
 struct LuminanceHistogramAverageBindings {
     br::PipelineState pipeline;
@@ -54,8 +56,8 @@ public:
     static void Record(const LuminanceHistogramAverageBindings& bindings, const LuminanceHistogramAverageFrame& frame,
         org::PassRecordContext& context) {
         br::render::MiscConstants constants{};
-        constants[MIN_LOG_LUMINANCE] = as_uint(0.001f);
-        constants[LOG_LUMINANCE_RANGE] = as_uint(log2(10.0f) - log2(0.1f));
+        constants[MIN_LOG_LUMINANCE] = as_uint(br::exposure::MinLogLuminance());
+        constants[LOG_LUMINANCE_RANGE] = as_uint(br::exposure::LogLuminanceRange());
         constants[NUM_PIXELS] = as_uint(static_cast<float>(frame.pixelCount));
         br::render::DispatchCompute(context, bindings.pipeline, constants, 1);
     }

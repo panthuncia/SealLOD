@@ -12,7 +12,7 @@
 #define RT_SUBSURFACE_HISTORY0_UAV UintRootConstant7   // the accumulated estimate, two frames, the same way
 #define RT_SUBSURFACE_HISTORY1_UAV UintRootConstant8
 #define RT_SUBSURFACE_TRACED UintRootConstant10        // 1 when the scene had a TLAS this frame (else the trace writes nothing lit)
-#define RT_SUBSURFACE_LIST_BASE UintRootConstant20     // the first entry of the Slab pixel list this dispatch takes, ~0u: the grid
+#define RT_SUBSURFACE_LIST_BASE UintRootConstant20     // the Slab pixel lists' general base (slabPixelLists.hlsli), ~0u: the grid
 #define RT_SUBSURFACE_LIST_SRV UintRootConstant21      // Builtin::SlabTiles::PixelList's descriptor (declared only with the lists)
 
 #endif // __RAY_TRACED_SUBSURFACE_ROOT_CONSTANTS_H__

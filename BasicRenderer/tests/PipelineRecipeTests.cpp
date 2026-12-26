@@ -701,6 +701,12 @@ void TestInvalidRecipes()
     invalidOrder.Add<br::pipeline::CanonicalSurfaceResourcesTechnique>();
     Require(!invalidOrder.Validate().valid, "technique dependency order must be validated");
 
+    auto lateOcclusion = br::pipeline::MakeBasicRendererDemoPipeline();
+    lateOcclusion.Add<br::pipeline::GtaoTechnique>();
+    Require(!lateOcclusion.Validate().valid, "ambient occlusion after primary lighting must fail validation");
+    lateOcclusion.AddInOrder<br::pipeline::GtaoTechnique>();
+    Require(lateOcclusion.Validate().valid, "AddInOrder must put a technique where the standard recipe has it");
+
     auto invalidVoxel = br::pipeline::MakeBasicRendererDemoPipeline();
     invalidVoxel.Add<br::pipeline::ClusterLodVoxelTechnique>({ .workRecordCapacity = 0u });
     Require(!invalidVoxel.Validate().valid, "zero-capacity CLod voxel technique must fail validation");

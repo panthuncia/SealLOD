@@ -43,7 +43,9 @@ if(WIN32)
     add_test(NAME Regression_vsm_F4_MarkGap COMMAND Regression_vsm_Kernels F4)
     add_test(NAME Regression_vsm_F5_PoolPressure COMMAND Regression_vsm_Kernels F5)
     add_test(NAME Regression_vsm_F6_BehindFace COMMAND Regression_vsm_Kernels F6)
-    list(APPEND _regression_vsm_tests Regression_vsm_F4_MarkGap Regression_vsm_F5_PoolPressure Regression_vsm_F6_BehindFace)
+    add_test(NAME Regression_vsm_NarrowFace COMMAND Regression_vsm_Kernels NarrowFace)
+    list(APPEND _regression_vsm_tests Regression_vsm_F4_MarkGap Regression_vsm_F5_PoolPressure Regression_vsm_F6_BehindFace
+        Regression_vsm_NarrowFace)
 endif()
 
 set_tests_properties(${_regression_vsm_tests} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)

@@ -18,6 +18,7 @@
 #include <functional>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <array>
 #include <atomic>
 #include <stdexcept>
@@ -772,7 +773,21 @@ private:
     // The host epochs a build of these requests builds (StartFrameBuild). shadowVariant: the build makes the CLod shadow variant
     // (its extension makers, known once MakeFrameBuild ran), whose Visibility graph needs a Shading graph built with it.
     std::vector<uint32_t> SelectBuildHostEpochs(uint32_t topologyEpochs, bool shadowVariant);
-    // Writes the recipe-backed settings (enableGTAO, enableBloom, enableShadows, ...) from m_pipelineRecipe.
+    // A bool setting that is a technique of the pipeline recipe, or an option of one (enableGTAO, enableShadows, ...).
+    struct RecipeSetting {
+        const char* name;
+        // A path-traced recipe has it too. Otherwise it describes the raster recipe only: while path tracing it keeps the value
+        // raster will have when it is back.
+        bool pathTraced;
+        bool (*read)(const br::pipeline::PipelineRecipe&);
+        void (*write)(br::pipeline::PipelineRecipe&, bool);
+    };
+    static std::span<const RecipeSetting> RecipeSettings();
+    void OnRecipeSettingChanged(const RecipeSetting& setting, bool value);
+    // Writes the value into every recipe it describes: the next build's, and the raster recipe kept while path tracing. False,
+    // with the reasons, when one would not be valid; then none changes.
+    bool WriteRecipeSetting(const RecipeSetting& setting, bool value, std::vector<std::string>& errors);
+    // Writes the recipe-backed settings from m_pipelineRecipe.
     void SyncPipelineTopologySettings();
     br::pipeline::PipelineRecipe GetPipelineRecipeForMutation() const;
     // Render thread, before the settings snapshot: makes the BVH when anything traces it (it decides

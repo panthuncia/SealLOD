@@ -5,7 +5,91 @@
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <exception>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
+
+namespace {
+template<typename TTechnique>
+bool HasTechnique(const br::pipeline::PipelineRecipe& recipe) {
+    return recipe.Contains<TTechnique>();
+}
+
+template<typename TTechnique>
+void SwitchTechnique(br::pipeline::PipelineRecipe& recipe, bool on) {
+    if (on) recipe.AddInOrder<TTechnique>();
+    else recipe.Remove<TTechnique>();
+}
+
+void SwitchShadows(br::pipeline::PipelineRecipe& recipe, bool on) {
+    if (on) recipe.AddInOrder<br::pipeline::ClusterLodShadowTechnique>(recipe.Options<br::pipeline::ClusterLodTechnique>());
+    else recipe.Remove<br::pipeline::ClusterLodShadowTechnique>();
+}
+
+bool ReyesDisabled(const br::pipeline::PipelineRecipe& recipe) {
+    return recipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
+}
+
+void DisableReyes(br::pipeline::PipelineRecipe& recipe, bool disable) {
+    auto options = recipe.Options<br::pipeline::ClusterLodTechnique>();
+    options.reyes = disable ? br::pipeline::ReyesMode::Disabled : br::pipeline::ReyesMode::Enabled;
+    recipe.Configure<br::pipeline::ClusterLodTechnique>(options);
+    if (recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) recipe.Configure<br::pipeline::ClusterLodAlphaTechnique>(options);
+    if (recipe.Contains<br::pipeline::ClusterLodShadowTechnique>()) recipe.Configure<br::pipeline::ClusterLodShadowTechnique>(options);
+}
+}
+
+std::span<const Renderer::RecipeSetting> Renderer::RecipeSettings() {
+    using namespace br::pipeline;
+    static const RecipeSetting settings[] = {
+        { "enableShadows", false, &HasTechnique<ClusterLodShadowTechnique>, &SwitchShadows },
+        { "enableStochasticLighting", false, &HasTechnique<StochasticDirectLightingTechnique>, &SwitchTechnique<StochasticDirectLightingTechnique> },
+        { "enableClusteredLighting", false, &HasTechnique<ClusteredLightingTechnique>, &SwitchTechnique<ClusteredLightingTechnique> },
+        { "enableGTAO", false, &HasTechnique<GtaoTechnique>, &SwitchTechnique<GtaoTechnique> },
+        { org::clod::CLodDisableReyesRasterizationSettingName, false, &ReyesDisabled, &DisableReyes },
+        { "enableTerrainRvt", true, &HasTechnique<TerrainRvtTechnique>, &SwitchTechnique<TerrainRvtTechnique> },
+        { "enableBloom", true, &HasTechnique<BloomTechnique>, &SwitchTechnique<BloomTechnique> },
+    };
+    return settings;
+}
+
+bool Renderer::WriteRecipeSetting(const RecipeSetting& setting, bool value, std::vector<std::string>& errors) {
+    const auto edit = [&](br::pipeline::PipelineRecipe& recipe) {
+        if (setting.read(recipe) == value) return false;
+        setting.write(recipe, value);
+        for (auto& error : recipe.Validate().errors) errors.push_back(std::move(error));
+        return true;
+    };
+    auto next = GetPipelineRecipeForMutation();
+    const bool describesNext = setting.pathTraced || !next.Contains<br::pipeline::PathTracingTechnique>();
+    const bool nextChanged = describesNext && edit(next);
+    // Also once raster is on its way back: if that switch fails, path tracing goes on and this is again what waits.
+    auto raster = m_rasterRecipeBeforePathTracing;
+    const bool rasterChanged = raster && edit(*raster);
+    if (!errors.empty()) return false;
+    if (rasterChanged) m_rasterRecipeBeforePathTracing = std::move(raster);
+    return !nextChanged || RequestPipelineReplacement(std::move(next));
+}
+
+void Renderer::OnRecipeSettingChanged(const RecipeSetting& setting, bool value) {
+    if (m_syncingPipelineTopologySettings) return;
+    std::vector<std::string> errors;
+    if (WriteRecipeSetting(setting, value, errors)) return;
+    // Another change of this frame may make it valid (clustered lighting off, then stochastic lighting, which needs it), so it is
+    // tried again before the frame's replacement applies. Refused for good, the setting goes back to the recipe's value.
+    m_preFrameDeferredFunctions.defer([this, &setting] {
+        auto& settings = SettingsManager::GetInstance();
+        const bool wanted = settings.getSettingGetter<bool>(setting.name)();
+        std::vector<std::string> reasons;
+        if (WriteRecipeSetting(setting, wanted, reasons)) return;
+        for (const auto& reason : reasons) spdlog::error("Renderer refused {} = {}: {}", setting.name, wanted, reason);
+        const auto next = GetPipelineRecipeForMutation();
+        const bool inRaster = !setting.pathTraced && next.Contains<br::pipeline::PathTracingTechnique>() && m_rasterRecipeBeforePathTracing;
+        m_syncingPipelineTopologySettings = true;
+        settings.getSettingSetter<bool>(setting.name)(setting.read(inRaster ? *m_rasterRecipeBeforePathTracing : next));
+        m_syncingPipelineTopologySettings = false;
+    });
+}
 
 bool Renderer::RequestPipelineReplacement(br::pipeline::PipelineRecipe recipe) {
     const auto validation = recipe.Validate();
@@ -54,36 +138,24 @@ void Renderer::SyncPipelineTopologySettings() {
     // Setters are change-checked, so a setting that already matches runs nothing.
     m_syncingPipelineTopologySettings = true;
     auto& settings = SettingsManager::GetInstance();
-    settings.getSettingSetter<bool>("enableTerrainRvt")(
-        m_pipelineRecipe.Contains<br::pipeline::TerrainRvtTechnique>());
-    settings.getSettingSetter<bool>(org::clod::CLodDisableReyesRasterizationSettingName)(
-        m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled);
-    settings.getSettingSetter<bool>("enableGTAO")(
-        m_pipelineRecipe.Contains<br::pipeline::GtaoTechnique>());
-    settings.getSettingSetter<bool>("enableClusteredLighting")(
-        m_pipelineRecipe.Contains<br::pipeline::ClusteredLightingTechnique>());
-    settings.getSettingSetter<bool>("enableBloom")(
-        m_pipelineRecipe.Contains<br::pipeline::BloomTechnique>());
-    // Shadows and stochastic lighting describe the raster recipe: while path tracing replaces it, they keep its values (their
-    // observers edit m_rasterRecipeBeforePathTracing), so switching back to raster keeps what was set in the meantime.
-    if (!m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>()) {
-        settings.getSettingSetter<bool>("enableShadows")(
-            m_pipelineRecipe.Contains<br::pipeline::ClusterLodShadowTechnique>());
-        settings.getSettingSetter<bool>("enableStochasticLighting")(
-            m_pipelineRecipe.Contains<br::pipeline::StochasticDirectLightingTechnique>());
+    const bool pathTraced = m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>();
+    for (const auto& setting : RecipeSettings()) {
+        if (pathTraced && !setting.pathTraced) continue;
+        const bool value = setting.read(m_pipelineRecipe);
+        settings.getSettingSetter<bool>(setting.name)(value);
+        // After a rollback the raster recipe that waits can still have the value that failed.
+        if (pathTraced && m_rasterRecipeBeforePathTracing && setting.read(*m_rasterRecipeBeforePathTracing) != value)
+            setting.write(*m_rasterRecipeBeforePathTracing, value);
     }
-    settings.getSettingSetter<bool>("rayReconstructionGuidesAvailable")(
-        m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>());
-    // The observers keep these mirrors, but are not registered yet when SetSettings calls this.
-    m_gtaoEnabled = m_pipelineRecipe.Contains<br::pipeline::GtaoTechnique>();
+    settings.getSettingSetter<bool>("rayReconstructionGuidesAvailable")(pathTraced);
     m_clusteredLighting = m_pipelineRecipe.Contains<br::pipeline::ClusteredLightingTechnique>();
-    m_bloom = m_pipelineRecipe.Contains<br::pipeline::BloomTechnique>();
     m_syncingPipelineTopologySettings = false;
 }
 
 void Renderer::ConfirmPipelineReplacement() {
-    // The raster recipe path tracing replaced is needed only until raster is back.
-    if (!m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>()) {
+    // The raster recipe path tracing replaced is needed only until raster is back, unless path tracing was asked for again
+    // while raster was being built: then it is that switch's.
+    if (!m_pathTracing && !m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>()) {
         m_rasterRecipeBeforePathTracing.reset();
     }
 }
@@ -99,6 +171,13 @@ void Renderer::HandlePipelineReplacementFailure(const std::exception& error) {
 
     m_pipelineRecipe = std::move(*m_pipelineRollbackRecipe);
     m_pipelineRollbackRecipe.reset();
+    {
+        // A replacement made from the recipe that failed, of the other mode, goes with it.
+        std::scoped_lock lock(m_pipelineRecipeMutex);
+        if (m_pendingPipelineRecipe && m_pendingPipelineRecipe->Contains<br::pipeline::PathTracingTechnique>()
+                != m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>())
+            m_pendingPipelineRecipe.reset();
+    }
     RequestGraphRebuild("pipeline recipe rolled back");
     SyncPipelineTopologySettings();
     // Switching path tracing on or off is what failed: go back to the mode the restored recipe is in.

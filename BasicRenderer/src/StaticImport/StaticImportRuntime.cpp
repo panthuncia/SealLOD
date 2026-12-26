@@ -124,14 +124,14 @@ namespace br::staticimport
 				},
 				br::SerializedTaskPump::HandoffMode::Resubmit);
 
-			_shared.graphCompletions->staticGroupWake = [this] {
+			_shared.graphCompletions->staticGroupWake = StaticImportGraphGate::Guard(_importState.graphGate, [this] {
 				// Prepared StaticGroup artifacts are consumed by the coordinator, not
 				// by the streaming-update drain. Waking only the latter loses the edge:
 				// nothing else schedules a coordinator task for them, and a burst can
 				// then remain indefinitely in GraphCompletionHandoff while the graph-side
 				// producer window is full.
 				_drains.ScheduleCoordinatorDrain();
-			};
+			});
 			_importState.staticImportCallbackHandoff->wake = [this](StaticImportWorkSource source) {
 				if (_shared.staticImportServiceStop.load(std::memory_order_acquire) ||
 					(source == StaticImportWorkSource::Publication &&
@@ -197,6 +197,9 @@ namespace br::staticimport
 			_graphStaticGroupObservation.Reset();
 			_graphStaticVariantObservation.Reset();
 			if (_hooks.stopping) _hooks.stopping();
+			// The graph's builds and continuations. Before the pipeline's scope is
+			// cancelled: one that is inside may still wait for a task of it, or submit one.
+			_importState.graphGate->CloseAndWait();
 			try {
 				_shared.staticStreamingScope.CancelAndWait();
 			} catch (const std::exception& ex) {
@@ -243,8 +246,9 @@ namespace br::staticimport
 							TaskLane::Streaming,
 							TaskDomain::StaticGroupPreparation,
 							"SARP::StaticGroup::Prepare",
-							[this](const br::render::ArtifactBuildContext& context) {
-								return BuildStaticGroupArtifact(context);
+							[this, gate = _importState.graphGate](const br::render::ArtifactBuildContext& context) {
+								const auto pass = gate->Enter();
+								return pass ? BuildStaticGroupArtifact(context) : br::render::ArtifactBuildResult::Cancelled();
 							}
 						});
 						_importState.staticGroupProducerRegistered = true;
@@ -255,8 +259,9 @@ namespace br::staticimport
 							TaskLane::Streaming,
 							TaskDomain::StaticImport,
 							"SARP::StaticTemplate::Build",
-							[this](const br::render::ArtifactBuildContext& context) {
-								return BuildStaticTemplateArtifact(context);
+							[this, gate = _importState.graphGate](const br::render::ArtifactBuildContext& context) {
+								const auto pass = gate->Enter();
+								return pass ? BuildStaticTemplateArtifact(context) : br::render::ArtifactBuildResult::Cancelled();
 							}
 						});
 						_importState.staticTemplateProducerRegistered = true;
@@ -266,8 +271,9 @@ namespace br::staticimport
 							TaskLane::Streaming,
 							TaskDomain::StaticGroupPreparation,
 							"SARP::StaticVariant::ResolveDependencies",
-							[this](const br::render::ArtifactBuildContext& context) {
-								return BuildStaticVariantArtifact(context);
+							[this, gate = _importState.graphGate](const br::render::ArtifactBuildContext& context) {
+								const auto pass = gate->Enter();
+								return pass ? BuildStaticVariantArtifact(context) : br::render::ArtifactBuildResult::Cancelled();
 							}
 						});
 						_importState.staticVariantProducerRegistered = true;
@@ -2140,6 +2146,7 @@ namespace br::staticimport
 		void RegisterPublicationCutAwaiters(StaticImportPublicationResult& result,
 			br::render::RendererStateRequestService& requests)
 		{
+			const auto& gate = _importState.graphGate;
 			result.awaiters.clear();
 			result.gpuReady = std::make_shared<std::atomic_bool>(false);
 			const auto finishPublication = [this, ready = result.gpuReady] {
@@ -2151,7 +2158,7 @@ namespace br::staticimport
 			// the publication ready: publishing a StaticTransactionReady for it
 			// would advertise membership for groups whose transaction was never
 			// built.
-			const auto abandonPublication = [this](
+			const auto abandonPublication = StaticImportGraphGate::Guard(gate, [this](
 					const br::render::ArtifactTermination& termination) {
 				basic_telemetry::AddCounter("SARP.StaticImport.PublicationCutTerminated");
 				spdlog::warn("StaticImport: publication cut ({},{}) rev {} terminated: {}",
@@ -2160,7 +2167,7 @@ namespace br::staticimport
 					termination.error);
 				_shared.staticImportWorkScheduler.Signal(StaticImportWorkSource::Publication);
 				_drains.ScheduleWorkerDrains();
-			};
+			});
 			if (result.transactionCuts.empty()) {
 				std::vector<br::render::ArtifactVersionHandle> versions;
 				for (const auto& version : result.objectBufferVersions) if (version) versions.push_back(version);
@@ -2173,9 +2180,9 @@ namespace br::staticimport
 					result.awaiters.push_back(requests.AwaitExact(
 						std::move(version), br::render::ArtifactReadiness::UploadSubmitted,
 						TaskLane::FrameCritical, TaskDomain::RendererState,
-						[finishPublication, pending](const br::render::ArtifactSnapshot&) {
+						StaticImportGraphGate::Guard(gate, [finishPublication, pending](const br::render::ArtifactSnapshot&) {
 							if (pending->fetch_sub(1, std::memory_order_acq_rel) == 1u) finishPublication();
-						},
+						}),
 						abandonPublication));
 				}
 				return;
@@ -2186,7 +2193,7 @@ namespace br::staticimport
 				result.awaiters.push_back(requests.AwaitExact(
 					cut.version, br::render::ArtifactReadiness::GpuReady,
 					TaskLane::Streaming, TaskDomain::StaticImportControl,
-					[this, remaining, finishPublication,
+					StaticImportGraphGate::Guard(gate, [this, remaining, finishPublication,
 					 ticketID = cut.ticketID, input = cut.input](
 						const br::render::ArtifactSnapshot& snapshot) {
 						_importState.staticTransactionReadyEventsPublished.fetch_add(
@@ -2199,7 +2206,7 @@ namespace br::staticimport
 						if (remaining->fetch_sub(1, std::memory_order_acq_rel) == 1u) {
 							finishPublication();
 						}
-					},
+					}),
 					abandonPublication));
 			}
 		}

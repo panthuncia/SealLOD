@@ -12,7 +12,7 @@
 #define SS_SUBSURFACE_HISTORY1_UAV UintRootConstant3    // frame index's parity writes
 #define SS_SUBSURFACE_MOMENTS0_UAV UintRootConstant5    // the diffusion's luminance moments (mean, mean square) and the pixel's linear
 #define SS_SUBSURFACE_MOMENTS1_UAV UintRootConstant6    // depth, two frames the same way: the variance that sizes the next frame's taps
-#define SS_SUBSURFACE_LIST_BASE UintRootConstant20      // the first entry of the Slab pixel list (the subsurface list), ~0u: the grid
+#define SS_SUBSURFACE_LIST_BASE UintRootConstant20      // the Slab pixel lists' general base (slabPixelLists.hlsli), ~0u: the grid
 #define SS_SUBSURFACE_LIST_SRV UintRootConstant21       // Builtin::SlabTiles::PixelList's descriptor (declared only with the list)
 
 #endif // __SCREEN_SPACE_SUBSURFACE_ROOT_CONSTANTS_H__

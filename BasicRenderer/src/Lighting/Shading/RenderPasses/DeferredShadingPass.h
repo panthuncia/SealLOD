@@ -254,31 +254,25 @@ public:
 		}
 		// The complex classes first (the longer groups start earliest): the general4 and general pixels, then the small ones (or
 		// the complex tiles); then the simple class. The tiles mode lists the general4 pixels too (OP5 stage 3g).
-		// The extended lists run down from the end of the region they share (GeneralPixelListBase); their shaders read them so.
-		constants[MiscDeferredTileListBase] = 4u * GeneralPixelListBase(frame.tileCount);
+		// Every pixel list's shader takes the same base and finds its own list from it (slabPixelLists.hlsli).
+		constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 		br::render::DispatchComputeIndirect(context, frame.general4ExtendedPipeline, constants, bindings.signature, bindings.tileArgs,
 			kGeneral4ExtendedPixelsArgsOffset);
-		constants[MiscDeferredTileListBase] = 2u * GeneralPixelListBase(frame.tileCount);
 		br::render::DispatchComputeIndirect(context, frame.general4Pipeline, constants, bindings.signature, bindings.tileArgs,
 			kGeneral4PixelsArgsOffset);
 		if (bindings.dispatch != DeferredDispatch::Tiles) {
-			constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.generalPipeline, constants, bindings.signature, bindings.tileArgs,
 				kGeneralPixelsArgsOffset);
-			constants[MiscDeferredTileListBase] = 3u * GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.singlePipeline, constants, bindings.signature, bindings.tileArgs,
 				kSinglePixelsArgsOffset);
-			constants[MiscDeferredTileListBase] = 3u * GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.generalExtendedPipeline, constants, bindings.signature, bindings.tileArgs,
 				kGeneralExtendedPixelsArgsOffset);
-			constants[MiscDeferredTileListBase] = GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.smallExtendedPipeline, constants, bindings.signature, bindings.tileArgs,
 				kSmallExtendedPixelsArgsOffset);
-			constants[MiscDeferredTileListBase] = 2u * GeneralPixelListBase(frame.tileCount);
 			br::render::DispatchComputeIndirect(context, frame.plainSinglePipeline, constants, bindings.signature, bindings.tileArgs,
 				kPlainSinglePixelsArgsOffset);
 		}
-		constants[MiscDeferredTileListBase] = 0u;
+		if (bindings.dispatch == DeferredDispatch::Tiles) constants[MiscDeferredTileListBase] = 0u; // the complex tiles
 		br::render::DispatchComputeIndirect(context, frame.pipeline, constants, bindings.signature, bindings.tileArgs,
 			bindings.dispatch == DeferredDispatch::Tiles ? kComplexTilesArgsOffset : kSmallPixelsArgsOffset);
 		if (bindings.dispatch == DeferredDispatch::PixelsGrid) {

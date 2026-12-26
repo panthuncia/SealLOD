@@ -207,14 +207,12 @@ void Renderer::Cleanup() {
         m_modulePublications->Shutdown();
         m_modulePublications.reset();
     }
-    if (m_rendererStateRequests) {
-        m_rendererStateRequests->Stop();
-        m_rendererStateRequests.reset();
-    }
-    if (m_asyncStateGraph) {
-        m_asyncStateGraph->Shutdown();
-        m_asyncStateGraph.reset();
-    }
+    // The graph's ready callback and its clients' continuations call the service, so the service is freed only once the graph
+    // has joined its tasks. It refers to the graph and goes first of the two.
+    if (m_rendererStateRequests) m_rendererStateRequests->Stop();
+    if (m_asyncStateGraph) m_asyncStateGraph->Shutdown();
+    m_rendererStateRequests.reset();
+    m_asyncStateGraph.reset();
 	// Static-scene clients share this generation cell with the renderer. Clear it
 	// only after every request producer has joined, so late admission observes a
 	// closed service boundary and old backend generations can be destroyed.
@@ -1081,6 +1079,10 @@ Renderer::~Renderer() {
     // destruction. Clear the slot before the service member itself is
     // destroyed so exception unwinding cannot call through a dangling pointer.
     org::runtime::SetActiveUploadPolicyService(nullptr);
+    // Unwinding without Cleanup: the graph's tasks use the request service and the managers, so they are joined before any
+    // member is destroyed.
+    if (m_rendererStateRequests) m_rendererStateRequests->Stop();
+    if (m_asyncStateGraph) m_asyncStateGraph->Shutdown();
 }
 
 Renderer::Renderer() = default;

@@ -5,6 +5,7 @@
 // Lighting/rayTracedSubsurfaceResolve.hlsl accumulates): the reservoirs' format and last frame's pixel.
 #include "include/cbuffers.hlsli"
 #include "include/structs.hlsli"
+#include "include/slabPixelLists.hlsli"
 
 uint RtSubsurfacePackUnit(float3 v)
 {
@@ -56,18 +57,15 @@ bool RtSubsurfaceSimilar(RtSubsurfaceReservoir r, float depth, float3 normal)
     return r.depth > 0.0f && isfinite(r.depth) && abs(r.depth - depth) <= 0.05f * depth && dot(r.normal, normal) > 0.9f;
 }
 
-// The pixel a thread takes: the deferred classification's subsurface pixel list (Builtin::SlabTiles::PixelList from 4x the general
-// base: every SUBSURFACE pixel, any class; OP10.8), 64 to a group, or the grid when RT_SUBSURFACE_LIST_BASE is ~0u.
+// The pixel a thread takes: the deferred classification's subsurface pixel list (every SUBSURFACE pixel, any class;
+// OP10.8), 64 to a group, or the grid when RT_SUBSURFACE_LIST_BASE is ~0u.
 bool RtSubsurfaceThreadPixel(uint3 groupId, uint3 groupThreadId, uint3 dispatchThreadId, out uint2 pixel)
 {
     if (RT_SUBSURFACE_LIST_BASE == 0xFFFFFFFFu) {
         pixel = dispatchThreadId.xy;
         return true;
     }
-    StructuredBuffer<uint> pixels = ResourceDescriptorHeap[RT_SUBSURFACE_LIST_SRV];
-    const uint packed = pixels[RT_SUBSURFACE_LIST_BASE + groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
-    pixel = uint2(packed & 0xFFFFu, packed >> 16u);
-    return packed != 0xFFFFFFFFu;
+    return SlabListPixel(RT_SUBSURFACE_LIST_SRV, SLAB_LIST_SUBSURFACE, RT_SUBSURFACE_LIST_BASE, groupId.xy, groupThreadId.xy, pixel);
 }
 
 // The pixel position last frame (Builtin::Surface::Motion is the NDC change, current minus previous).

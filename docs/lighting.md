@@ -198,7 +198,10 @@ light's range.
   same mip.
 - A tile records which of 32 bins of its depth range hold a pixel (`VsmMarkDepthBin`). Marking walks spans of those bins,
   for the sun's clips and for the faces, and marks one rectangle per span. A floor that runs through several clips gets
-  its pages all the way, and a tile across a depth edge gets none for the empty depths in between.
+  its pages all the way, and a tile across a depth edge gets none for the empty depths in between. For a face, the span's
+  rays are cut to the face and the light's range first: near the light the face is narrower than a span.
+- The sun and the faces share the page pool. The automatic LOD bias applies to the sun only, so it compares the sun's
+  pages with those the faces leave (at least an eighth of the pool), and does not count on pages of the coarsest clip.
 - Only receivers request pages, as for the sun's clips. No page is requested for a fallback: a coarse page covers a
   large part of the face, and rendering it draws every caster there, including ones that shadow nothing on screen.
 
@@ -392,7 +395,8 @@ to settle:
 
 Screen-space ambient occlusion has one slot in the recipe, `GtaoTechnique`, which the `enableGTAO` setting (the menu's
 Ambient Occlusion checkbox) adds or removes. The `ambientOcclusionTechnique` setting picks what fills it when the graph is
-built: `1` CORTAO (the default), `0` XeGTAO. Changing it rebuilds the graph. The path-traced recipe has no slot.
+built: `1` CORTAO (the default), `0` XeGTAO. Changing it rebuilds the graph. The path-traced recipe has no slot;
+while path tracing, `enableGTAO` holds what raster will use when it is back.
 
 `ScreenSpaceAOMode` (`RenderContext.h`; `SCREEN_SPACE_AO_MODE_*` in `shaders/Common/defines.h`) reaches lighting passes
 as `MiscScreenSpaceAOMode` (`GetRootScreenSpaceAOMode()`). `DeferredShadingPass` and `SpecularIBLPass` declare the output of

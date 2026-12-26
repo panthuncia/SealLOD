@@ -29,6 +29,7 @@
 #include <BasicRenderer/StaticImport/Advanced/StaticImportWorkScheduler.h>
 #include <BasicRenderer/StaticImport/Advanced/StaticImportMessages.h>
 #include <BasicRenderer/StaticImport/StaticSceneRecipe.h>
+#include "StaticImport/StaticImportGraphGate.h"
 
 namespace br::staticimport
 {
@@ -96,6 +97,10 @@ namespace br::staticimport
 
 	struct StaticImportPipelineState
 	{
+		// Held by every callback into the pipeline that its task scope does not own;
+		// Shutdown closes it.
+		const std::shared_ptr<StaticImportGraphGate> graphGate = std::make_shared<StaticImportGraphGate>();
+
 		// Async template graph: identities and fingerprints resolved under one lock.
 		std::mutex staticTemplateGraphMutex;
 		std::unordered_map<DirectStaticTemplateKey, StaticTemplateExternalCompletion,

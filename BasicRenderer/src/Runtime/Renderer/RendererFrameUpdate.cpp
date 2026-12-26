@@ -580,15 +580,14 @@ void Renderer::Update(float elapsedSeconds) {
 				spdlog::info("Renderer: the scene has blended CLod geometry; adding CLod's transparent geometry (ClusterLodAlphaTechnique)");
 				const auto add = [](br::pipeline::PipelineRecipe& recipe) {
 					if (recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) return false;
-					recipe.AddAfter<br::pipeline::ClusterLodAlphaTechnique, br::pipeline::ClusterLodTechnique>(
+					recipe.AddInOrder<br::pipeline::ClusterLodAlphaTechnique>(
 						recipe.Options<br::pipeline::ClusterLodTechnique>());
 					return true;
 				};
-				if (m_pathTracing) {
-					// The path-traced recipe has no transparent geometry (MakePathTracedRecipe): the raster recipe waiting for raster to
-					// come back gets it, as the shadows setting edits it.
-					if (m_rasterRecipeBeforePathTracing) add(*m_rasterRecipeBeforePathTracing);
-				} else {
+				// The path-traced recipe has no transparent geometry (MakePathTracedRecipe): the raster recipe waiting for raster to
+				// come back gets it, as the raster settings do (WriteRecipeSetting).
+				if (m_rasterRecipeBeforePathTracing) add(*m_rasterRecipeBeforePathTracing);
+				if (!m_pathTracing) {
 					auto recipe = GetPipelineRecipeForMutation();
 					if (add(recipe)) RequestPipelineReplacement(std::move(recipe));
 				}
@@ -697,9 +696,10 @@ void Renderer::Update(float elapsedSeconds) {
             .getSettingGetter<bool>("enablePunctualLighting")(),
         .shadowingMode = !m_pipelineRecipe.Contains<br::pipeline::ClusterLodShadowTechnique>() ? ShadowingMode::None
             : StochasticLightingActive() ? ShadowingMode::StochasticRayTraced : ShadowingMode::VirtualShadowMaps,
-        .screenSpaceAOMode = br::ambient_occlusion::ReadScreenSpaceAOMode(),
-        .clusteredLightingEnabled = SettingsManager::GetInstance()
-            .getSettingGetter<bool>("enableClusteredLighting")() };
+        // From the recipe: while path tracing, the settings hold what raster will use (RecipeSettings).
+        .screenSpaceAOMode = m_pipelineRecipe.Contains<br::pipeline::GtaoTechnique>() ? br::ambient_occlusion::ReadScreenSpaceAOMode()
+            : ScreenSpaceAOMode::Off,
+        .clusteredLightingEnabled = m_clusteredLighting };
     {
     BT_ZONE_SCOPE("Renderer::Update::CaptureFrameInputs::Settings");
     updateData.proceduralWind = {

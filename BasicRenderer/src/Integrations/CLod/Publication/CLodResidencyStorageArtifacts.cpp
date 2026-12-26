@@ -80,21 +80,23 @@ void CLodResidencyStorageDirectory::PublishStorage(
     // Gates are handed only storages that have already built.
     auto awaiter = m_requests.AwaitExact(result.Handle(), ArtifactReadiness::CpuReady,
         TaskLane::FrameCritical, TaskDomain::GraphPublication,
-        [this, revision = result.Handle().version.revision, capacity](const ArtifactSnapshot& snapshot) {
+        [weak = weak_from_this(), revision = result.Handle().version.revision, capacity](const ArtifactSnapshot& snapshot) {
+            const auto self = weak.lock();
+            if (!self) return;
             std::vector<std::uint64_t> satisfied;
             {
-                std::lock_guard lock(m_mutex);
-                if (m_newestRevision >= revision) return;
-                m_newestRevision = revision;
-                m_newestPayload = snapshot.payload;
-                m_newestCapacity = capacity;
-                const auto end = m_waiting.upper_bound(capacity);
-                for (auto it = m_waiting.begin(); it != end; ++it) satisfied.push_back(it->second);
-                m_waiting.erase(m_waiting.begin(), end);
+                std::lock_guard lock(self->m_mutex);
+                if (self->m_newestRevision >= revision) return;
+                self->m_newestRevision = revision;
+                self->m_newestPayload = snapshot.payload;
+                self->m_newestCapacity = capacity;
+                const auto end = self->m_waiting.upper_bound(capacity);
+                for (auto it = self->m_waiting.begin(); it != end; ++it) satisfied.push_back(it->second);
+                self->m_waiting.erase(self->m_waiting.begin(), end);
             }
             br::render::CLodSetGauge("SARP.CLodResidencyStorage.PublishedCapacity",
                 static_cast<std::int64_t>(capacity));
-            for (const auto identity : satisfied) m_notify(identity);
+            for (const auto identity : satisfied) self->m_notify(identity);
         },
         [](const ArtifactTermination& termination) {
             br::render::CLodAddCounter("SARP.CLodResidencyStorage.Terminated");

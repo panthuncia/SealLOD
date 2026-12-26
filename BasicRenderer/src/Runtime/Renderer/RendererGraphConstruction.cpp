@@ -1760,6 +1760,9 @@ uint32_t Renderer::RecipeChangeHostEpochs(const br::pipeline::PipelineRecipe& be
         // Stochastic lighting chooses what Visibility builds: the BVH its rays need (PrepareFrameRayTracing) or the shadow maps.
         if (id == StochasticDirectLighting) mask |= br::render::HostEpochMaskOf({ br::render::kVisibilityEpoch });
         if (id == Bloom) mask |= br::render::HostEpochMaskOf({ br::render::kOverlayEpoch });
+        // The passes that shade ray hits (path tracing, traced reflections) declare the terrain's virtual texture, or bind it as
+        // absent, when they are built, and the terrain's frame constants tell them whether to sample it.
+        if (id == TerrainRvt) mask |= br::render::HostEpochMaskOf({ br::render::kShadingEpoch });
         // CLod's transparent geometry changes other techniques' declarations (the light grid's forward runs,
         // BuildLightClusteringPipeline) and the CLod context the other epochs share: every epoch (D141's on-demand add).
         if (id == ClusterLodAlpha) mask = br::render::FrameRevisions::kAllEpochs;

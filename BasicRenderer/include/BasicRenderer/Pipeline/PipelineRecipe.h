@@ -101,6 +101,7 @@ private:
     std::unordered_map<org::ResourceIdentifier, ResourceBinding> m_bindings;
 };
 
+// In the order a recipe has its techniques, which is the order their passes are declared in (PipelineRecipe::AddInOrder).
 enum class TechniqueId : uint8_t {
     FrameResources,
     BrdfIntegration,
@@ -334,13 +335,14 @@ public:
         return *this;
     }
 
-    // Add, placed right after TAfter's entry (at the end without one): where a recipe built with it would have it, for a
-    // technique the graph declares in recipe order (Renderer::SetCLodAlphaOnDemand).
-    template<typename TTechnique, typename TAfter>
-    PipelineRecipe& AddAfter(typename TTechnique::Options options = {}) {
+    // Add, placed where a recipe built with the technique has it (before the first technique that TechniqueId names after it):
+    // for a technique added to a complete recipe, since the graph declares techniques in recipe order.
+    template<typename TTechnique>
+    PipelineRecipe& AddInOrder(typename TTechnique::Options options = {}) {
         Add<TTechnique>(std::move(options));
-        const auto after = std::find_if(m_techniques.begin(), m_techniques.end(), [](const TechniqueEntry& entry) { return entry.id == TAfter::Id; });
-        if (after != m_techniques.end()) std::rotate(after + 1, m_techniques.end() - 1, m_techniques.end());
+        const auto added = m_techniques.end() - 1;
+        const auto place = std::find_if(m_techniques.begin(), added, [](const TechniqueEntry& entry) { return entry.id > TTechnique::Id; });
+        std::rotate(place, added, m_techniques.end());
         return *this;
     }
 

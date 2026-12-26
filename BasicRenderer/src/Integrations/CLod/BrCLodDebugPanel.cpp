@@ -2269,7 +2269,7 @@ void CLodDebugPanel::DrawTelemetry() {
             stats.cumulativeUpgradeCandidateAppendOverflowCount,
             stats.cumulativeUpgradeQueueOverflowCount);
         ImGui::Text(
-            "Controller: requestAllocation=%.1f%% targetBias=%.2f smoothedBias=%.2f recoveryStableFrames=%u",
+            "Controller: sunLoad=%.1f%% targetBias=%.2f smoothedBias=%.2f recoveryStableFrames=%u",
             stats.currentAllocationPercentage * 100.0f,
             stats.targetPressureLodBias,
             stats.smoothedPressureLodBias,

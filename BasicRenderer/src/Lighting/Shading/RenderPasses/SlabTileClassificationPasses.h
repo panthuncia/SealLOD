@@ -59,14 +59,13 @@ namespace br::render::slab_tiles {
 		return { (resolution.x + kTileSize - 1) / kTileSize, (resolution.y + kTileSize - 1) / kTileSize };
 	}
 
-	// Each pixel list holds every pixel, rounded up to the 64-pixel groups it is padded to: the small list from 0, the general
-	// list from this base, the general4 list from twice it, the single list from three times it, the subsurface list (OP10.8: the
-	// subsurface passes' pixels, any class) from four times it. The small extended list fills the small list's region down from this
-	// base: no pixel is in both, and the 64 extra entries hold the second list's padding. The general extended
-	// list fills the general4 list's region in the same way, and the general4 extended list the single list's, and
-	// the plain single list the general list's.
+	// Builtin::SlabTiles::PixelList (shaders/Include/slabPixelLists.hlsli, which finds a list's entries from this base): a header with
+	// the lists' lengths, then five regions of this many entries, each with room for every pixel. The small, general, general4
+	// and single regions hold a second list that fills them from the end down: no pixel is on both.
+	inline constexpr uint32_t kPixelListHeader = 16;
+	inline constexpr uint32_t kPixelListRegions = 5;
 	inline uint32_t GeneralPixelListBase(uint32_t tiles) {
-		return tiles * kTileSize * kTileSize + 64;
+		return tiles * kTileSize * kTileSize;
 	}
 
 	inline std::shared_ptr<org::Buffer> MakeBuffer(uint32_t count, const char* name) {
@@ -83,8 +82,7 @@ namespace br::render::slab_tiles {
 		const uint32_t tiles = std::max(grid.x * grid.y, 1u);
 		graph->RegisterResource(Builtin::SlabTiles::TileArgs, MakeBuffer(kArgsUints, "Slab::TileArgs"));
 		graph->RegisterResource(Builtin::SlabTiles::TileList, MakeBuffer(2 * tiles, "Slab::TileList"));
-		// The small, the general, the general4, the single and the subsurface pixel lists (GeneralPixelListBase).
-		graph->RegisterResource(Builtin::SlabTiles::PixelList, MakeBuffer(5 * GeneralPixelListBase(tiles), "Slab::PixelList"));
+		graph->RegisterResource(Builtin::SlabTiles::PixelList, MakeBuffer(kPixelListHeader + kPixelListRegions * GeneralPixelListBase(tiles), "Slab::PixelList"));
 	}
 
 	struct PipelineBindings {
@@ -148,40 +146,16 @@ namespace br::render::slab_tiles {
 		br::PipelineState m_pipeline;
 	};
 
-	struct FinalizeFrame {
-		uint32_t generalBase = 0;
-		bool operator==(const FinalizeFrame&) const = default;
-	};
-
-	class FinalizePass : public org::TypedRenderGraphPass<FinalizePass, FinalizeFrame, PipelineBindings> {
+	class FinalizePass : public org::TypedRenderGraphPass<FinalizePass, org::EmptyPassFrameData, PipelineBindings> {
 	public:
 		PipelineBindings Declare(org::PassBuilder& builder) {
 			builder.PreferQueue(org::QueueKind::Compute);
 			builder.UnorderedAccess(Builtin::SlabTiles::TileArgs, Builtin::SlabTiles::PixelList);
-			m_pipeline = br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO"));
-			return { m_pipeline };
+			return { br::render::DeclarePipeline(br::render::ComputePipeline(L"shaders/slabTileClassify.hlsl", L"SlabTileFinalizeCS", "SlabTileFinalizePSO")) };
 		}
-		void TakeFrameValues(const org::UpdateExecutionContext& execution) override {
-			const auto* update = execution.hostData ? execution.hostData->Get<UpdateContext>() : nullptr;
-			const auto* render = execution.hostData ? execution.hostData->Get<RenderContext>() : nullptr;
-			if (!update && !render) return;
-			const auto grid = TileGrid(update ? update->renderResolution : render->renderResolution);
-			m_frame = { GeneralPixelListBase(grid.x * grid.y) };
+		static void Record(const PipelineBindings& bindings, org::PassRecordContext& context) {
+			br::render::DispatchCompute(context, bindings.pipeline, {}, 1);
 		}
-		void Revision(std::vector<uint64_t>& out) const {
-			out.push_back(m_frame.generalBase);
-			br::render::AppendPipelineRevision(out, m_pipeline);
-		}
-		FinalizeFrame Prepare(const PipelineBindings&, const org::PassPrepareContext&) const { return m_frame; }
-		static void Record(const PipelineBindings& bindings, const FinalizeFrame& frame, org::PassRecordContext& context) {
-			br::render::MiscConstants constants{};
-			constants[0] = frame.generalBase;
-			br::render::DispatchCompute(context, bindings.pipeline, constants, 1);
-		}
-
-	private:
-		FinalizeFrame m_frame{};
-		br::PipelineState m_pipeline;
 	};
 
 } // namespace br::render::slab_tiles

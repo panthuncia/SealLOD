@@ -11,15 +11,13 @@
 // F90 is its own (a fitted slab's): the plain single list, for the same size without the extension code.
 //
 // Builtin::SlabTiles::TileArgs (uint[42]):
-//   [0..2]   complex tiles: groups, 1, 1
-//   [3..5]   simple tiles: groups, 1, 1
-//   [6 + 4 i ..] pixel list i (SLAB_LIST_*): groups of 64, 1, 1, then the pixel count
+//   [0..2]   complex tiles: the dispatch's groups, one per tile (while classifying, [0] counts the tiles)
+//   [3..5]   simple tiles, the same way
+//   [6 + 4 i ..] pixel list i (SLAB_LIST_*): the dispatch's groups of 64, then the pixel count
 // Builtin::SlabTiles::TileList: complex tiles from 0, simple tiles from the tile count (root constant 1), each x | y << 16.
-// Builtin::SlabTiles::PixelList: five regions of the general base's size (root constant 2 here, 0 in finalize), each x | y << 16. A
-// list fills its region up from the start or down from the end (kLists), and is padded with SLAB_TILE_LIST_END to a multiple of 64.
-// Two lists share a region where no pixel is on both; a region has room for every pixel and both paddings. The subsurface list
-// (OP10.8) holds every pixel whose header has a SUBSURFACE extension (MATERIALS_HEADER_SUBSURFACE), whatever its class and in every
-// mode: the subsurface passes after lighting (RayTracedSubsurfacePass.h, ScreenSpaceSubsurfacePass.h) dispatch over it, so content
+// Builtin::SlabTiles::PixelList: the lists' lengths and entries (slabPixelLists.hlsli; root constant 2: the general base). The
+// subsurface list (OP10.8) holds every pixel whose header has a SUBSURFACE extension (MATERIALS_HEADER_SUBSURFACE), whatever its
+// class and in every mode: the subsurface passes after lighting (RayTracedSubsurfacePass.h, ScreenSpaceSubsurfacePass.h) dispatch over it, so content
 // without subsurface costs them nothing.
 //
 // Modes (root constant 0): SLAB_TILE_MODE_TILES, a tile with any complex pixel goes to the complex list whole, every other
@@ -31,40 +29,18 @@
 
 #include "include/cbuffers.hlsli"
 #include "MaterialsShaders/include/surfaceHeader.hlsli"
+#include "include/slabPixelLists.hlsli"
 
 #define SLAB_TILE_MODE_TILES 1u
 #define SLAB_TILE_MODE_PIXELS 2u
-#define SLAB_TILE_LIST_END 0xFFFFFFFFu
 
 #define SLAB_TILE_GENERAL_CLOSURES 3u
 
-// The pixel lists, as SlabTileClassificationPasses.h's argument offsets have them.
-#define SLAB_LIST_SMALL 0u
-#define SLAB_LIST_GENERAL 1u
-#define SLAB_LIST_GENERAL4 2u
-#define SLAB_LIST_SINGLE 3u
-#define SLAB_LIST_SUBSURFACE 4u
-#define SLAB_LIST_SMALL_EXTENDED 5u
-#define SLAB_LIST_GENERAL_EXTENDED 6u
-#define SLAB_LIST_GENERAL4_EXTENDED 7u
-#define SLAB_LIST_PLAIN_SINGLE 8u
-#define SLAB_LIST_COUNT 9u
-#define SLAB_LIST_NONE SLAB_LIST_COUNT
 #define SLAB_TILE_ARGS_UINTS (6u + 4u * SLAB_LIST_COUNT)
-
-// Per list: its region, and whether it fills that from the end down (deferred.hlsl DeferredPixel reads it so).
-static const uint2 kLists[SLAB_LIST_COUNT] = { uint2(0u, 0u), uint2(1u, 0u), uint2(2u, 0u), uint2(3u, 0u), uint2(4u, 0u), uint2(0u, 1u), uint2(2u, 1u),
-    uint2(3u, 1u), uint2(1u, 1u) };
 
 uint ListArgs(uint list)
 {
     return 6u + 4u * list;
-}
-
-// Where a list's entry is.
-uint ListEntry(uint list, uint generalBase, uint index)
-{
-    return kLists[list].y != 0u ? (kLists[list].x + 1u) * generalBase - 1u - index : kLists[list].x * generalBase + index;
 }
 
 groupshared uint g_count[SLAB_LIST_COUNT]; // the group's pixels per list
@@ -158,11 +134,11 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     const uint packedPixel = pixel.x | (pixel.y << 16u);
     if (list != SLAB_LIST_NONE && (pixels || list == SLAB_LIST_GENERAL4 || list == SLAB_LIST_GENERAL4_EXTENDED))
     {
-        entries[ListEntry(list, generalBase, g_first[list] + slot)] = packedPixel;
+        entries[SlabListEntry(list, generalBase, g_first[list] + slot)] = packedPixel;
     }
     if (subsurface)
     {
-        entries[ListEntry(SLAB_LIST_SUBSURFACE, generalBase, g_first[SLAB_LIST_SUBSURFACE] + subsurfaceSlot)] = packedPixel;
+        entries[SlabListEntry(SLAB_LIST_SUBSURFACE, generalBase, g_first[SLAB_LIST_SUBSURFACE] + subsurfaceSlot)] = packedPixel;
     }
     if (groupIndex == 0u)
     {
@@ -187,24 +163,30 @@ void SlabTileClassifyCS(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 grou
     }
 }
 
-// One group: each pixel list's groups of 64, and the list padded to them (root constant 0: the general list's base).
-[numthreads(64, 1, 1)]
-void SlabTileFinalizeCS(uint3 id : SV_DispatchThreadID)
+// One group: each list's length and its dispatch, split over X and Y.
+[numthreads(1, 1, 1)]
+void SlabTileFinalizeCS()
 {
     RWStructuredBuffer<uint> args = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileArgs)];
     RWStructuredBuffer<uint> entries = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
-    [unroll]
     for (uint list = 0u; list < SLAB_LIST_COUNT; ++list)
     {
-        const uint count = args[ListArgs(list) + 3u];
-        const uint groups = (count + 63u) / 64u;
-        if (id.x == 0u)
-        {
-            args[ListArgs(list)] = groups;
-        }
-        if (count + id.x < groups * 64u)
-        {
-            entries[ListEntry(list, UintRootConstant0, count + id.x)] = SLAB_TILE_LIST_END;
-        }
+        const uint at = ListArgs(list);
+        const uint count = args[at + 3u];
+        const uint3 groups = OrgDispatchGroups((count + SLAB_LIST_GROUP_PIXELS - 1u) / SLAB_LIST_GROUP_PIXELS);
+        entries[list] = count;
+        args[at] = groups.x;
+        args[at + 1u] = groups.y;
+        args[at + 2u] = groups.z;
+    }
+    for (uint tileList = 0u; tileList < 2u; ++tileList)
+    {
+        const uint tileAt = 3u * tileList;
+        const uint tileCount = args[tileAt];
+        const uint3 tileGroups = OrgDispatchGroups(tileCount);
+        entries[SLAB_LIST_COMPLEX_TILES + tileList] = tileCount;
+        args[tileAt] = tileGroups.x;
+        args[tileAt + 1u] = tileGroups.y;
+        args[tileAt + 2u] = tileGroups.z;
     }
 }

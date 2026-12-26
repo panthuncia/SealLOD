@@ -1288,12 +1288,12 @@ namespace br::staticimport
 			ready = {};
 			awaiter = requests.AwaitExact(result.Handle(), br::render::ArtifactReadiness::CpuReady,
 				TaskLane::Streaming, TaskDomain::StaticImportControl,
-				[this, pageIndex](const br::render::ArtifactSnapshot& snapshot) {
+				StaticImportGraphGate::Guard(_importState->graphGate, [this, pageIndex](const br::render::ArtifactSnapshot& snapshot) {
 					(void)_drains->PushBlocking(_bus->staticScenePageReadyEvents,
 						StaticScenePageReady{ pageIndex, snapshot });
 					_drains->ScheduleCoordinatorDrain();
-				},
-				[this, pageIndex](const br::render::ArtifactTermination& termination) {
+				}),
+				StaticImportGraphGate::Guard(_importState->graphGate, [this, pageIndex](const br::render::ArtifactTermination& termination) {
 					// The drain loop re-dirties the page; it owns _state, this
 					// continuation does not.
 					(void)_drains->PushBlocking(_bus->staticScenePageReadyEvents,
@@ -1301,7 +1301,7 @@ namespace br::staticimport
 							{ termination.version.address, termination.version.revision,
 								termination.version.generation, termination.readiness } });
 					_drains->ScheduleCoordinatorDrain();
-				});
+				}));
 			_state.graphOwnedDirtyPages.erase(pageIndex);
 			pendingOwners.clear();
 			pendingRemovals.clear();
@@ -1525,7 +1525,7 @@ namespace br::staticimport
 		_state.graphOwnedSceneAwaiter = requests.AwaitExact(result.Handle(),
 			br::render::ArtifactReadiness::Published, TaskLane::Streaming,
 			TaskDomain::StaticImportControl,
-			[this, cutPages](const br::render::ArtifactSnapshot& snapshot) {
+			StaticImportGraphGate::Guard(_importState->graphGate, [this, cutPages](const br::render::ArtifactSnapshot& snapshot) {
 				const auto fragment = snapshot.payload.Get<
 					br::render::RendererStateFragmentArtifact>();
 				const auto scene = fragment
@@ -1534,15 +1534,15 @@ namespace br::staticimport
 				(void)_drains->PushBlocking(_bus->staticSceneRootPublishedEvents,
 					StaticSceneRootPublished{ snapshot.Version(), cutPages, scene });
 				_drains->ScheduleCoordinatorDrain();
-			},
-			[this](const br::render::ArtifactTermination& termination) {
+			}),
+			StaticImportGraphGate::Guard(_importState->graphGate, [this](const br::render::ArtifactTermination& termination) {
 				// No scene payload will ever arrive for this version. The event
 				// carries no pages, which the drain loop reads as "release the
 				// in-flight cursor" so a later cut can be submitted at all.
 				(void)_drains->PushBlocking(_bus->staticSceneRootPublishedEvents,
 					StaticSceneRootPublished{ termination.version, nullptr, nullptr });
 				_drains->ScheduleCoordinatorDrain();
-			});
+			}));
 		_state.graphOwnedLastSceneFingerprint = fingerprint;
 		_state.graphOwnedLastSceneGroupCount = cutGroupCount;
 		_state.graphOwnedLastSceneGeometryCoverage = geometryCoverage;
@@ -2242,7 +2242,7 @@ namespace br::staticimport
 		auto awaiter = graphRequests->AwaitExact(result.Handle(),
 			br::render::ArtifactReadiness::CpuReady, TaskLane::Streaming,
 			TaskDomain::StaticImportControl,
-			[this, key](const br::render::ArtifactSnapshot& snapshot) {
+			StaticImportGraphGate::Guard(_importState->graphGate, [this, key](const br::render::ArtifactSnapshot& snapshot) {
 				StaticTemplateRefsPublished packet;
 				if (const auto published = snapshot.payload
 					.Get<PublishedStaticTemplateArtifact>()) {
@@ -2254,8 +2254,8 @@ namespace br::staticimport
 				(void)_drains->PushBlocking(
 					_bus->staticImportTemplateRefsPublished, std::move(packet));
 				_drains->ScheduleCoordinatorDrain();
-			},
-			[this, key](const br::render::ArtifactTermination&) {
+			}),
+			StaticImportGraphGate::Guard(_importState->graphGate, [this, key](const br::render::ArtifactTermination&) {
 				// Same unwind as a build that produced no ref: the template is
 				// reported failed so its requesters stop waiting on it.
 				StaticTemplateRefsPublished packet;
@@ -2263,7 +2263,7 @@ namespace br::staticimport
 				(void)_drains->PushBlocking(
 					_bus->staticImportTemplateRefsPublished, std::move(packet));
 				_drains->ScheduleCoordinatorDrain();
-			});
+			}));
 		_state.templateArtifactAwaiters.emplace(key, std::move(awaiter));
 		return true;
 	}

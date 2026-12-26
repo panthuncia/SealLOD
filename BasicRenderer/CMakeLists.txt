@@ -480,6 +480,7 @@ set(SOURCES
     "src/PostProcessing/Bloom/RenderPasses/BloomSamplePass.h"
     "src/Diagnostics/RenderPasses/DebugResolvePass.h"
     "src/PostProcessing/Upscaling/RenderPasses/DilateMotionVectorsPass.h"
+    "src/PostProcessing/Exposure/ExposureRange.h"
     "src/PostProcessing/Exposure/RenderPasses/luminanceHistogram.h"
     "src/PostProcessing/Exposure/RenderPasses/luminanceHistogramAverage.h"
     "src/Lighting/Environment/RenderPasses/SpecularIBLPass.h"

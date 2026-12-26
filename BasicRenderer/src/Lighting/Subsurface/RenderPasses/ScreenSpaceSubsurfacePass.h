@@ -101,7 +101,7 @@ public:
 		using namespace br::render::slab_tiles;
 		const auto grid = TileGrid({ frame.width, frame.height });
 		constants[SS_SUBSURFACE_LIST_SRV] = recording.Index(bindings.pixelList);
-		constants[SS_SUBSURFACE_LIST_BASE] = 4u * GeneralPixelListBase(std::max(grid.x * grid.y, 1u));
+		constants[SS_SUBSURFACE_LIST_BASE] = GeneralPixelListBase(std::max(grid.x * grid.y, 1u));
 		br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.signature, bindings.tileArgs, kSubsurfacePixelsArgsOffset);
 	}
 

@@ -5,8 +5,8 @@
 #define LIGHTING_SLAB_SURFACES 1
 #define LIGHTING_FORM_SURFACES 1
 // Dispatch classification (P4.2, SlabTileClassificationPasses.h): DEFERRED_DISPATCH 0 shades the screen grid, 1 the tiles
-// listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList
-// from GetRootDeferredTileListBase() (the lists of classes 7 to 10 run down from it).
+// listed in Builtin::SlabTiles::TileList from GetRootDeferredTileListBase(), 2 the pixels listed in Builtin::SlabTiles::PixelList,
+// whose general base GetRootDeferredTileListBase() is (slabPixelLists.hlsli). DEFERRED_LIST is the class's list.
 // DEFERRED_FORM_CLASS compiles one lighting class (MATERIALS_LIGHTING_*, plan §6.3): 2 simple (pixels of another class are
 // skipped: the pixel lists shade them), 3 small, 4 general, 5 general with 4 closures, these three without closure
 // extensions; with extensions: 6 a pixel of one closure (D133), 7 small, 8 and 9 a pixel of 3 and of 4 closures; 10 a complex pixel of one closure without
@@ -272,24 +272,45 @@ float3 DeferredScreenSpaceSubsurface(uint2 pixel, uint header, FormSurface surfa
 }
 #endif
 
+#if DEFERRED_DISPATCH != 0
+#include "include/slabPixelLists.hlsli"
+#if DEFERRED_DISPATCH == 1 && !defined(DEFERRED_FORM_CLASS)
+#define DEFERRED_LIST SLAB_LIST_COMPLEX_TILES
+#elif DEFERRED_DISPATCH == 1
+#define DEFERRED_LIST SLAB_LIST_SIMPLE_TILES
+#elif DEFERRED_FORM_CLASS == 3
+#define DEFERRED_LIST SLAB_LIST_SMALL
+#elif DEFERRED_FORM_CLASS == 4
+#define DEFERRED_LIST SLAB_LIST_GENERAL
+#elif DEFERRED_FORM_CLASS == 5
+#define DEFERRED_LIST SLAB_LIST_GENERAL4
+#elif DEFERRED_FORM_CLASS == 6
+#define DEFERRED_LIST SLAB_LIST_SINGLE
+#elif DEFERRED_FORM_CLASS == 7
+#define DEFERRED_LIST SLAB_LIST_SMALL_EXTENDED
+#elif DEFERRED_FORM_CLASS == 8
+#define DEFERRED_LIST SLAB_LIST_GENERAL_EXTENDED
+#elif DEFERRED_FORM_CLASS == 9
+#define DEFERRED_LIST SLAB_LIST_GENERAL4_EXTENDED
+#elif DEFERRED_FORM_CLASS == 10
+#define DEFERRED_LIST SLAB_LIST_PLAIN_SINGLE
+#else
+#error A pixel list dispatch needs a class that has a list.
+#endif
+#endif
+
 // The pixel this thread shades, or false when it shades none.
 bool DeferredPixel(uint3 dispatchThreadId, uint3 groupId, uint3 groupThreadId, out uint2 pixel)
 {
 #if DEFERRED_DISPATCH == 1
-    StructuredBuffer<uint> tiles = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::TileList)];
-    const uint tile = tiles[GetRootDeferredTileListBase() + groupId.x];
-    pixel = uint2(tile & 0xFFFFu, tile >> 16u) * 8u + groupThreadId.xy;
-    return true;
+    uint2 tile;
+    const bool listed = SlabListTile(ResourceDescriptorIndex(Builtin::SlabTiles::PixelList), ResourceDescriptorIndex(Builtin::SlabTiles::TileList),
+        DEFERRED_LIST, GetRootDeferredTileListBase(), groupId.xy, tile);
+    pixel = tile * 8u + groupThreadId.xy;
+    return listed;
 #elif DEFERRED_DISPATCH == 2
-    StructuredBuffer<uint> pixels = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SlabTiles::PixelList)];
-    const uint index = groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x;
-#if defined(DEFERRED_FORM_CLASS) && DEFERRED_FORM_CLASS >= 7
-    const uint packed = pixels[GetRootDeferredTileListBase() - 1u - index];
-#else
-    const uint packed = pixels[GetRootDeferredTileListBase() + index];
-#endif
-    pixel = uint2(packed & 0xFFFFu, packed >> 16u);
-    return packed != 0xFFFFFFFFu;
+    return SlabListPixel(ResourceDescriptorIndex(Builtin::SlabTiles::PixelList), DEFERRED_LIST, GetRootDeferredTileListBase(), groupId.xy,
+        groupThreadId.xy, pixel);
 #else
     pixel = dispatchThreadId.xy;
     return true;

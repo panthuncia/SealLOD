@@ -29,6 +29,7 @@
 #include "MaterialsShaders/include/slabSurface.hlsli"
 #include "MaterialsShaders/include/slabSubsurfaceHybrid.hlsli"
 #include "include/screenSpaceSubsurface.hlsli"
+#include "include/slabPixelLists.hlsli"
 
 #define SS_SUBSURFACE_HISTORY_MAX 16.0f
 #define SS_SUBSURFACE_MIN_TAPS 4u
@@ -60,10 +61,7 @@ bool SsSubsurfaceThreadPixel(uint3 groupId, uint3 groupThreadId, uint3 dispatchT
         pixel = dispatchThreadId.xy;
         return true;
     }
-    StructuredBuffer<uint> pixels = ResourceDescriptorHeap[SS_SUBSURFACE_LIST_SRV];
-    const uint packed = pixels[SS_SUBSURFACE_LIST_BASE + groupId.x * 64u + groupThreadId.y * 8u + groupThreadId.x];
-    pixel = uint2(packed & 0xFFFFu, packed >> 16u);
-    return packed != 0xFFFFFFFFu;
+    return SlabListPixel(SS_SUBSURFACE_LIST_SRV, SLAB_LIST_SUBSURFACE, SS_SUBSURFACE_LIST_BASE, groupId.xy, groupThreadId.xy, pixel);
 }
 
 [numthreads(8, 8, 1)]

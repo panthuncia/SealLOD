@@ -44,11 +44,31 @@ float3 LinearToSrgb(float3 c)
     return lerp(lo, hi, useHi);
 }
 
+float3 SrgbToLinear(float3 c)
+{
+    c = saturate(c);
+
+    float3 lo = c / 12.92f;
+    float3 hi = pow((c + 0.055f) / 1.055f, 2.4f);
+
+    return lerp(lo, hi, step(0.04045f, c));
+}
+
 float4 EncodeForOutput(float4 v, uint flags)
 {
     if ((flags & MIPMAP_FLAG_SRGB) != 0u)
     {
         v.rgb = LinearToSrgb(v.rgb);
+    }
+    return v;
+}
+
+// The inverse of EncodeForOutput: a mip read back through its UAV, which has no sRGB conversion of its own.
+float4 DecodeFromOutput(float4 v, uint flags)
+{
+    if ((flags & MIPMAP_FLAG_SRGB) != 0u)
+    {
+        v.rgb = SrgbToLinear(v.rgb);
     }
     return v;
 }
@@ -116,11 +136,11 @@ AF4 SpdLoad(ASU2 tex, AU1 slice)
 #else
 #if defined(MIPMAP_ARRAY)
         globallycoherent RWTexture2DArray<float4> imgDst5 = ResourceDescriptorHeap[c.mipUavDescriptorIndices[5]];
-        float4 v = imgDst5[float3(tex, slice)];
+        float4 v = DecodeFromOutput(imgDst5[float3(tex, slice)], c.flags);
         return AF4(v.x, v.y, v.z, v.w);
 #else
     globallycoherent RWTexture2D<float4> imgDst5 = ResourceDescriptorHeap[c.mipUavDescriptorIndices[5]];
-    float4 v = imgDst5[tex];
+    float4 v = DecodeFromOutput(imgDst5[tex], c.flags);
     return AF4(v.x, v.y, v.z, v.w);
 #endif
 #endif

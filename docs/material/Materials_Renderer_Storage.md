@@ -103,9 +103,11 @@ Deferred dispatches (`DeferredShadingPass.h`, `SlabTileClassificationPasses.h`):
 | 9 | general extended pixel list | general, 3 closures with extensions |
 | 10 | general4 extended pixel list | general, 4 closures with extensions |
 
-The tile args hold 38 uints: pixel list i's at word 6 + 4i, in `slabTileClassify.hlsl`'s order (`SLAB_LIST_*`: small, general,
-general4, single, subsurface, small extended, general extended, general4 extended). The pixel list is five times
-`GeneralPixelListBase(tiles)`: the small, general, general4, single and subsurface lists. The small, general and general4 extended
+The tile args hold 42 uints: pixel list i's at word 6 + 4i, in `slabTileClassify.hlsl`'s order (`SLAB_LIST_*`: small, general,
+general4, single, subsurface, small extended, general extended, general4 extended). A list's groups are split over X and Y, since
+at 3840 x 2160 one list can need 129,600 and D3D12 allows 65,535 a dimension. The pixel list buffer (`slabPixelLists.hlsli`, which
+both sides use) is a header of 16 words with the lists' lengths, then five times `GeneralPixelListBase(tiles)`: the small, general,
+general4, single and subsurface lists. A consumer checks its position against the length. The small, general and general4 extended
 lists share the small, general4 and single lists' regions and run down from their ends, since a pixel is on one of the two. The
 header's extensions bit
 (`MATERIALS_HEADER_EXTENSIONS`, glints included) decides: a pixel of one closure with an extension goes to the single list

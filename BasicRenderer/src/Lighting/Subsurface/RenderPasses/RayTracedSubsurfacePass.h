@@ -147,12 +147,11 @@ public:
 			br::render::DispatchCompute(recording, bindings.pipeline, constants, (frame.width + 7u) / 8u, (frame.height + 7u) / 8u);
 			return;
 		}
-		// The subsurface pixel list (OP10.8: every SUBSURFACE pixel, any class; SlabTileClassificationPasses.h, GeneralPixelListBase).
+		// The subsurface pixel list (OP10.8: every SUBSURFACE pixel, any class; SlabTileClassificationPasses.h).
 		using namespace br::render::slab_tiles;
 		const auto grid = TileGrid({ frame.width, frame.height });
-		const uint32_t base = GeneralPixelListBase(std::max(grid.x * grid.y, 1u));
 		constants[RT_SUBSURFACE_LIST_SRV] = recording.Index(bindings.pixelList);
-		constants[RT_SUBSURFACE_LIST_BASE] = 4u * base;
+		constants[RT_SUBSURFACE_LIST_BASE] = GeneralPixelListBase(std::max(grid.x * grid.y, 1u));
 		br::render::DispatchComputeIndirect(recording, bindings.pipeline, constants, bindings.signature, bindings.tileArgs, kSubsurfacePixelsArgsOffset);
 	}
 

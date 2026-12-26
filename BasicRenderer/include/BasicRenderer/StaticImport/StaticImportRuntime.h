@@ -213,7 +213,10 @@ namespace br::staticimport
 		// Adds prepared groups, replacing groups with their ids.
 		void AddPreparedGroups(PreparedStaticGroups prepared);
 
-		// Stops the pipeline. Idempotent; the destructor calls it.
+		// Stops the pipeline. Idempotent; the destructor calls it. The state graph may
+		// still run: Shutdown waits for the runtime's builds and continuations already
+		// inside it, and later ones end without touching the runtime. Not from an asset
+		// source, extension or hook call the pipeline made: it would wait for itself.
 		void Shutdown();
 
 		void SetBenchmarkDiagnosticsEnabled(bool enabled);

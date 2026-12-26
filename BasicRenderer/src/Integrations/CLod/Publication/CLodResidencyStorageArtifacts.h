@@ -44,7 +44,9 @@ struct CLodResidencyStorageInput {
 
 // Hand-off between the CLod streaming worker, which builds storages, and
 // geometry publication, which requires capacity for the groups it references.
-class CLodResidencyStorageDirectory final : public org::clod::ICLodResidencyPublisher {
+// Owned by shared_ptr: the graph can run a continuation after its owner let go of it.
+class CLodResidencyStorageDirectory final : public org::clod::ICLodResidencyPublisher,
+    public std::enable_shared_from_this<CLodResidencyStorageDirectory> {
 public:
     explicit CLodResidencyStorageDirectory(RendererStateRequestService& requests);
 

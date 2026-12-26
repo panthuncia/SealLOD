@@ -243,7 +243,7 @@ pixels pay for it:
 
 | Pass | 4-closure pixels | Others |
 |---|---|---|
-| Deferred | Class 5 (`DEFERRED_FORM_CLASS 5`, variant 6): its own pixel list at `2 * GeneralPixelListBase`, arguments 14-17; with closure extensions, class 9, variant 10, listed down from `4 * GeneralPixelListBase`, arguments 34-37 | Classes as in stage 2 |
+| Deferred | Class 5 (`DEFERRED_FORM_CLASS 5`, variant 6): its own pixel list (`SLAB_LIST_GENERAL4`, `slabPixelLists.hlsli`), arguments 14-17; with closure extensions, class 9, variant 10 (`SLAB_LIST_GENERAL4_EXTENDED`), arguments 34-37 | Classes as in stage 2 |
 | Specular IBL | Draw class 5, only while a pixel can have 4 closures (`BrMaxStoredClosures`, root constant `MiscSpecularIblFourClosureDraw`) | Classes 2 and 4 |
 | Stochastic selection | Classes 5 and 6 (without and with closure extensions; `StochasticHostSurfaceClass`), sized for 4 | 3 closures: the same classes; others classes 1 to 4 |
 | Stochastic guide | Class 1, by the simple projection | The same |

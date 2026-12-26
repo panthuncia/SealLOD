@@ -1391,9 +1391,9 @@ bool UpscalingManager::EvaluateFSR3(const UpscalerConfiguration& configuration, 
     auto renderRes = configuration.RenderResolution();
     auto outputRes = configuration.OutputResolution();
 
-    // Jitter is calculated earlier in the frame using a callback from the camera update
-    dispatchUpscale.jitterOffset.x = -camera->jitterPixelSpace.x;
-    dispatchUpscale.jitterOffset.y = -camera->jitterPixelSpace.y;
+    // How far the frame's projection moved the image, in render pixels, y down: the camera update moves it by jitterPixelSpace.
+    dispatchUpscale.jitterOffset.x = camera->jitterPixelSpace.x;
+    dispatchUpscale.jitterOffset.y = camera->jitterPixelSpace.y;
     // Motion vectors are curNDC - prevNDC in [-1,1]. FSR expects prevScreenPixel - curScreenPixel.
     // X negates direction. Y is positive because direction flip and NDC-Y-up to screen-Y-down cancel.
     // Divide by 2 because NDC spans 2 units for full screen width/height.

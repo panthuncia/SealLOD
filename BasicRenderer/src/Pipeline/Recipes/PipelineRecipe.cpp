@@ -273,6 +273,10 @@ PipelineValidationResult PipelineRecipe::Validate() const
         "Canonical surface resources must precede primary lighting");
     requireBefore(TechniqueId::Environment, TechniqueId::PrimaryLighting,
         "Environment preparation must precede primary lighting");
+    requireBefore(TechniqueId::Gtao, TechniqueId::PrimaryLighting,
+        "Ambient occlusion must precede primary lighting");
+    requireBefore(TechniqueId::ClusteredLighting, TechniqueId::PrimaryLighting,
+        "Clustered lighting must precede primary lighting");
     requireBefore(TechniqueId::PrimaryLighting, TechniqueId::Exposure,
         "Primary lighting must precede exposure");
     requireBefore(TechniqueId::PrimaryLighting, TechniqueId::Upscaling,

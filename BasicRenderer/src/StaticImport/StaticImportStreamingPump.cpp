@@ -702,7 +702,8 @@ namespace br::staticimport
 		_lifecycle->Configure(workerCount);
 		_capacity->Configure(
 			{ .preparedBytes = _settings->preparedReservationByteCeiling },
-			[this] { _drains->ScheduleCoordinatorDrain(); });
+			// The graph can hold the last reference to a group record, and with it a reservation.
+			StaticImportGraphGate::Guard(_importState->graphGate, [this] { _drains->ScheduleCoordinatorDrain(); }));
 		_shared->staticImportWorkScheduler.SetMaxParallelism(
 			StaticImportWorkSource::HostPrepare, (std::min)(2u, workerCount));
 		_shared->staticImportWorkScheduler.SetMaxParallelism(

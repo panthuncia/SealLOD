@@ -665,11 +665,12 @@ void Renderer::SetSettings() {
     settingsManager.registerSetting<bool>("autoAliasEnableLogging", ReadTruthyEnvironmentFlag("BASICRENDERER_AUTO_ALIAS_LOG"));
 	settingsManager.registerSetting<uint32_t>("autoAliasPoolRetireIdleFrames", 120u);
 	settingsManager.registerSetting<float>("autoAliasPoolGrowthHeadroom", 1.5f);
-    // CLod's settings, as CLod declares them (CLodSettings.h). Here, after path tracing may have replaced the recipe, whose
-    // Reyes mode is clodDisableReyesRasterization's default; nothing above reads a CLod setting.
+    // CLod's settings, as CLod declares them (CLodSettings.h). The raster recipe's Reyes mode is clodDisableReyesRasterization's
+    // default (a path-traced recipe has none, RecipeSettings); nothing above reads a CLod setting.
     org::clod::CLodSettingHostDefaults clodHostDefaults;
     clodHostDefaults.reyesRasterizationDisabled =
-        m_pipelineRecipe.Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
+        (m_rasterRecipeBeforePathTracing ? *m_rasterRecipeBeforePathTracing : m_pipelineRecipe)
+            .Options<br::pipeline::ClusterLodTechnique>().reyes == br::pipeline::ReyesMode::Disabled;
     const auto clodDeclarations = org::clod::MakeCLodSettingDeclarations(clodHostDefaults);
     org::clod::ForEachCLodSettingDefault(clodDeclarations,
         [&settingsManager](const std::string& name, const auto& value) {
@@ -700,51 +701,12 @@ void Renderer::SetSettings() {
     // replaced since. Before their observers exist, so this edits no recipe.
     SyncPipelineTopologySettings();
 
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableShadows", [this](const bool& newValue) {
-        if (m_syncingPipelineTopologySettings) {
-            return;
-        }
-        if (m_pathTracing) {
-            // The raster recipe waiting for raster to come back is the one that has it. Editing the path-traced recipe
-            // instead was lost when raster came back, with the setting put back to the old recipe's value (BF-5).
-            if (m_rasterRecipeBeforePathTracing) {
-                if (newValue) {
-                    m_rasterRecipeBeforePathTracing->Add<br::pipeline::ClusterLodShadowTechnique>(
-                        m_rasterRecipeBeforePathTracing->Options<br::pipeline::ClusterLodTechnique>());
-                }
-                else {
-                    m_rasterRecipeBeforePathTracing->Remove<br::pipeline::ClusterLodShadowTechnique>();
-                }
-            }
-            return;
-        }
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) {
-            recipe.Add<br::pipeline::ClusterLodShadowTechnique>(
-                recipe.Options<br::pipeline::ClusterLodTechnique>());
-        }
-        else {
-            recipe.Remove<br::pipeline::ClusterLodShadowTechnique>();
-        }
-        RequestPipelineReplacement(std::move(recipe));
+    // The settings that are techniques of the recipe (RendererPipeline.cpp).
+    for (const auto& setting : RecipeSettings()) {
+        m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(setting.name, [this, &setting](const bool& newValue) {
+            OnRecipeSettingChanged(setting, newValue);
         }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableStochasticLighting", [this](const bool& newValue) {
-        if (m_syncingPipelineTopologySettings) {
-            return;
-        }
-        if (m_pathTracing) {
-            // The raster recipe waiting for raster to come back is the one that has it.
-            if (m_rasterRecipeBeforePathTracing) {
-                if (newValue) m_rasterRecipeBeforePathTracing->Add<br::pipeline::StochasticDirectLightingTechnique>();
-                else m_rasterRecipeBeforePathTracing->Remove<br::pipeline::StochasticDirectLightingTechnique>();
-            }
-            return;
-        }
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) recipe.Add<br::pipeline::StochasticDirectLightingTechnique>();
-        else recipe.Remove<br::pipeline::StochasticDirectLightingTechnique>();
-        RequestPipelineReplacement(std::move(recipe));
-        }));
+    }
     // These choose stochastic lighting's passes, which its graph extension makes from the build's settings.
     for (const char* name : { "stochasticLightingReference", "stochasticLightingAccumulate", "stochasticLightingDenoise" }) {
         m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(name, [this, name](const bool&) {
@@ -786,26 +748,10 @@ void Renderer::SetSettings() {
             RequestGraphRebuild(std::string("setting ") + std::string(name), ShadingEpochs());
             }));
     }
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableClusteredLighting", [this](const bool& newValue) {
-		m_clusteredLighting = newValue;
-		if (m_syncingPipelineTopologySettings) return;
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) recipe.Add<br::pipeline::ClusteredLightingTechnique>();
-        else recipe.Remove<br::pipeline::ClusteredLightingTechnique>();
-        RequestPipelineReplacement(std::move(recipe));
-		}));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableImageBasedLighting", [this](const bool& newValue) {
 		m_imageBasedLighting = newValue;
 		// A global PSO flag: the deferred pass's variants are the graph's, so a change rebuilds it (Materials_Cutover.md stage 5b).
 		RequestGraphRebuild(std::string("setting ") + "enableImageBasedLighting", ShadingEpochs());
-		}));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableGTAO", [this](const bool& newValue) {
-		m_gtaoEnabled = newValue;
-		if (m_syncingPipelineTopologySettings) return;
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) recipe.Add<br::pipeline::GtaoTechnique>();
-        else recipe.Remove<br::pipeline::GtaoTechnique>();
-        RequestPipelineReplacement(std::move(recipe));
 		}));
     // Which technique fills the screen-space AO slot, and CORTAO's sample count (a pipeline define): both rebuild the graph.
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(br::ambient_occlusion::TechniqueSettingName, [this](const uint32_t&) {
@@ -814,19 +760,6 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(br::ambient_occlusion::CortaoSampleCountSettingName, [this](const uint32_t&) {
 		RequestGraphRebuild(std::string("setting ") + std::string(br::ambient_occlusion::CortaoSampleCountSettingName), ShadingEpochs());
 		}));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableTerrainRvt", [this](const bool& newValue) {
-        if (m_syncingPipelineTopologySettings) {
-            return;
-        }
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) {
-            recipe.Add<br::pipeline::TerrainRvtTechnique>();
-        }
-        else {
-            recipe.Remove<br::pipeline::TerrainRvtTechnique>();
-        }
-        RequestPipelineReplacement(std::move(recipe));
-        }));
     // The atlases change format: the pages they hold go with them.
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("terrainRvtCompression", [this](const bool& newValue) {
         (void)newValue;
@@ -928,31 +861,6 @@ void Renderer::SetSettings() {
         (void)newValue;
         RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodWorkGraphRigidOnlySettingName), VisibilityShadingEpochs());
         }));
-        m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodDisableReyesRasterizationSettingName, [this](const bool& newValue) {
-            if (m_syncingPipelineTopologySettings) {
-                return;
-            }
-            const auto setReyes = [&newValue](br::pipeline::PipelineRecipe& recipe) {
-                auto options = recipe.Options<br::pipeline::ClusterLodTechnique>();
-                options.reyes = newValue ? br::pipeline::ReyesMode::Disabled : br::pipeline::ReyesMode::Enabled;
-                recipe.Configure<br::pipeline::ClusterLodTechnique>(options);
-                if (recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>()) {
-                    recipe.Configure<br::pipeline::ClusterLodAlphaTechnique>(options);
-                }
-                if (recipe.Contains<br::pipeline::ClusterLodShadowTechnique>()) {
-                    recipe.Configure<br::pipeline::ClusterLodShadowTechnique>(options);
-                }
-            };
-            if (m_pathTracing) {
-                // The raster recipe waiting for raster to come back is the one that has it, as for enableShadows (BF-5): an
-                // edit of the path-traced recipe was lost when raster came back.
-                if (m_rasterRecipeBeforePathTracing) setReyes(*m_rasterRecipeBeforePathTracing);
-                return;
-            }
-            auto recipe = GetPipelineRecipeForMutation();
-            setReyes(recipe);
-            RequestPipelineReplacement(std::move(recipe));
-            }));
         m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::vsm::VsmDirectionalMaxBackingResolutionSettingName, [this](const uint32_t& newValue) {
             (void)newValue;
             RequestGraphRebuild(std::string("setting ") + std::string(org::vsm::VsmDirectionalMaxBackingResolutionSettingName), VisibilityShadingEpochs());
@@ -964,14 +872,6 @@ void Renderer::SetSettings() {
     m_settingsSubscriptions.push_back(settingsManager.addObserver<uint32_t>(org::clod::CLodReyesResourceBudgetBytesSettingName, [this](const uint32_t& newValue) {
         (void)newValue;
         RequestGraphRebuild(std::string("setting ") + std::string(org::clod::CLodReyesResourceBudgetBytesSettingName), VisibilityShadingEpochs());
-        }));
-    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableBloom", [this](const bool& newValue) {
-        m_bloom = newValue;
-        if (m_syncingPipelineTopologySettings) return;
-        auto recipe = GetPipelineRecipeForMutation();
-        if (newValue) recipe.Add<br::pipeline::BloomTechnique>();
-        else recipe.Remove<br::pipeline::BloomTechnique>();
-        RequestPipelineReplacement(std::move(recipe));
         }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>("enableJitter", [this](const bool& newValue) {
         m_jitter = newValue;
@@ -1079,6 +979,10 @@ void Renderer::SetSettings() {
             m_pathTracing = newValue;
             SelectPathTracingUpscaler(newValue);
             UpscalingManager::GetInstance().RequestHistoryReset();
+        }
+        else {
+            // Refused (and logged): the setting goes back to the mode there is.
+            m_preFrameDeferredFunctions.defer([this]() { SettingsManager::GetInstance().getSettingSetter<bool>("enablePathTracing")(m_pathTracing); });
         }
         }));
     // Accumulating averages samples itself, so it doesn't want Ray Reconstruction's denoising. The path trace pass makes its
