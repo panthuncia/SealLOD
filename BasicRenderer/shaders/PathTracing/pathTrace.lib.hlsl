@@ -1234,7 +1234,8 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         }
 #endif
         payload.coneWidth = coneWidth;
-        // The lobe's own spread on top of the ray's. A rough enough lobe has no use for a sharp texture sample.
+        // The lobe's own spread on top of the ray's: its alpha, the square of the perceptual roughness. A rough enough lobe has no use
+        // for a sharp texture sample, a near mirror shows its textures sharp.
         payload.coneSpread += lobeSpread;
     }
     else {
@@ -1523,7 +1524,7 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
     const bool closedWall = (ClodHostLoadCoverage(ClodHostRasterMaterial(hit.materialSlot)).rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) == 0u;
     const uint closedWallEvent = !closedWall ? 0u : (HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
-        context.guideRoughness, closedWallEvent);
+        context.guideRoughness * context.guideRoughness, closedWallEvent);
 #if SLAB_SURFACE_TRANSMISSION
     payload.weight *= spectralWeight;
     payload.unoccluded *= spectralWeight;

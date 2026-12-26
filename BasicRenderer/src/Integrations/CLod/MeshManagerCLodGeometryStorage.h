@@ -15,6 +15,7 @@ public:
 	void ProcessCLodDiskStreamingIO() override { m_owner.ProcessCLodDiskStreamingIO(); }
 	void DrainCompletedCLodDiskStreamingGroups(std::vector<org::clod::CLodDiskStreamingCompletion>& value) override { m_owner.DrainCompletedCLodDiskStreamingGroups(value); }
 	bool EvictCLodGroupResidency(uint32_t group, bool clear) override { return m_owner.EvictCLodGroupResidency(group, clear); }
+	void MarkCLodGroupUnloadable(uint32_t group) override { m_owner.MarkCLodGroupUnloadable(group); }
 	bool CommitCLodGroupResidency(uint32_t group, const org::clod::ClusterLODGroupChunk& chunk,
 		std::span<const uint32_t> indices, std::span<const org::clod::GroupPageMapEntry> entries,
 		std::span<const org::clod::PagePool::PageAllocation> allocations, uint64_t bytes) override {

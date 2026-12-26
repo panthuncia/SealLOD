@@ -75,7 +75,7 @@ allocated at the same address is never registered (low likelihood).
 `CLodVirtualShadowDirtyHierarchyAnyHit` uses a sample width of 1 (at most 4 loads) in culling but still 2 (at most 9 loads) in
 `shaders/reyesSplit.hlsl:326`.
 
-### Possible: Reyes shadows ignore assembly skinning (medium to low confidence)
+### Fixed 2026-12-26: Reyes shadows ignored assembly skinning (medium to low confidence)
 `reyesPatchVirtualShadowRaster.hlsl:10-13` deliberately uses older skinning without assemblies. Displaced skinned assemblies
 could cast shadows in the wrong pose, only in the non-default Reyes shadow mode.
 

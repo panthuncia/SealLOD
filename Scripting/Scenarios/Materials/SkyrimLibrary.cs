@@ -29,6 +29,9 @@
 // pathtraced; default deferred_vsm), SKYRIM_LIBRARY_PT_SPP (default 64); to split a difference, all off by default:
 // SKYRIM_LIBRARY_LIGHTING (sky_sun, sun_only, sky), SKYRIM_LIBRARY_FLOOR=0, SKYRIM_LIBRARY_FLAT_NORMAL=1, SKYRIM_LIBRARY_ROWS,
 // SKYRIM_LIBRARY_ENVIRONMENT (a textures/environment name, e.g. furnace).
+// SKYRIM_LIBRARY_MIRROR=1 lays subsurface/mirror.glb on the floor in every step and turns ray traced reflections on: the mirror
+// shows the spheres from below, where a program's view direction must be the ray's (rows parallax and multilayer) and a transmitting
+// surface is lit from behind (row soft); compare raster's mirror with path traced.
 // Per mode and step: <dir>/<mode>/<step>/: raster surface and
 // hdr at a deterministic frame (renderer.deterministic, aligned to 64); path traced accumulation.dds. <dir>/skyrim_library.json
 // lists the rows in step order.
@@ -69,6 +72,10 @@ public sealed class SkyrimLibrary : Scenario
         if (lighting != "sky") scene.DirectionalLight(direction: (-0.4, -1.0, 0.6), intensity: 6f);
         var floor = scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "floor.glb"),
             position: Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_FLOOR") == "0" ? (0.0, -200.0, 0.0) : (0.0, 0.0, 0.0));
+        if (Environment.GetEnvironmentVariable("SKYRIM_LIBRARY_MIRROR") == "1") {
+            await scene.Instantiate(Path.Combine(ctx.ScenarioDirectory, "subsurface", "mirror.glb"), position: (0.0, 0.01, 0.0), name: "mirror").WhenReady();
+            ctx.Settings.Set("enableRayTracedReflections", true);
+        }
         var rows = new Dictionary<string, Model>();
         for (int i = 0; i < Rows.Length; i++) rows[Rows[i]] = scene.Instantiate(Path.Combine(here, FileOf(Rows[i])), position: Parked(i), name: Rows[i]);
         await Task.WhenAll(rows.Values.Append(floor).Select(m => m.WhenReady()));

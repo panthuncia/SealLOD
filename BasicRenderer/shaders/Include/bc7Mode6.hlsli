@@ -177,39 +177,54 @@ void FitPrincipalAxisEndpoints(float4 samples[16], inout float4 endpoint0, inout
     }
     mean *= (1.0f / 16.0f);
 
-    // Component-wise range is a useful non-zero seed, but it is not itself a
-    // valid endpoint fit: mode 6 has one shared index for all RGBA channels.
-    float4 axis = endpoint1 - endpoint0;
-    float axisLengthSquared = dot(axis, axis);
-    if (axisLengthSquared < 1.0e-8f)
+    const float4 range = endpoint1 - endpoint0;
+    if (dot(range, range) < 1.0e-8f)
     {
         endpoint0 = mean;
         endpoint1 = mean;
         return;
     }
-    axis *= rsqrt(axisLengthSquared);
 
-    // Power iteration over the 4D covariance matrix. Expressing C*v as a sum
-    // of delta*dot(delta,v) avoids materializing a matrix and maps well to the
-    // small fixed 4x4 block.
+    float4x4 covariance = (float4x4)0;
     [unroll]
-    for (uint iteration = 0u; iteration < 8u; ++iteration)
+    for (uint index = 0u; index < 16u; ++index)
     {
-        float4 nextAxis = 0.0f.xxxx;
-        [unroll]
-        for (uint index = 0u; index < 16u; ++index)
-        {
-            const float4 delta = samples[index] - mean;
-            nextAxis += delta * dot(delta, axis);
-        }
-
-        const float nextLengthSquared = dot(nextAxis, nextAxis);
-        if (nextLengthSquared < 1.0e-8f)
-        {
-            break;
-        }
-        axis = nextAxis * rsqrt(nextLengthSquared);
+        const float4 delta = samples[index] - mean;
+        covariance[0] += delta * delta.x;
+        covariance[1] += delta * delta.y;
+        covariance[2] += delta * delta.z;
+        covariance[3] += delta * delta.w;
     }
+
+    // Four squarings raise the covariance to its 16th power, whose rows point along the principal axis. Iterating a vector
+    // instead needs a seed that is not perpendicular to that axis, and the component-wise range is just that where the colours
+    // trade one channel for another. The trace keeps the numbers in range.
+    [unroll]
+    for (uint squaring = 0u; squaring < 4u; ++squaring)
+    {
+        const float trace = covariance[0].x + covariance[1].y + covariance[2].z + covariance[3].w;
+        covariance *= rcp(max(trace, 1.0e-20f));
+        covariance = mul(covariance, covariance);
+    }
+
+    // The row with the largest diagonal has the largest share of the axis.
+    float4 axis = covariance[0];
+    float largest = covariance[0].x;
+    if (covariance[1].y > largest)
+    {
+        axis = covariance[1];
+        largest = covariance[1].y;
+    }
+    if (covariance[2].z > largest)
+    {
+        axis = covariance[2];
+        largest = covariance[2].z;
+    }
+    if (covariance[3].w > largest)
+    {
+        axis = covariance[3];
+    }
+    axis *= rsqrt(max(dot(axis, axis), 1.0e-20f));
 
     float minProjection = 3.402823466e+38F;
     float maxProjection = -3.402823466e+38F;

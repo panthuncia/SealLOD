@@ -638,7 +638,8 @@ set(BR_REGRESSION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 set(BASICRENDERER_OUTPUT_ROOT "${CMAKE_BINARY_DIR}/BasicRenderer")
 foreach(_area IN ITEMS bruse clodbuild clodrt hair matcore matrt oms orggraph orgres rhidx12 rhivk screen stoter vsm
     access fixhigh layout life limits parity rev seq
-    asset flight frame host light material object)
+    asset flight frame host light material object
+    pclod pfiles pgraph pshader hcore hhost)
     include("${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/cmake/${_area}.cmake")
 endforeach()
 # One target that builds them, for a parent project that leaves this directory out of its `all`; and the renderer's DLLs for each.

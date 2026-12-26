@@ -114,6 +114,7 @@ public:
 	// non-resident, and uploads the chunk table.  Returns true on success.
 	bool FreeCLodGroupEviction(uint32_t groupGlobalIndex) { return m_store->FreeCLodGroupEviction(groupGlobalIndex); }
 	bool EvictCLodGroupResidency(uint32_t groupGlobalIndex, bool clearPageMapEntries) { return m_store->EvictCLodGroupResidency(groupGlobalIndex, clearPageMapEntries); }
+	void MarkCLodGroupUnloadable(uint32_t groupGlobalIndex) { m_store->MarkCLodGroupUnloadable(groupGlobalIndex); }
 	bool CommitCLodGroupResidency(
 		uint32_t groupGlobalIndex,
 		const org::clod::ClusterLODGroupChunk& chunk,

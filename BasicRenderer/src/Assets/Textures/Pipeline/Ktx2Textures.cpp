@@ -26,6 +26,10 @@ namespace br::textures
 		constexpr std::array<std::uint8_t, 12> kKtx2Identifier = { 0xAB, 'K', 'T', 'X', ' ', '2', '0', 0xBB, '\r', '\n', 0x1A, '\n' };
 		constexpr std::size_t kHeaderBytes = 80u;
 		constexpr std::size_t kLevelIndexEntryBytes = 24u;
+		constexpr std::uint64_t kMostImages = 2048u;  // what a D3D12 texture array holds
+		// A zstd block takes at least 3 bytes and gives at most 128 KiB.
+		constexpr std::uint64_t kZstdLeastBlockBytes = 3u;
+		constexpr std::uint64_t kZstdMostBlockBytes = 128u * 1024u;
 
 		enum : std::uint32_t
 		{
@@ -88,13 +92,15 @@ namespace br::textures
 			}
 		}
 
-		// Lays out every subresource of a 2D texture, item-major as TextureSourceData orders them.
-		bool BuildDimensions(DXGI_FORMAT format, std::uint32_t width, std::uint32_t height, std::uint32_t mips, std::uint32_t items,
+		// Lays out every subresource of a 2D texture, item-major as TextureSourceData orders them. False too for more levels than a
+		// full chain or more images than a texture has: the counts are the file's.
+		bool BuildDimensions(DXGI_FORMAT format, std::uint32_t width, std::uint32_t height, std::uint32_t mips, std::uint64_t items,
 			std::vector<org::ImageDimensions>& out)
 		{
 			out.clear();
-			out.reserve(static_cast<std::size_t>(mips) * items);
-			for (std::uint32_t item = 0; item < items; ++item) {
+			if (mips > FullMipCount(width, height) || items > kMostImages) return false;
+			out.reserve(static_cast<std::size_t>(mips * items));
+			for (std::uint64_t item = 0; item < items; ++item) {
 				std::size_t w = width;
 				std::size_t h = height;
 				for (std::uint32_t mip = 0; mip < mips; ++mip) {
@@ -230,6 +236,10 @@ namespace br::textures
 						spdlog::warn("Provided texture '{}': KTX2 {}x{}x{} with {} faces is not a 2D texture, array or cube", _debugName, width, height, depth, faces);
 						return;
 					}
+					if (levelCount > FullMipCount(width, height)) {
+						spdlog::warn("Provided texture '{}': KTX2 {}x{} with {} levels", _debugName, width, height, levelCount);
+						return;
+					}
 					if (vkFormat == 0u || supercompression == kSupercompressionBasisLZ || supercompression == kSupercompressionZlib) {
 						// Basis Universal (vkFormat undefined) or zlib: libktx loads and, for Basis, transcodes it whole.
 						DescribeThroughLibktx(fileSize);
@@ -247,7 +257,8 @@ namespace br::textures
 
 					Layout layout;
 					layout.mipCount = levelCount;
-					layout.itemCount = (std::max)(1u, layers) * faces;
+					const std::uint64_t items = static_cast<std::uint64_t>((std::max)(1u, layers)) * faces;
+					layout.itemCount = static_cast<std::uint32_t>(items);  // BuildDimensions refuses more than kMostImages
 					layout.supercompression = supercompression;
 					const auto index = _bytes->Read(kHeaderBytes, static_cast<std::uint64_t>(levelCount) * kLevelIndexEntryBytes);
 					if (index.size() < static_cast<std::size_t>(levelCount) * kLevelIndexEntryBytes) {
@@ -261,14 +272,19 @@ namespace br::textures
 						out.byteOffset = ReadU64(entry);
 						out.byteLength = ReadU64(entry + 8);
 						out.uncompressedByteLength = ReadU64(entry + 16);
-						if (out.byteOffset + out.byteLength > fileSize) {
+						if (out.byteOffset > fileSize || out.byteLength > fileSize - out.byteOffset) {
 							spdlog::warn("Provided texture '{}': KTX2 level {} lies past the end of the file", _debugName, level);
+							return;
+						}
+						if (supercompression == kSupercompressionZstd &&
+							out.uncompressedByteLength / kZstdMostBlockBytes > out.byteLength / kZstdLeastBlockBytes) {
+							spdlog::warn("Provided texture '{}': KTX2 level {} cannot hold the {} bytes it states", _debugName, level, out.uncompressedByteLength);
 							return;
 						}
 					}
 
 					auto& desc = layout.shape.desc;
-					if (!BuildDimensions(format, width, height, levelCount, layout.itemCount, desc.imageDimensions)) {
+					if (!BuildDimensions(format, width, height, levelCount, items, desc.imageDimensions)) {
 						spdlog::warn("Provided texture '{}': cannot lay out KTX2 mips", _debugName);
 						return;
 					}
@@ -318,9 +334,10 @@ namespace br::textures
 
 				Layout layout;
 				layout.mipCount = texture->numLevels;
-				layout.itemCount = (std::max)(1u, texture->numLayers) * texture->numFaces;
+				const std::uint64_t items = static_cast<std::uint64_t>((std::max)(1u, texture->numLayers)) * texture->numFaces;
+				layout.itemCount = static_cast<std::uint32_t>(items);
 				auto& desc = layout.shape.desc;
-				if (!BuildDimensions(format, texture->baseWidth, texture->baseHeight, layout.mipCount, layout.itemCount, desc.imageDimensions)) {
+				if (!BuildDimensions(format, texture->baseWidth, texture->baseHeight, layout.mipCount, items, desc.imageDimensions)) {
 					spdlog::warn("Provided texture '{}': cannot lay out KTX2 mips", _debugName);
 					return;
 				}

@@ -43,6 +43,7 @@ void CLodRtReflectionProgramShadeCS(uint3 id : SV_DispatchThreadID)
     FragmentInfo fragment;
     GetFragmentInfoCanonicalSurface(id.xy, -hit.direction, positionVS, position, SCREEN_SPACE_AO_MODE_OFF, fragment);
 
+    const uint header = FormSurfaceHeader(id.xy);
     // This pass sets none of the lighting root switches, so it states its options: every light, and the sun's visibility by
     // ray.
     DirectLightingOptions lightingOptions = MakeDirectLightingOptions(true, SHADOWING_MODE_NONE);
@@ -52,18 +53,20 @@ void CLodRtReflectionProgramShadeCS(uint3 id : SV_DispatchThreadID)
         if (sun.shadowCaster != 0u) {
             RaytracingAccelerationStructure scene = ResourceDescriptorHeap[CLOD_RT_SEC_TLAS_SRV];
             RayDesc ray;
-            ray.Origin = position + fragment.normalWS * max(0.05f, hit.coneWidth);
             ray.Direction = normalize(-sun.dirWorldSpace.xyz);
+            // A surface that transmits the sun from behind (MATERIALS_HEADER_TRANSMISSION) starts its ray on the far side, as in
+            // rayTracedShadows.hlsl, or it would shadow itself. That can be inside its own object, so back faces are culled then.
+            const bool backLit = (header & MATERIALS_HEADER_TRANSMISSION) != 0u && dot(fragment.normalWS, ray.Direction) <= 0.0f;
+            ray.Origin = position + (backLit ? -fragment.normalWS : fragment.normalWS) * max(0.05f, hit.coneWidth);
             ray.TMin = 0.0f;
             ray.TMax = 100000.0f;
             RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, CLOD_RT_RAYQUERY_FLAGS> query;
-            query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFFu, ray);
+            query.TraceRayInline(scene, backLit ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE, 0xFFu, ray);
             query.Proceed();
             lightingOptions.sunOcclusion = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0f : 0.0f;
         }
     }
 
-    const uint header = FormSurfaceHeader(id.xy);
     FormSurface surface;
     float3 lit = fragment.emissive;
     if (FormSurfaceLoad(fragment, header, surface)) {

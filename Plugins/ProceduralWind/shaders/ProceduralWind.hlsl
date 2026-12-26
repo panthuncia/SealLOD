@@ -8,26 +8,20 @@
 #include "WindShaders/interfaces/windScene.hlsli"
 #include "WindShaders/interfaces/windView.hlsli"
 
-// The exact screen extents of a view-space sphere (BasicRenderer's sphere_screen_extents, misc/sphereScreenExtents.hlsli):
-// xyzw = [left, bottom, right, top] in normalized screen coordinates [-1, 1]. The projection is assumed to have z.w = 1 and
-// w.w = 0, and the sphere to be in front of the camera. "2D Polyhedral Bounds of a Clipped Perspective-Projected 3D Sphere":
-// http://jcgt.org/published/0002/02/05/paper.pdf
-float4 WindSphereScreenExtents(const float3 boundingSpherePos, float radius, const float4x4 proj)
+// The exact screen extents [left, bottom, right, top] of a view-space sphere in normalized device coordinates, the camera
+// looking down -z: ClusterLOD's sphere_screen_extents (clodSphereScreenExtents.hlsli), which says what it assumes.
+float4 WindSphereScreenExtents(const float3 center, float radius, const float4x4 proj)
 {
-  // calculate horizontal extents
-    float4 res;
-    float rad2 = radius * radius, d = boundingSpherePos.z * radius;
-    float hv = sqrt(boundingSpherePos.x * boundingSpherePos.x + boundingSpherePos.z * boundingSpherePos.z - rad2);
-    float ha = boundingSpherePos.x * hv, hb = boundingSpherePos.x * radius, hc = boundingSpherePos.z * hv;
-    res.x = (ha - d) * proj[0].x / (hc + hb); // left
-    res.z = (ha + d) * proj[0].x / (hc - hb); // right
-
-  // calculate vertical extents
-    float vv = sqrt(boundingSpherePos.y * boundingSpherePos.y + boundingSpherePos.z * boundingSpherePos.z - rad2);
-    float va = boundingSpherePos.y * vv, vb = boundingSpherePos.y * radius, vc = boundingSpherePos.z * vv;
-    res.y = (va - d) * proj[1].y / (vc + vb); // bottom
-    res.w = (va + d) * proj[1].y / (vc - vb); // top
-    return res;
+    const float depth = -center.z;
+    if (depth <= radius)
+    {
+        return float4(-1.0f, -1.0f, 1.0f, 1.0f);
+    }
+    const float2 tangentLength = sqrt(center.xy * center.xy + (depth - radius) * (depth + radius));
+    const float2 scale = float2(proj[0].x, proj[1].y);
+    const float2 leftBottom = (center.xy * tangentLength - depth * radius) * scale / (depth * tangentLength + center.xy * radius);
+    const float2 rightTop = (center.xy * tangentLength + depth * radius) * scale / (depth * tangentLength - center.xy * radius);
+    return float4(leftBottom, rightTop);
 }
 
 #define WIND_BONE_ENTRIES UintRootConstant0
@@ -403,10 +397,7 @@ bool WindHZBOccluded(
     uint depthMapDescriptorIndex)
 {
     const float2 viewRes = float2(camera.depthResX, camera.depthResY);
-    viewSpaceCenter.y = -viewSpaceCenter.y;
-    float4 lbtr = WindSphereScreenExtents(viewSpaceCenter, scaledRadius, projection);
-    lbtr.x = -lbtr.x;
-    lbtr.z = -lbtr.z;
+    const float4 lbtr = WindSphereScreenExtents(viewSpaceCenter, scaledRadius, projection);
     const float4 uvTransform = float4(0.5f, -0.5f, 0.5f, -0.5f);
     const float4 viewportUV = saturate(lbtr.xwzy * uvTransform + 0.5f);
     const float2 extentsPixels = (viewportUV.zw - viewportUV.xy) * viewRes;

@@ -98,6 +98,7 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     g_clodRtHitTransformIndex = hit.transformIndex;
     g_clodRtBarycentrics = hit.barycentrics;
     g_clodRtConeWidth = hit.coneWidth;
+    g_materialsHostRayDirection = hit.direction;
     geo.isBackface = hit.frontFace == 0u;
     geo.pixel = pixel;
     const MeshletResolveData md = LoadMeshletResolveData(0u);

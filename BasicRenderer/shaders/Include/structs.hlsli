@@ -323,7 +323,9 @@ struct EnvironmentInfo {
 // when there is none (ShaderBuffers.h). brightCdf: the cumulative distribution over the cone's polar grid
 // (environmentBright.hlsli).
 #define ENVIRONMENT_BRIGHT_LUMINANCE 10.0f
+#ifndef ENVIRONMENT_BRIGHT_GRID // Tests build a smaller table: a root buffer's element stays below 2048 bytes.
 #define ENVIRONMENT_BRIGHT_GRID 32u
+#endif
 struct EnvironmentSH {
     float4 coefficients[9];
     float4 brightCone;

@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/Import/GlTFGeometryExtractor.h>
 
+#include "Assets/Import/GlTF/GlTFAccessorRange.h"
 #include "Assets/Import/GlTF/GlTFUri.h"
 
 #include <algorithm>
@@ -105,6 +106,11 @@ struct BufferSource {
 	uint64_t fileOffset = 0;
 	uint64_t fileLength = 0;
 	std::string dataUri;
+
+	// No more bytes than this can be read from it.
+	uint64_t StoredBytes() const {
+		return backing == BufferBacking::FileSpan ? fileLength : backing == BufferBacking::DataUri ? dataUri.size() : 0u;
+	}
 };
 
 struct ParsedDocument {
@@ -410,7 +416,7 @@ BufferViewInfo GetBufferViewInfo(const json& gltf, size_t bufferViewIndex) {
 
 template <typename T>
 T ReadTyped(const std::vector<uint8_t>& buffer, size_t byteOffset) {
-	if (byteOffset + sizeof(T) > buffer.size()) {
+	if (byteOffset > buffer.size() || sizeof(T) > buffer.size() - byteOffset) {
 		throw std::runtime_error("Buffer read out of bounds");
 	}
 
@@ -494,6 +500,74 @@ bool IsMeshoptCompressedView(const json& gltf, size_t bufferViewIndex) {
 	       bv["extensions"].contains("EXT_meshopt_compression");
 }
 
+// EXT_meshopt_compression: a bufferView's compressed data, with everything the decoder and its filters take for granted checked.
+struct MeshoptView {
+	size_t bufferIndex = 0;
+	size_t byteOffset = 0;
+	size_t byteLength = 0;
+	size_t count = 0;
+	size_t stride = 0;
+	std::string mode;
+	std::string filter;
+};
+
+MeshoptView GetMeshoptView(const ParsedDocument& doc, size_t bufferViewIndex) {
+	const auto& ext = doc.gltf.at("bufferViews").at(bufferViewIndex).at("extensions").at("EXT_meshopt_compression");
+	MeshoptView view;
+	view.bufferIndex = ext.at("buffer").get<size_t>();
+	view.byteOffset = ext.value<size_t>("byteOffset", static_cast<size_t>(0));
+	view.byteLength = ext.at("byteLength").get<size_t>();
+	view.count = ext.at("count").get<size_t>();
+	view.stride = ext.at("byteStride").get<size_t>();
+	view.mode = ext.at("mode").get<std::string>();
+	view.filter = ext.value<std::string>("filter", "NONE");
+
+	if (view.bufferIndex >= doc.buffers.size()) {
+		throw std::runtime_error("EXT_meshopt_compression: buffer index " + std::to_string(view.bufferIndex) + " out of range");
+	}
+	const bool attributes = view.mode == "ATTRIBUTES";
+	if (!attributes && view.mode != "TRIANGLES" && view.mode != "INDICES") {
+		throw std::runtime_error("EXT_meshopt_compression: unsupported mode '" + view.mode + "'");
+	}
+	const bool strideFits = attributes ? view.stride >= 4 && view.stride <= 256 && view.stride % 4 == 0 : view.stride == 2 || view.stride == 4;
+	if (!strideFits || (view.mode == "TRIANGLES" && view.count % 3 != 0)) {
+		throw std::runtime_error("EXT_meshopt_compression: stride " + std::to_string(view.stride) + " and count " + std::to_string(view.count) +
+			" do not fit mode " + view.mode);
+	}
+	const bool filterFits = view.filter == "NONE" || (attributes && (view.filter == "EXPONENTIAL" ||
+		(view.filter == "OCTAHEDRAL" && (view.stride == 4 || view.stride == 8)) || (view.filter == "QUATERNION" && view.stride == 8)));
+	if (!filterFits) {
+		throw std::runtime_error("EXT_meshopt_compression: filter '" + view.filter + "' does not fit mode " + view.mode + " and stride " +
+			std::to_string(view.stride));
+	}
+	// The vertex codec spends at least two bits on each 256-byte run of one channel, and the index codecs a byte per triangle or
+	// index, so nothing decodes to more than this.
+	constexpr uint64_t kLargestExpansion = 1024;
+	if (view.byteLength > doc.buffers[view.bufferIndex].StoredBytes() || view.count > view.byteLength * kLargestExpansion / view.stride) {
+		throw std::runtime_error("EXT_meshopt_compression: " + std::to_string(view.count) + " elements cannot come from " +
+			std::to_string(view.byteLength) + " bytes");
+	}
+	return view;
+}
+
+// An accessor whose elements all lie in the data it names, so its count may size an allocation.
+AccessorInfo GetAccessorInfo(const ParsedDocument& doc, size_t accessorIndex) {
+	const AccessorInfo info = GetAccessorInfo(doc.gltf, accessorIndex);
+	const BufferViewInfo view = GetBufferViewInfo(doc.gltf, info.bufferViewIndex);
+	const size_t elementBytes = NumComponentsForType(info.type) * BytesPerComponent(info.componentType);
+	uint64_t length = 0;
+	if (doc.hasMeshoptCompression && IsMeshoptCompressedView(doc.gltf, info.bufferViewIndex)) {
+		const MeshoptView compressed = GetMeshoptView(doc, info.bufferViewIndex);
+		length = static_cast<uint64_t>(compressed.count) * compressed.stride;
+	}
+	else {
+		if (view.bufferIndex >= doc.buffers.size()) throw std::runtime_error("Buffer index out of range");
+		length = GlTFAccessorRange::ViewBytes(view.byteOffset, view.byteLength, doc.buffers[view.bufferIndex].StoredBytes());
+	}
+	GlTFAccessorRange::RequireElements(info.count, elementBytes, view.byteStride == 0 ? elementBytes : view.byteStride, info.byteOffset, length);
+	return info;
+}
+
 // EXT_meshopt_compression: decompress a bufferView and cache the result.
 // Returns a pointer to the decompressed data vector (stable because it's in an unordered_map).
 const ParsedDocument::DecodedView& GetDecompressedBufferView(ParsedDocument& doc, size_t bufferViewIndex) {
@@ -506,21 +580,7 @@ const ParsedDocument::DecodedView& GetDecompressedBufferView(ParsedDocument& doc
 		}
 	}
 
-	const auto& bv = doc.gltf["bufferViews"][bufferViewIndex];
-	const auto& ext = bv["extensions"]["EXT_meshopt_compression"];
-
-	const size_t compBufferIndex = ext.at("buffer").get<size_t>();
-	const size_t compByteOffset = ext.value<size_t>("byteOffset", static_cast<size_t>(0));
-	const size_t compByteLength = ext.at("byteLength").get<size_t>();
-	const size_t count = ext.at("count").get<size_t>();
-	const size_t stride = ext.at("byteStride").get<size_t>();
-	const std::string mode = ext.at("mode").get<std::string>();
-	const std::string filter = ext.value<std::string>("filter", "NONE");
-
-	if (compBufferIndex >= doc.buffers.size()) {
-		throw std::runtime_error("EXT_meshopt_compression: buffer index " +
-			std::to_string(compBufferIndex) + " out of range");
-	}
+	const auto [compBufferIndex, compByteOffset, compByteLength, count, stride, mode, filter] = GetMeshoptView(doc, bufferViewIndex);
 
 	// Read compressed data from the source buffer.
 	std::unique_ptr<uint8_t[]> compressedData;
@@ -551,11 +611,9 @@ const ParsedDocument::DecodedView& GetDecompressedBufferView(ParsedDocument& doc
 	} else if (mode == "TRIANGLES") {
 		rc = meshopt_decodeIndexBuffer(decompressed, count, stride,
 			compressedData.get(), compressedSize);
-	} else if (mode == "INDICES") {
+	} else {
 		rc = meshopt_decodeIndexSequence(decompressed, count, stride,
 			compressedData.get(), compressedSize);
-	} else {
-		throw std::runtime_error("EXT_meshopt_compression: unsupported mode '" + mode + "'");
 	}
 
 	if (rc != 0) {
@@ -570,8 +628,6 @@ const ParsedDocument::DecodedView& GetDecompressedBufferView(ParsedDocument& doc
 		meshopt_decodeFilterQuat(decompressed, count, stride);
 	} else if (filter == "EXPONENTIAL") {
 		meshopt_decodeFilterExp(decompressed, count, stride);
-	} else if (filter != "NONE") {
-		throw std::runtime_error("EXT_meshopt_compression: unsupported filter '" + filter + "'");
 	}
 
 	spdlog::debug("EXT_meshopt_compression: decompressed bufferView {} (mode={}, filter={}, count={}, stride={})",
@@ -584,7 +640,7 @@ const ParsedDocument::DecodedView& GetDecompressedBufferView(ParsedDocument& doc
 }
 
 std::vector<uint8_t> ReadAccessorRawWindow(ParsedDocument& doc, size_t accessorIndex, size_t firstElement, size_t elementCount, size_t* outStride, size_t* outComponentCount, int* outComponentType) {
-	const AccessorInfo accessor = GetAccessorInfo(doc.gltf, accessorIndex);
+	const AccessorInfo accessor = GetAccessorInfo(doc, accessorIndex);
 	const BufferViewInfo view = GetBufferViewInfo(doc.gltf, accessor.bufferViewIndex);
 
 	const size_t componentCount = NumComponentsForType(accessor.type);
@@ -984,9 +1040,12 @@ std::vector<uint32_t> ReadAllIndices(ParsedDocument& doc, const json& primitive,
 	std::vector<uint32_t> indices;
 	if (primitive.contains("indices")) {
 		const size_t accessorIndex = primitive["indices"].get<size_t>();
-		const AccessorInfo indexAccessor = GetAccessorInfo(doc.gltf, accessorIndex);
+		const AccessorInfo indexAccessor = GetAccessorInfo(doc, accessorIndex);
 		if (NumComponentsForType(indexAccessor.type) != 1) {
 			throw std::runtime_error("Index accessor must be SCALAR");
+		}
+		if (indexAccessor.componentType != 5121 && indexAccessor.componentType != 5123 && indexAccessor.componentType != 5125) {
+			throw std::runtime_error("Index accessor must hold unsigned integers");
 		}
 
 		indices.reserve(indexAccessor.count);
@@ -1013,7 +1072,18 @@ std::vector<uint32_t> ReadAllIndices(ParsedDocument& doc, const json& primitive,
 			indices.push_back(static_cast<uint32_t>(i));
 		}
 	}
+	// The builders below take whole triangles of existing vertices for granted.
+	indices.resize(indices.size() - indices.size() % 3);
+	if (indices.empty()) throw std::runtime_error("Primitive has no whole triangle");
+	if (*std::max_element(indices.begin(), indices.end()) >= vertexCount) throw std::runtime_error("Primitive index names a vertex past its last");
 	return indices;
+}
+
+// The set a TEXCOORD_n attribute names. Every set up to the highest one is stored, so a damaged number must not size them.
+uint32_t TexcoordSetIndex(const std::string& attributeName) {
+	const unsigned long set = std::stoul(attributeName.substr(strlen("TEXCOORD_")));
+	if (set > 255u) throw std::runtime_error("glTF attribute " + attributeName + " names too high a UV set");
+	return static_cast<uint32_t>(set);
 }
 
 // Normal generation
@@ -1025,7 +1095,7 @@ std::vector<XMFLOAT3> ComputeSmoothNormals(
 	const std::vector<uint32_t>& indices)
 {
 	// Read all positions
-	const AccessorInfo positionAccessor = GetAccessorInfo(doc.gltf, positionAccessorIndex);
+	const AccessorInfo positionAccessor = GetAccessorInfo(doc, positionAccessorIndex);
 	std::vector<XMFLOAT3> positions(vertexCount);
 	constexpr size_t kChunkSize = 32768;
 	for (size_t first = 0; first < vertexCount; first += kChunkSize) {
@@ -1117,7 +1187,7 @@ std::vector<uint8_t> ReadImageBytes(const json& gltf, const std::filesystem::pat
 			const std::string uri = buffer["uri"].get<std::string>();
 			if (GlTFUri::IsData(uri)) {
 				const std::vector<uint8_t> bytes = DecodeDataUri(uri);
-				if (view.byteOffset + view.byteLength > bytes.size()) return {};
+				if (GlTFAccessorRange::ViewBytes(view.byteOffset, view.byteLength, bytes.size()) != view.byteLength) return {};
 				return std::vector<uint8_t>(bytes.begin() + view.byteOffset, bytes.begin() + view.byteOffset + view.byteLength);
 			}
 			return ReadFileRange(sourcePath.parent_path() / GlTFUri::ToRelativePath(uri), view.byteOffset, view.byteLength);
@@ -1125,7 +1195,7 @@ std::vector<uint8_t> ReadImageBytes(const json& gltf, const std::filesystem::pat
 		const uint64_t fileSize = GetFileSize(sourcePath);
 		for (const GLBChunkSpan& chunk : ReadGLBChunkSpans(sourcePath, fileSize)) {
 			if (chunk.type != kBinChunkType) continue;
-			if (view.byteOffset + view.byteLength > chunk.length) return {};
+			if (GlTFAccessorRange::ViewBytes(view.byteOffset, view.byteLength, chunk.length) != view.byteLength) return {};
 			return ReadFileRange(sourcePath, chunk.dataOffset + view.byteOffset, view.byteLength);
 		}
 	}
@@ -1350,7 +1420,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	const auto& attributes = primitive["attributes"];
 
 	const size_t positionAccessorIndex = attributes["POSITION"].get<size_t>();
-	const AccessorInfo positionAccessor = GetAccessorInfo(doc.gltf, positionAccessorIndex);
+	const AccessorInfo positionAccessor = GetAccessorInfo(doc, positionAccessorIndex);
 	if (NumComponentsForType(positionAccessor.type) != 3) {
 		throw std::runtime_error("POSITION accessor must be VEC3");
 	}
@@ -1362,7 +1432,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	AccessorInfo normalAccessor;
 	if (attributes.contains("NORMAL")) {
 		normalAccessorIndex = attributes["NORMAL"].get<size_t>();
-		normalAccessor = GetAccessorInfo(doc.gltf, normalAccessorIndex);
+		normalAccessor = GetAccessorInfo(doc, normalAccessorIndex);
 		if (normalAccessor.count != vertexCount || NumComponentsForType(normalAccessor.type) != 3) {
 			throw std::runtime_error("NORMAL accessor size/type mismatch");
 		}
@@ -1374,7 +1444,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	AccessorInfo texcoordAccessor;
 	if (attributes.contains("TEXCOORD_0")) {
 		texcoordAccessorIndex = attributes["TEXCOORD_0"].get<size_t>();
-		texcoordAccessor = GetAccessorInfo(doc.gltf, texcoordAccessorIndex);
+		texcoordAccessor = GetAccessorInfo(doc, texcoordAccessorIndex);
 		if (texcoordAccessor.count != vertexCount || NumComponentsForType(texcoordAccessor.type) != 2) {
 			throw std::runtime_error("TEXCOORD_0 accessor size/type mismatch");
 		}
@@ -1386,7 +1456,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	AccessorInfo colorAccessor;
 	if (attributes.contains("COLOR_0")) {
 		colorAccessorIndex = attributes["COLOR_0"].get<size_t>();
-		colorAccessor = GetAccessorInfo(doc.gltf, colorAccessorIndex);
+		colorAccessor = GetAccessorInfo(doc, colorAccessorIndex);
 		const size_t colorComponents = NumComponentsForType(colorAccessor.type);
 		if (colorAccessor.count != vertexCount || (colorComponents != 3 && colorComponents != 4)) {
 			throw std::runtime_error("COLOR_0 accessor size/type mismatch");
@@ -1417,8 +1487,8 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	if (hasJointIndices && hasJointWeights) {
 		jointAccessorIndex = attributes["JOINTS_0"].get<size_t>();
 		weightAccessorIndex = attributes["WEIGHTS_0"].get<size_t>();
-		jointAccessor = GetAccessorInfo(doc.gltf, jointAccessorIndex);
-		weightAccessor = GetAccessorInfo(doc.gltf, weightAccessorIndex);
+		jointAccessor = GetAccessorInfo(doc, jointAccessorIndex);
+		weightAccessor = GetAccessorInfo(doc, weightAccessorIndex);
 		if (jointAccessor.count != vertexCount || weightAccessor.count != vertexCount) {
 			throw std::runtime_error("glTF skinning accessor count mismatch");
 		}
@@ -1434,8 +1504,8 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	if (hasJointIndices1 && hasJointWeights1) {
 		jointAccessorIndex1 = attributes["JOINTS_1"].get<size_t>();
 		weightAccessorIndex1 = attributes["WEIGHTS_1"].get<size_t>();
-		jointAccessor1 = GetAccessorInfo(doc.gltf, jointAccessorIndex1);
-		weightAccessor1 = GetAccessorInfo(doc.gltf, weightAccessorIndex1);
+		jointAccessor1 = GetAccessorInfo(doc, jointAccessorIndex1);
+		weightAccessor1 = GetAccessorInfo(doc, weightAccessorIndex1);
 		if (jointAccessor1.count != vertexCount || weightAccessor1.count != vertexCount) {
 			throw std::runtime_error("glTF secondary skinning accessor count mismatch");
 		}
@@ -1455,7 +1525,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
             continue;
         }
 
-        const uint32_t setIndex = static_cast<uint32_t>(std::stoul(attributeName.substr(strlen("TEXCOORD_"))));
+        const uint32_t setIndex = TexcoordSetIndex(attributeName);
         texcoordAccessorIndices.emplace(setIndex, it.value().get<size_t>());
         maxTexcoordSetIndex = std::max(maxTexcoordSetIndex, setIndex);
     }
@@ -1498,7 +1568,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
         }
 
         for (const auto& [setIndex, accessorIndex] : texcoordAccessorIndices) {
-            const AccessorInfo accessor = GetAccessorInfo(doc.gltf, accessorIndex);
+            const AccessorInfo accessor = GetAccessorInfo(doc, accessorIndex);
             if (accessor.count != vertexCount || NumComponentsForType(accessor.type) != 2) {
                 throw std::runtime_error("TEXCOORD accessor size/type mismatch");
             }
@@ -1523,7 +1593,7 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 
         // The named attribute sets (OP8.3): one or two components each, after the UV sets.
         for (const NamedAttributeSet& named : NamedAttributeSets(doc.gltf, attributes)) {
-            const AccessorInfo accessor = GetAccessorInfo(doc.gltf, named.accessor);
+            const AccessorInfo accessor = GetAccessorInfo(doc, named.accessor);
             if (accessor.count != vertexCount) {
                 throw std::runtime_error("glTF attribute _" + named.name + " accessor count mismatch");
             }
@@ -1827,7 +1897,7 @@ PrimitiveFormat DescribePrimitiveFormat(const json& gltf, const std::string& sou
 		: 0u;
 	for (auto it = attributes.begin(); it != attributes.end(); ++it) {
 		if (it.key().rfind("TEXCOORD_", 0) != 0) continue;
-		const auto setIndex = static_cast<uint32_t>(std::stoul(it.key().substr(strlen("TEXCOORD_"))));
+		const uint32_t setIndex = TexcoordSetIndex(it.key());
 		format.uvSetCount = (std::max)(format.uvSetCount, setIndex + 1u);
 	}
 	const std::vector<NamedAttributeSet> namedSets = NamedAttributeSets(gltf, attributes);

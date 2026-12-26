@@ -1410,10 +1410,17 @@ public:
         return true;
     }
 
+    // Reads a count of values that take at least leastBytes each. One the rest of the file cannot hold is damage, and is refused
+    // before anything is sized by it.
+    bool Count(std::uint64_t& count, std::uint64_t largest, std::uint64_t leastBytes)
+    {
+        return Pod(count) && count <= largest && count <= (size - offset) / leastBytes;
+    }
+
     bool String(std::string& value)
     {
         std::uint64_t size = 0;
-        if (!Pod(size) || size > (64ull * 1024ull * 1024ull)) {
+        if (!Count(size, 64ull * 1024ull * 1024ull, 1u)) {
             return false;
         }
         value.resize(static_cast<std::size_t>(size));
@@ -1423,7 +1430,7 @@ public:
     bool WString(std::wstring& value)
     {
         std::uint64_t size = 0;
-        if (!Pod(size) || size > (64ull * 1024ull * 1024ull / sizeof(wchar_t))) {
+        if (!Count(size, 64ull * 1024ull * 1024ull / sizeof(wchar_t), sizeof(wchar_t))) {
             return false;
         }
         value.resize(static_cast<std::size_t>(size));
@@ -1434,7 +1441,7 @@ public:
     bool PodVector(std::vector<T>& values)
     {
         std::uint64_t size = 0;
-        if (!Pod(size) || size > (256ull * 1024ull * 1024ull / std::max<std::uint64_t>(1, sizeof(T)))) {
+        if (!Count(size, 256ull * 1024ull * 1024ull / sizeof(T), sizeof(T))) {
             return false;
         }
         values.resize(static_cast<std::size_t>(size));
@@ -1445,14 +1452,10 @@ public:
     template <class T>
     bool SkipPodVector(std::uint64_t& count)
     {
-        if (!Pod(count) || count > (256ull * 1024ull * 1024ull / std::max<std::uint64_t>(1, sizeof(T)))) {
+        if (!Count(count, 256ull * 1024ull * 1024ull / sizeof(T), sizeof(T))) {
             return false;
         }
-        const auto bytesToSkip = count * sizeof(T);
-        if (offset > size || size - offset < bytesToSkip) {
-            return false;
-        }
-        offset += static_cast<std::size_t>(bytesToSkip);
+        offset += static_cast<std::size_t>(count * sizeof(T));
         return true;
     }
 
@@ -1493,7 +1496,7 @@ void WriteStringVector(BinaryWriter& writer, std::span<const std::string> values
 bool ReadStringVector(BinaryReader& reader, std::vector<std::string>& values)
 {
     std::uint64_t size = 0;
-    if (!reader.Pod(size) || size > 100000u) {
+    if (!reader.Count(size, 100000u, sizeof(std::uint64_t))) {
         return false;
     }
     values.resize(static_cast<std::size_t>(size));
@@ -1547,7 +1550,7 @@ bool ReadPrototypeGeometryVector(
     bool load)
 {
     std::uint64_t size = 0;
-    if (!reader.Pod(size) || size > 100000u) {
+    if (!reader.Count(size, 100000u, sizeof(std::uint32_t) + 2u * sizeof(std::uint64_t))) {
         return false;
     }
     geometries.resize(static_cast<std::size_t>(size));
@@ -2228,7 +2231,7 @@ bool ReadObjectReyesAtlasBakeData(
     }
 
     std::uint64_t sourceMaterialCount = 0;
-    if (!reader.Pod(sourceMaterialCount) || sourceMaterialCount > 1024u) {
+    if (!reader.Count(sourceMaterialCount, 1024u, sizeof(std::uint64_t))) {
         return false;
     }
     mutableData->sourceMaterials.resize(static_cast<std::size_t>(sourceMaterialCount));
@@ -2681,7 +2684,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
 		return std::nullopt;
 	}
     std::uint64_t meshCount = 0;
-    if (!reader.Pod(meshCount) || meshCount > 100000u) {
+    if (!reader.Count(meshCount, 100000u, sizeof(std::uint64_t))) {
         return std::nullopt;
     }
     payload.meshes.reserve(static_cast<std::size_t>(meshCount));
@@ -2791,7 +2794,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
         mesh->SetSkinJointNames(std::move(jointNames));
         mesh->SetSkinJointSourceIndices(std::move(jointSourceIndices));
         std::uint64_t inverseBindCount = 0;
-        if (!reader.Pod(inverseBindCount) || inverseBindCount > 100000u) {
+        if (!reader.Count(inverseBindCount, 100000u, sizeof(DirectX::XMFLOAT4X4))) {
             return std::nullopt;
         }
         std::vector<DirectX::XMMATRIX> inverseBinds;
@@ -2821,23 +2824,17 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
             mesh->SetBaseSkin(std::move(baseSkeleton));
         }
         else if (skeletonStorage == CachedSkeletonStorage::Inline) {
-            std::uint64_t boneCount = 0;
-            if (!reader.Pod(boneCount) || boneCount > 100000u) {
+            std::vector<std::string> boneNames;
+            std::vector<std::int32_t> parents;
+            if (!ReadStringVector(reader, boneNames) || !reader.PodVector(parents) || parents.size() != boneNames.size()) {
                 return std::nullopt;
             }
-            std::vector<std::string> boneNames;
-            boneNames.resize(static_cast<std::size_t>(boneCount));
-            for (auto& name : boneNames) {
-                if (!reader.String(name)) {
-                    return std::nullopt;
-                }
-            }
-            std::vector<std::int32_t> parents;
-            if (!reader.PodVector(parents)) {
+            // The skeleton indexes its bones by these; a negative one marks a root.
+            if (std::ranges::any_of(parents, [&](std::int32_t parent) { return parent >= static_cast<std::int32_t>(parents.size()); })) {
                 return std::nullopt;
             }
             std::uint64_t skeletonBindCount = 0;
-            if (!reader.Pod(skeletonBindCount) || skeletonBindCount > 100000u) {
+            if (!reader.Count(skeletonBindCount, 100000u, sizeof(DirectX::XMFLOAT4X4))) {
                 return std::nullopt;
             }
             std::vector<DirectX::XMMATRIX> skeletonInverseBinds;
@@ -2854,7 +2851,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
     }
 
     std::uint64_t partCount = 0;
-    if (!reader.Pod(partCount) || partCount > 100000u) {
+    if (!reader.Count(partCount, 100000u, sizeof(DirectX::XMFLOAT4X4))) {
         return std::nullopt;
     }
     {
@@ -2867,7 +2864,7 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
                 return std::nullopt;
             }
             std::uint64_t partMeshCount = 0;
-            if (!reader.Pod(partMeshCount) || partMeshCount > 100000u) {
+            if (!reader.Count(partMeshCount, 100000u, sizeof(std::uint32_t))) {
                 return std::nullopt;
             }
             part.meshes.reserve(static_cast<std::size_t>(partMeshCount));

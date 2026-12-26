@@ -1,4 +1,5 @@
 #include "Assets/Import/GlTF/GlTFLoader.h"
+#include "Assets/Import/GlTF/GlTFAccessorRange.h"
 #include "Assets/Import/GlTF/GlTFUri.h"
 
 #include <algorithm>
@@ -546,9 +547,26 @@ BufferViewInfo GetBufferViewInfo(const json& gltf, size_t bufferViewIndex) {
     return info;
 }
 
+// An accessor whose elements all lie in the data it names, so its count may size an allocation.
+AccessorInfo GetAccessorInfo(const json& gltf, const std::vector<BufferSource>& bufferSources, size_t accessorIndex) {
+    const AccessorInfo info = GetAccessorInfo(gltf, accessorIndex);
+    const BufferViewInfo view = GetBufferViewInfo(gltf, info.bufferViewIndex);
+    if (view.bufferIndex >= bufferSources.size()) {
+        throw std::runtime_error("glTF accessor buffer index out of range");
+    }
+    const auto& bufferView = gltf["bufferViews"][info.bufferViewIndex];
+    if (bufferView.contains("extensions") && bufferView["extensions"].contains("EXT_meshopt_compression")) {
+        throw std::runtime_error("glTF loader does not yet support EXT_meshopt_compression for skinning or animation accessors");
+    }
+    const uint64_t elementBytes = NumComponentsForType(info.type) * BytesPerComponent(info.componentType);
+    GlTFAccessorRange::RequireElements(info.count, elementBytes, view.byteStride == 0 ? elementBytes : view.byteStride, info.byteOffset,
+        GlTFAccessorRange::ViewBytes(view.byteOffset, view.byteLength, bufferSources[view.bufferIndex].fileLength));
+    return info;
+}
+
 template <typename T>
 T ReadTyped(const std::vector<uint8_t>& bytes, size_t offset) {
-    if (offset + sizeof(T) > bytes.size()) {
+    if (offset > bytes.size() || sizeof(T) > bytes.size() - offset) {
         throw std::runtime_error("glTF accessor read out of bounds");
     }
 
@@ -607,13 +625,9 @@ std::vector<uint8_t> ReadAccessorRawWindow(
     int* outComponentType,
     bool* outNormalized)
 {
-    const AccessorInfo accessor = GetAccessorInfo(gltf, accessorIndex);
+    const AccessorInfo accessor = GetAccessorInfo(gltf, bufferSources, accessorIndex);
     const BufferViewInfo view = GetBufferViewInfo(gltf, accessor.bufferViewIndex);
 
-    if (gltf["bufferViews"][accessor.bufferViewIndex].contains("extensions") &&
-        gltf["bufferViews"][accessor.bufferViewIndex]["extensions"].contains("EXT_meshopt_compression")) {
-        throw std::runtime_error("glTF loader does not yet support EXT_meshopt_compression for skinning or animation accessors");
-    }
 
     const size_t componentCount = NumComponentsForType(accessor.type);
     const size_t componentBytes = BytesPerComponent(accessor.componentType);
@@ -651,7 +665,7 @@ std::vector<float> ReadAccessorScalarsAsFloat(
     const std::vector<BufferSource>& bufferSources,
     size_t accessorIndex)
 {
-    const AccessorInfo accessor = GetAccessorInfo(gltf, accessorIndex);
+    const AccessorInfo accessor = GetAccessorInfo(gltf, bufferSources, accessorIndex);
     if (NumComponentsForType(accessor.type) != 1) {
         throw std::runtime_error("glTF accessor must be SCALAR");
     }
@@ -678,7 +692,7 @@ std::vector<XMFLOAT3> ReadAccessorVec3AsFloat(
     const std::vector<BufferSource>& bufferSources,
     size_t accessorIndex)
 {
-    const AccessorInfo accessor = GetAccessorInfo(gltf, accessorIndex);
+    const AccessorInfo accessor = GetAccessorInfo(gltf, bufferSources, accessorIndex);
     if (NumComponentsForType(accessor.type) != 3) {
         throw std::runtime_error("glTF accessor must be VEC3");
     }
@@ -710,7 +724,7 @@ std::vector<XMFLOAT4> ReadAccessorVec4AsFloat(
     const std::vector<BufferSource>& bufferSources,
     size_t accessorIndex)
 {
-    const AccessorInfo accessor = GetAccessorInfo(gltf, accessorIndex);
+    const AccessorInfo accessor = GetAccessorInfo(gltf, bufferSources, accessorIndex);
     if (NumComponentsForType(accessor.type) != 4) {
         throw std::runtime_error("glTF accessor must be VEC4");
     }
@@ -743,7 +757,7 @@ std::vector<XMMATRIX> ReadAccessorMat4AsMatrices(
     const std::vector<BufferSource>& bufferSources,
     size_t accessorIndex)
 {
-    const AccessorInfo accessor = GetAccessorInfo(gltf, accessorIndex);
+    const AccessorInfo accessor = GetAccessorInfo(gltf, bufferSources, accessorIndex);
     if (NumComponentsForType(accessor.type) != 16) {
         throw std::runtime_error("glTF accessor must be MAT4");
     }
@@ -978,7 +992,7 @@ br::textures::TextureSource GltfImageSource(
         const uint64_t offset = bufferView.value<uint64_t>("byteOffset", 0);
         const uint64_t length = bufferView.at("byteLength").get<uint64_t>();
         if (buffer.backing == BufferBacking::FileSpan) {
-            if (offset + length > buffer.fileLength) throw std::runtime_error("glTF image bufferView exceeds its buffer");
+            if (GlTFAccessorRange::ViewBytes(offset, length, buffer.fileLength) != length) throw std::runtime_error("glTF image bufferView exceeds its buffer");
             if (br::textures::FileLooksLikeKtx2(buffer.filePath, buffer.fileOffset + offset)) {
                 source.formatHint = "image/ktx2";
                 source.data = br::textures::ProvidedTextureSource{ br::textures::MakeKtx2TextureMipProvider(
@@ -1823,9 +1837,29 @@ NodeTree BuildNodeTree(const json& gltf) {
         for (const auto& childIndexValue : nodeArray[nodeIndex]["children"]) {
             const size_t childIndex = childIndexValue.get<size_t>();
             if (childIndex >= nodeArray.size()) throw std::runtime_error("Node child index out of range");
+            if (tree.parents[childIndex] >= 0) throw std::runtime_error("glTF node graph is not a tree: a node has two parents");
             tree.parents[childIndex] = static_cast<int32_t>(nodeIndex);
         }
     }
+    // Every node must hang below a node without a parent: one that does not is on a cycle, which a walk up or down never leaves.
+    // The walks down recurse, so the depth is bounded too.
+    constexpr size_t kDeepestNode = 1024;
+    std::vector<size_t> level;
+    for (size_t nodeIndex = 0; nodeIndex < nodeArray.size(); ++nodeIndex) {
+        if (tree.parents[nodeIndex] < 0) level.push_back(nodeIndex);
+    }
+    size_t reached = 0;
+    for (size_t depth = 0; !level.empty(); ++depth) {
+        if (depth == kDeepestNode) throw std::runtime_error("glTF node tree is too deep");
+        reached += level.size();
+        std::vector<size_t> next;
+        for (const size_t nodeIndex : level) {
+            if (!nodeArray[nodeIndex].contains("children")) continue;
+            for (const auto& child : nodeArray[nodeIndex]["children"]) next.push_back(child.get<size_t>());
+        }
+        level = std::move(next);
+    }
+    if (reached != nodeArray.size()) throw std::runtime_error("glTF node graph is not a tree: it has a cycle");
     if (gltf.contains("scenes") && gltf["scenes"].is_array() && !gltf["scenes"].empty()) {
         const size_t sceneIndex = gltf.value<size_t>("scene", static_cast<size_t>(0));
         if (sceneIndex >= gltf["scenes"].size()) throw std::runtime_error("Default scene index out of range");
@@ -1976,7 +2010,7 @@ std::vector<std::shared_ptr<Skeleton>> BuildPayloadSkins(
         return skeletons;
     }
 
-    const auto& nodes = gltf["nodes"];
+    const auto& nodes = gltf.at("nodes");
     const auto& skins = gltf["skins"];
     skeletons.resize(skins.size());
     for (size_t skinIndex = 0; skinIndex < skins.size(); ++skinIndex) {

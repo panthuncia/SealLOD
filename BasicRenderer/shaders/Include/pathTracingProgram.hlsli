@@ -36,6 +36,7 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
 {
     hit = (PathTraceProgramHit)0;
     g_clodPathHitIsPrimary = isPrimary;
+    g_materialsHostRayDirection = rayDirection; // the program's view direction (Vworld)
     MaterialsHostKernelInput input = (MaterialsHostKernelInput)0;
     if (!ClodFetchPathHitCluster(instanceID, instanceIndex, clasSlot, primitive, frontFace, CLOD_PATH_HIT_CLAS_INFO_SRV, input.geo))
     {

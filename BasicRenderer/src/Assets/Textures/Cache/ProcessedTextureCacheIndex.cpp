@@ -20,6 +20,17 @@ namespace br::processed_texture_cache {
 
 namespace {
 
+constexpr std::uint32_t kLongestPath = 32767; // Windows'
+
+[[nodiscard]] bool Valid(const FileHeader& header) {
+    return header.magic == kMagic && header.version == kVersion && header.headerSize == sizeof(header) &&
+        header.dataOffset >= sizeof(header) && header.dataSizeBytes != 0;
+}
+
+[[nodiscard]] bool Fits(const FileHeader& header, std::uint64_t fileSize) {
+    return header.dataOffset <= fileSize && header.dataSizeBytes <= fileSize - header.dataOffset;
+}
+
 // Every processed texture's header, in one file. A warm load otherwise opens each of
 // thousands of cache files just to read its first bytes, and under a virtual filesystem
 // every open waits on one process-wide lock. Cache file names contain their key, so a
@@ -130,13 +141,14 @@ private:
         std::wstring path;
         FileHeader header{};
         while (in.read(reinterpret_cast<char*>(&pathLength), sizeof(pathLength))) {
+            if (pathLength > kLongestPath) break; // damaged: so is all that follows
             path.resize(pathLength);
             if (!in.read(reinterpret_cast<char*>(path.data()), pathLength * sizeof(wchar_t)) ||
                 !in.read(reinterpret_cast<char*>(&header), sizeof(header))) break;
-            if (header.magic != kMagic || header.version != kVersion || header.headerSize != sizeof(header)) continue;
+            if (!Valid(header)) continue;
             if (const std::filesystem::path file(path); files && file.parent_path() == directory) {
                 const auto found = files->find(file.filename().wstring());
-                if (found == files->end() || found->second < header.dataOffset + header.dataSizeBytes) continue;
+                if (found == files->end() || !Fits(header, found->second)) continue;
             }
             m_loaded.emplace(path, header);
         }
@@ -167,13 +179,10 @@ bool ReadHeader(const std::wstring& path, FileHeader& header, std::string* error
     std::ifstream file(std::filesystem::path(path), std::ios::binary);
     if (!file) return fail("failed to open conditioned texture cache file");
     if (!file.read(reinterpret_cast<char*>(&header), sizeof(header))) return fail("failed to read conditioned texture cache header");
-    if (header.magic != kMagic || header.version != kVersion || header.headerSize != sizeof(header) ||
-        header.dataOffset < sizeof(header) || header.dataSizeBytes == 0) {
-        return fail("conditioned texture cache header is invalid");
-    }
+    if (!Valid(header)) return fail("conditioned texture cache header is invalid");
     file.seekg(0, std::ios::end);
     const std::streamoff size = file.tellg();
-    if (size < 0 || static_cast<std::uint64_t>(size) < header.dataOffset + header.dataSizeBytes) {
+    if (size < 0 || !Fits(header, static_cast<std::uint64_t>(size))) {
         return fail("conditioned texture cache file is shorter than its header says");
     }
     HeaderIndex::Get().Record(path, header);

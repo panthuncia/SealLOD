@@ -172,6 +172,7 @@ namespace br::staticimport::recipe
 			}
 
 			[[nodiscard]] bool Empty() const { return _remaining.empty(); }
+			[[nodiscard]] std::size_t Remaining() const { return _remaining.size(); }
 
 		private:
 			std::span<const std::byte> _remaining;
@@ -191,15 +192,18 @@ namespace br::staticimport::recipe
 			}
 		}
 
-		bool ReadCount(Reader& reader, std::uint64_t& count)
+		// The count of elements that each take at least `leastBytes`: callers size vectors by it, so the bytes left must hold them.
+		bool ReadCount(Reader& reader, std::uint64_t& count, std::uint64_t leastBytes = 1)
 		{
-			return reader.Pod(count) && count <= kMaxCollectionCount;
+			return reader.Pod(count) && count <= kMaxCollectionCount && count <= reader.Remaining() / leastBytes;
 		}
 
 		bool ReadMaterialOverrides(Reader& reader, std::vector<MaterialOverride>& overrides, std::string& reason)
 		{
 			std::uint64_t count = 0;
-			if (!ReadCount(reader, count)) { reason = "invalid override count"; return false; }
+			// Its strings' lengths, the index and the flags.
+			constexpr std::uint64_t kLeastBytes = (3 + kMaterialTextureSlots) * sizeof(std::uint64_t) + sizeof(MaterialOverride::index3D) + sizeof(MaterialOverride::flags);
+			if (!ReadCount(reader, count, kLeastBytes)) { reason = "invalid override count"; return false; }
 			overrides.resize(static_cast<std::size_t>(count));
 			for (auto& overrideInfo : overrides) {
 				if (!reader.String(overrideInfo.name3D) || !reader.String(overrideInfo.normalizedName3D) ||
@@ -545,26 +549,55 @@ namespace br::staticimport::recipe
 			return HashBytes(std::as_bytes(std::span{ &header, 1 }));
 		}
 
+		// No entries when the index cannot be used, and `status` says why: Missing, IoError (there, but not opened or read), Stale (its
+		// header names another identity or scope) or Corrupt.
 		std::vector<IndexEntry> ReadIndex(const fs::path& path, const EnvironmentIdentity& identity,
-			const BatchKey& key, IndexHeader& header, std::string& reason)
+			const BatchKey& key, IndexHeader& header, LoadStatus& status, std::string& reason)
 		{
+			std::error_code ec;
 			std::ifstream input(path, std::ios::binary);
-			if (!input) { reason = "index not found"; return {}; }
-			input.read(reinterpret_cast<char*>(std::addressof(header)), sizeof(header));
-			if (!input || header.magic != kIndexMagic || header.schema != kSchemaVersion || header.endian != kEndianMarker) {
+			if (!input) {
+				const bool absent = !fs::exists(path, ec) && !ec;
+				status = absent ? LoadStatus::Missing : LoadStatus::IoError;
+				reason = absent ? "index not found" : "index could not be opened";
+				return {};
+			}
+			const auto fileSize = fs::file_size(path, ec);
+			if (ec) { status = LoadStatus::IoError; reason = "index size could not be read"; return {}; }
+			status = LoadStatus::Corrupt;
+			if (fileSize < sizeof(header)) { reason = "invalid index header"; return {}; }
+			// The size is known to suffice for each read, so one that fails is no damage of the file.
+			if (!input.read(reinterpret_cast<char*>(std::addressof(header)), sizeof(header))) {
+				status = LoadStatus::IoError; reason = "index could not be read"; return {};
+			}
+			if (header.magic != kIndexMagic || header.schema != kSchemaVersion || header.endian != kEndianMarker) {
 				reason = "invalid index header"; return {};
 			}
 			if (std::memcmp(std::addressof(header.identity), std::addressof(identity), sizeof(identity)) != 0 ||
 				header.scope != key.scope) {
-				reason = "stale index identity"; return {};
+				status = LoadStatus::Stale; reason = "stale index identity"; return {};
 			}
-			if (header.entryCount > kMaxCollectionCount || header.entryCount > (std::numeric_limits<std::size_t>::max)() / sizeof(IndexEntry)) {
+			if (header.entryCount > (fileSize - sizeof(header)) / sizeof(IndexEntry)) {
 				reason = "index count out of range"; return {};
 			}
 			std::vector<IndexEntry> entries(static_cast<std::size_t>(header.entryCount));
-			input.read(reinterpret_cast<char*>(entries.data()), static_cast<std::streamsize>(entries.size() * sizeof(IndexEntry)));
-			if (!input || HashBytes(std::as_bytes(std::span(entries))) != header.entriesChecksum) {
+			if (!input.read(reinterpret_cast<char*>(entries.data()), static_cast<std::streamsize>(entries.size() * sizeof(IndexEntry)))) {
+				status = LoadStatus::IoError; reason = "index could not be read"; return {};
+			}
+			if (HashBytes(std::as_bytes(std::span(entries))) != header.entriesChecksum) {
 				reason = "index checksum mismatch"; return {};
+			}
+			// The header's own fields have no checksum. Every publish commits up to the end of the batch it wrote last, so the entries say
+			// the size too; an append at a damaged one would overwrite batches or leave a hole of any size.
+			std::uint64_t packBytes = 0;
+			for (const auto& entry : entries) {
+				if (entry.size > kMaxBatchBytes || entry.offset > (std::numeric_limits<std::uint64_t>::max)() - entry.size) {
+					reason = "index entry out of range"; return {};
+				}
+				packBytes = (std::max)(packBytes, entry.offset + entry.size);
+			}
+			if (header.committedPackBytes != packBytes) {
+				reason = "index states another pack size"; return {};
 			}
 			return entries;
 		}
@@ -600,6 +633,26 @@ namespace br::staticimport::recipe
 
 		struct HandleCloser { void operator()(HANDLE value) const { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); } };
 		using UniqueHandle = std::unique_ptr<std::remove_pointer_t<HANDLE>, HandleCloser>;
+
+		enum class PackOwner
+		{
+			Ours,
+			Other, // a whole header of another schema, identity or scope
+			Damaged,
+			Unreadable
+		};
+
+		// Reads the header at the file's start. Its checksum, which the index's header lacks, tells another environment's pack from a
+		// damaged one.
+		PackOwner ReadPackOwner(HANDLE file, const EnvironmentIdentity& identity, std::uint64_t scope)
+		{
+			PackHeader header;
+			DWORD read = 0;
+			if (!ReadFile(file, &header, sizeof(header), &read, nullptr)) return PackOwner::Unreadable;
+			if (read != sizeof(header) || header.magic != kPackMagic || header.headerChecksum != HeaderChecksum(header)) return PackOwner::Damaged;
+			return header.schema == kSchemaVersion && header.endian == kEndianMarker &&
+				std::memcmp(&header.identity, &identity, sizeof(identity)) == 0 && header.scope == scope ? PackOwner::Ours : PackOwner::Other;
+		}
 
 		bool ValidateCommittedBatch(
 			const fs::path& packPath,
@@ -884,25 +937,16 @@ namespace br::staticimport::recipe
 				pack = cached->second;
 			} else {
 				auto candidate = std::make_shared<StoreState::MappedPack>();
-				candidate->entries = ReadIndex(IndexPath(key), _identity, key, candidate->header, result.reason);
-				if (candidate->entries.empty()) {
-					result.status = result.reason == "stale index identity" ? LoadStatus::Stale :
-						(result.reason == "index not found" ? LoadStatus::Missing : LoadStatus::Corrupt);
-					return result;
-				}
+				candidate->entries = ReadIndex(IndexPath(key), _identity, key, candidate->header, result.status, result.reason);
+				if (candidate->entries.empty()) return result;
 				candidate->file.reset(CreateFileW(packPath.c_str(), GENERIC_READ,
 					FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
 				if (!candidate->file || candidate->file.get() == INVALID_HANDLE_VALUE) {
 					result.status = LoadStatus::IoError; result.reason = "open pack failed"; return result;
 				}
-				PackHeader header;
-				DWORD read = 0;
-				if (!ReadFile(candidate->file.get(), &header, sizeof(header), &read, nullptr) || read != sizeof(header) ||
-					header.magic != kPackMagic || header.schema != kSchemaVersion || header.endian != kEndianMarker ||
-					header.headerChecksum != HeaderChecksum(header) ||
-					std::memcmp(&header.identity, &_identity, sizeof(_identity)) != 0 ||
-					header.scope != key.scope) {
-					result.status = LoadStatus::Corrupt; result.reason = "pack header invalid"; return result;
+				if (const auto owner = ReadPackOwner(candidate->file.get(), _identity, key.scope); owner != PackOwner::Ours) {
+					result.status = owner == PackOwner::Unreadable ? LoadStatus::IoError : LoadStatus::Corrupt;
+					result.reason = "pack header invalid"; return result;
 				}
 				candidate->mapping.reset(CreateFileMappingW(candidate->file.get(), nullptr, PAGE_READONLY, 0, 0, nullptr));
 				if (!candidate->mapping) { result.status = LoadStatus::IoError; result.reason = "map creation failed"; return result; }
@@ -981,14 +1025,8 @@ namespace br::staticimport::recipe
 				pack = cached->second;
 			} else {
 				auto candidate = std::make_shared<StoreState::MappedPack>();
-				std::string indexReason;
-				candidate->entries = ReadIndex(IndexPath(key), _identity, key, candidate->header, indexReason);
-				if (candidate->entries.empty()) {
-					result.status = indexReason == "stale index identity" ? LoadStatus::Stale :
-						(indexReason == "index not found" ? LoadStatus::Missing : LoadStatus::Corrupt);
-					result.reason = std::move(indexReason);
-					return result;
-				}
+				candidate->entries = ReadIndex(IndexPath(key), _identity, key, candidate->header, result.status, result.reason);
+				if (candidate->entries.empty()) return result;
 				candidate->file.reset(CreateFileW(packPath.c_str(), GENERIC_READ,
 					FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
 				if (!candidate->file || candidate->file.get() == INVALID_HANDLE_VALUE) {
@@ -1133,12 +1171,13 @@ namespace br::staticimport::recipe
 			result.reason = "runtime recipes span multiple pack namespaces";
 			return result;
 		}
-		if (!fs::exists(IndexPath(namespaceKey)) || !fs::exists(result.packPath)) {
+		const auto publishNewPack = [&] {
 			std::vector<BatchRecipe> owning;
 			owning.reserve(recipes.size());
 			for (const auto* recipe : recipes) owning.push_back(*recipe);
 			return PublishBulk(owning);
-		}
+		};
+		if (!fs::exists(IndexPath(namespaceKey)) || !fs::exists(result.packPath)) return publishNewPack();
 		UniqueHandle mutex(CreateMutexW(nullptr, FALSE, MutexName(result.packPath).c_str()));
 		if (!mutex) { result.reason = "create runtime writer mutex failed"; return result; }
 		// Runtime publication is opportunistic and must remain bounded.  The
@@ -1148,12 +1187,33 @@ namespace br::staticimport::recipe
 		const auto releaseMutex = std::unique_ptr<void, decltype(&ReleaseMutex)>(mutex.get(), &ReleaseMutex);
 
 		IndexHeader indexHeader;
+		LoadStatus indexStatus = LoadStatus::Missing;
 		std::string indexReason;
-		auto entries = ReadIndex(IndexPath(namespaceKey), _identity, namespaceKey, indexHeader, indexReason);
-		if (entries.empty()) { result.reason = "reopen committed index failed: " + indexReason; return result; }
+		auto entries = ReadIndex(IndexPath(namespaceKey), _identity, namespaceKey, indexHeader, indexStatus, indexReason);
+		// A file that could not be read may be whole.
+		if (entries.empty() && (indexStatus == LoadStatus::IoError || indexStatus == LoadStatus::Missing)) {
+			result.reason = "reopen committed index failed: " + indexReason; return result;
+		}
 		UniqueHandle file(CreateFileW(result.packPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ,
 			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
 		if (!file || file.get() == INVALID_HANDLE_VALUE) { result.reason = "open pack for append failed"; return result; }
+		LARGE_INTEGER packBytes{};
+		if (!GetFileSizeEx(file.get(), &packBytes)) { result.reason = "read pack size failed"; return result; }
+		const auto owner = ReadPackOwner(file.get(), _identity, namespaceKey.scope);
+		if (owner == PackOwner::Unreadable) { result.reason = "read pack header failed"; return result; }
+		if (owner == PackOwner::Other) { result.reason = "the pack is another environment's"; return result; }
+		// A damaged index or pack is replaced: every batch in it is rebuildable, and none could be added to it or read from it. With a
+		// pack of this environment, an index that names another is damaged too. The bulk publish takes the writer mutex again, which its
+		// owner may.
+		if (owner == PackOwner::Damaged || entries.empty() ||
+			static_cast<std::uint64_t>(packBytes.QuadPart) < indexHeader.committedPackBytes) {
+			file.reset();
+			{
+				std::lock_guard lock(_state->mutex);
+				_state->packs.erase(result.packPath.native());
+			}
+			return publishNewPack();
+		}
 		LARGE_INTEGER committed; committed.QuadPart = static_cast<LONGLONG>(indexHeader.committedPackBytes);
 		// Existing readers intentionally retain their old mapping while a writer
 		// publishes the next index generation. Windows will not truncate a file

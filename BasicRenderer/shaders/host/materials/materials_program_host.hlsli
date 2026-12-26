@@ -18,7 +18,9 @@
 //
 // Inputs: positions, normals, the tangent frames of UV sets 0-3, UV sets 0-3 and vertex colour 0, by the FNV-1a 32 id of their
 // name (SlabCore GeometricName), with screen gradients for positions and UVs. The view direction (Vworld, MaterialX
-// viewdirection) is from the main camera (PerFrameBuffer.mainCameraIndex in the camera buffer) to the sample. Host-named
+// viewdirection) is from the main camera (PerFrameBuffer.mainCameraIndex in the camera buffer) to the sample; where a ray hit
+// is shaded (PSO_CLOD_RAY_HIT, the path tracer's PATH_TRACE_PROGRAM) it is the ray's direction (g_materialsHostRayDirection).
+// Coverage at a ray keeps the camera's, so that a cutout's shadow and reflection have the shape the camera sees. Host-named
 // renderer values (BrMaterialPrograms.cpp ContentProgramProviders): orgm.parallax_scale is PerFrameBuffer's object parallax height
 // scale times the height fade at the sample's distance, 0 when parallax is off or past the fade's end; orgm.parallax_fade is the
 // fade (the march's step cap follows it), as the fixed path's parallax computed them; orgm.displacement_scale and
@@ -125,6 +127,13 @@ static bool g_materialsHostPointPatchFootprint = false;
 static float3 g_materialsHostPointPatchPosition[3];
 static float3 g_materialsHostPointPatchDx[3];
 static float3 g_materialsHostPointPatchDy[3];
+
+#if (defined(PSO_CLOD_RAY_HIT) || defined(PATH_TRACE_PROGRAM)) && !defined(MATERIALS_HOST_RASTER_SAMPLE) && !defined(MATERIALS_HOST_POINT_ONLY)
+#define MATERIALS_HOST_SHADES_RAY_HIT 1
+// The unit direction of the ray whose hit is shaded, away from its origin. The hit's fetch sets it before the evaluation
+// (MaterialsProgramFetch in materials_program_pixel.hlsli, PathTraceEvaluateProgram in pathTracingProgram.hlsli).
+static float3 g_materialsHostRayDirection = float3(0.0f, 0.0f, 0.0f);
+#endif
 
 #if defined(MATERIALS_HOST_RASTER_SAMPLE)
 // The main camera's position (MaterialsProgramCameraPosition below), for the raster sample's normal.
@@ -636,6 +645,10 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
     }
     case MATERIALS_PROGRAM_INPUT_VWORLD:
     {
+#if defined(MATERIALS_HOST_SHADES_RAY_HIT)
+        value = float4(g_materialsHostRayDirection, 0.0f);
+        return true;
+#else
         const float3 v = s.geo.positionWS - MaterialsProgramCameraPosition();
         const float l = dot(v, v);
         if (!(l > 0.0f))
@@ -644,6 +657,7 @@ bool MaterialsHostInput(MaterialsHostSample s, uint source, uint id, uint slot, 
         }
         value = float4(v * rsqrt(l), 0.0f);
         return true;
+#endif
     }
     case MATERIALS_PROGRAM_INPUT_BR_PARALLAX_SCALE:
     case MATERIALS_PROGRAM_INPUT_BR_PARALLAX_FADE:

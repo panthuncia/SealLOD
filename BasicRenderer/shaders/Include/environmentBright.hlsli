@@ -65,7 +65,9 @@ float3 EnvironmentBrightCellDirection(float4 cone, uint cell, float2 uv)
 bool EnvironmentBrightCellOf(float4 cone, float3 direction, out uint cell)
 {
     cell = 0u;
-    const float oneMinusCos = 1.0f - dot(direction, cone.xyz);
+    // 1 - cos(theta) from the chord: a cone a few texels wide is lost in the rounding of 1 - dot.
+    const float3 chord = direction - cone.xyz;
+    const float oneMinusCos = 0.5f * dot(chord, chord);
     if (!(cone.w > 0.0f) || oneMinusCos > cone.w) return false;
     const float n = float(ENVIRONMENT_BRIGHT_GRID);
     const uint k = min(uint(sqrt(max(oneMinusCos, 0.0f) / cone.w) * n), ENVIRONMENT_BRIGHT_GRID - 1u);

@@ -1358,7 +1358,7 @@ SlabCore or the generated program files names a representation.
   node in a function with a coverage output was counted in the coverage slice and failed the stage check.
 
 **Host (BasicRenderer).**
-- `materials_program_host.hlsli` serves `Vworld` (from the main camera's position), `Tworld1-3`/`Bworld1-3` (the cotangent
+- `materials_program_host.hlsli` serves `Vworld` (from the main camera's position; at a shaded ray hit, the ray's direction), `Tworld1-3`/`Bworld1-3` (the cotangent
   frame of UV sets 1-3, as for set 0), and two BR names: `br.parallax_scale` (object parallax height scale times the fade)
   and `br.parallax_fade` (0 with parallax off or past the fade end, else 1 - smoothstep over the fade range). They are
   registered by `ContentProgramProviders`.
@@ -3784,7 +3784,7 @@ Open for stage 2:
 
 ## 7. Open defects
 
-Rows leave this table once fixed or closed (CS5 removed every fixed and closed row); an ID is never reused. **Next free numbers: D277 and W331.**
+Rows leave this table once fixed or closed (CS5 removed every fixed and closed row); an ID is never reused. **Next free numbers: D285 and W331.**
 
 SARP renders static content only (owner, 2026-12-23). These rows concern dynamic (in-game) materials and wait until that
 changes: D193, W270, W272, W275, W283, W284, W286, W289, W292. Their program set is not compiled by default
@@ -3858,6 +3858,14 @@ changes: D193, W270, W272, W275, W283, W284, W286, W289, W292. Their program set
 | D274 | Coverage that read a `material.*` or `instance.*` value through an affine UV or as a factor was class 1, whose row holds the default value: the cutout never followed the value. | Fixed (2026-12-25) | It is class 3, as the class's definition said. |
 | D275 | The first `capture.hdr` of a raw target repeats one frame (6 to 10 times) until the frame graph with its readback is attached. | Open (2026-12-25) | `AnimatedShadows.cs` takes a one-frame capture first. The job should count frames from the attach. |
 | D276 | Terrain RVT parallax used Skyrim's layer scale (24/4096) for every terrain, so a demo terrain with layers at scale 1 was displaced about 170 times too far and its texture looked smeared. | Fixed (2026-12-25) | The set carries its own scale, the largest of its layers' (`TerrainSetInfo::parallaxUvScale`). A set whose layers all use 24/4096 gets the same value as before. |
+| D277 | Reviews of 2026-12-26: `SubmitBlockingIo` during shutdown can run work after its owner is gone (stoter-F5). | Open (2026-12-26) | Shutdown should refuse new blocking work and wait for what is queued. |
+| D278 | The upload planner rounds 96-bit texel formats (RGB32) to a pitch that is not a whole number of texels. | Open (2026-12-26) | No caller uploads such a texture today. |
+| D279 | CLod builds replace a source's authored normals with smoothed ones (asset-2). | Open (2026-12-26): the owner decides | Keeping them costs split vertices and a rebuild of every CLod cache. |
+| D280 | Culling for shadow maps does not see `SkipShadowPass`, so a material that opts out still casts in CLod shadow rasterization. | Open (2026-12-26) | The flag has to reach the culling's instance or material data. |
+| D281 | SARP's static placements do not get the shadow page invalidation that vsm-F1 added for BasicRenderer's own scenes. | Open (2026-12-26) | Needs a check in SARP with moving or streamed static casters. |
+| D282 | A program file that could not be written (full disk) still lets its usage file be deleted; environment cache files of old settings are never removed. | Open (2026-12-26) | Low. Keep the usage file until the program file is on disk. |
+| D283 | The processed texture cache has no checksum: damaged texels of the right size are accepted. A damaged Alembic file can crash inside the Alembic library. | Open (2026-12-26) | A checksum costs a pass over every texture at load; a separate process or a newer Alembic for the second. |
+| D284 | A D3D12 host that records one epoch twice in one `ExecuteCommandLists` call has no barrier between the two uses of its transient buffers. `FailCycle` in the async state graph does not wake dependents. | Open (2026-12-26) | No host does the first. The second needs a real dependency cycle. |
 
 **Workarounds.** Each row is something done to get past an obstacle rather than the design the plan wants, kept so it can
 be addressed later. A stage that adds one adds its row in the same commit. Design choices the owner accepted are not listed.
