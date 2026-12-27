@@ -155,6 +155,20 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
         snapshot.residentClodAllocations = clodStats.residentAllocations;
         snapshot.residentClodAllocationBytes = clodStats.residentAllocationBytes;
         snapshot.totalClodStreamedBytes = clodStats.totalStreamedBytes;
+        if (const auto* pool = m_pMeshManager->GetCLodPagePool()) {
+            const auto& traffic = pool->GetTraffic();
+            snapshot.clodPageTraffic = {
+                { "clod_page_read_bytes", traffic.readBytes.load(std::memory_order_relaxed) },
+                { "clod_page_read_page_bytes", traffic.readPageBytes.load(std::memory_order_relaxed) },
+                { "clod_page_reread_bytes", traffic.rereadBytes.load(std::memory_order_relaxed) },
+                { "clod_page_reread_10s_bytes", traffic.reread10sBytes.load(std::memory_order_relaxed) },
+                { "clod_page_evicted_bytes", traffic.evictedBytes.load(std::memory_order_relaxed) },
+                { "clod_page_evicted_with_room_bytes", traffic.evictedWithRoomBytes.load(std::memory_order_relaxed) },
+                { "clod_page_evicted_by_other_part_bytes", traffic.evictedByOtherPartBytes.load(std::memory_order_relaxed) },
+                { "clod_page_pinned_slab_bytes", pool->GetPinnedSlabBytes() },
+                { "clod_page_streaming_slab_bytes", pool->GetGeneralSlabBytes() },
+            };
+        }
         snapshot.queuedClodRequests = clodStats.queuedRequests;
         snapshot.inFlightClodGroups = clodStats.queuedOrInFlightGroups + clodStats.dispatchedOrInFlightGroups;
         snapshot.completedClodResults = clodStats.completedResults;

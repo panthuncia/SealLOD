@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
@@ -65,6 +66,7 @@ struct SamplingReadinessSnapshot {
     uint32_t residentClodAllocations = 0;
     uint64_t residentClodAllocationBytes = 0;
     uint64_t totalClodStreamedBytes = 0;
+    std::vector<std::pair<const char*, uint64_t>> clodPageTraffic; // org::clod::PagePool::Traffic and the pool's size, by name
     uint32_t queuedClodRequests = 0;
     uint32_t inFlightClodGroups = 0;
     uint32_t completedClodResults = 0;

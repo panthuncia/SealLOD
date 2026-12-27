@@ -64,7 +64,7 @@ several bytes in all.
 
 | Memory | Size | Given back today? |
 |---|---|---|
-| General slabs | 64 MiB each, at most 36 (2.25 GiB; `ORGCLOD_PAGE_POOL_SLABS` raises it) | Pages: yes, by eviction. Slabs: never; a drained slab can only change page size (`ConvertGeneralSlab`) |
+| General slabs | 16 MiB each, at most 2.25 GiB (`ORGCLOD_PAGE_POOL_MIB` changes it); one per page size, 4 to 256 KiB, at the start | Pages: yes, by eviction. Slabs: never; a drained slab can only change page size (`ConvertGeneralSlab`) |
 | Pinned slabs | 4 MiB each, one page size per slab, **no cap** | Pages: only when no active template or instance uses the mesh. Slabs: never |
 | Page table | one entry per page | Never shrinks |
 
