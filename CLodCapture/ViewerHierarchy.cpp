@@ -23,9 +23,10 @@ namespace clodcapture {
 		void MeasureVoxelGroup(const org::clod::eval::CachedMesh& mesh, uint32_t groupIndex, GroupInfo& info)
 		{
 			const org::clod::ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
-			const org::clod::ClusterLODGroup& group = prebuilt.groups[groupIndex];
+			const org::clod::CLodPartView partView = mesh.Part();
+			const org::clod::ClusterLODGroup& group = partView.Groups()[groupIndex];
 			for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-				const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+				const org::clod::ClusterLODGroupSegment& segment = partView.Segments()[segmentIndex];
 				uint32_t meshPage = 0;
 				org::clod::CLodCache::VoxelPage page;
 				if (segment.meshletCount == 0u || !org::clod::CLodCache::ResolveSegmentMeshPage(prebuilt, groupIndex, segment, meshPage) || !org::clod::CLodCache::VoxelPage::Parse(mesh.Page(meshPage), page)) {
@@ -46,7 +47,8 @@ namespace clodcapture {
 		{
 			const org::clod::eval::CachedMesh& mesh = *info.cache;
 			const org::clod::ClusterLODPrebuiltData& prebuilt = mesh.Prebuilt();
-			const size_t groupCount = prebuilt.groups.size();
+			const org::clod::CLodPartView partView = mesh.Part();
+			const size_t groupCount = partView.Groups().size();
 			info.name = mesh.Name();
 			info.assembly = prebuilt.cacheSource.sourceIdentifier.find("usd_clod_asset_assembly") != std::string::npos;
 			if (info.assembly) {
@@ -86,7 +88,7 @@ namespace clodcapture {
 
 			std::vector<std::vector<uint32_t>> children(groupCount), parents(groupCount);
 			for (uint32_t groupIndex = 0; groupIndex < groupCount; ++groupIndex) {
-				const org::clod::ClusterLODGroup& group = prebuilt.groups[groupIndex];
+				const org::clod::ClusterLODGroup& group = partView.Groups()[groupIndex];
 				GroupInfo& out = info.groups[groupIndex];
 				out.depth = group.depth;
 				out.voxel = IsVoxel(group);
@@ -94,7 +96,7 @@ namespace clodcapture {
 				out.leaveError = HasMeasuredError(group) ? group.bounds.error : kNoError;
 				float enter = kNoError;
 				for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-					const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+					const org::clod::ClusterLODGroupSegment& segment = partView.Segments()[segmentIndex];
 					if (segment.refinedGroup < 0 || static_cast<size_t>(segment.refinedGroup) >= groupCount) {
 						out.terminal = true;
 						enter = 0.0f;
@@ -108,7 +110,7 @@ namespace clodcapture {
 						children[groupIndex].push_back(refined);
 						parents[refined].push_back(groupIndex);
 					}
-					const org::clod::ClusterLODGroup& child = prebuilt.groups[refined];
+					const org::clod::ClusterLODGroup& child = partView.Groups()[refined];
 					enter = std::min(enter, HasMeasuredError(child) ? child.bounds.error : 0.0f);
 				}
 				out.enterError = std::isfinite(enter) ? enter : 0.0f;
@@ -118,7 +120,7 @@ namespace clodcapture {
 				}
 				else {
 					for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {
-						mesh.VisitSegmentMeshlets(groupIndex, prebuilt.segments[segmentIndex], [&](const org::clod::CLodCache::TrianglePage&, const org::clod::CLodCache::TriangleMeshlet& meshlet) { out.triangles += meshlet.triangleCount; });
+						mesh.VisitSegmentMeshlets(groupIndex, partView.Segments()[segmentIndex], [&](const org::clod::CLodCache::TrianglePage&, const org::clod::CLodCache::TriangleMeshlet& meshlet) { out.triangles += meshlet.triangleCount; });
 					}
 					++info.triangleGroups;
 				}
@@ -360,12 +362,13 @@ namespace clodcapture {
 		}
 		const org::clod::eval::CachedMesh& cache = *m_meshes[mesh].cache;
 		const org::clod::ClusterLODPrebuiltData& prebuilt = cache.Prebuilt();
-		if (group >= prebuilt.groups.size()) {
+		const org::clod::CLodPartView partView = cache.Part();
+		if (group >= partView.Groups().size()) {
 			return std::nullopt;
 		}
-		const org::clod::ClusterLODGroup& record = prebuilt.groups[group];
+		const org::clod::ClusterLODGroup& record = partView.Groups()[group];
 		for (uint32_t segmentIndex = record.firstSegment; segmentIndex < record.firstSegment + record.segmentCount; ++segmentIndex) {
-			const org::clod::ClusterLODGroupSegment& segment = prebuilt.segments[segmentIndex];
+			const org::clod::ClusterLODGroupSegment& segment = partView.Segments()[segmentIndex];
 			if (segment.pageIndex != pageIndex || pageCluster < segment.firstMeshletInPage || pageCluster >= segment.firstMeshletInPage + segment.meshletCount) {
 				continue;
 			}

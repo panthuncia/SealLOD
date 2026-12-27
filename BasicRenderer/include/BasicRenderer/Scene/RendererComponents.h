@@ -78,7 +78,7 @@ namespace Components {
 
         IndirectDrawInfo drawInfo;
         std::vector<ActiveDrawSetRemovalBucket> activeDrawSetRemovals;
-        std::vector<uint32_t> perMeshInstanceBufferIndices;
+        std::vector<uint32_t> meshTemplateIndices;
         std::vector<uint32_t> instanceDrawRecordIndices;
         std::vector<uint32_t> skinnedAssemblyPlacementIndices;
         std::shared_ptr<org::BufferView> perObjectCBView;

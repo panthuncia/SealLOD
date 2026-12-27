@@ -313,7 +313,7 @@ those assumptions, not a bound for glossy materials, shadows or visibility.
 
 **Selection rules.** A suite's `"cut_rules"` sweep the cuts again under the runtime's error-channel selection
 ([clod-simplification-validation.md](clod-simplification-validation.md#stage-3-error-channels-and-appearance-aware-selection)):
-for each rule, `enter` and `leave` are what `CLodSelectionError` (`workGraphCulling.hlsl`) gives the two groups, and every
+for each rule, `enter` and `leave` are what `CLodSelectionError` (`clodTraversal.hlsli`) gives the two groups, and every
 `appearance.cut.*` metric is emitted again with a `rule` tag. The untagged sweep is always the stored errors, unchanged.
 
 ```json

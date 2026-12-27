@@ -2881,12 +2881,12 @@ void TestErrorChannelsMonotone(const fs::path& root)
 	CHECK(positiveAppearance == edges);
 	uint32_t nodeViolations = 0;
 	for (const org::clod::ClusterLODNode& node : data.nodes) {
-		if (node.range.isGroup == org::clod::CLOD_NODE_SEGMENT_LEAF) {
+		if (node.range.kind == org::clod::CLOD_NODE_SEGMENT_LEAF) {
 			nodeViolations += node.traversalMetric.maxMeasuredGeometricError != channels.measured[node.range.ownerGroupId] ||
 				node.traversalMetric.maxAppearanceError != channels.appearance[node.range.ownerGroupId] ? 1u : 0u;
 			continue;
 		}
-		if (node.range.isGroup != org::clod::CLOD_NODE_INTERNAL) {
+		if (node.range.kind != org::clod::CLOD_NODE_INTERNAL) {
 			continue;
 		}
 		for (uint32_t c = 0; c <= node.range.countMinusOne; ++c) {

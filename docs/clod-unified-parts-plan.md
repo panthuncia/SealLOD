@@ -82,8 +82,8 @@ the answer changes, but the numbers should be clear about where the gain is. The
 
 | Term | Meaning | Replaces |
 |---|---|---|
-| **Part** | A self-contained piece of geometry: its pages, and nothing outside them |
-| **Entry level** | The level of a part that merged geometry above a portal was built from. Chosen per placement by the builder | mesh asset, merged mesh, external part, assembly part |
+| **Part** | A self-contained piece of geometry: its pages, and nothing outside them | mesh asset, merged mesh, external part, assembly part |
+| **Entry level** | The level of a part that merged geometry above a portal was built from. Chosen per placement by the builder | |
 | **Root** | A part the host loads directly. A *role*, not a type: the same part can be a root and also be reached through portals | merge root, hierarchy root, static template's mesh |
 | **Part instance** | An entry in a part's instance table: another part, a transform and a material base | assembly instance, assembly transform |
 | **Portal** | A member of a group that opens a part instance at a target node. Normally an instance has one portal | assembly instance, `INSTANCE_ROOT`, part portal |
@@ -107,7 +107,7 @@ Rules:
 - There are no links to nodes within a part. A piece used several times inside one asset is a part of its own. Several parts may share
   one file.
 
-`docs/merge_hierarchies.md` in SARP defines a root as "a mesh built offline from a region's placements". That becomes a merged part.
+The glossary, with what the code calls each today, is `Plugins/ClusterLOD/docs/glossary.md` (stage 1).
 
 ## 3. Residency
 
@@ -506,6 +506,7 @@ left open.
 |---|---|
 | 0 | **Done 2026-12-27. ORG-ClusterLOD `48310db`. Go, on one condition: the page pool is at most 4 large buffers.** Results below |
 | 0b | **Done 2026-12-27. ORG-ClusterLOD `2468a9a`.** F = 0.3 (`SARP_MERGE_ENTRY_ERROR`). Portals without a stand-in: 21,130 before, 47 after. Merged roots take 22% more on disk. Images match an unmerged scene; pass times are unchanged. Results below |
+| 1 | **Done 2026-12-27. ORG-ClusterLOD `d1388d7`.** Glossary, one accessor header, one C++ view, a GPU group struct, culling headers. Compiled shaders read the same buffers the same number of times; images, counters and pass times unchanged. Results below |
 
 #### Stage 0 results
 
@@ -593,6 +594,40 @@ the entry level. Triangles are what all merged roots draw when asked for that er
 - **Not covered by real content:** voxel entry levels. No part SARP merges has a voxel branch, so only the unit tests exercise them.
 - **For later stages:** `DescribeClusterLODMergePart` reads the metadata only; `ExtractClusterLODMergeCut` takes the cut of any mesh, merged
   ones included, at any error. Stage 2's "entry level" of a portal is the item's `ClusterLODMergeEntryError`; it is not stored in the root yet.
+
+#### Stage 1 results
+**Where things are.** `Plugins/ClusterLOD/docs/glossary.md` has the terms and what the code calls each. Shaders read parts through
+`clodPartAccess.hlsli` only, and `CLodPartAccessAudit` (CLod, BasicRenderer, SARP) fails on any other. C++ reads them through
+`CLodPartView`, whose tables give elements by value, so no reader can keep an address into them. `workGraphCulling.hlsl` keeps the work
+graph's nodes; the code it shared with the compute path is in eight headers (`clodCullingConfig`, `clodCullingTelemetry`, `clodCullingRecords`,
+`clodCullingShadows`, `clodCullingBounds`, `clodTraversal`, `clodVoxelRasterWork`, `clodClusterCull`).
+
+**Shaders compared**, 3,152 variants compiled before and after: culling, raster, ray tracing, work graph, stochastic lighting, hair, terrain
+and grass, and a sample of 60 material and 60 path tracing programs.
+
+| | Variants | Why |
+|---|---:|---|
+| Byte-identical | 2,168 | |
+| Same instructions, in another order | 742 | Loads are made in the accessor calls |
+| Same buffers and same counts of every DXIL operation, other control flow | 240 | Early returns in the accessors change where branches merge. TraverseFrontier has 14 fewer phis, the largest work graph 28; `StochasticTraceCS` has 6 more. Reyes creates a constant heap handle per bone index (42 to 84 more instructions, no more loads) |
+| Other counts of DXIL operations | 2 | One overlay compositor no longer repeats a read it had made (3 raw loads fewer). One path tracing program computes one block in two branches (12 operations more) |
+
+The renames changed nothing in any of them. Register use was not measured: no shader statistics are available on this machine. No culling
+kernel gained an instruction, and none got slower.
+
+**Kept under old names**, all for stage 7:
+- `lodLevelRoots`, `CLodMeshAsset::RootNodeIndex()` and `ClusterLODAssemblyInstanceSpec::rootNode`. Renaming them touches files in the NIF and USD
+  converter fingerprints, which would rebuild every payload.
+- The setting `CLodForceTraversalDepthRoot*`, the telemetry's output names, and the segment and assembly tables.
+
+**Not behind the view:** the builder, the cache's reader and writer, the geometry store (it owns the tables, uploads them whole, and keeps its own
+copy of groups and segments for streaming), and tests of the stored format. Stages 5 and 6 replace the store's copy.
+
+**For the page format:** call the accessor that says how the reader got there (`CLodLoadNodeGroup`, `CLodLoadRefinedGroup`,
+`CLodLoadClusterGroup`, `CLodNodeChild`); they do the same today and differ then. `CLodLoadGroup` by index alone is left to what keeps state by group
+index: streaming and the CLAS cache.
+
+**Fixed on the way:** the cluster attribution log took a global group id for a mesh-local one and dropped its top bit.
 
 ### Content
 

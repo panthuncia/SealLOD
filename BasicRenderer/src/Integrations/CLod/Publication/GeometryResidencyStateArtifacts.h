@@ -18,7 +18,7 @@ struct GeometryResidencyRange {
     // Immutable and shared: every residency delta copies all active ranges into
     // a self-contained successor state, so an owned vector per range turned each
     // delta into thousands of allocations.
-    std::shared_ptr<const std::vector<std::pair<std::uint32_t, std::uint32_t>>> coarsestRanges;
+    std::shared_ptr<const std::vector<std::pair<std::uint32_t, std::uint32_t>>> baseRanges;
 };
 
 enum class GeometryResidencyDeltaKind : std::uint8_t {

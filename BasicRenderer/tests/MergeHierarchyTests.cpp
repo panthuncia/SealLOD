@@ -191,7 +191,7 @@ void TestHierarchy(const Case& test)
 	if (capped) CHECK(stats.topNodes + stats.topPortals > 1u);
 	for (const org::clod::ClusterLODAssemblyInstance& instance : data.assemblyInstances) {
 		CHECK((instance.flags & org::clod::CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u);
-		CHECK(instance.targetRootNode == 7u);
+		CHECK(instance.targetNode == 7u);
 		CHECK(instance.stackDepth <= 1u);
 	}
 
@@ -690,21 +690,21 @@ void TestEmbedding()
 	for (const org::clod::ClusterLODAssemblyInstance& instance : data.assemblyInstances) {
 		if ((instance.flags & org::clod::CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u) {
 			CHECK(instance.stackDepth < data.externalParts.size());
-			CHECK(instance.targetRootNode == 7u);
+			CHECK(instance.targetNode == 7u);
 		} else {
 			++intoCopies;
-			CHECK(instance.targetRootNode < data.nodes.size());
+			CHECK(instance.targetNode < data.nodes.size());
 		}
 	}
 	CHECK(intoCopies == 2u);
 	for (const org::clod::ClusterLODNode& node : data.nodes) {
-		if (node.range.isGroup == org::clod::CLOD_NODE_INTERNAL) {
+		if (node.range.kind == org::clod::CLOD_NODE_INTERNAL) {
 			CHECK(node.range.indexOrOffset + node.range.countMinusOne < data.nodes.size());
 			continue;
 		}
 		CHECK(node.range.ownerGroupId < data.groups.size());
-		if (node.range.isGroup == org::clod::CLOD_NODE_INSTANCE_ROOT) CHECK(node.range.indexOrOffset < data.assemblyInstances.size());
-		if (node.range.isGroup == org::clod::CLOD_NODE_SEGMENT_LEAF) CHECK(node.range.indexOrOffset < data.segments.size());
+		if (node.range.kind == org::clod::CLOD_NODE_PORTAL) CHECK(node.range.indexOrOffset < data.assemblyInstances.size());
+		if (node.range.kind == org::clod::CLOD_NODE_SEGMENT_LEAF) CHECK(node.range.indexOrOffset < data.segments.size());
 	}
 	for (const org::clod::ClusterLODGroup& group : data.groups) {
 		CHECK(group.parentGroupId < static_cast<int32_t>(data.groups.size()));
@@ -774,7 +774,7 @@ void TestEmbedding()
 			CHECK(instance.stackDepth < 2u);
 		} else {
 			++outerIntoCopies;
-			CHECK(instance.targetRootNode < top.prebuiltData.nodes.size());
+			CHECK(instance.targetNode < top.prebuiltData.nodes.size());
 		}
 	}
 	CHECK(outerIntoCopies == 2u + 2u); // its own two, and the two inside the nested root's copy
@@ -916,7 +916,7 @@ void TestEntryLevels()
 				const uint32_t p = forked ? static_cast<uint32_t>((x + z) & 1) : 0u;
 				ClusterLODMergeItem item;
 				item.part = p;
-				item.partNode = infos[p].rootNode;
+				item.partNode = infos[p].topNode;
 				item.partTraversalDepth = infos[p].traversalDepth;
 				item.partLodSphere = infos[p].lodSphere;
 				item.materialBase = p;
@@ -1040,7 +1040,7 @@ void TestEntryLevels()
 		CHECK(info.valid);
 		ClusterLODMergeItem& item = items[i];
 		item.geometry = item.embeddedMesh = i;
-		item.partNode = info.rootNode;
+		item.partNode = info.topNode;
 		item.partTraversalDepth = info.traversalDepth;
 		item.partLodSphere = info.lodSphere;
 		DirectX::XMStoreFloat4x4(&item.partToHierarchy, DirectX::XMMatrixScaling(size[i], size[i], size[i]) * DirectX::XMMatrixTranslation(placement[i], 0.0f, 0.0f));

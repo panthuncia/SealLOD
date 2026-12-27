@@ -32,7 +32,7 @@ if(WIN32)
         "${_clodraster8_clod}/tests/Regression") # vsm6_shader_text.h
     target_compile_features(${_clodraster8_merged} PRIVATE cxx_std_23)
     target_compile_definitions(${_clodraster8_merged} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-        "CULLING_SHADER=\"${_clodraster8_clod}/shaders/workGraphCulling.hlsl\""
+        "CLOD_SHADERS=\"${_clodraster8_clod}/shaders\""
         "REYES_CLASSIFY=\"${_clodraster8_clod}/shaders/reyesClassify.hlsl\""
         "SCENE_TYPES=\"${_clodraster8_clod}/shaders/include/clodSceneTypes.hlsli\""
         "MATERIAL_PALETTE=\"${_clodraster8_clod}/shaders/include/clodMaterialPalette.hlsli\""

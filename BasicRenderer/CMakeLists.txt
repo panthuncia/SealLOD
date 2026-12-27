@@ -2247,6 +2247,16 @@ add_test(NAME CLodShaderBoundaryAudit
     COMMAND "${CMAKE_COMMAND}"
         "-DCLOD_BR_ROOT=${BASICRENDERER_SOURCE_ROOT}"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/CLodShaderBoundaryAudit.cmake")
+# BasicRenderer's shaders and the other modules' read CLod's parts only through its accessors (CLod's own: CLodPartAccessAudit).
+set(CLOD_PART_ACCESS_SHADER_ROOTS "${BASICRENDERER_SOURCE_ROOT}/shaders")
+foreach(_module CORTAO DepthPyramid ExampleContributor ExampleMaterialKinds ExampleMaterialProviders Hair Materials ProceduralWind
+        StochasticLighting Terrain Transparency VirtualShadows)
+    list(APPEND CLOD_PART_ACCESS_SHADER_ROOTS "${BASICRENDERER_REPO_ROOT}/Plugins/${_module}")
+endforeach()
+add_test(NAME CLodHostPartAccessAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLOD_SHADER_ROOTS=${CLOD_PART_ACCESS_SHADER_ROOTS}"
+        -P "${BASICRENDERER_REPO_ROOT}/Plugins/ClusterLOD/cmake/CLodPartAccessAudit.cmake")
 # The materials module's boundary, strict (cmake/MaterialsModuleBoundaryAudit.cmake, docs/material/Materials_Module_Plan.md):
 # no BR include line reaches the module's private parts (src/, SlabCore/src/, its entry shaders), and no module file includes BR.
 add_test(NAME MaterialsModuleBoundaryAudit

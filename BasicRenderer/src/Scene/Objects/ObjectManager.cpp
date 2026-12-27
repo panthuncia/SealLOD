@@ -1982,7 +1982,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 		drawInfo.drawInfo.indices.reserve(object.meshInstances->meshInstances.size());
 		drawInfo.drawInfo.views.reserve(object.meshInstances->meshInstances.size());
 		drawInfo.drawInfo.drawWorkloadKeysPerDraw.reserve(object.meshInstances->meshInstances.size());
-		drawInfo.perMeshInstanceBufferIndices.reserve(object.meshInstances->meshInstances.size());
+		drawInfo.meshTemplateIndices.reserve(object.meshInstances->meshInstances.size());
 		drawInfo.instanceDrawRecordIndices.reserve(object.meshInstances->meshInstances.size() * transformRange.count);
 		drawInfo.instanceDrawRecordViews.reserve(object.meshInstances->meshInstances.size() * transformRange.count);
 
@@ -2005,9 +2005,9 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 						meshInstanceIndex);
 					continue;
 				}
-				const uint32_t perMeshInstanceBufferIndex = static_cast<uint32_t>(meshInstance->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
+				const uint32_t meshTemplateIndex = static_cast<uint32_t>(meshInstance->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
 				InstanceDrawRecordCB drawRecord{};
-				drawRecord.meshTemplateIndex = perMeshInstanceBufferIndex;
+				drawRecord.meshTemplateIndex = meshTemplateIndex;
 				drawRecord.instanceTransformIndex = instanceTransformIndex;
 				drawRecord.skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
 				drawRecord.skinningTypeSlot = meshInstance->GetPerMeshInstanceBufferData().skinningInstanceSlot;
@@ -2016,7 +2016,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 				drawRecord.expectedMeshIdentityHi = static_cast<uint32_t>(meshIdentity >> 32u);
 				drawRecords.push_back(drawRecord);
 				if (transformIndex == 0) {
-					drawInfo.perMeshInstanceBufferIndices.push_back(perMeshInstanceBufferIndex);
+					drawInfo.meshTemplateIndices.push_back(meshTemplateIndex);
 				}
 				PendingDrawRecord pendingDrawRecord;
 				pendingDrawRecord.objectIndex = objectIndex;
@@ -2571,7 +2571,7 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 			drawInfo->instanceDrawRecordRange = ToBufferRange(drawRecordRange);
 			drawInfo->perObjectCBIndex = static_cast<std::uint32_t>(drawInfo->perObjectCBRange.offset / sizeof(PerObjectCB));
 			drawInfo->normalMatrixIndex = static_cast<std::uint32_t>(drawInfo->normalMatrixRange.offset / sizeof(DirectX::XMFLOAT4X4));
-			drawInfo->perMeshInstanceBufferIndices.reserve(meshTemplates.size());
+			drawInfo->meshTemplateIndices.reserve(meshTemplates.size());
 			drawInfo->instanceDrawRecordIndices.reserve(transformCount * meshTemplates.size());
 			drawInfo->drawInfo.indices.reserve(transformCount * meshTemplates.size());
 		} else {
@@ -2608,7 +2608,7 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 
 		if (drawInfo) {
 			for (const auto& meshTemplate : meshTemplates) {
-				drawInfo->perMeshInstanceBufferIndices.push_back(meshTemplate.meshTemplateIndex);
+				drawInfo->meshTemplateIndices.push_back(meshTemplate.meshTemplateIndex);
 			}
 		}
 		auto& instanceDrawRecordIndices = drawInfo
@@ -3333,14 +3333,14 @@ br::render::StaticImportPacket ObjectManager::BuildStaticImportPacket(br::render
 			continue;
 		}
 
-		drawInfo.perMeshInstanceBufferIndices.reserve(meshTemplates.size());
+		drawInfo.meshTemplateIndices.reserve(meshTemplates.size());
 		drawInfo.instanceDrawRecordIndices.reserve(range.count * meshTemplates.size());
 		drawInfo.instanceDrawRecordViews.reserve(range.count * meshTemplates.size());
 		drawInfo.drawInfo.indices.reserve(range.count * meshTemplates.size());
 		drawInfo.drawInfo.views.reserve(range.count * meshTemplates.size());
 		drawInfo.drawInfo.drawWorkloadKeysPerDraw.reserve(range.count * meshTemplates.size());
 		for (const auto& meshTemplate : meshTemplates) {
-			drawInfo.perMeshInstanceBufferIndices.push_back(meshTemplate.meshTemplateIndex);
+			drawInfo.meshTemplateIndices.push_back(meshTemplate.meshTemplateIndex);
 		}
 
 		for (size_t transformIndex = 0; transformIndex < range.count; ++transformIndex) {
@@ -3410,7 +3410,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 		m_stats.perInstanceTransformRowsAllocated += totalTransformRows;
 		m_stats.normalMatrixRowsAllocated += totalTransformRows;
 		for (const auto& drawInfo : packet.drawInfos) {
-			m_stats.meshTemplateRowsReferenced += drawInfo.perMeshInstanceBufferIndices.size();
+			m_stats.meshTemplateRowsReferenced += drawInfo.meshTemplateIndices.size();
 		}
 	}
 

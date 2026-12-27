@@ -186,7 +186,7 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
     const std::size_t drawRecordCount = tables.drawRecords.size() / sizeof(InstanceDrawRecordCB);
     const std::size_t meshTemplateCount = tables.meshTemplates.size() / sizeof(PerMeshInstanceCB);
     const std::size_t metadataCount = tables.meshMetadata.size() / sizeof(org::clod::CLodMeshMetadata);
-    const std::size_t groupCount = tables.groups.size() / sizeof(org::clod::ClusterLODGroup);
+    const std::size_t groupCount = tables.groups.size() / sizeof(org::clod::CLodGpuGroup);
 
     struct MeshRow {
         std::uint32_t metadataIndex = 0;
@@ -254,13 +254,12 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
             ++row.hw;
             ++hwAttributed;
         }
-        // The group id is local to the mesh; its depth is 0 at the finest level.
-        const std::uint32_t localGroup = ((words[1] >> 14u) & 0x3FFFFu) | ((words[2] & 0x3u) << 18u);
-        const std::size_t globalGroup = static_cast<std::size_t>(row.metadata.groupsBase) + localGroup;
-        if (localGroup < row.metadata.groupChunkTableCount && globalGroup < groupCount) {
+        // The group id is global, of whichever part a portal reached; its depth is 0 at the finest level.
+        const std::size_t globalGroup = ((words[1] >> 14u) & 0x3FFFFu) | ((words[2] & 0x3u) << 18u) | (((words[3] >> 30u) & 0x1u) << 20u);
+        if (globalGroup < groupCount) {
             std::int32_t storedDepth = 0;
             std::memcpy(&storedDepth,
-                tables.groups.data() + globalGroup * sizeof(org::clod::ClusterLODGroup) + offsetof(org::clod::ClusterLODGroup, depth),
+                tables.groups.data() + globalGroup * sizeof(org::clod::CLodGpuGroup) + offsetof(org::clod::CLodGpuGroup, depth),
                 sizeof(storedDepth));
             const auto depth = static_cast<std::uint32_t>((std::max)(storedDepth, 0));
             row.depthSum += depth;
@@ -752,8 +751,8 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             spdlog::info(
                 "SARP CLOD assembly traversal telemetry: frame={} instance_roots={} part_instance_roots={} assembly_part(traverse={} voxel_leaves={} voxel_raster={} triangle_buckets={}) assembly_voxel(leaves={} rejected_error={} suppressed_by_child={} nonresident={} raster_work={})",
                 requestedFrame,
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyInstanceRootRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartInstanceRootRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::PortalRecords),
+                counter(org::clod::CLodWorkGraphCounterIndex::PartPortalRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartTraversalRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartVoxelLeafRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartVoxelRasterWorkRecords),

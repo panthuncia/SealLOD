@@ -45,7 +45,7 @@ struct ParallelSortConstants
 struct CLodStreamingRequest
 {
     uint groupGlobalIndex;
-    uint meshInstanceIndex;
+    uint drawRecordIndex;
     uint reserved;
     uint viewId;
 };
@@ -54,7 +54,7 @@ CLodStreamingRequest EmptyStreamingRequest()
 {
     CLodStreamingRequest request;
     request.groupGlobalIndex = 0u;
-    request.meshInstanceIndex = 0u;
+    request.drawRecordIndex = 0u;
     request.reserved = 0u;
     request.viewId = 0u;
     return request;

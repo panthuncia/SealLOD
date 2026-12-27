@@ -10,6 +10,7 @@
 #include "include/debugPayload.hlsli"
 #include "include/outputTypes.hlsli"
 #include "include/clodStructs.hlsli"
+#include "CLodShaders/include/clodPartAccess.hlsli"
 #include "include/visibleClusterPacking.hlsli"
 #include "include/materials/terrainMaterial.hlsli"
 
@@ -28,17 +29,8 @@ bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
 
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
     const uint4 packedCluster = CLodLoadVisibleClusterPacked(visibleClusterBuffer, visClusterIndex);
-    const uint instanceIndex = CLodVisibleClusterInstanceID(packedCluster);
-    const uint localGroupId = CLodVisibleClusterGroupID(packedCluster);
-
-    const uint clodMeshMetadataIndex = ClodLoadMeshMetadataIndexForDraw(instanceIndex);
-    StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
-    const CLodMeshMetadata metadata = metadataBuffer[clodMeshMetadataIndex];
-
-    StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
-    const ClusterLODGroup group = groups[localGroupId];
+    const uint groupIndex = CLodVisibleClusterGroupID(packedCluster);
+    const CLodGpuGroup group = CLodLoadClusterGroup(groupIndex);
 
     if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u)
     {
@@ -47,7 +39,7 @@ bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
     }
     else if (assemblyTransformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL)
     {
-        // Traversal crossed an instance root and is rendering the child part.
+        // Traversal went through a portal: this is a part instance.
         debugColor = max(HashToColor(assemblyTransformIndex + 17u), 0.18f.xxx);
     }
     else if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u)
@@ -56,7 +48,7 @@ bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
     }
     else
     {
-        // Ordinary/root-space CLod, kept deliberately muted.
+        // The draw's own clusters, kept deliberately muted.
         debugColor = float3(0.08f, 0.10f, 0.12f);
     }
 
@@ -74,21 +66,12 @@ bool CLodAssemblyDirectPartId(uint visClusterIndex, out uint directPartId)
 
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
     const uint4 packedCluster = CLodLoadVisibleClusterPacked(visibleClusterBuffer, visClusterIndex);
-    const uint instanceIndex = CLodVisibleClusterInstanceID(packedCluster);
-    const uint localGroupId = CLodVisibleClusterGroupID(packedCluster);
-
-    const uint clodMeshMetadataIndex = ClodLoadMeshMetadataIndexForDraw(instanceIndex);
-    StructuredBuffer<CLodMeshMetadata> metadataBuffer =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::MeshMetadata)];
-    const CLodMeshMetadata metadata = metadataBuffer[clodMeshMetadataIndex];
-
-    StructuredBuffer<ClusterLODGroup> groups =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(CLod::Groups)];
-    const ClusterLODGroup group = groups[localGroupId];
+    const uint groupIndex = CLodVisibleClusterGroupID(packedCluster);
+    const CLodGpuGroup group = CLodLoadClusterGroup(groupIndex);
 
     if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u)
     {
-        directPartId = 0x40000000u ^ localGroupId;
+        directPartId = 0x40000000u ^ groupIndex;
         return true;
     }
 

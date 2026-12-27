@@ -16,7 +16,7 @@ if(WIN32)
             "${_regression8_clodcull_clod}/tests/Regression") # vsm6_shader_text.h
         target_compile_features(${_target} PRIVATE cxx_std_23)
         target_compile_definitions(${_target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-            "CULLING_SHADER=\"${_regression8_clodcull_clod}/shaders/workGraphCulling.hlsl\""
+            "CLOD_SHADERS=\"${_regression8_clodcull_clod}/shaders\""
             "OCCLUSION_CULLING=\"${_regression8_clodcull_clod}/shaders/include/clodOcclusionCulling.hlsli\""
             "SPHERE_EXTENTS=\"${_regression8_clodcull_clod}/shaders/include/clodSphereScreenExtents.hlsli\""
             "CLOD_STRUCTS=\"${_regression8_clodcull_clod}/shaders/include/clodStructs.hlsli\""

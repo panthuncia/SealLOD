@@ -131,13 +131,13 @@ namespace {
 // CLOD wind skinning keeps vertex joint indices local to each assembly transform. Validate the local-to-expanded-joint
 // tables at the CPU/GPU upload boundary so malformed ranges cannot masquerade as a matrix-orientation problem in shaders.
 void LogCLodSkinRemapTelemetry(const Mesh& mesh) {
-	const auto& asset = *mesh.GetCLodAsset();
-	if (asset.AssemblyBoneRemaps().empty() || !mesh.HasBaseSkin() || !mesh.GetBaseSkin()->HasWindSimulationGroups()) {
+	const org::clod::CLodPartView part = mesh.GetCLodAsset()->Part();
+	if (part.BoneRemaps().empty() || !mesh.HasBaseSkin() || !mesh.GetBaseSkin()->HasWindSimulationGroups()) {
 		return;
 	}
-	const auto& transforms = asset.AssemblyTransforms();
-	const auto& remaps = asset.AssemblyBoneRemaps();
-	const auto& indices = asset.AssemblyBoneRemapIndices();
+	const auto transforms = part.Transforms();
+	const auto remaps = part.BoneRemaps();
+	const auto indices = part.BoneRemapIndices();
 	const uint32_t expandedBoneCount = mesh.GetBaseSkin()->GetBoneCount();
 	size_t emptyRemaps = 0;
 	size_t invalidRanges = 0;
@@ -223,9 +223,9 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 			mesh->GetGlobalID(),
 			materialName,
 			asset->IsCLodMesh() ? 1 : 0,
-			asset->Groups().size(),
-			asset->Segments().size(),
-			asset->Nodes().size(),
+			asset->Part().Groups().size(),
+			asset->Part().Segments().size(),
+			asset->Part().Nodes().size(),
 			asset->PageDiskLocators().size(),
 			asset->HasDiskStreamingSource() ? 1 : 0);
 		return true; //Empty mesh? Nothing to upload.
@@ -247,7 +247,7 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	LogCLodSkinRemapTelemetry(*mesh);
 	// Counted before the store releases the asset's groups.
 	uint32_t meshletCount = 0;
-	for (const auto& group : asset->Groups()) {
+	for (const auto& group : asset->Part().Groups()) {
 		meshletCount += group.meshletCount;
 	}
 
@@ -1025,12 +1025,12 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 	delta.range.groupsBase = event.groupsBase;
 	delta.range.groupCount = event.groupCount;
 	delta.range.maxTraversalDepth = event.maxTraversalDepth;
-	auto coarsestRanges = std::make_shared<std::vector<std::pair<std::uint32_t, std::uint32_t>>>();
-	coarsestRanges->reserve(event.coarsestRanges.size());
-	for (const auto& range : event.coarsestRanges) {
-		coarsestRanges->emplace_back(range.groupsBase, range.groupCount);
+	auto baseRanges = std::make_shared<std::vector<std::pair<std::uint32_t, std::uint32_t>>>();
+	baseRanges->reserve(event.baseRanges.size());
+	for (const auto& range : event.baseRanges) {
+		baseRanges->emplace_back(range.groupsBase, range.groupCount);
 	}
-	delta.range.coarsestRanges = std::move(coarsestRanges);
+	delta.range.baseRanges = std::move(baseRanges);
 	EnqueueGeometryResidencyDelta(std::move(delta));
 }
 

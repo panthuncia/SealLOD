@@ -60,7 +60,7 @@
 #define PATH_TRACE_EXPERIMENT 0
 #endif
 
-// The hit's cluster and its assembly transform (a part portal occurrence, from its TLAS row; the sentinel for a root's own
+// The hit's cluster and its assembly transform (a part instance's, from its TLAS row; the sentinel for the draw's own
 // clusters), which CLod's path hit fetch sets and reads (clodFetchPathHit.hlsli).
 static uint4 g_clodRtPackedCluster;
 static uint g_clodRtHitTransformIndex = 0xFFFFFFFFu;

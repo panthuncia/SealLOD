@@ -144,7 +144,7 @@ static const char* NodeKindName(uint32_t kind) {
     case org::clod::CLOD_NODE_INTERNAL: return "internal";
     case org::clod::CLOD_NODE_VOXEL_LEAF: return "voxel-leaf";
     case org::clod::CLOD_NODE_SEGMENT_LEAF: return "segment-leaf";
-    case org::clod::CLOD_NODE_INSTANCE_ROOT: return "instance-root";
+    case org::clod::CLOD_NODE_PORTAL: return "instance-root";
     default: return "invalid";
     }
 }
@@ -506,9 +506,10 @@ static void WriteClusterLODReport(
     }
 
     const org::clod::ClusterLODPrebuiltData& data = *meshResult.prebuiltData;
-    const auto& groups = data.groups;
-    const auto& segments = data.segments;
-    const auto& nodes = data.nodes;
+    const org::clod::CLodPartView part(data);
+    const auto groups = part.Groups();
+    const auto segments = part.Segments();
+    const auto nodes = part.Nodes();
 
     std::map<int32_t, uint32_t> groupsByDepth;
     std::map<int32_t, uint64_t> meshletsByDepth;
@@ -607,7 +608,7 @@ static void WriteClusterLODReport(
     uint32_t internalNodes = 0;
     uint32_t segmentLeafNodes = 0;
     uint32_t voxelLeafNodes = 0;
-    uint32_t instanceRootNodes = 0;
+    uint32_t portalNodes = 0;
     uint32_t invalidNodeKinds = 0;
     uint32_t invalidNodeRanges = 0;
     uint32_t invalidLeafOwners = 0;
@@ -640,7 +641,7 @@ static void WriteClusterLODReport(
             nonFiniteNodeMetrics++;
         }
 
-        if (node.range.isGroup == org::clod::CLOD_NODE_INTERNAL) {
+        if (node.range.kind == org::clod::CLOD_NODE_INTERNAL) {
             internalNodes++;
             const uint32_t childCount = node.range.countMinusOne + 1u;
             if (childCount == 0u || node.range.indexOrOffset + childCount > nodes.size()) {
@@ -657,7 +658,7 @@ static void WriteClusterLODReport(
                 internalMaxErrorViolations++;
             }
         }
-        else if (node.range.isGroup == org::clod::CLOD_NODE_SEGMENT_LEAF) {
+        else if (node.range.kind == org::clod::CLOD_NODE_SEGMENT_LEAF) {
             segmentLeafNodes++;
             groupLeafRefs[node.range.ownerGroupId]++;
             segmentLeafRefs[node.range.indexOrOffset]++;
@@ -668,30 +669,30 @@ static void WriteClusterLODReport(
                 invalidLeafSegments++;
             }
         }
-        else if (node.range.isGroup == org::clod::CLOD_NODE_VOXEL_LEAF) {
+        else if (node.range.kind == org::clod::CLOD_NODE_VOXEL_LEAF) {
             voxelLeafNodes++;
             groupLeafRefs[node.range.ownerGroupId]++;
             if (node.range.ownerGroupId >= groups.size()) {
                 invalidLeafOwners++;
             }
         }
-        else if (node.range.isGroup == org::clod::CLOD_NODE_INSTANCE_ROOT) {
-            instanceRootNodes++;
-            if (node.range.indexOrOffset >= data.assemblyInstances.size()) {
+        else if (node.range.kind == org::clod::CLOD_NODE_PORTAL) {
+            portalNodes++;
+            if (node.range.indexOrOffset >= part.Portals().size()) {
                 invalidAssemblyInstances++;
                 continue;
             }
 
-            const org::clod::ClusterLODAssemblyInstance& instance = data.assemblyInstances[node.range.indexOrOffset];
+            const org::clod::ClusterLODAssemblyInstance& instance = part.Portals()[node.range.indexOrOffset];
             instanceRootMaxStackDepth = std::max(instanceRootMaxStackDepth, instance.stackDepth);
-            if (instance.targetRootNode >= nodes.size()) {
+            if (instance.targetNode >= nodes.size()) {
                 invalidAssemblyTargets++;
             }
             else {
-                stack.push_back(instance.targetRootNode);
+                stack.push_back(instance.targetNode);
             }
             if (instance.transformIndex != org::clod::CLOD_ASSEMBLY_TRANSFORM_SENTINEL &&
-                instance.transformIndex >= data.assemblyTransforms.size()) {
+                instance.transformIndex >= part.Transforms().size()) {
                 invalidAssemblyTransforms++;
             }
             if (instance.stackDepth > org::clod::CLOD_ASSEMBLY_MAX_STACK_DEPTH) {
@@ -731,11 +732,11 @@ static void WriteClusterLODReport(
         << " internal_nodes=" << internalNodes
         << " segment_leaf_nodes=" << segmentLeafNodes
         << " voxel_leaf_nodes=" << voxelLeafNodes
-        << " instance_root_nodes=" << instanceRootNodes
-        << " assembly_transforms=" << data.assemblyTransforms.size()
-        << " assembly_instances=" << data.assemblyInstances.size()
+        << " instance_root_nodes=" << portalNodes
+        << " assembly_transforms=" << part.Transforms().size()
+        << " assembly_instances=" << part.Portals().size()
         << " assembly_max_stack_depth=" << instanceRootMaxStackDepth
-        << " lod_levels=" << data.lodLevelRoots.size()
+        << " lod_levels=" << part.LevelTopNodes().size()
         << " max_depth=" << data.maxDepth
         << " max_traversal_depth=" << data.maxTraversalDepth
         << " triangle_pages=" << data.trianglePageCount
@@ -922,17 +923,17 @@ static void WriteClusterLODReport(
 
     out << "\nLOD depth summary:\n";
     out << "depth,groups,meshlets,terminal_segments,root_node,root_kind,root_children,root_error,root_lod_radius,range_offset,range_count\n";
-    for (uint32_t depth = 0; depth < static_cast<uint32_t>(data.lodLevelRoots.size()); ++depth) {
-        const uint32_t rootNode = data.lodLevelRoots[depth];
-        const org::clod::ClusterLODNode* root = rootNode < nodes.size() ? &nodes[rootNode] : nullptr;
+    for (uint32_t depth = 0; depth < static_cast<uint32_t>(part.LevelTopNodes().size()); ++depth) {
+        const uint32_t rootNode = part.LevelTopNodes()[depth];
+        const auto root = rootNode < nodes.size() ? std::optional(nodes[rootNode]) : std::nullopt;
         const org::clod::ClusterLODNodeRangeAlloc range = depth < data.lodNodeRanges.size() ? data.lodNodeRanges[depth] : org::clod::ClusterLODNodeRangeAlloc{};
         out << depth << ","
             << groupsByDepth[static_cast<int32_t>(depth)] << ","
             << meshletsByDepth[static_cast<int32_t>(depth)] << ","
             << terminalSegmentsByDepth[static_cast<int32_t>(depth)] << ","
             << rootNode << ","
-            << (root ? NodeKindName(root->range.isGroup) : "missing") << ","
-            << (root && root->range.isGroup == org::clod::CLOD_NODE_INTERNAL ? root->range.countMinusOne + 1u : 0u) << ","
+            << (root ? NodeKindName(root->range.kind) : "missing") << ","
+            << (root && root->range.kind == org::clod::CLOD_NODE_INTERNAL ? root->range.countMinusOne + 1u : 0u) << ","
             << (root ? root->traversalMetric.maxQuadricError : -1.0f) << ","
             << (root ? root->traversalMetric.lodBoundingSphere.w : -1.0f) << ","
             << range.offset << ","
@@ -941,7 +942,7 @@ static void WriteClusterLODReport(
 
     out << "\nTop root children:\n";
     out << "child_index,node_id,kind,child_count,error,lod_x,lod_y,lod_z,lod_radius,cull_x,cull_y,cull_z,cull_radius,owner_group\n";
-    if (!nodes.empty() && nodes[0].range.isGroup == org::clod::CLOD_NODE_INTERNAL) {
+    if (!nodes.empty() && nodes[0].range.kind == org::clod::CLOD_NODE_INTERNAL) {
         const uint32_t childCount = nodes[0].range.countMinusOne + 1u;
         for (uint32_t child = 0; child < childCount; ++child) {
             const uint32_t nodeIndex = nodes[0].range.indexOrOffset + child;
@@ -951,8 +952,8 @@ static void WriteClusterLODReport(
             const org::clod::ClusterLODNode& node = nodes[nodeIndex];
             out << child << ","
                 << nodeIndex << ","
-                << NodeKindName(node.range.isGroup) << ","
-                << (node.range.isGroup == org::clod::CLOD_NODE_INTERNAL ? node.range.countMinusOne + 1u : 0u) << ","
+                << NodeKindName(node.range.kind) << ","
+                << (node.range.kind == org::clod::CLOD_NODE_INTERNAL ? node.range.countMinusOne + 1u : 0u) << ","
                 << node.traversalMetric.maxQuadricError << ","
                 << node.traversalMetric.lodBoundingSphere.x << ","
                 << node.traversalMetric.lodBoundingSphere.y << ","
@@ -962,7 +963,7 @@ static void WriteClusterLODReport(
                 << node.traversalMetric.cullingSphere.y << ","
                 << node.traversalMetric.cullingSphere.z << ","
                 << node.traversalMetric.cullingSphere.w << ","
-                << (node.range.isGroup == org::clod::CLOD_NODE_INTERNAL ? -1 : static_cast<int32_t>(node.range.ownerGroupId)) << "\n";
+                << (node.range.kind == org::clod::CLOD_NODE_INTERNAL ? -1 : static_cast<int32_t>(node.range.ownerGroupId)) << "\n";
         }
     }
 
@@ -1004,8 +1005,8 @@ static void WriteClusterLODReport(
             const int32_t refinedDepth = segment.refinedGroup >= 0 && static_cast<uint32_t>(segment.refinedGroup) < groups.size()
                 ? groups[static_cast<uint32_t>(segment.refinedGroup)].depth
                 : -1;
-            const DirectX::XMFLOAT4 bounds = segmentIndex < data.segmentBounds.size()
-                ? data.segmentBounds[segmentIndex].sphere
+            const DirectX::XMFLOAT4 bounds = segmentIndex < part.SegmentBounds().size()
+                ? part.SegmentBounds()[segmentIndex].sphere
                 : DirectX::XMFLOAT4{};
             out << segmentIndex << ","
                 << groupIndex << ","
@@ -1025,23 +1026,23 @@ static void WriteClusterLODReport(
 
     out << "\nAssembly instances:\n";
     out << "instance,target_root,target_kind,transform,flags,stack_depth,node_refs,translation_x,translation_y,translation_z,bounds_x,bounds_y,bounds_z,bounds_radius\n";
-    std::vector<uint32_t> assemblyNodeRefs(data.assemblyInstances.size(), 0u);
+    std::vector<uint32_t> assemblyNodeRefs(part.Portals().size(), 0u);
     for (const org::clod::ClusterLODNode& node : nodes) {
-        if (node.range.isGroup == org::clod::CLOD_NODE_INSTANCE_ROOT && node.range.indexOrOffset < assemblyNodeRefs.size()) {
+        if (node.range.kind == org::clod::CLOD_NODE_PORTAL && node.range.indexOrOffset < assemblyNodeRefs.size()) {
             assemblyNodeRefs[node.range.indexOrOffset]++;
         }
     }
-    for (uint32_t instanceIndex = 0; instanceIndex < static_cast<uint32_t>(data.assemblyInstances.size()); ++instanceIndex) {
-        const org::clod::ClusterLODAssemblyInstance& instance = data.assemblyInstances[instanceIndex];
-        const org::clod::ClusterLODNode* target = instance.targetRootNode < nodes.size() ? &nodes[instance.targetRootNode] : nullptr;
-        const org::clod::ClusterLODAssemblyTransform* transform =
+    for (uint32_t instanceIndex = 0; instanceIndex < static_cast<uint32_t>(part.Portals().size()); ++instanceIndex) {
+        const org::clod::ClusterLODAssemblyInstance& instance = part.Portals()[instanceIndex];
+        const auto target = instance.targetNode < nodes.size() ? std::optional(nodes[instance.targetNode]) : std::nullopt;
+        const auto transform =
             instance.transformIndex != org::clod::CLOD_ASSEMBLY_TRANSFORM_SENTINEL &&
-                instance.transformIndex < data.assemblyTransforms.size()
-            ? &data.assemblyTransforms[instance.transformIndex]
-            : nullptr;
+                instance.transformIndex < part.Transforms().size()
+            ? std::optional(part.Transforms()[instance.transformIndex])
+            : std::nullopt;
         out << instanceIndex << ","
-            << instance.targetRootNode << ","
-            << (target ? NodeKindName(target->range.isGroup) : "missing") << ","
+            << instance.targetNode << ","
+            << (target ? NodeKindName(target->range.kind) : "missing") << ","
             << (instance.transformIndex == org::clod::CLOD_ASSEMBLY_TRANSFORM_SENTINEL ? -1 : static_cast<int32_t>(instance.transformIndex)) << ",0x"
             << std::hex << instance.flags << std::dec << ","
             << instance.stackDepth << ","
@@ -1057,8 +1058,8 @@ static void WriteClusterLODReport(
 
     out << "\nAssembly transforms (first 128):\n";
     out << "transform,row0_x,row0_y,row0_z,row0_w,row1_x,row1_y,row1_z,row1_w,row2_x,row2_y,row2_z,row2_w\n";
-    for (uint32_t transformIndex = 0; transformIndex < static_cast<uint32_t>(data.assemblyTransforms.size()) && transformIndex < 128u; ++transformIndex) {
-        const org::clod::ClusterLODAssemblyTransform& transform = data.assemblyTransforms[transformIndex];
+    for (uint32_t transformIndex = 0; transformIndex < static_cast<uint32_t>(part.Transforms().size()) && transformIndex < 128u; ++transformIndex) {
+        const org::clod::ClusterLODAssemblyTransform& transform = part.Transforms()[transformIndex];
         out << transformIndex << ","
             << transform.row0.x << "," << transform.row0.y << "," << transform.row0.z << "," << transform.row0.w << ","
             << transform.row1.x << "," << transform.row1.y << "," << transform.row1.z << "," << transform.row1.w << ","
@@ -1220,7 +1221,7 @@ static bool WriteBuildManifest(const fs::path& manifestPath, const std::vector<M
             { "container_path", opened.containerPath.string() },
             { "metadata_bytes", fs::file_size(it->path(), sizeError) },
             { "container_bytes", fs::file_size(opened.containerPath, sizeError) },
-            { "groups", prebuilt.groups.size() },
+            { "groups", org::clod::CLodPartView(prebuilt).Groups().size() },
             { "triangle_pages", prebuilt.trianglePageCount },
             { "voxel_pages", prebuilt.voxelPageCount },
         });
