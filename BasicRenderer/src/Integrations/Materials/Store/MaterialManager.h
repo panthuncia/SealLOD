@@ -135,6 +135,10 @@ public:
 		std::function<void(std::size_t)> done);
 	// Materials whose drawn shape follows time or changed, by material id (BrMaterialShapes.h). Its State is taken by one reader.
 	std::shared_ptr<br::render::BrMaterialShapes> MaterialShapes() const { return m_materialShapes; }
+	// Called from a commit when they changed, with the displacement bound of every material row that displaces, object units; palettes'
+	// displacement rows included (AcquirePaletteDisplacementRow). Null: none. Returns once a running call has.
+	using DisplacementBoundsObserver = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
+	void SetDisplacementBoundsObserver(DisplacementBoundsObserver observer);
 	// The post of the material program storage a published state names (0: none).
 	std::uint64_t ProgramStoragePost(const br::render::PublishedRendererState* state) const;
 	// Any thread: sets (binding) or clears (null) the overlay opt-in of each object (its stable scene id, with the material ids
@@ -260,6 +264,8 @@ private:
 	std::unique_ptr<br::render::BrMaterialProgramTable> m_programTable;
 	std::shared_ptr<br::render::BrMaterialShapes> m_materialShapes = std::make_shared<br::render::BrMaterialShapes>();
 	void PublishMaterialShapes(br::render::MaterialShapeChanges changes); // by material row
+	std::mutex m_displacementBoundsObserverMutex;
+	DisplacementBoundsObserver m_displacementBoundsObserver;
 	// Content programs (acceptance domain): generated sources by program hash, and what the conversions met.
 	std::unordered_map<uint64_t, org::materials::graph::GeneratedProgram> m_contentSources;
 	struct ContentProgramStats {

@@ -21,6 +21,7 @@
 #include <BasicRenderer/Streaming/GeometryRequests.h>
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include <ORGClusterLOD/Runtime/CLodGeometryStore.h>
+#include "Integrations/CLod/BrTemplateDisplacement.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
@@ -106,9 +107,6 @@ public:
 	// it; otherwise the triangle branch's. The streaming system sets this (CLodStreamingSystem::SetActiveBranches).
 	void SetCLodActiveBranches(uint32_t branches) noexcept { m_store->SetCLodActiveBranches(branches); }
 	uint32_t GetCLodActiveBranches() const noexcept { return m_store->GetCLodActiveBranches(); }
-	// Patch a single group's error field in the GPU groups buffer.
-	// Used by the streaming system to override error for residency transitions.
-	void PatchCLodGroupError(uint32_t groupGlobalIndex, float error) { m_store->PatchCLodGroupError(groupGlobalIndex, error); }
 	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const { return m_store->GetCLodStreamingDebugStats(); }
 	// False when the group isn't resident right now. Takes no lock that publication holds.
 	bool GetCLodRayTracingGroup(uint32_t groupGlobalIndex, org::clod::CLodRayTracingGroupLookup& out) const { return m_store->GetCLodRayTracingGroup(groupGlobalIndex, out); }
@@ -150,6 +148,14 @@ public:
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) { m_store->SetCLodStreamingWakeFunction(std::move(fn)); }
 	uint64_t GetActiveMeshletCount() const { return m_store->GetActiveMeshletCount(); }
 
+	// The displacement bound of every material row that displaces, object units (MaterialManager::SetDisplacementBoundsObserver). Writes
+	// the template rows it changes; true when there were any, and a geometry state has to publish them. Any thread.
+	bool SetMaterialDisplacementBounds(std::span<const std::pair<uint32_t, float>> bounds);
+	// A template's displacement bound now, object units (CLodMeshTemplate::displacementBound). It changes with the material. Any thread.
+	float TemplateDisplacementBound(uint32_t meshTemplateIndex) const;
+	// By skinning slot, the largest bound of the templates that use it; null when none displaces. Another list when one changes. Any thread.
+	std::shared_ptr<const std::vector<float>> SkinDisplacementBounds() const;
+
 	void UpdatePerMeshBuffer(std::unique_ptr<org::BufferView>& view, PerMeshCB& data);
 	void UpdatePerMeshInstanceBuffer(std::unique_ptr<org::BufferView>& view, PerMeshInstanceCB& data);
 	std::unique_ptr<org::BufferView> AllocatePerMeshOverrideBuffer(const PerMeshCB& data);
@@ -186,6 +192,14 @@ private:
 	std::unordered_map<std::string, uint32_t> m_materialPaletteRows; // palette bytes -> first row
 	std::vector<std::unique_ptr<org::BufferView>> m_materialPaletteViews;
 	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette, uint32_t displacementRow);
+
+	// Held while a template row is written after its registration, so that no write puts an older bound back. No lock is taken under
+	// it but the buffers'.
+	mutable std::mutex m_templateDisplacementMutex;
+	br::render::BrTemplateDisplacement m_templateDisplacement;
+	// The material row that a record (a row of m_perMeshBuffers) names.
+	void NoteMaterialRecord(uint32_t record, uint32_t materialRow);
+	void WriteTemplateRowsLocked(const br::render::BrTemplateDisplacement::ChangedRows& rows);
 
 	// A dynamic instance's template row, by instance (the store streams its mesh for it).
 	std::unordered_map<const MeshInstance*, uint32_t> m_clodStreamingInstanceIndexByPtr;

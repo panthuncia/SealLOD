@@ -882,9 +882,8 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
                 // scheduled by the renderer after the preceding update.
                 dst.remove<Components::RenderTransformNeedsConvergence>();
                 dst.add<Components::RenderTransformUpdated>();
-            } else if (!dst.has<Components::RenderTransformNeedsConvergence>()) {
-                dst.remove<Components::RenderTransformUpdated>();
             }
+            // Otherwise a tag that is still there is of a transform no drawn frame has converged yet, and it stays.
 
             if (isNew || meshChanged) {
                 const auto* instanceTransforms = renderable.hasInstanceTransforms ? &renderable.instanceTransforms : nullptr;

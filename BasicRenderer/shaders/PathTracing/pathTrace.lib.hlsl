@@ -23,6 +23,8 @@
 // and PathTraceProgramSlots keeps every name their host reads in it.
 #define LIGHTING_SLAB_SURFACES 1
 #define SLAB_LIGHTING_NO_STORAGE 1
+// What crosses a thin sheet alone without scattering goes straight on (PathTracePassStraight, and the shadow rays): its lobe leaves it out.
+#define SLAB_SURFACE_STRAIGHT_THROUGH_APART 1
 #if !defined(PATH_TRACE_PROGRAM)
 #define MATERIALS_FORM_MAX_CLOSURES 3
 #endif
@@ -859,10 +861,12 @@ void PathTraceRayGen()
             // table only so a radiance group's index keeps its meaning.
             // 3: RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS | RAYQUERY_FLAG_ALLOW_CLUSTERED_GEOMETRY.
             // A blended hit (D166) passes its uncovered share: what its covered share transmits is the closest hit's to sample, as
-            // for every other transmitting surface (OP10.9), so the shadow ray does not count it.
+            // for every other transmitting surface (OP10.9), so the shadow ray does not count it. A thin sheet's unscattered light keeps its
+            // direction, so the light sample finds it too: the shadow ray carries it, and the path that goes straight on
+            // (PathTracePassStraight) shares it by the density of the last scattering.
             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 3> shadowQuery;
             shadowQuery.TraceRayInline(scene, shadowOmmFlags, 0xFFu, shadowRay);
-            float shadowThrough = 1.0f;
+            float3 shadowThrough = 1.0f.xxx;
             while (shadowQuery.Proceed()) {
                 if (shadowQuery.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
@@ -874,9 +878,10 @@ void PathTraceRayGen()
                         shadowQuery.CandidateInstanceIndex(), shadowQuery.CandidateClusterID(), shadowQuery.CandidatePrimitiveIndex(),
                         shadowQuery.CandidateTriangleBarycentrics(), shadowRay.Direction, shadowQuery.CandidateTriangleRayT(), pixelSpread);
                     if (through.translucent) {
-                        shadowThrough *= 1.0f - through.translucency.opacity;
+                        shadowThrough *= through.translucency.straight ? CLodRtTranslucencyThrough(through.translucency)
+                            : (1.0f - through.translucency.opacity).xxx;
                     }
-                    if (through.translucent ? shadowThrough <= 0.0f : !through.transparent) {
+                    if (through.translucent ? all(shadowThrough <= 0.0f) : !through.transparent) {
                         shadowQuery.CommitNonOpaqueTriangleHit();
                     }
                 }
@@ -1145,11 +1150,40 @@ void PathTraceWritePrimarySurface(uint2 pixel, float2 motionVector, float3 world
     }
 }
 
+// 1 in a program with a thin sheet alone (materialKernel.hlsli): its hits also go straight on (PathTracePassStraight).
+#if defined(PATH_TRACE_PROGRAM) && SLAB_SURFACE_TRANSMISSION
+#if MATERIALS_KERNEL_THIN_SHEETS
+#define PATH_TRACE_SHEETS 1
+#endif
+#endif
+#ifndef PATH_TRACE_SHEETS
+#define PATH_TRACE_SHEETS 0
+#endif
+
+#if PATH_TRACE_SHEETS
+static bool g_pathTraceWentStraight = false; // this hit's next ray goes straight on
+// The next ray goes on through a thin sheet as it came, `weight` of it left. It keeps the last scattering's density, which a miss
+// weighs against that vertex's light sample: the shadow ray crosses the sheet too. Where it does not (shadowed: the row's rays stop at
+// the surface), the path alone finds the light, so its density outweighs the sample's. It takes no bounce while crossings are left.
+void PathTracePassStraight(inout PathTracePayload payload, float3 weight, float3 rayDirection, float t, float coneWidth, bool shadowed,
+    bool freeCrossing, uint closedWallEvent)
+{
+    g_pathTraceWentStraight = true;
+    payload.hitT = t;
+    payload.weight = weight;
+    payload.bsdfPdf = shadowed && payload.bsdfPdf > 0.0f ? 1.0e30f : payload.bsdfPdf;
+    payload.nextDirection = PathTracePackDirection(rayDirection);
+    payload.interiorEvent |= PATH_TRACE_INTERIOR_THIN | closedWallEvent | (freeCrossing ? PATH_TRACE_INTERIOR_FREE : 0u);
+    payload.coneWidth = coneWidth;
+}
+#endif
+
 // A hit's form shaded: the primary hit's guides, its emission, one light sample (with the shadow ray ray generation traces) and
 // one BSDF sample for the next ray. Both kinds of closest hit end here. motionVector is the primary hit's; lobeSpread is what the
-// sampled lobe adds to the cone's spread. Returns the light sample, for the pixel watch.
+// sampled lobe adds to the cone's spread. sheetsShadowed: shadow rays stop at the material's thin sheets. Returns the light sample, for
+// the pixel watch.
 PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfContext context, float3 position, float t, float3 rayDirection,
-    float3 geometricNormalWS, float2 motionVector, float coneWidth, float lobeSpread, uint closedWallEvent)
+    float3 geometricNormalWS, float2 motionVector, float coneWidth, float lobeSpread, uint closedWallEvent, bool sheetsShadowed)
 {
     const bool isPrimary = payload.bounce == 0u;
     if (isPrimary) {
@@ -1184,6 +1218,22 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     payload.interiorEvent = 0u;
 #endif
 
+    // The share of the hits that go straight on, by luminance against what the lobes scatter; the lobes take the rest.
+    float straightProbability = 0.0f;
+#if PATH_TRACE_SHEETS
+    const float3 straight = MaterialsLightingSheetsThrough(context.lit, context.viewDir);
+    const float straightLuminance = PathTraceLuminance(straight);
+    [branch]
+    if (straightLuminance > 0.0f) {
+        const SlabSurfaceResponse scattered = PathBsdfDirectionalAlbedo(context);
+        const bool lobes = any(context.lobeProbabilities > 0.0f);
+        const float scatteredLuminance = lobes ? max(PathTraceLuminance(scattered.specular + scattered.diffuse + scattered.transmission), 0.0f) : 0.0f;
+        straightProbability = straightLuminance / (straightLuminance + scatteredLuminance);
+    }
+    const bool goesStraight = straightProbability > 0.0f && PathRngNext1(rng) < straightProbability;
+    const bool straightFree = freeCrossings < PATH_TRACE_MAX_FREE_CROSSINGS;
+#endif
+
     // A form with no lobe to sample (glTF's unlit program: every BSDF input a literal zero) ends its path here, with its emission
     // and nothing else: it reflects no light, so the light sample would add nothing either. A workaround (OP10.5, W197; D140 for
     // the cause): with the transmission lobe compiled in, that program's closest hit hung the GPU (DXGI device hung, inside
@@ -1191,6 +1241,13 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     [branch]
     if (all(context.lobeProbabilities == 0.0f)) {
         payload.hitT = -1.0f;
+#if PATH_TRACE_SHEETS
+        if (goesStraight) {
+            PathTracePassStraight(payload, straight / straightProbability, rayDirection, t, coneWidth, sheetsShadowed, straightFree, closedWallEvent);
+        }
+        payload.rngState = rng.state;
+        payload.rngIncrement = rng.increment;
+#endif
         return (PathLightSample)0;
     }
     const bool environmentLit = (CLOD_RT_PT_FLAGS & CLOD_RT_PT_FLAG_SUN_ONLY) == 0u;
@@ -1207,7 +1264,7 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         rayFindsLight = rayFindsLight || freeInside || (freeThrough && dot(facingNormal, light.direction) < 0.0f);
 #endif
         if (light.lightPdf > 0.0f && rayFindsLight) {
-            misWeight = light.lightPdf / (light.lightPdf + PathBsdfPdf(context, light.direction));
+            misWeight = light.lightPdf / (light.lightPdf + (1.0f - straightProbability) * PathBsdfPdf(context, light.direction));
         }
         const float3 unoccluded = PathBsdfEval(context, light.direction) * light.radiance / light.pdf * misWeight;
         if (any(unoccluded > 0.0f)) {
@@ -1220,13 +1277,22 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
         }
     }
 
+#if PATH_TRACE_SHEETS
+    [branch]
+    if (goesStraight) {
+        PathTracePassStraight(payload, straight / straightProbability, rayDirection, t, coneWidth, sheetsShadowed, straightFree, closedWallEvent);
+        payload.rngState = rng.state;
+        payload.rngIncrement = rng.increment;
+        return light;
+    }
+#endif
     float3 nextDirection;
     float pdf;
     float3 weight;
     if (PathBsdfSample(context, rng, nextDirection, pdf, weight)) {
         payload.hitT = t;
-        payload.bsdfPdf = pdf;
-        payload.weight = weight;
+        payload.bsdfPdf = pdf * (1.0f - straightProbability);
+        payload.weight = weight / (1.0f - straightProbability);
         payload.nextDirection = PathTracePackDirection(nextDirection);
 #if SLAB_SURFACE_TRANSMISSION
         if (freeInside || (freeThrough && dot(facingNormal, nextDirection) < 0.0f)) {
@@ -1526,10 +1592,11 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
 #endif
     // A single-sided material's wall closes its mesh (PATH_TRACE_INTERIOR_THIN): crossing it at a front face enters, at a back face
     // leaves. By the hit's face: a back face's geometric normal is turned to the ray.
-    const bool closedWall = (ClodHostLoadCoverage(ClodHostRasterMaterial(hit.materialSlot)).rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) == 0u;
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(ClodHostRasterMaterial(hit.materialSlot));
+    const bool closedWall = (coverage.rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) == 0u;
     const uint closedWallEvent = !closedWall ? 0u : (HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE ? PATH_TRACE_INTERIOR_ENTER : PATH_TRACE_INTERIOR_EXIT);
     const PathLightSample light = PathTraceShadeForm(payload, context, position, t, rayDirection, hit.geometricNormalWS, hit.motionVector, coneWidth,
-        context.guideRoughness * context.guideRoughness, closedWallEvent);
+        context.guideRoughness * context.guideRoughness, closedWallEvent, coverage.rayTransmission.w != 2.0f);
 #if SLAB_SURFACE_TRANSMISSION
     payload.weight *= spectralWeight;
     payload.unoccluded *= spectralWeight;
@@ -1551,6 +1618,9 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
             payload.unoccluded = 0.0f.xxx;
         }
         const uint crossing = PATH_TRACE_INTERIOR_ENTER | PATH_TRACE_INTERIOR_EXIT | PATH_TRACE_INTERIOR_THIN;
+#if PATH_TRACE_SHEETS
+        if (!g_pathTraceWentStraight)
+#endif
         payload.interiorEvent = (payload.interiorEvent & crossing) != 0u ? PATH_TRACE_INTERIOR_SUBSURFACE : 0u;
         payload.medium = subsurfaceWords;
         // The walk starts just under the surface: the 2 cm of an ordinary crossing would skip a millimetre medium's near-surface

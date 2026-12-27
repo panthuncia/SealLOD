@@ -189,8 +189,19 @@ namespace br::textures
 	[[nodiscard]] bool IsProvidedPassthrough(const TextureRequest& request);
 
 	// Writes a pipeline texture's processed cache entry on the calling thread, with no GPU and no running
-	// pipeline, so offline tools can finish a cache the renderer then reads as a hit. Throws on failure.
+	// pipeline, so offline tools can finish a cache the renderer then reads as a hit. An entry that is there is tested
+	// against its checksum first, unless an earlier run did (BR_TEXTURE_CACHE_FULL_CHECK=1: regardless), and a damaged one is
+	// built again. Throws on failure.
 	TextureConditionResult ConditionTextureOnCpu(const std::shared_ptr<TextureAsset>& texture);
+	// Tests every file of the processed cache in the same way and removes the damaged ones, so the next launch that wants them
+	// builds them again. For offline tools that request no textures themselves. Nothing may be writing to the cache meanwhile.
+	struct TextureCacheCheck
+	{
+		std::size_t files = 0;
+		std::size_t read = 0;  // the others were unchanged since an earlier check
+		std::size_t damaged = 0;
+	};
+	TextureCacheCheck CheckTextureCache();
 	// A pipeline texture's pixels as the renderer streams them, every mip on the CPU: its processed cache entry,
 	// conditioned on the calling thread first when it's missing (ConditionTextureOnCpu). A LoadOnly texture is its
 	// decoded source, with the mips generated on the CPU. For offline consumers that must see what the device samples

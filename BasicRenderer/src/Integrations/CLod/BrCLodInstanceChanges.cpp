@@ -9,6 +9,7 @@
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "Scene/ECS/RendererECSManager.h"
+#include "Scene/Objects/StaticShadowBounds.h"
 
 namespace br::render {
 
@@ -121,6 +122,68 @@ namespace br::render {
 		std::erase_if(m_departed, [&](const Departed& departed) { return !publishedDrawSet || *publishedDrawSet >= departed.drawSetSequence; });
 	}
 
+	void BrCLodInstanceChanges::NoteStaticCasters(std::vector<DirectX::XMFLOAT4> spheres, std::uint64_t drawSetSequence,
+		std::uint64_t listRevision) {
+		if (spheres.empty() || !m_departures.invalidations) return;
+		StaticChange change;
+		change.load = listRevision != 0 && spheres.size() > kLoadSpheres;
+		MergeShadowBounds(spheres, kMaxStaticSpheres);
+		change.spheres = std::move(spheres);
+		change.drawSetSequence = drawSetSequence;
+		change.listRevision = listRevision;
+		std::scoped_lock lock(m_staticMutex);
+		if (m_staticChanges.size() < kMaxStaticChanges) {
+			m_staticChanges.push_back(std::move(change));
+			return;
+		}
+		StaticChange& last = m_staticChanges.back();
+		last.spheres.insert(last.spheres.end(), change.spheres.begin(), change.spheres.end());
+		MergeShadowBounds(last.spheres, kMaxStaticSpheres);
+		last.drawSetSequence = (std::max)(last.drawSetSequence, change.drawSetSequence);
+		last.listRevision = (std::max)(last.listRevision, change.listRevision);
+		last.load = last.load || change.load;
+	}
+
+	void BrCLodInstanceChanges::EnqueueStaticChanges(std::optional<std::uint64_t> publishedDrawSet,
+		const std::optional<PublishedLists>& publishedLists) {
+		std::vector<DirectX::XMFLOAT4> spheres;
+		{
+			std::scoped_lock lock(m_staticMutex);
+			if (m_staticChanges.empty()) return;
+			const auto drawn = [&](const StaticChange& change) {
+				return (!publishedDrawSet || *publishedDrawSet >= change.drawSetSequence) &&
+					(change.listRevision == 0 || (publishedLists && publishedLists->revision >= change.listRevision));
+			};
+			bool loadDrawn = false, moreArrives = false;
+			for (const StaticChange& change : m_staticChanges) {
+				if (change.listRevision == 0) continue;
+				if (!drawn(change)) moreArrives = true;
+				else if (change.load) loadDrawn = true;
+			}
+			const bool hold = loadDrawn && moreArrives && m_loadHoldFrames < kMaxLoadHoldFrames;
+			m_loadHoldFrames = hold ? m_loadHoldFrames + 1 : 0;
+			std::vector<StaticChange> waiting;
+			for (StaticChange& change : m_staticChanges) {
+				if (drawn(change) && !(hold && change.load)) {
+					spheres.insert(spheres.end(), change.spheres.begin(), change.spheres.end());
+					if (change.listRevision == 0 || publishedLists->complete) continue;
+					// Some of the arrivals may be past where culling stops: again with the next lists.
+					change.listRevision = publishedLists->revision + 1;
+				}
+				waiting.push_back(std::move(change));
+			}
+			m_staticChanges = std::move(waiting);
+		}
+		MergeShadowBounds(spheres, kMaxStaticSpheres);
+		for (const auto& sphere : spheres) {
+			org::vsm::InvalidationBounds bounds;
+			bounds.center = { sphere.x, sphere.y, sphere.z };
+			bounds.radius = sphere.w;
+			// Past its capacity the queue invalidates every page.
+			if (!m_departures.invalidations->Enqueue(bounds)) break;
+		}
+	}
+
 	float BrCLodInstanceChanges::BoundsPadding(flecs::entity entity) const {
 		float padding = 0.0f;
 		if (m_shapeState.displacing.empty()) return padding;
@@ -212,7 +275,8 @@ namespace br::render {
 	}
 
 	void BrCLodInstanceChanges::BeginFrame(std::optional<std::uint64_t> publishedWriteSequence, const MaterialFrame& materials,
-		std::optional<std::uint64_t> publishedDrawSet) {
+		std::optional<std::uint64_t> publishedDrawSet, std::optional<PublishedLists> publishedLists) {
+		if (m_departures.invalidations) EnqueueStaticChanges(publishedDrawSet, publishedLists);
 		if (!m_query || !m_writeSequence) return;
 		std::scoped_lock lock(m_mutex);
 		if (m_departures.invalidations) EnqueueDepartures(publishedDrawSet);

@@ -27,6 +27,10 @@ namespace br::textures
 	// The full description (every mip) recorded in a conditioned cache file's header.
 	std::optional<org::TextureDescription> ReadConditionedCacheDescription(const std::wstring& path);
 
+	// A Processed texture's cache entry read whole on the CPU. A missing or damaged entry is processed again on the calling
+	// thread, the CPU standing in for the GPU's BC7, and written. Throws when neither works.
+	std::shared_ptr<TextureSourceData> ReadCacheOnCpu(const TextureAsset& texture, const std::string& reason);
+
 	// Starts a DirectStorage upload of the mip window from topMip down out of a conditioned
 	// cache file; null when DirectStorage cannot serve it. Poll its state; Uploading
 	// completes through DirectStorageManager::PollRequest.

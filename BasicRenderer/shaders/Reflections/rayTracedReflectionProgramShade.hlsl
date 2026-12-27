@@ -9,6 +9,9 @@
 #define MATERIALS_FORM_MAX_CLOSURES 4
 // The shadow map only has pages for what the camera sees; the sun is shadowed by a ray instead.
 #define LIGHTING_NO_VIRTUAL_SHADOW_MAPS 1
+// A reflection ray passes a thin sheet alone with the share that crosses it unscattered (CLodRtThroughPasses): a taken hit's lobe
+// leaves that light out.
+#define SLAB_SURFACE_STRAIGHT_THROUGH_APART 1
 // The ray traced subsurface pass adds nothing to a hit: it shades its subsurface's local fallback.
 #define FORM_SURFACE_SUBSURFACE_LOCAL 1
 

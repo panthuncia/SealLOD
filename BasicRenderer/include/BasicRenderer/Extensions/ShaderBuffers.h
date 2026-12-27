@@ -362,6 +362,7 @@ struct PerMaterialCoverageCB {
     DirectX::XMUINT4 read1 = { 0u, 0u, 0u, 0u };
     // CLOD_RASTER_FLAG_RAY_TRANSLUCENT rows (D166, D168): what a ray crossing the covered surface keeps per face (rgb; 0 for a
     // blended surface that does not transmit), w 1 when it is thick, and then its volume's absorption sigma_a (1/m).
+    // w 2: a thin sheet's unscattered light, and then its optical thickness and, in w, its loss toward grazing angles.
     DirectX::XMFLOAT4 rayTransmission = { 0.0f, 0.0f, 0.0f, 0.0f };
     DirectX::XMFLOAT4 rayAbsorption = { 0.0f, 0.0f, 0.0f, 0.0f };
 };

@@ -15,6 +15,7 @@
 #include "BasicRenderer/Pipeline/MeshDrawWorkload.h"
 #include "Scene/Objects/IndirectStateArtifacts.h"
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
+#include "Scene/Objects/StaticShadowBounds.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
@@ -374,6 +375,47 @@ void ForEachActiveDrawSetRemoval(
 	}
 }
 
+// The spheres a group's payload keeps: enough to tell the ends of a cell apart, few enough to keep for every resident group.
+constexpr std::size_t kShadowSpheresPerGroup = 8;
+
+// Fills in what a group casts shadows with (StaticObjectRemovalPayload::shadowSpheres). templateSphere gives a mesh template's
+// object-space sphere.
+template <class TemplateSphere>
+void CollectGroupShadowSpheres(const br::render::PreparedStaticGroupInfo& group, TemplateSphere&& templateSphere,
+	br::render::StaticObjectRemovalPayload& payload)
+{
+	static const RenderPhase shadowPhase(Engine::Primary::ShadowMapsPass);
+	const auto workloadKeys = group.UniqueWorkloadKeys();
+	const auto routeIndices = group.WorkloadRouteIndices();
+	const auto routeRanges = group.WorkloadRouteRanges();
+	const auto meshTemplates = group.MeshTemplates();
+	std::vector<DirectX::XMFLOAT4> objectSpheres;
+	for (std::size_t i = 0; i < meshTemplates.size() && i < routeRanges.size(); ++i) {
+		const auto routes = routeIndices.subspan(routeRanges[i].first, routeRanges[i].count);
+		if (std::ranges::none_of(routes, [&](const std::uint32_t route) {
+				return route < workloadKeys.size() && workloadKeys[route].renderPhase == shadowPhase;
+			})) continue;
+		objectSpheres.push_back(templateSphere(meshTemplates[i]));
+		payload.shadowMeshTemplates.push_back(meshTemplates[i].meshTemplateIndex);
+	}
+	if (objectSpheres.empty()) return;
+	const DirectX::XMFLOAT4 objectSphere = br::render::EnclosingSphere(objectSpheres);
+	for (const PerObjectCB& object : group.PerObjectRows()) {
+		if ((object.objectFlags & OBJECT_FLAG_SKIP_SHADOW_PASS) != 0u) continue;
+		const DirectX::XMMATRIX& model = object.modelMatrix;
+		const float scale = std::sqrt((std::max)({ DirectX::XMVectorGetX(DirectX::XMVector3LengthSq(model.r[0])),
+			DirectX::XMVectorGetX(DirectX::XMVector3LengthSq(model.r[1])), DirectX::XMVectorGetX(DirectX::XMVector3LengthSq(model.r[2])) }));
+		DirectX::XMFLOAT4 sphere{};
+		DirectX::XMStoreFloat4(&sphere, DirectX::XMVector3Transform(
+			DirectX::XMVectorSet(objectSphere.x, objectSphere.y, objectSphere.z, 1.0f), model));
+		sphere.w = objectSphere.w * scale;
+		payload.shadowSpheres.push_back(sphere);
+		payload.shadowMaxScale = (std::max)(payload.shadowMaxScale, scale);
+	}
+	br::render::MergeShadowBounds(payload.shadowSpheres, kShadowSpheresPerGroup);
+	payload.shadowSpheres.shrink_to_fit();
+}
+
 size_t CapacityHintBytes(size_t rows, size_t stride, size_t minimumHeadroomBytes) {
 	if (rows == 0 || stride == 0) {
 		return 0;
@@ -531,6 +573,11 @@ std::uint64_t ObjectManager::SealDesiredBufferStateLocked() {
 void ObjectManager::SetGeometryCoverageSource(std::function<std::uint64_t()> source) {
 	std::lock_guard mutationLock(m_staticPublicationMutationMutex);
 	m_geometryCoverageSource = std::move(source);
+}
+
+void ObjectManager::RequireGeometryCoverage() {
+	std::lock_guard mutationLock(m_staticPublicationMutationMutex);
+	RecordGeometryRequirementLocked();
 }
 
 void ObjectManager::RecordGeometryRequirementLocked() {
@@ -1550,6 +1597,34 @@ void ObjectManager::SetActiveDrawSetMutationCallback(ActiveDrawSetMutationCallba
 	}
 }
 
+void ObjectManager::SetStaticShadowChangeCallback(StaticShadowChangeCallback callback, std::function<float(std::uint32_t)> displacementBound) {
+	std::lock_guard mutationLock(m_staticPublicationMutationMutex);
+	m_staticShadowChangeCallback = std::move(callback);
+	m_templateDisplacementBound = std::move(displacementBound);
+}
+
+void ObjectManager::CollectStaticShadowsLocked(const br::render::StaticObjectRemovalPayload& payload, StaticShadowChange& change) const {
+	if (!m_staticShadowChangeCallback || payload.shadowSpheres.empty()) return;
+	float displacement = 0.0f;
+	if (m_templateDisplacementBound) {
+		for (const auto meshTemplate : payload.shadowMeshTemplates) {
+			const auto [found, inserted] = change.displacement.try_emplace(meshTemplate, 0.0f);
+			if (inserted) found->second = m_templateDisplacementBound(meshTemplate);
+			displacement = (std::max)(displacement, found->second);
+		}
+	}
+	for (auto sphere : payload.shadowSpheres) {
+		sphere.w += displacement * payload.shadowMaxScale;
+		change.spheres.push_back(sphere);
+	}
+}
+
+void ObjectManager::ReportStaticShadowsLocked(StaticShadowChange& change, bool arrived) {
+	if (m_staticShadowChangeCallback && !change.spheres.empty())
+		m_staticShadowChangeCallback(std::move(change.spheres), DrawSetWriteSequence(), arrived);
+	change.spheres.clear();
+}
+
 std::uint32_t ObjectManager::ActivateDrawRecordCPU(std::uint32_t drawRecordIndex) {
 	if (drawRecordIndex >= m_drawRecordVisibilityGenerations.size()) {
 		m_drawRecordVisibilityGenerations.resize(static_cast<std::size_t>(drawRecordIndex) + 1u, 0u);
@@ -1838,6 +1913,12 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 	}
 	auto perObjectViews = m_perObjectBuffers->AddDataBatch(perObjectCBs.data(), perObjectCBs.size(), sizeof(PerObjectCB));
 	auto instanceTransformViews = m_perInstanceTransformBuffers->AddDataBatch(perObjectCBs.data(), perObjectCBs.size(), sizeof(PerInstanceTransformCB));
+	const std::array rowViews{ &perObjectViews, &instanceTransformViews, &normalMatrixViews }; // in the order of kMovedRowVariants
+	for (std::size_t i = 0; i < rowViews.size(); ++i) {
+		const auto sequence = MovedRowBuffer(i)->VersionedGraphWriteSequence();
+		for (const auto& view : *rowViews[i])
+			if (view) m_movedRows[i].Allocated(view->GetOffset() / m_movedRows[i].Stride(), sequence);
+	}
 
 	std::vector<InstanceDrawRecordCB> drawRecords;
 	std::vector<PendingDrawRecord> pendingDrawRecords;
@@ -2615,6 +2696,13 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 			}
 		}
 		for (auto& type : skinnedTypes) type.bounds = FitBoundingSpheres(type.components);
+		CollectGroupShadowSpheres(group, [&](const br::render::PreparedStaticMeshTemplateRef& meshTemplate) {
+			// As culling bounds it: a skinned assembly by the sphere and scale of its type, anything else by its own.
+			const auto type = std::ranges::find(skinnedTypes, meshTemplate.skinnedAssemblyTypeSlot, &TypeBounds::slot);
+			auto sphere = type != skinnedTypes.end() ? type->bounds.sphere : meshTemplate.skinnedAssemblyBounds.sphere;
+			sphere.w *= (std::max)(type != skinnedTypes.end() ? type->scale : meshTemplate.skinnedBoundsScale, 1.0f);
+			return sphere;
+		}, removalPayload);
 		for (const auto& type : skinnedTypes) {
 			for (std::uint32_t transformIndex = 0; transformIndex < transformCount; ++transformIndex) {
 				br::render::MaterializedStaticImportTransaction::PendingSkinnedAssemblyPlacement pending{};
@@ -2701,6 +2789,9 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 			payload.sharedActiveDrawSetRemovals = routePayload.sharedActiveDrawSetRemovals;
 			payload.firstActiveDrawSetRemovalRange = routePayload.firstActiveDrawSetRemovalRange;
 			payload.activeDrawSetRemovalRangeCount = routePayload.activeDrawSetRemovalRangeCount;
+			payload.shadowSpheres = routePayload.shadowSpheres;
+			payload.shadowMeshTemplates = routePayload.shadowMeshTemplates;
+			payload.shadowMaxScale = routePayload.shadowMaxScale;
 			transaction.removalPayloads[groupIndex] = std::move(payload);
 		}
 	}
@@ -2974,11 +3065,14 @@ br::render::StaticImportPublishResult ObjectManager::PublishStaticImportTransact
 	{
 		ZoneScopedN("ObjectManager::PublishStaticImportTransaction::FinalizeResult");
 		result.groupsImported = 0;
+		StaticShadowChange shadows;
 		for (const auto& payload : transaction.removalPayloads) {
 			if (!payload.drawRecordIndices.empty()) {
 				++result.groupsImported;
+				CollectStaticShadowsLocked(payload, shadows);
 			}
 		}
+		ReportStaticShadowsLocked(shadows, true);
 		result.drawInfos = std::move(transaction.drawInfos);
 		result.removalPayloads = std::move(transaction.removalPayloads);
 	}
@@ -3098,6 +3192,7 @@ br::render::StaticImportBulkPublishResult ObjectManager::PublishStaticImportTran
 	{
 		ZoneScopedN("ObjectManager::PublishStaticImportTransactionsBulk::FinalizeResult");
 		result.transactions.reserve(transactions.size());
+		StaticShadowChange shadows;
 		for (auto* transactionPtr : transactions) {
 			assert(transactionPtr);
 			auto& transaction = *transactionPtr;
@@ -3108,12 +3203,14 @@ br::render::StaticImportBulkPublishResult ObjectManager::PublishStaticImportTran
 			for (const auto& payload : transaction.removalPayloads) {
 				if (!payload.drawRecordIndices.empty()) {
 					++record.groupsImported;
+					CollectStaticShadowsLocked(payload, shadows);
 				}
 			}
 			record.removalPayloads = std::move(transaction.removalPayloads);
 			result.groupsImported += record.groupsImported;
 			result.transactions.push_back(std::move(record));
 		}
+		ReportStaticShadowsLocked(shadows, true);
 		TracyPlot("ObjectManager.StaticImportTransaction.BulkTransactionRecords", static_cast<int64_t>(result.transactions.size()));
 	}
 
@@ -4049,6 +4146,9 @@ br::render::StaticObjectRemovalResult ObjectManager::RemoveStaticObjectsBulk(
 		ZoneScopedN("ObjectManager::RemoveStaticObjectsBulk::TombstoneDrawRecordsBatch");
 		ZoneValue(tombstoneDrawRecordIndices.size());
 		TombstoneDrawRecords(tombstoneDrawRecordIndices);
+		StaticShadowChange shadows;
+		for (const auto& payload : payloads) CollectStaticShadowsLocked(payload, shadows);
+		ReportStaticShadowsLocked(shadows, false);
 	}
 
 	if (totalSkinnedAssemblyPlacements != 0u) {
@@ -4147,9 +4247,11 @@ br::render::StaticVisibilityUpdateResult ObjectManager::SetStaticObjectsVisibleB
 	std::lock_guard mutationLock(m_staticPublicationMutationMutex);
 	br::render::StaticVisibilityUpdateResult spans;
 	std::unordered_map<DrawWorkloadKey, std::vector<SortedUnsignedIntBuffer::ActiveDrawSetEntry>, DrawWorkloadKey::Hasher> inserts;
+	StaticShadowChange shadows;
 	for (auto* handle : handles) {
 		if (!handle || handle->visible == visible) continue;
 		auto& payload = handle->destructionPayload;
+		CollectStaticShadowsLocked(payload, shadows);
 		if (!visible) {
 			TombstoneDrawRecords(payload.drawRecordIndices);
 			ForEachActiveDrawSetRemoval(payload, [&](const DrawWorkloadKey& workloadKey, auto indices) {
@@ -4185,6 +4287,7 @@ br::render::StaticVisibilityUpdateResult ObjectManager::SetStaticObjectsVisibleB
 		buffer->SetLiveSize(buffer->LiveSize() + entries.size());
 		spans[workloadKey] = buffer->Size();
 	}
+	ReportStaticShadowsLocked(shadows, visible);
 	SealDesiredBufferStateLocked();
 	return spans;
 }
@@ -4221,6 +4324,41 @@ org::runtime::BulkWriteHandle ObjectManager::BeginNormalMatrixBulkWrite(size_t m
 
 void ObjectManager::EndNormalMatrixBulkWrite(size_t dirtyOffset, size_t dirtySize) {
 	m_normalMatrixBuffer->EndBulkWrite(dirtyOffset, dirtySize);
+}
+
+const std::shared_ptr<org::DynamicBuffer>& ObjectManager::MovedRowBuffer(std::size_t index) const {
+	static_assert(br::render::kMovedRowVariants == std::array{ br::render::kObjectPerObjectVariant,
+		br::render::kObjectInstanceTransformVariant, br::render::kObjectNormalMatrixVariant });
+	return index == 0 ? m_perObjectBuffers : index == 1 ? m_perInstanceTransformBuffers : m_normalMatrixBuffer;
+}
+
+void ObjectManager::NoteMovedRows(std::uint64_t variant, const org::runtime::BulkWriteHandle& written,
+	std::span<const std::pair<size_t, size_t>> rows) {
+	const auto index = static_cast<std::size_t>(std::ranges::find(br::render::kMovedRowVariants, variant) - br::render::kMovedRowVariants.begin());
+	if (index >= m_movedRows.size()) throw std::invalid_argument("ObjectManager::NoteMovedRows: not a moved row buffer");
+	auto& tracker = m_movedRows[index];
+	const auto sequence = MovedRowBuffer(index)->VersionedGraphWriteSequence();
+	for (const auto& [begin, end] : rows)
+		tracker.Written(begin / tracker.Stride(), std::as_bytes(std::span(written.data + begin, end - begin)), sequence);
+}
+
+std::shared_ptr<const br::render::MovedObjectRows> ObjectManager::CaptureMovedRows(const br::render::PublishedRendererState* published) {
+	const auto objects = published ? published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>() : nullptr;
+	if (!objects) return nullptr;
+	auto moved = std::make_shared<br::render::MovedObjectRows>();
+	bool any = false;
+	for (std::size_t i = 0; i < m_movedRows.size(); ++i) {
+		const auto version = objects->FindVersion(br::render::kMovedRowVariants[i]);
+		if (!version) continue;
+		moved->buffers[i] = m_movedRows[i].Capture(version->writeSequence, version->elementCount);
+		any |= !moved->buffers[i].rows.empty();
+	}
+	return any ? moved : nullptr;
+}
+
+br::render::MovedRowBuffers ObjectManager::MovedRowBufferResolvers() {
+	return { ProvideResolver(Builtin::PerObjectBuffer), ProvideResolver(Builtin::PerInstanceTransformBuffer),
+		ProvideResolver(Builtin::NormalMatrixBuffer) };
 }
 
 std::shared_ptr<org::Resource> ObjectManager::ProvideResource(org::ResourceIdentifier const& key) {

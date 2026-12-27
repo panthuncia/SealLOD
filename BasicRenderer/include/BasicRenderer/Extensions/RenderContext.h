@@ -29,6 +29,7 @@ struct PreparedImGuiDrawData;
 namespace org::clod {
 class ICLodRayTracingScene;
 }
+namespace br::render { struct MovedObjectRows; }
 
 using PreparedViewFrameData = br::render::PreparedViewFrameData;
 
@@ -137,6 +138,9 @@ struct RenderContext {
 struct UpdateContext {
 	std::shared_ptr<const br::render::PublishedRendererState> publishedRendererState;
 	std::shared_ptr<const br::render::PublishedManifestLease> publishedManifestLease;
+	// The rows of publishedRendererState's object buffers that objects moved since those versions were built, which the frame copies
+	// over them before any pass reads them. Null when there are none.
+	std::shared_ptr<const br::render::MovedObjectRows> movedObjectRows;
 	Components::DrawStats drawStats;
 	MaterialTextureStreamingStats materialTextureStreamingStats{};
 	br::render::EnvironmentWorkServices environmentWork;
@@ -161,6 +165,8 @@ struct UpdateContext {
 	LightingFrameSettings lighting;
 	ProceduralWindFrameSettings proceduralWind;
 	std::shared_ptr<br::render::IWindPaletteService> windPaletteService;
+	// By skinning slot, the largest displacement bound of the mesh templates that use it, object units (0 past the end). Null: none.
+	std::shared_ptr<const std::vector<float>> skinDisplacementBounds;
 	rhi::DescriptorHeap textureDescriptorHeap;
 	rhi::DescriptorHeap samplerDescriptorHeap;
 	rhi::DescriptorHeapHandle rtvHeap{};

@@ -11,6 +11,7 @@
 #include <ORGMaterials/Graph/MaterialCoverage.h>
 #include <ORGMaterials/Graph/MaterialHlsl.h>
 #include <ORGMaterials/Graph/MaterialProgram.h>
+#include <ORGMaterials/Graph/MaterialRow.h>
 
 namespace br::render {
 
@@ -34,6 +35,8 @@ namespace br::render {
 		// non-owning pointer).
 		std::shared_ptr<const org::materials::graph::MaterialGraph> sourceGraph;
 		std::string compileOptions = "content";
+		// What rays let through the material (DeriveRayThrough of the graph): shadow rays and the path tracer agree on it.
+		org::materials::graph::MaterialRayThrough rayThrough;
 	};
 
 	// The generator options the renderer generates every program with (`source` above must be generated with them, else its file is

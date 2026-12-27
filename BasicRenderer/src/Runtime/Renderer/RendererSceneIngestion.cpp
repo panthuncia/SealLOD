@@ -502,11 +502,9 @@ std::optional<std::uint64_t> Renderer::PublishedDrawSetSequence() const {
     if (!objects) return std::nullopt;
     const auto version = objects->FindVersion(br::render::kObjectVisibilityGenerationVariant);
     if (!version) return std::nullopt;
-    // The culling reads the generations its indirect state was built from; while that is an older root, the frame may still draw
-    // what this version lacks.
+    // The culling reads the generations its indirect state was built from, which may be another root's than the published one.
     const auto indirect = published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>();
-    const bool current = !indirect || indirect->drawRecordsRoot == published->drawRecords.publicationRoot;
-    return current ? version->writeSequence : std::uint64_t{0};
+    return indirect ? indirect->visibilityWriteSequence : version->writeSequence;
 }
 
 void Renderer::ReleaseRetiredSceneResources() {

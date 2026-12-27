@@ -321,6 +321,7 @@ struct WindTypeGPU {
 	uint baseTypeLookupDescriptor, baseTypeLookupCount;
 	uint variantCount;
 	float normalizedQuality, collapseError, qualityBias;
+	float displacementBound; // the largest offset of the drawn surface from the posed one, object units
 };
 struct SkinnedAssemblyPlacementGPU {
     uint instanceTransformIndex, skinningTypeSlot, stableSceneId, generation;
@@ -525,16 +526,20 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
 			if (desiredQuality <= finerBoundary * (1.0f + WT_LOD_HYSTERESIS)) lodLevel = previousLod;
 		}
 	}
-    [unroll] for (uint p=0u; p<6u; ++p) if (dot(camera.clippingPlanes[p].plane.xyz, centerVS) + camera.clippingPlanes[p].plane.w < -radiusWS) { InterlockedAdd(counters[7], 1u); return; }
+	// The culling tests hold the displaced surface too; the distances and quality above do not count it.
+	const float displacementBound = types[firstVariant].displacementBound;
+	const float cullRadiusWS = radiusWS + displacementBound * WindMaxAxisScale(objectData.model);
+    [unroll] for (uint p=0u; p<6u; ++p) if (dot(camera.clippingPlanes[p].plane.xyz, centerVS) + camera.clippingPlanes[p].plane.w < -cullRadiusWS) { InterlockedAdd(counters[7], 1u); return; }
     bool occlusionCulled = false;
     if (depthMapDescriptorIndex != 0u) {
         if (latePhase) {
             occlusionCulled = WindHZBOccluded(
-                camera, camera.projection, centerVS, radiusWS, depthMapDescriptorIndex);
+                camera, camera.projection, centerVS, cullRadiusWS, depthMapDescriptorIndex);
         }
         else {
             const float3 previousCenterWS = mul(float4(placement.localBoundingSphere.xyz, 1.0f), objectData.prevModel).xyz;
-            const float previousRadiusWS = placement.localBoundingSphere.w * placement.boundsScale * WindMaxAxisScale(objectData.prevModel);
+            const float previousRadiusWS =
+                (placement.localBoundingSphere.w * placement.boundsScale + displacementBound) * WindMaxAxisScale(objectData.prevModel);
             const float3 previousCenterVS = mul(float4(previousCenterWS, 1.0f), camera.prevView).xyz;
             occlusionCulled = WindHZBOccluded(
                 camera, camera.prevUnjitteredProjection, previousCenterVS, previousRadiusWS,

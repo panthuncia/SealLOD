@@ -1,6 +1,7 @@
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
 
 #include "Runtime/Settings/RendererSettingsHelpers.h"
+#include "Scene/Objects/MovedObjectRows.h"
 #include <BasicRenderer/Streaming/RendererStateArtifacts.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 
@@ -307,9 +308,12 @@ PathTraceRun PathTracePass::MakeRun(const UpdateContext& update) const {
         // when a row is written. Not the whole object fragment or the poses, which wind and skinning move every frame: rays see
         // no skinned instance, and a tree in the wind at rest.
         const auto objects = published ? published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>() : nullptr;
-        const auto objectWrites = [&objects](std::uint64_t variant) {
+        const auto objectWrites = [&objects, context](std::uint64_t variant) {
+            // Of the rows the frame has on the GPU: the version's, or newer for an object that moved since (MovedObjectUploadPass).
+            const auto* moved = context->movedObjectRows ? context->movedObjectRows->Find(variant) : nullptr;
+            if (moved && !moved->rows.empty()) return moved->contentSequence;
             const auto version = objects ? objects->FindVersion(variant) : nullptr;
-            return version ? version->writeSequence : 0ull;
+            return version ? version->writeSequence : std::uint64_t{ 0 };
         };
         std::array<uint64_t, 16> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
             context->materialTextureStreamingStats.totalResidentBytes, (uint64_t(frame.maxBounces) << 32u) | frame.flags,

@@ -1,6 +1,7 @@
 #include <BasicRenderer/Assets/TexturePipeline.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -9,6 +10,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 
 #include <objbase.h>
@@ -16,6 +18,7 @@
 #include <ORGModuleServices/PathText.h>
 #include <spdlog/spdlog.h>
 
+#include "Assets/Textures/Cache/ProcessedTextureCache.h"
 #include "Assets/Textures/Pipeline/TexturePipelineStages.h"
 #include "Assets/Textures/Processing/TextureProcessingManager.h"
 #include <BasicRenderer/Assets/CachePaths.h>
@@ -199,6 +202,55 @@ namespace br::textures
 		return result;
 	}
 
+	namespace
+	{
+		struct BuiltCache
+		{
+			std::shared_ptr<TextureSourceData> data;
+			bool written = false;
+		};
+
+		// Processes a Processed texture on the calling thread and writes its cache entry. Throws when it cannot be processed.
+		BuiltCache BuildCacheOnCpu(const TextureAsset& texture)
+		{
+			const TextureRequest& request = *texture.PipelineRequest();
+			const ScopedCom com;
+			const TextureFileMeta meta = TextureProcessingMeta(request);
+			using Clock = std::chrono::steady_clock;
+			const auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+			const auto t0 = Clock::now();
+			const auto source = DecodeTextureSource(request);
+			const auto t1 = Clock::now();
+			auto processed = TextureProcessingManager::GetInstance().Process(source, meta);
+			const auto t2 = Clock::now();
+			const auto result = processed.gpuCompression
+				? TextureProcessingManager::FinalizeOnCpu(processed.prepared, meta)
+				: processed.result;
+			const auto t3 = Clock::now();
+			if (!result) throw std::runtime_error("processing '" + request.source.identity + "' gave no texture");
+			const bool written = !TextureProcessingManager::WriteCache(texture.PipelineCacheKey(), *result).empty();
+			const auto t4 = Clock::now();
+			static const bool timing = [] {
+				char* value = nullptr;
+				std::size_t length = 0;
+				const bool on = _dupenv_s(&value, &length, "SARP_TEXTURE_TIMING") == 0 && value && value[0] == '1';
+				std::free(value);
+				return on;
+			}();
+			if (timing) {
+				const auto dims = [](const std::shared_ptr<TextureSourceData>& a_data) {
+					if (!a_data || a_data->desc.imageDimensions.empty()) return std::string("?");
+					return std::to_string(a_data->desc.imageDimensions[0].width) + "x" + std::to_string(a_data->desc.imageDimensions[0].height) + " fmt " +
+						std::to_string(static_cast<int>(a_data->desc.format)) + " subresources " + std::to_string(a_data->subresources.size());
+				};
+				spdlog::warn("Texture timing '{}': source {} -> {}; decode {:.0f} ms, process {:.0f} ms, {} {:.0f} ms, write {:.0f} ms", request.source.identity,
+					dims(source), dims(result), ms(t0, t1), ms(t1, t2), processed.gpuCompression ? "CPU stand-in for GPU BC7" : "finalize (in process)", ms(t2, t3),
+					ms(t3, t4));
+			}
+			return { result, written };
+		}
+	}
+
 	TextureConditionResult ConditionTextureOnCpu(const std::shared_ptr<TextureAsset>& texture)
 	{
 		if (!texture || !texture->IsPipelineTexture()) throw std::runtime_error("ConditionTextureOnCpu: not a pipeline texture");
@@ -207,45 +259,65 @@ namespace br::textures
 		// Streamed from its provider as it is: nothing to cache.
 		if (ProvidedPassthroughShape(request)) return TextureConditionResult::NotProcessed;
 
-		const std::string& cacheKey = texture->PipelineCacheKey();
-		if (ReadConditionedCacheDescription(TextureProcessingManager::ConditionedCachePath(cacheKey))) {
-			return TextureConditionResult::AlreadyCached;
+		const std::wstring cachePath = TextureProcessingManager::ConditionedCachePath(texture->PipelineCacheKey());
+		if (ReadConditionedCacheDescription(cachePath)) {
+			// The renderer reads the file straight into video memory, so this is where damage is found.
+			if (processed_texture_cache::VerifyFile(cachePath)) return TextureConditionResult::AlreadyCached;
+			spdlog::warn("Texture pipeline: damaged cache file '{}' for '{}'; building it again",
+				org::PathText(std::filesystem::path(cachePath)), request.source.identity);
+			processed_texture_cache::DiscardFile(cachePath);
 		}
-		const ScopedCom com;
-		const TextureFileMeta meta = TextureProcessingMeta(request);
-		using Clock = std::chrono::steady_clock;
-		const auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-		const auto t0 = Clock::now();
-		const auto source = DecodeTextureSource(request);
-		const auto t1 = Clock::now();
-		auto processed = TextureProcessingManager::GetInstance().Process(source, meta);
-		const auto t2 = Clock::now();
-		const auto result = processed.gpuCompression
-			? TextureProcessingManager::FinalizeOnCpu(processed.prepared, meta)
-			: processed.result;
-		const auto t3 = Clock::now();
-		if (!result || TextureProcessingManager::WriteCache(cacheKey, *result).empty()) {
+		if (!BuildCacheOnCpu(*texture).written) {
 			throw std::runtime_error("ConditionTextureOnCpu: could not write the cache for '" + request.source.identity + "'");
 		}
-		const auto t4 = Clock::now();
-		static const bool timing = [] {
-			char* value = nullptr;
-			std::size_t length = 0;
-			const bool on = _dupenv_s(&value, &length, "SARP_TEXTURE_TIMING") == 0 && value && value[0] == '1';
-			std::free(value);
-			return on;
-		}();
-		if (timing) {
-			const auto dims = [](const std::shared_ptr<TextureSourceData>& a_data) {
-				if (!a_data || a_data->desc.imageDimensions.empty()) return std::string("?");
-				return std::to_string(a_data->desc.imageDimensions[0].width) + "x" + std::to_string(a_data->desc.imageDimensions[0].height) + " fmt " +
-					std::to_string(static_cast<int>(a_data->desc.format)) + " subresources " + std::to_string(a_data->subresources.size());
-			};
-			spdlog::warn("Texture timing '{}': source {} -> {}; decode {:.0f} ms, process {:.0f} ms, {} {:.0f} ms, write {:.0f} ms", request.source.identity,
-				dims(source), dims(result), ms(t0, t1), ms(t1, t2), processed.gpuCompression ? "CPU stand-in for GPU BC7" : "finalize (in process)", ms(t2, t3),
-				ms(t3, t4));
-		}
 		return TextureConditionResult::Built;
+	}
+
+	TextureCacheCheck CheckTextureCache()
+	{
+		std::vector<std::filesystem::path> files;
+		std::error_code error;
+		const auto directory = std::filesystem::path(GetCacheFilePath(L"processed_verified.bin", L"textures")).parent_path();
+		for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+			if (processed_texture_cache::IsConditionedCacheExtension(it->path().extension().wstring())) files.push_back(it->path());
+		}
+		const auto readBefore = processed_texture_cache::VerifiedFileReads();
+		std::atomic<std::size_t> next{ 0 }, damaged{ 0 };
+		{
+			// Few: each holds a whole file.
+			std::vector<std::jthread> threads;
+			for (std::size_t i = 0; i < (std::min)(files.size(), std::size_t(8)); ++i) {
+				threads.emplace_back([&] {
+					for (std::size_t file = next++; file < files.size(); file = next++) {
+						const std::wstring path = files[file].wstring();
+						if (processed_texture_cache::VerifyFile(path)) continue;
+						spdlog::warn("Texture pipeline: damaged cache file '{}'; removing it", org::PathText(files[file]));
+						processed_texture_cache::DiscardFile(path);
+						++damaged;
+					}
+				});
+			}
+		}
+		processed_texture_cache::SaveVerifiedFiles();
+		return { files.size(), static_cast<std::size_t>(processed_texture_cache::VerifiedFileReads() - readBefore), damaged.load() };
+	}
+
+	std::shared_ptr<TextureSourceData> ReadCacheOnCpu(const TextureAsset& texture, const std::string& reason)
+	{
+		const std::wstring cachePath = TextureProcessingManager::ConditionedCachePath(texture.PipelineCacheKey());
+		if (ReadConditionedCacheDescription(cachePath)) {
+			try {
+				return LoadTextureSourceDataFromConditionedCacheFilePath(cachePath, reason);
+			}
+			catch (const processed_texture_cache::DamagedFile&) {
+				spdlog::warn("Texture pipeline: damaged cache file '{}' for '{}'; building it again",
+					org::PathText(std::filesystem::path(cachePath)), texture.PipelineRequest()->source.identity);
+				processed_texture_cache::DiscardFile(cachePath);
+			}
+		}
+		const BuiltCache built = BuildCacheOnCpu(texture);
+		// As every other reader sees it, when it could be written.
+		return built.written ? LoadTextureSourceDataFromConditionedCacheFilePath(cachePath, reason) : built.data;
 	}
 
 	std::shared_ptr<TextureSourceData> LoadPreparedTextureOnCpu(const std::shared_ptr<TextureAsset>& texture)
@@ -257,9 +329,7 @@ namespace br::textures
 			return DecodeLoadOnlyTexture(request);
 		}
 		if (ProvidedPassthroughShape(request)) return ReadProvidedTextureMips(request, 0);
-		ConditionTextureOnCpu(texture);
-		const auto path = std::filesystem::path(TextureProcessingManager::ConditionedCachePath(texture->PipelineCacheKey()));
-		auto data = LoadTextureSourceDataFromConditionedCacheFilePath(path, "prepared on the CPU");
+		auto data = ReadCacheOnCpu(*texture, "prepared on the CPU");
 		if (!data) throw std::runtime_error("LoadPreparedTextureOnCpu: could not read the cache for '" + request.source.identity + "'");
 		return data;
 	}

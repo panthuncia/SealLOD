@@ -178,5 +178,10 @@ namespace br::staticimport
 		dst.drawRecordIndices.insert(dst.drawRecordIndices.end(),
 			std::make_move_iterator(src.drawRecordIndices.begin()),
 			std::make_move_iterator(src.drawRecordIndices.end()));
+		dst.skinnedAssemblyPlacementIndices.insert(dst.skinnedAssemblyPlacementIndices.end(),
+			src.skinnedAssemblyPlacementIndices.begin(), src.skinnedAssemblyPlacementIndices.end());
+		dst.shadowSpheres.insert(dst.shadowSpheres.end(), src.shadowSpheres.begin(), src.shadowSpheres.end());
+		dst.shadowMeshTemplates.insert(dst.shadowMeshTemplates.end(), src.shadowMeshTemplates.begin(), src.shadowMeshTemplates.end());
+		dst.shadowMaxScale = (std::max)(dst.shadowMaxScale, src.shadowMaxScale);
 	}
 }

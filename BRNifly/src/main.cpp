@@ -657,6 +657,18 @@ struct BSLSPAttrs {
     float skinTintColorB = 0.0f;
 };
 
+// The lighting attributes only some shader types store (NiflyDLL's struct of this name).
+struct BSLSPTypeAttrs {
+    float hairTintColor[3]{};
+    float parallaxInnerLayerThickness = 0.0f;
+    float parallaxRefractionScale = 0.0f;
+    float parallaxInnerLayerTextureScale[2]{};
+    float parallaxEnvmapStrength = 0.0f;
+    float eyeCubemapScale = 0.0f;
+    float eyeLeftReflectionCenter[3]{};
+    float eyeRightReflectionCenter[3]{};
+};
+
 struct BSESPAttrs {
     uint32_t shaderFlags1 = 0;
     uint32_t shaderFlags2 = 0;
@@ -713,6 +725,7 @@ using GetSubsegmentsFn = int (*)(void*, void*, int, uint32_t*, int);
 using GetPartitionsFn = int (*)(void*, void*, uint16_t*, int);
 using GetPartitionTrisFn = int (*)(void*, void*, uint16_t*, int);
 using GetShaderAttrsFn = int (*)(void*, void*, BSLSPAttrs*);
+using GetLightingShaderTypeAttrsFn = int (*)(void*, void*, BSLSPTypeAttrs*);
 using GetEffectShaderAttrsFn = int (*)(void*, void*, BSESPAttrs*);
 using GetAlphaPropertyFn = int (*)(void*, void*, AlphaPropertyBuf*);
 using GetExtraDataLenFn = int (*)(void*, void*, int, int*, int*);
@@ -780,6 +793,7 @@ struct NiflyApi {
     GetPartitionsFn getPartitions = nullptr;
     GetPartitionTrisFn getPartitionTris = nullptr;
     GetShaderAttrsFn getShaderAttrs = nullptr;
+    GetLightingShaderTypeAttrsFn getLightingShaderTypeAttrs = nullptr;
     GetEffectShaderAttrsFn getEffectShaderAttrs = nullptr;
     GetAlphaPropertyFn getAlphaProperty = nullptr;
     GetExtraDataLenFn getStringExtraDataLen = nullptr;
@@ -857,6 +871,7 @@ struct NiflyApi {
           getPartitions(other.getPartitions),
           getPartitionTris(other.getPartitionTris),
           getShaderAttrs(other.getShaderAttrs),
+          getLightingShaderTypeAttrs(other.getLightingShaderTypeAttrs),
           getEffectShaderAttrs(other.getEffectShaderAttrs),
           getAlphaProperty(other.getAlphaProperty),
           getStringExtraDataLen(other.getStringExtraDataLen),
@@ -939,6 +954,7 @@ struct NiflyApi {
             getPartitions = other.getPartitions;
             getPartitionTris = other.getPartitionTris;
             getShaderAttrs = other.getShaderAttrs;
+            getLightingShaderTypeAttrs = other.getLightingShaderTypeAttrs;
             getEffectShaderAttrs = other.getEffectShaderAttrs;
             getAlphaProperty = other.getAlphaProperty;
             getStringExtraDataLen = other.getStringExtraDataLen;
@@ -1082,6 +1098,7 @@ std::optional<NiflyApi> LoadNiflyApi(const char* argv0, std::vector<Diagnostic>&
     api.getPartitions = LoadProc<GetPartitionsFn>(module, "getPartitions");
     api.getPartitionTris = LoadProc<GetPartitionTrisFn>(module, "getPartitionTris");
     api.getShaderAttrs = LoadProc<GetShaderAttrsFn>(module, "getShaderAttrs");
+    api.getLightingShaderTypeAttrs = LoadProc<GetLightingShaderTypeAttrsFn>(module, "getLightingShaderTypeAttrs");
     api.getEffectShaderAttrs = LoadProc<GetEffectShaderAttrsFn>(module, "getEffectShaderAttrs");
     api.getAlphaProperty = LoadProc<GetAlphaPropertyFn>(module, "getAlphaProperty");
     api.getStringExtraDataLen = LoadProc<GetExtraDataLenFn>(module, "getStringExtraDataLen");
@@ -1111,6 +1128,9 @@ std::optional<NiflyApi> LoadNiflyApi(const char* argv0, std::vector<Diagnostic>&
         return std::nullopt;
     }
 
+    if (!api.getLightingShaderTypeAttrs) {
+        AddDiagnostic(diagnostics, "warning", "NiflyDLL.dll has no getLightingShaderTypeAttrs: hair tint, multilayer parallax and eye attributes keep their defaults.");
+    }
     AddDiagnostic(diagnostics, "info", "Loaded NiflyDLL.dll from " + org::PathText(*dllPath));
     return api;
 }
@@ -1842,6 +1862,32 @@ void ReadShapeMaterial(const NiflyApi& api, void* nifHandle, void* shapeHandle, 
                 {"textureClampMode", attrs.texClampMode},
                 {"skinTintColor", {attrs.skinTintColorR, attrs.skinTintColorG, attrs.skinTintColorB, attrs.skinTintAlpha}}
             };
+            // Only for the types whose block stores them: a reader's defaults stand for the rest.
+            BSLSPTypeAttrs typed{};
+            if (api.getLightingShaderTypeAttrs && api.getLightingShaderTypeAttrs(nifHandle, shapeHandle, &typed) == 0) {
+                json& lighting = shape.shader["lightingShader"];
+                switch (attrs.shaderType) {
+                case 6: // hair tint
+                    lighting["hairTintColor"] = json::array({typed.hairTintColor[0], typed.hairTintColor[1], typed.hairTintColor[2]});
+                    break;
+                case 11: // multilayer parallax
+                    lighting["parallaxInnerLayerThickness"] = typed.parallaxInnerLayerThickness;
+                    lighting["parallaxRefractionScale"] = typed.parallaxRefractionScale;
+                    lighting["parallaxInnerLayerTextureScale"] =
+                        json::array({typed.parallaxInnerLayerTextureScale[0], typed.parallaxInnerLayerTextureScale[1]});
+                    lighting["parallaxEnvmapStrength"] = typed.parallaxEnvmapStrength;
+                    break;
+                case 16: // eye
+                    lighting["eyeCubemapScale"] = typed.eyeCubemapScale;
+                    lighting["eyeLeftReflectionCenter"] = json::array(
+                        {typed.eyeLeftReflectionCenter[0], typed.eyeLeftReflectionCenter[1], typed.eyeLeftReflectionCenter[2]});
+                    lighting["eyeRightReflectionCenter"] = json::array(
+                        {typed.eyeRightReflectionCenter[0], typed.eyeRightReflectionCenter[1], typed.eyeRightReflectionCenter[2]});
+                    break;
+                default:
+                    break;
+                }
+            }
         }
     }
     if (api.getEffectShaderAttrs) {

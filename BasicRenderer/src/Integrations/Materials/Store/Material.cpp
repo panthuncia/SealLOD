@@ -280,10 +280,10 @@ namespace {
 
     TechniqueDescriptor TechniqueFromRowTraits(const org::materials::graph::MaterialRowTraits& traits) {
         TechniqueDescriptor tech{};
-        // Every material casts shadow map shadows but one that transmits (D168): the shadow maps hold depth only, so it would
+        // Every material casts shadow map shadows but one that transmits (D168; castsDepthShadow says how much): the shadow maps hold depth only, so it would
         // cast an opaque shadow, which also overrides the ray traced sun shadow that lets its light through (deferred combines
         // the two by max). It casts no shadow map shadow (W245).
-        if (!traits.transmits) tech.passes.insert(Engine::Primary::ShadowMapsPass);
+        if (traits.castsDepthShadow) tech.passes.insert(Engine::Primary::ShadowMapsPass);
         if (traits.alphaMode == org::materials::graph::AlphaMode::Blend) {
             tech.alphaBlend = true;
             tech.passes.insert(Engine::Primary::OITAccumulationPass);

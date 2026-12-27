@@ -2190,6 +2190,9 @@ int RunDemoPreprocess(std::string_view commandLine, const std::filesystem::path&
     const br::assets::RecordedShaderArtifacts recorded = br::assets::PrecompileRecordedShaderArtifacts();
     spdlog::info("Demo preprocess: recorded shader bundles: {}", recorded.Describe());
 
+    const br::textures::TextureCacheCheck textures = br::textures::CheckTextureCache();
+    spdlog::info("Demo preprocess: {} cached textures, {} read, {} damaged and removed", textures.files, textures.read, textures.damaged);
+
     // The contributors' passes: their shaders name their own material program and its block, which no program bin of the material
     // preprocess covers and which change with the generator, so a recorded line may name an older one. From their descriptions,
     // against the base registry (the opt-in provider libraries are registered below) as a launch without them compiles.
@@ -3323,6 +3326,7 @@ nlohmann::json BindScriptProgram(Renderer& renderer, const nlohmann::json& args)
     binding.source = org::materials::graph::GenerateProgramHlsl(*compiled.program, providers, br::render::MaterialProgramHlslOptions());
     if (!binding.source.ok) throw std::runtime_error("material.program: no HLSL for '" + source->name + "'");
     // Known usage (OP9.7): the document's graph, compiled with default options ("plain"), so the demo's preprocess compiles it.
+    binding.rayThrough = org::materials::graph::DeriveRayThrough(graph, providers);
     binding.sourceGraph = std::make_shared<const org::materials::graph::MaterialGraph>(std::move(graph));
     binding.compileOptions = "plain";
     // The displacement's bound is the program's own, from its slice over the instance's values (ProgramRuntime::DisplacementBound):

@@ -461,12 +461,22 @@ namespace USDLoader {
 
 	void DisableModelSpaceNormalMap(MaterialDescription& result);
 
+	// Whether BRNifly's shader JSON is a BSEffectShaderProperty's.
+	bool IsBrniflyEffectShader(const json& shader)
+	{
+		const auto effect = shader.find("effectShader");
+		return effect != shader.end() && effect->is_object();
+	}
+
+	// The slots are BSShaderTextureSet's. An effect shader has no texture set: nifly numbers its own textures, 0 the source, 1 the
+	// normal map, 3 the greyscale palette, 4 the environment cubemap and 5 its mask. Nothing draws an effect's last three.
 	void ApplyBrniflyTextureSlot(
 		MaterialDescription& result,
 		std::size_t slot,
-		std::string path)
+		std::string path,
+		bool effectShader)
 	{
-		if (path.empty()) {
+		if (path.empty() || (effectShader && slot > 1)) {
 			return;
 		}
 		path = NormalizeBrniflyTexturePath(std::move(path));
@@ -529,7 +539,7 @@ namespace USDLoader {
 		}
 	}
 
-	void ApplyBrniflyTextureMetadata(MaterialDescription& result, const json& metadata)
+	void ApplyBrniflyTextureMetadata(MaterialDescription& result, const json& metadata, bool effectShader)
 	{
 		const json* textures = nullptr;
 		if (metadata.contains("textures") && metadata["textures"].is_array()) {
@@ -544,7 +554,7 @@ namespace USDLoader {
 		for (std::size_t slot = 0; slot < textures->size(); ++slot) {
 			const auto& entry = (*textures)[slot];
 			if (entry.is_string()) {
-				ApplyBrniflyTextureSlot(result, slot, entry.get<std::string>());
+				ApplyBrniflyTextureSlot(result, slot, entry.get<std::string>(), effectShader);
 			}
 		}
 	}
@@ -619,10 +629,10 @@ namespace USDLoader {
 			const uint32_t shaderFlags1 = shader->value("shaderFlags1", 0u);
 			const uint32_t shaderFlags2 = shader->value("shaderFlags2", 0u);
 			result.brniflyVertexAlpha = result.brniflyVertexAlpha || ((shaderFlags1 & (1u << 3)) != 0u);
-			const bool hasParallax =
-				(shaderFlags1 & (1u << 11)) != 0u ||
+			const bool hasParallax = !IsBrniflyEffectShader(*shader) && // an effect has no height
+				((shaderFlags1 & (1u << 11)) != 0u ||
 				(shaderFlags1 & (1u << 28)) != 0u ||
-				(shaderFlags2 & (1u << 24)) != 0u;
+				(shaderFlags2 & (1u << 24)) != 0u);
 			if (hasParallax && result.heightMap.sourcePath.empty()) {
 				result.heightMapFromBaseColorAlpha = true;
 				MarkDisplacementEnabled(result, result.heightMapScale);
@@ -785,13 +795,24 @@ namespace USDLoader {
 				ex.what());
 			}
 		};
+		// The textures are applied before a mesh's shader block, and what a slot holds depends on the block's kind.
+		const auto isEffect = [&] {
+			for (const char* key : { "brnifly:shader", "brnifly:material" }) {
+				std::string text;
+				if (!TryGetCustomString(prim, TfToken(key), text)) continue;
+				const json metadata = json::parse(text, nullptr, false); // damaged text is reported where it is applied
+				const auto shader = metadata.find("shader"); // the material's key holds the block, the mesh's JSON is the block
+				if (IsBrniflyEffectShader(shader != metadata.end() ? *shader : metadata)) return true;
+			}
+			return false;
+		};
 		auto applyTextureJson = [&] {
 			std::string metadataJson;
 			if (!TryGetCustomString(prim, TfToken("brnifly:textures"), metadataJson)) {
 				return;
 			}
 			try {
-				ApplyBrniflyTextureMetadata(result, json::parse(metadataJson));
+				ApplyBrniflyTextureMetadata(result, json::parse(metadataJson), isEffect());
 			}
 			catch (const std::exception& ex) {
 				spdlog::warn(

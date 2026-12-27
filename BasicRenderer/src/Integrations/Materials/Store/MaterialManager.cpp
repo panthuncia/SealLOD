@@ -610,6 +610,7 @@ void MaterialManager::ApplyMaterialProgramBind(const br::render::MaterialProgram
 	}
 	coverage.programmable = error.empty() && !mask && binding.program && binding.program->alphaMode == org::materials::graph::AlphaMode::Mask &&
 		binding.program->coverage.cls == org::materials::graph::CoverageClass::Programmable;
+	if (error.empty()) coverage.rayThrough = binding.rayThrough;
 	for (const uint32_t row : rows) SetSlotCoverage(row, coverage);
 	// An opaque program on an alpha-tested material: its rows test nothing, in the rasters (its raster key) and in rays, so the
 	// material's mask cuts no holes in it. The sides stay the material's.
@@ -681,6 +682,11 @@ std::uint64_t MaterialManager::ProgramStoragePost(const br::render::PublishedRen
 	const auto modules = state && materialsModule ? state->modules.payload.Get<br::render::PublishedModuleState>() : nullptr;
 	const auto* family = modules ? modules->Find(materialsModule->ProgramFamily(org::materials::ProgramBuffer::Dynamic)) : nullptr;
 	return family ? family->post : 0u;
+}
+
+void MaterialManager::SetDisplacementBoundsObserver(DisplacementBoundsObserver observer) {
+	std::lock_guard lock(m_displacementBoundsObserverMutex);
+	m_displacementBoundsObserver = std::move(observer);
 }
 
 void MaterialManager::PublishMaterialShapes(br::render::MaterialShapeChanges changes) {
@@ -1221,7 +1227,8 @@ void MaterialManager::ApplyContentCoverage(const ContentCompileResult& result) {
 	if (coverage.rayThrough.transmits) {
 		const org::materials::graph::MaterialRayThrough& t = coverage.rayThrough;
 		spdlog::info("Material programs: '{}' transmits for rays: {:.3f}/{:.3f}/{:.3f} per face, {}{}", result.job.name, t.transmission.x,
-			t.transmission.y, t.transmission.z, t.thick ? std::format("thick, sigma_a {:.3f}/{:.3f}/{:.3f}", t.sigmaA.x, t.sigmaA.y, t.sigmaA.z) : std::string("thin"),
+			t.transmission.y, t.transmission.z, t.straight ? std::format("a thin sheet of optical thickness {:.3f}/{:.3f}/{:.3f}", t.sigmaA.x, t.sigmaA.y, t.sigmaA.z)
+				: t.thick ? std::format("thick, sigma_a {:.3f}/{:.3f}/{:.3f}", t.sigmaA.x, t.sigmaA.y, t.sigmaA.z) : std::string("thin"),
 			t.evaluated ? "" : " (not evaluated: clear thin defaults)");
 	}
 	// The row's own micromaps (OP6.2): the preprocessor bakes them from this coverage (ContentMaterialCoverage); none for class 3
@@ -2625,8 +2632,9 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRow(unsigned int materialSlo
 		row.rasterFlags |= kClodRasterFlagRayTranslucent;
 		if (through) {
 			row.rayTransmission = { static_cast<float>(through->transmission.x), static_cast<float>(through->transmission.y),
-				static_cast<float>(through->transmission.z), through->thick ? 1.0f : 0.0f };
-			row.rayAbsorption = { static_cast<float>(through->sigmaA.x), static_cast<float>(through->sigmaA.y), static_cast<float>(through->sigmaA.z), 0.0f };
+				static_cast<float>(through->transmission.z), through->straight ? 2.0f : (through->thick ? 1.0f : 0.0f) };
+			row.rayAbsorption = { static_cast<float>(through->sigmaA.x), static_cast<float>(through->sigmaA.y), static_cast<float>(through->sigmaA.z),
+				through->straight ? static_cast<float>(through->grazing) : 0.0f };
 		}
 	}
 	return row;
@@ -2703,7 +2711,7 @@ PerMaterialCoverageCB MaterialManager::BuildCoverageRowBase(unsigned int materia
 }
 
 void MaterialManager::SetSlotCoverage(unsigned int materialSlot, SlotCoverage coverage) {
-	const auto kept = [](const SlotCoverage& c) { return c.bound || c.programmable; };
+	const auto kept = [](const SlotCoverage& c) { return c.bound || c.programmable || c.rayThrough.transmits; };
 	if (materialSlot >= m_slotCoverage.size()) {
 		if (!kept(coverage)) return;
 		m_slotCoverage.resize(static_cast<std::size_t>(materialSlot) + 1u);
@@ -2868,6 +2876,10 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			});
 		LogContentProgramStats(false);
 		if (auto shapes = m_programTable->TakeShapeChanges()) PublishMaterialShapes(std::move(*shapes));
+		if (const auto bounds = m_programTable->TakeDisplacementBounds()) {
+			std::lock_guard observerLock(m_displacementBoundsObserverMutex);
+			if (m_displacementBoundsObserver) m_displacementBoundsObserver(*bounds);
+		}
 	}
 	unsigned int binsUsed = 0;
 	{

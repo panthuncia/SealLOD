@@ -52,6 +52,7 @@ bool ReadPublishedScene(const UpdateContext& update, WindSceneFrame& out)
     out.activeSkinnedPlacements = activePlacementVersion->resource;
     out.activeSkinnedPlacementElementCount = static_cast<std::uint64_t>(activePlacementVersion->elementCount);
     const auto& activePlacementEntries = publishedObjects->activePlacementEntries;
+    out.displacementBounds = update.skinDisplacementBounds;
     out.activePlacementEntryCount = activePlacementEntries ? static_cast<std::uint32_t>(activePlacementEntries->size()) : 0u;
     return true;
 }

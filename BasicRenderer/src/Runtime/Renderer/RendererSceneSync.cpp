@@ -14,6 +14,9 @@
 #include "Utilities/Utilities.h"
 #include "BasicRenderer/Scene/RendererComponents.h"
 
+#include <cstring>
+#include <utility>
+
 void Renderer::RunRenderResourceSyncStage() {
     BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync");
 
@@ -45,6 +48,7 @@ void Renderer::RunRenderResourceSyncStage() {
         Components::MeshInstances* meshInstances;
         const Components::InstanceTransforms* instanceTransforms;
         bool skipShadowPass;
+        bool changed = false; // its rows differ from the ones written last
     };
     std::vector<ObjectSyncItem> objectItems;
     {
@@ -82,8 +86,11 @@ void Renderer::RunRenderResourceSyncStage() {
     perInstanceTransformDirtyRanges.reserve(objectItems.size());
     normalMatrixDirtyRanges.reserve(objectItems.size());
 
-    {
+    const auto collectDirtyRanges = [&](bool changedOnly) {
         BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::ScanObjectDirtyRanges");
+        perObjectDirtyRanges.clear();
+        perInstanceTransformDirtyRanges.clear();
+        normalMatrixDirtyRanges.clear();
         const auto appendRanges = [](std::vector<std::pair<size_t, size_t>>& ranges, const std::vector<std::shared_ptr<org::BufferView>>& views, size_t stride) {
             for (const auto& view : views) {
                 if (!view) {
@@ -94,6 +101,7 @@ void Renderer::RunRenderResourceSyncStage() {
             }
         };
         for (const auto& item : objectItems) {
+            if (changedOnly && !item.changed) continue;
             if (!item.drawInfo->perObjectCBViews.empty()) {
                 appendRanges(perObjectDirtyRanges, item.drawInfo->perObjectCBViews, sizeof(PerObjectCB));
             } else if (item.drawInfo->perObjectCBView) {
@@ -108,7 +116,8 @@ void Renderer::RunRenderResourceSyncStage() {
                 normalMatrixDirtyRanges.emplace_back(normalMatrixBegin, normalMatrixBegin + sizeof(DirectX::XMFLOAT4X4));
             }
         }
-    }
+    };
+    collectDirtyRanges(false);
 
     // Pre-size scratch buffers single-threaded so the parallel loop can
     // memcpy into non-overlapping regions without any synchronization.
@@ -122,10 +131,13 @@ void Renderer::RunRenderResourceSyncStage() {
     auto perInstanceTransformHandle = objectManager->BeginPerInstanceTransformBulkWrite(rangesEnd(perInstanceTransformDirtyRanges));
     auto normalMatrixHandle = objectManager->BeginNormalMatrixBulkWrite(rangesEnd(normalMatrixDirtyRanges));
 
+    // The last sync's transforms become the previous ones only when its frame was drawn. After a frame that was given up, an object's
+    // previous transform is still the one before: the last on the screen.
+    const bool lastSyncDrawn = std::exchange(m_syncedTransformsDrawn, false);
     {
         BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::ObjectSync");
         TaskSchedulerManager::GetInstance().ParallelFor("ObjectSync", objectItems.size(),
-            [&objectItems, &perObjectHandle, &perInstanceTransformHandle, &normalMatrixHandle](size_t idx) {
+            [&objectItems, &perObjectHandle, &perInstanceTransformHandle, &normalMatrixHandle, lastSyncDrawn](size_t idx) {
                 auto& item = objectItems[idx];
                 auto* worldMatrix = item.worldMatrix;
                 auto* object = item.object;
@@ -140,6 +152,12 @@ void Renderer::RunRenderResourceSyncStage() {
                     DirectX::XMFLOAT4X4 stored{};
                     XMStoreFloat4x4(&stored, XMMatrixTranspose(XMMatrixInverse(nullptr, upperLeft3x3)));
                     return stored;
+                };
+                // A new object's first sync, and a tagged object that did not move, write what the row holds already.
+                const auto store = [&item](uint8_t* row, const void* data, size_t size) {
+                    if (std::memcmp(row, data, size) == 0) return;
+                    std::memcpy(row, data, size);
+                    item.changed = true;
                 };
                 const auto writeRow = [&](size_t rowIndex, PerObjectCB perObject) {
                     const auto perObjectView = rowIndex < drawInfo->perObjectCBViews.size()
@@ -158,16 +176,16 @@ void Renderer::RunRenderResourceSyncStage() {
 
                     if (perObjectView) {
                         const size_t offset = perObjectView->GetOffset();
-                        std::memcpy(perObjectHandle.data + offset, &perObject, sizeof(PerObjectCB));
+                        store(perObjectHandle.data + offset, &perObject, sizeof(PerObjectCB));
                     }
                     if (instanceTransformView) {
                         const size_t offset = instanceTransformView->GetOffset();
-                        std::memcpy(perInstanceTransformHandle.data + offset, &perObject, sizeof(PerInstanceTransformCB));
+                        store(perInstanceTransformHandle.data + offset, &perObject, sizeof(PerInstanceTransformCB));
                     }
                     if (normalMatrixView) {
                         const size_t offset = normalMatrixView->GetOffset();
                         const auto storedNormal = computeNormalMatrix(perObject.modelMatrix);
-                        std::memcpy(normalMatrixHandle.data + offset, &storedNormal, sizeof(DirectX::XMFLOAT4X4));
+                        store(normalMatrixHandle.data + offset, &storedNormal, sizeof(DirectX::XMFLOAT4X4));
                     }
                 };
 
@@ -197,7 +215,7 @@ void Renderer::RunRenderResourceSyncStage() {
                                     &previousRow,
                                     perInstanceTransformHandle.data + offset,
                                     sizeof(previousRow));
-                                perObject.prevModelMatrix = previousRow.modelMatrix;
+                                perObject.prevModelMatrix = lastSyncDrawn ? previousRow.modelMatrix : previousRow.prevModelMatrix;
                             }
                         }
                         if (rowIndex == 0) {
@@ -214,7 +232,7 @@ void Renderer::RunRenderResourceSyncStage() {
                         object->perObjectCB.modelInverseMatrix = XMMatrixInverse(nullptr, object->perObjectCB.modelMatrix);
                     }
                 } else {
-                    object->perObjectCB.prevModelMatrix = object->perObjectCB.modelMatrix;
+                    if (lastSyncDrawn) object->perObjectCB.prevModelMatrix = object->perObjectCB.modelMatrix;
                     object->perObjectCB.modelMatrix = worldMatrix->matrix;
                     object->perObjectCB.modelInverseMatrix = XMMatrixInverse(nullptr, worldMatrix->matrix);
                     const XMVECTOR det = XMMatrixDeterminant(worldMatrix->matrix);
@@ -229,6 +247,7 @@ void Renderer::RunRenderResourceSyncStage() {
     // grown backing every frame scales badly
     {
         BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::CommitObjectBulkWrites");
+        collectDirtyRanges(true);
         const auto commitRanges = [](auto& ranges, auto&& commit) {
             if (ranges.empty()) {
                 return;
@@ -257,18 +276,21 @@ void Renderer::RunRenderResourceSyncStage() {
             commitRanges(perObjectDirtyRanges, [objectManager](size_t offset, size_t size) {
                 objectManager->EndPerObjectBulkWrite(offset, size);
             });
+            objectManager->NoteMovedRows(br::render::kObjectPerObjectVariant, perObjectHandle, perObjectDirtyRanges);
         }
         {
             BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::CommitPerInstanceTransformRanges");
             commitRanges(perInstanceTransformDirtyRanges, [objectManager](size_t offset, size_t size) {
                 objectManager->EndPerInstanceTransformBulkWrite(offset, size);
             });
+            objectManager->NoteMovedRows(br::render::kObjectInstanceTransformVariant, perInstanceTransformHandle, perInstanceTransformDirtyRanges);
         }
         {
             BT_ZONE_SCOPE("Renderer::Update::RenderResourceSync::CommitNormalMatrixRanges");
             commitRanges(normalMatrixDirtyRanges, [objectManager](size_t offset, size_t size) {
                 objectManager->EndNormalMatrixBulkWrite(offset, size);
             });
+            objectManager->NoteMovedRows(br::render::kObjectNormalMatrixVariant, normalMatrixHandle, normalMatrixDirtyRanges);
         }
     }
 

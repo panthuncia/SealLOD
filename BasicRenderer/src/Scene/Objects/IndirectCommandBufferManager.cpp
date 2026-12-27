@@ -225,6 +225,11 @@ void IndirectCommandBufferManager::AttachActiveDrawSource(ObjectManager& objectM
 		});
 }
 
+std::uint64_t IndirectCommandBufferManager::ActiveListRevision() const {
+	std::lock_guard lock(m_desiredMutex);
+	return m_activeListRevision;
+}
+
 void IndirectCommandBufferManager::PublishDesiredState(
 	std::optional<br::render::ArtifactRequirement> objectBufferRequirement,
 	std::uint64_t residentDrawRecordCount,
@@ -371,7 +376,7 @@ void IndirectCommandBufferManager::OnActiveDrawSetMutation(
         m_workloadToRequestedCount[workloadKey] = static_cast<unsigned int>(
             (std::min<std::uint64_t>)(desiredCount,
                 (std::numeric_limits<unsigned int>::max)()));
-        ++m_desiredMutationRevision;
+        m_activeListRevision = ++m_desiredMutationRevision;
         changed = true;
     }
     // Mutations are produced by the static-import bridge as well as Scene.

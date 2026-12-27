@@ -1,3 +1,11 @@
 {
-  "overlay-ports": [ "BasicRHI/cmake/vcpkg-ports" ]
+  "overlay-ports": [ "BasicRHI/cmake/vcpkg-ports" ],
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "baseline": "206a79be15659dabfdd95b81653af94b035d3f22",
+      "packages": [ "alembic" ]
+    }
+  ]
 }

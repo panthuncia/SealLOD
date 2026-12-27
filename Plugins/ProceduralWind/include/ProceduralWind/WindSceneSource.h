@@ -70,6 +70,9 @@ struct WindSceneFrame {
     std::shared_ptr<org::GloballyIndexedResource> activeSkinnedPlacements;
     std::uint64_t activeSkinnedPlacementElementCount = 0u; // the active list buffer's resident element count
     std::uint32_t activePlacementEntryCount = 0u;          // the active list's entries on the CPU
+    // By skinning type slot, the largest offset the type's materials displace its surface by, object units, which the placements'
+    // bounding spheres do not hold. Slots past the end and a null list: none. A change of the values is another list.
+    std::shared_ptr<const std::vector<float>> displacementBounds;
 };
 
 // A live skeleton instance with wind simulation groups: its skeleton (held while the wind passes cache what they derived from

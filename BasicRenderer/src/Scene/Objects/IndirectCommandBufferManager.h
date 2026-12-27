@@ -56,6 +56,9 @@ public:
     // Ingestion-time subscription. The object store pushes immutable active-list
     // journal changes through this boundary; artifact builds never query it.
     void AttachActiveDrawSource(ObjectManager& objectManager);
+    // The revision of the first indirect root that holds every active-list change so far: a published root
+    // (PublishedRendererState::indirectWorkloads.revision) at or past it lists every object added until now.
+    std::uint64_t ActiveListRevision() const;
     // Captured publication inputs for one desired-state revision. The caller
     // selects these values from the object publication owner before scheduling.
     void PublishDesiredState(
@@ -126,6 +129,7 @@ private:
     };
     std::shared_ptr<ActiveDrawObserverState> m_activeDrawObserver;
     std::uint64_t m_desiredMutationRevision = 1;
+    std::uint64_t m_activeListRevision = 0; // m_desiredMutationRevision at the last change of an active list
     std::uint64_t m_consumedMutationRevision = 0;
     std::uint64_t m_lastObjectBufferRevision = 0;
     std::optional<br::render::ArtifactRequirement> m_objectBufferRequirement;

@@ -58,6 +58,7 @@ namespace br::render {
 	X(org::vsm::res::PhysicalPageInfo, Builtin::Shadows::VsmPhysicalPageInfo) \
 	X(org::vsm::res::Stats, Builtin::Shadows::VsmStats) \
 	X(org::vsm::res::ReceiverHistory, Builtin::Shadows::VsmReceiverHistory) \
+	X(org::vsm::res::ReceiverRequests, Builtin::Shadows::VsmReceiverRequests) \
 	X(org::vsm::res::Frame, Builtin::Shadows::VsmFrame) \
 	X(org::vsm::res::SliceCameras, Builtin::Shadows::VsmSliceCameras) \
 	X(org::vsm::res::ViewSlices, Builtin::Shadows::VsmViewSlices) \

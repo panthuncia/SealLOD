@@ -94,12 +94,14 @@ ArtifactBuildResult BuildIndirectState(const ArtifactBuildContext& context) {
     }
     state->visibilityGenerationCount = static_cast<std::uint32_t>((std::min<std::uint64_t>)(
         generationVersion->elementCount, (std::numeric_limits<std::uint32_t>::max)()));
+    state->visibilityWriteSequence = generationVersion->writeSequence;
 
     for (const auto& workload : input->workloads) {
         const auto logicalCount = workload.logicalEntryCount;
         const auto safeCount64 = (std::min)({ static_cast<std::uint64_t>(workload.requestedCount),
             logicalCount, static_cast<std::uint64_t>(workload.residentDrawRecordCount) });
         const auto safeCount = static_cast<std::uint32_t>(safeCount64);
+        if (safeCount64 < logicalCount) state->activeListsComplete = false;
         if (safeCount == 0) continue;
 
         // The argument buffers are requested with minimumCapacity: a larger capacity here could not be met by them.

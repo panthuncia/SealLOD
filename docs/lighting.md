@@ -206,6 +206,11 @@ light's range.
   rays are cut to the face and the light's range first: near the light the face is narrower than a span.
 - The sun and the faces share the page pool. The automatic LOD bias applies to the sun only, so it compares the sun's
   pages with those the faces leave (at least an eighth of the pool), and does not count on pages of the coarsest clip.
+- Transparent surfaces are not in the linear depth the tiles are built from. They leave the depths they shade at, per tile,
+  in `Vsm::ReceiverRequests` (`VsmRequestReceiverPages`, `vsmReceiverRequests.hlsli`), and the next frame's
+  `VsmBuildMarkTilesCSMain` makes a second mark tile of them, so clips, mips and biases are chosen with that frame's
+  values. Their pages arrive one frame late; until then the lookup falls back as for any missing page. Requests that are
+  not the last frame's, or are of another render size, are dropped.
 - Only receivers request pages, as for the sun's clips. No page is requested for a fallback: a coarse page covers a
   large part of the face, and rendering it draws every caster there, including ones that shadow nothing on screen.
 
@@ -333,7 +338,9 @@ unjittered projection. BasicRenderer implements the interface in `include/vsmHos
 
 **Receivers** (`vsm.receiver`, `VsmShaders/vsmReceiver.hlsli`). A receiver calls `VsmDirectionalOcclusion` with a
 `VsmReceiverInput` (pixel, world position, view depth, normal) for the sun and `VsmLocalOcclusion` for a light's faces; the
-lookup, SMRT and the adaptive screen trace (`VSM_RECEIVER_SCREEN_TRACE`) read only `Vsm::*` names. Its C++ half is
+lookup, SMRT and the adaptive screen trace (`VSM_RECEIVER_SCREEN_TRACE`) read only `Vsm::*` names. A receiver that is not in
+the primary linear depth also calls `VsmRequestReceiverPages`, and its pass declares `Vsm::ReceiverRequests` for unordered
+access. Its C++ half is
 `vsm::DeclareReceiverReads` (`VSM/VsmReceiver.h`), which declares those reads through the host's bindings; BasicRenderer's
 deferred pass calls it. The SMRT and receiver trace settings are the VSM's (`VSM/VsmSettings.h`, registered by the build and
 carried in `Vsm::Frame`), not the per-frame buffer's. The debug views are the VSM's too: `kVsmDebugView*` and

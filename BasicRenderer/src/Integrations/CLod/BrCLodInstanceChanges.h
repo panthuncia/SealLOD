@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <DirectXMath.h>
 #include <flecs.h>
 
 #include <ORGVirtualShadowMaps/VsmTypes.h>
@@ -20,18 +21,22 @@
 // BasicRenderer's side of CLod's per-frame instance changes (CLodInstances.h): its entities tagged
 // Components::RenderTransformUpdated, as virtual shadow invalidation read them before the contract.
 //
-// The GPU does not read the transforms the scene sync just wrote. A frame binds the scene's published object buffers
-// (PublishedObjectBufferState), whose instance transform version can trail the writes by a few frames, idle included.
-// CLod invalidates shadow pages under the bounds the GPU reads, so a change is reported against the published version:
+// A frame binds the scene's published object buffers (PublishedObjectBufferState), whose instance transform version can trail the
+// scene sync's writes by a few frames, idle included. MovedObjectUploadPass copies the newer rows of moved objects over that
+// version, but an object that is new still waits for its draw records. So a change is reported against the published version:
 // moved every frame from the write until the frame's version holds the object's last write (its convergence upload, which
-// makes the previous transform the current one), then settled once. Reported settled while the GPU still had the old
-// transform, the caster's new pages were never invalidated and the static layer kept them without its shadow.
+// makes the previous transform the current one), then settled once. Settled any earlier, a caster not drawn yet would have its
+// pages cached in the static layer without its shadow.
 //
 // An object whose material changes its shape where it stands (BrMaterialShapes.h) is reported the same way: moved in every frame
 // that material time moved, for a shape that follows time, and from the change until the frame binds the material storage that
 // holds it, for a value or an edit; then settled once. Finding the objects of a material reads every drawn object, so it is done
 // only while there is such a material, and again only when the drawn objects changed. Objects the scene keeps outside the ECS
 // world (SARP's static placements) are not found.
+//
+// Those objects do not move, but they arrive and leave in bulk (NoteStaticCasters). Their bounds go to the shadow map's invalidation
+// queue once, in the first frame whose published state has the change: whose draw set lacks what left, and also whose active lists
+// name what arrived. Before that frame a page redrawn for it would be cached without the change.
 //
 // An object that stops casting (removed, its meshes replaced, deactivated or kept out of the shadow pass) has no draw records CLod
 // could read its bounds from, so its last world bounds go to the shadow map's invalidation queue instead: every frame until the
@@ -75,8 +80,27 @@ namespace br::render {
 		// write sequence the frame's published object buffers hold, or none when the frame binds no published version (then
 		// every write counts as seen). publishedDrawSet is the same for the draw set the frame culls. Fixes what
 		// ForEachMovedShadowCaster reports this frame, and enqueues the bounds of the objects that stopped casting.
+		// publishedLists: the active lists the frame culls; none while no list is published, so nothing that arrived is drawn.
+		struct PublishedLists {
+			std::uint64_t revision; // of their indirect root (IndirectCommandBufferManager::ActiveListRevision)
+			bool complete;          // false: culling stops before the end of a list
+		};
 		void BeginFrame(std::optional<std::uint64_t> publishedWriteSequence, const MaterialFrame& materials,
-			std::optional<std::uint64_t> publishedDrawSet = std::nullopt);
+			std::optional<std::uint64_t> publishedDrawSet = std::nullopt, std::optional<PublishedLists> publishedLists = std::nullopt);
+
+		// Shadow casters outside the ECS world that arrived or left together, as world spheres (xyz centre, w radius): their bounds are
+		// invalidated in the first frame whose draw set is at or past drawSetSequence and, for arrivals, whose lists are at or past
+		// listRevision. 0 for casters that left. Any thread.
+		void NoteStaticCasters(std::vector<DirectX::XMFLOAT4> spheres, std::uint64_t drawSetSequence, std::uint64_t listRevision);
+
+		// The most spheres one frame's static changes invalidate with, and one change keeps: more are merged into larger ones.
+		static constexpr std::size_t kMaxStaticSpheres = 256;
+		// Changes waiting for their frame; past this the newest two become one, which waits for the later of their versions.
+		static constexpr std::size_t kMaxStaticChanges = 64;
+		// Arrivals of more casters than this are a load. While more of it is on the way it is held back, up to this many frames, so
+		// that a load does not redraw the same pages at each of its publications.
+		static constexpr std::size_t kLoadSpheres = 4096;
+		static constexpr std::uint32_t kMaxLoadHoldFrames = 60;
 
 		void ForEachMovedShadowCaster(const std::function<void(const org::clod::CLodInstanceChange&)>& visit) const override;
 
@@ -91,6 +115,14 @@ namespace br::render {
 			org::vsm::InvalidationBounds bounds;
 			std::uint64_t drawSetSequence = 0; // the first that lacks the object
 		};
+
+		struct StaticChange {
+			std::vector<DirectX::XMFLOAT4> spheres;
+			std::uint64_t drawSetSequence = 0; // the first draw set that has the change
+			std::uint64_t listRevision = 0;    // the first lists that have the arrivals; 0: none arrived
+			bool load = false;
+		};
+		void EnqueueStaticChanges(std::optional<std::uint64_t> publishedDrawSet, const std::optional<PublishedLists>& publishedLists);
 
 		void ObserveDepartures();
 		// Notes the world bounds the entity's meshes were last drawn with.
@@ -115,6 +147,11 @@ namespace br::render {
 		std::vector<flecs::observer> m_departureObservers;
 		std::vector<org::vsm::InvalidationBounds> m_departedNow; // since the last BeginFrame
 		std::vector<Departed> m_departed;                        // the published draw set may still hold them
+
+		// Apart from m_mutex, which BeginFrame holds while it reads the ECS world: importing threads must not wait for that.
+		std::mutex m_staticMutex;
+		std::vector<StaticChange> m_staticChanges;
+		std::uint32_t m_loadHoldFrames = 0;
 
 		std::shared_ptr<BrMaterialShapes> m_shapes;
 		BrMaterialShapes::State m_shapeState;

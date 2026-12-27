@@ -76,6 +76,10 @@ struct PublishedIndirectState {
     // beyond this count holds another version's generations, so culling must
     // treat any index at or past it as not visible.
     std::uint32_t visibilityGenerationCount = 0;
+    // The write sequence of those generations: culling with them draws nothing hidden or removed up to it.
+    std::uint64_t visibilityWriteSequence = 0;
+    // Every active list is drawn to its end. False while a list names more records than were resident when it was built.
+    bool activeListsComplete = true;
     ArtifactVersionID drawRecordsRoot{};
     struct ActiveListVersion {
         std::uint64_t workloadID = 0;

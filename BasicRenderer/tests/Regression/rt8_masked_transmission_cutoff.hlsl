@@ -49,7 +49,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     hit.rasterMaterial = id.x;
     bool translucent;
     CLodRtTranslucency translucency;
-    const bool transparent = ClodHostRayThrough(hit, 0.0f, false, translucent, translucency);
+    const bool transparent = ClodHostRayThrough(hit, 0.0f, 1.0f, false, translucent, translucency);
     RayThroughResult result = (RayThroughResult)0;
     result.transparent = transparent ? 1u : 0u;
     result.translucent = translucent ? 1u : 0u;

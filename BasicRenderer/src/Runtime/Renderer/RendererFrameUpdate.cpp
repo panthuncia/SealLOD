@@ -678,6 +678,7 @@ void Renderer::Update(float elapsedSeconds) {
     updateData.publishedRendererState = m_context.publishedRendererState;
     updateData.publishedManifestLease = m_context.publishedManifestLease;
     updateData.drawStats = drawStats;
+    if (m_pObjectManager) updateData.movedObjectRows = m_pObjectManager->CaptureMovedRows(updateData.publishedRendererState.get());
     {
         BT_ZONE_SCOPE("Renderer::Update::CaptureFrameInputs::StreamingStats");
         updateData.materialTextureStreamingStats = m_pMaterialManager
@@ -746,6 +747,7 @@ void Renderer::Update(float elapsedSeconds) {
         basic_telemetry::AddCounter("SARP.FrameInputs.PublishedRasterBuckets");
     }
     updateData.windPaletteService = m_pSkeletonManager;
+    if (m_pMeshManager) updateData.skinDisplacementBounds = m_pMeshManager->SkinDisplacementBounds();
     updateData.textureDescriptorHeap = m_context.textureDescriptorHeap;
     updateData.samplerDescriptorHeap = m_context.samplerDescriptorHeap;
     updateData.rtvHeap = rtvHeap->GetHandle();
@@ -1143,6 +1145,7 @@ void Renderer::Update(float elapsedSeconds) {
         std::make_shared<const RenderContext>(std::move(renderSnapshot)),
         primaryCameraUpload);
     m_lastFrameRender = m_frameInputs->Render();
+    m_syncedTransformsDrawn = true;
 
     org::UpdateExecutionContext context{};
     context.resolverCaptureContext = std::make_shared<const org::ResolverCaptureContext>(m_context.publishedManifestLease,
@@ -1752,7 +1755,10 @@ void Renderer::Update(float elapsedSeconds) {
             materials.timeMoved = ResourceManager::GetInstance().MaterialTimeMoved();
             std::optional<std::uint64_t> publishedTransforms;
             const std::optional<std::uint64_t> publishedDrawSet = PublishedDrawSetSequence();
+            std::optional<br::render::BrCLodInstanceChanges::PublishedLists> publishedLists;
             if (const auto& published = m_context.publishedRendererState) {
+                if (const auto indirect = published->indirectWorkloads.payload.Get<br::render::PublishedIndirectState>())
+                    publishedLists = { published->indirectWorkloads.revision, indirect->activeListsComplete };
                 if (const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()) {
                     if (const auto version = objects->FindVersion(br::render::kObjectInstanceTransformVariant))
                         publishedTransforms = version->writeSequence;
@@ -1760,7 +1766,7 @@ void Renderer::Update(float elapsedSeconds) {
                 if (const auto modules = published->modules.payload.Get<br::render::PublishedModuleState>())
                     materials.publishedRoot = modules->revision;
             }
-            m_clodInstanceChanges->BeginFrame(publishedTransforms, materials, publishedDrawSet);
+            m_clodInstanceChanges->BeginFrame(publishedTransforms, materials, publishedDrawSet, publishedLists);
         }
         ExecuteFrameGraph(context);
     });

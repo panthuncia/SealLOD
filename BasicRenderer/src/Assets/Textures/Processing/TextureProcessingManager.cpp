@@ -254,7 +254,9 @@ bool TryWriteConditionedTextureCache(const std::wstring& cachePath, const Textur
 		return false;
 	}
 
-	std::vector<uint8_t> conditionedData(static_cast<size_t>(totalBytes), 0u);
+	// The header, then the payload: the checksum covers both.
+	constexpr size_t kPayloadOffset = sizeof(br::processed_texture_cache::FileHeader);
+	std::vector<uint8_t> contents(kPayloadOffset + static_cast<size_t>(totalBytes), 0u);
 	for (uint32_t subresourceIndex = 0; subresourceIndex < subresourceCount; ++subresourceIndex) {
 		const auto& dims = sourceData.desc.imageDimensions[subresourceIndex];
 		const auto& bytes = sourceData.subresources[subresourceIndex];
@@ -264,7 +266,7 @@ bool TryWriteConditionedTextureCache(const std::wstring& cachePath, const Textur
 
 		const auto& placement = placements[subresourceIndex];
 		const size_t srcRowPitch = static_cast<size_t>(dims.rowPitch);
-		uint8_t* dstBase = conditionedData.data() + static_cast<size_t>(placement.offset);
+		uint8_t* dstBase = contents.data() + kPayloadOffset + static_cast<size_t>(placement.offset);
 		const uint8_t* srcBase = bytes->data();
 		for (uint32_t row = 0; row < placement.rowCount; ++row) {
 			std::memcpy(
@@ -296,8 +298,10 @@ bool TryWriteConditionedTextureCache(const std::wstring& cachePath, const Textur
 	header.arraySize = (std::max)(1u, sourceData.desc.arraySize);
 	header.totalArraySlices = totalArraySlices;
 	header.subresourceCount = subresourceCount;
-	header.dataOffset = sizeof(header);
+	header.dataOffset = kPayloadOffset;
 	header.dataSizeBytes = totalBytes;
+	std::memcpy(contents.data(), &header, sizeof(header));
+	const auto trailer = br::processed_texture_cache::MakeTrailer(std::as_bytes(std::span(contents)));
 
 	std::error_code ec;
 	std::filesystem::create_directories(std::filesystem::path(cachePath).parent_path(), ec);
@@ -306,8 +310,8 @@ bool TryWriteConditionedTextureCache(const std::wstring& cachePath, const Textur
 		return false;
 	}
 
-	file.write(reinterpret_cast<const char*>(&header), sizeof(header));
-	file.write(reinterpret_cast<const char*>(conditionedData.data()), static_cast<std::streamsize>(conditionedData.size()));
+	file.write(reinterpret_cast<const char*>(contents.data()), static_cast<std::streamsize>(contents.size()));
+	file.write(reinterpret_cast<const char*>(&trailer), sizeof(trailer));
 	return file.good();
 }
 

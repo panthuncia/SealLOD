@@ -87,6 +87,7 @@
 #include "Diagnostics/RenderPasses/DebugResolvePass.h"
 #include "Diagnostics/Menu/RenderPasses/MenuRenderPass.h"
 #include "Runtime/Frame/RenderPasses/PresentPass.h"
+#include "Scene/Objects/RenderPasses/MovedObjectUploadPass.h"
 #include "Scene/Views/RenderPasses/PrimaryCameraUploadPass.h"
 #include "Resources/TextureDescription.h"
 #include "Diagnostics/Menu/Menu.h"
@@ -1125,6 +1126,7 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
             static_cast<float>(size.y) / static_cast<float>(in.depth.linearDepthMap->GetInternalHeight()) };
     }
     in.cameraBuffer = m_pViewManager->GetCameraBuffer();
+    in.movedRowBuffers = m_pObjectManager->MovedRowBufferResolvers();
     // The renderer's cross-epoch objects, made before the views the build's passes declare from (in.lastUpdate).
     UpdateFrameInterface(in.primaryViewID);
     in.frameInterface = *m_frameInterface;
@@ -1215,6 +1217,17 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
                 m_pMaterialManager ? m_pMaterialManager->MaterialShapes() : nullptr,
                 br::render::BrCLodInstanceChanges::Departures{ invalidations,
                     [this] { return m_pObjectManager ? m_pObjectManager->DrawSetWriteSequence() : std::uint64_t{0}; } });
+            // Static placements are not entities: the object manager says when they arrive and leave.
+            if (m_pObjectManager) {
+                m_pObjectManager->SetStaticShadowChangeCallback(
+                    [this, changes = m_clodInstanceChanges](std::vector<DirectX::XMFLOAT4> spheres, std::uint64_t drawSetSequence, bool arrived) {
+                        const std::uint64_t lists = arrived && m_pIndirectCommandBufferManager ? m_pIndirectCommandBufferManager->ActiveListRevision() : 0u;
+                        changes->NoteStaticCasters(std::move(spheres), drawSetSequence, lists);
+                    },
+                    [this](std::uint32_t meshTemplate) {
+                        return m_pMeshManager ? m_pMeshManager->TemplateDisplacementBound(meshTemplate) : 0.0f;
+                    });
+            }
         }
         in.movedShadowCasters = m_clodInstanceChanges;
     }
@@ -1721,7 +1734,8 @@ void Renderer::DeclareFrameProviders(org::RenderGraph& graph) {
             {Builtin::Shadows::VsmClipmapInfo, &vsm.clipmapInfo}, {Builtin::Shadows::VsmFrame, &vsm.frame},
             {Builtin::Shadows::VsmSliceCameras, &vsm.shadowCameras},
             {Builtin::Shadows::VsmPhysicalPageInfo, &vsm.pageMetadata},
-            {Builtin::Shadows::VsmStats, &vsm.stats}, {Builtin::Shadows::VsmReceiverHistory, &vsm.receiverHistory}};
+            {Builtin::Shadows::VsmStats, &vsm.stats}, {Builtin::Shadows::VsmReceiverHistory, &vsm.receiverHistory},
+            {Builtin::Shadows::VsmReceiverRequests, &vsm.receiverRequests}};
         for (const auto& [id, resource] : receivers)
             if (*resource) graph.RegisterResource(id, *resource);
     }
@@ -2157,6 +2171,9 @@ void Renderer::DeclareFramePasses(org::RenderGraph& graph) {
         // their camera SRV declarations establish the required RAW dependencies.
         graph.BuildPass<br::render::PrimaryCameraUploadPass>(
             "PrimaryCameraUploadPass", in.cameraBuffer, m_numFramesInFlight);
+        // The objects that moved, for the same reason: their published buffers are versions that trail the scene.
+        graph.BuildPass<br::render::MovedObjectUploadPass>(
+            "MovedObjectUploadPass", in.movedRowBuffers, m_numFramesInFlight);
 
         auto& materialEvaluationInputs = frameBuild->Outputs(br::render::kVisibilityEpoch).materialEvaluationInputs;
         materialEvaluationInputs = {};

@@ -168,6 +168,7 @@ struct WindTypeGPU {
 	float normalizedQuality = 0.0f;
 	float collapseError = 0.0f;
 	float qualityBias = 1.0f;
+	float displacementBound = 0.0f; // WindSceneFrame::displacementBounds
 };
 
 struct WindActiveInstanceGPU {
@@ -227,7 +228,7 @@ struct WindTransientConstants {
 };
 
 static_assert(sizeof(WindBoneGPU) == 256u);
-static_assert(sizeof(WindTypeGPU) == 80u);
+static_assert(sizeof(WindTypeGPU) == 84u);
 static_assert(sizeof(WindActiveInstanceGPU) == 32u);
 static_assert(sizeof(WindIndirectCommand) == 24u);
 
@@ -797,7 +798,8 @@ struct WindSharedResources {
             transformCount != lastStructuralTransformCount ||
             placementCapacity != lastStructuralPlacementCapacity ||
             placementCount != lastStructuralPlacementCount ||
-            activeSkinnedPlacements.get() != lastActivePlacementsBuffer;
+            activeSkinnedPlacements.get() != lastActivePlacementsBuffer ||
+            sceneFrame.displacementBounds != lastDisplacementBounds;
         TracyPlot("ProceduralWind.StructuralRebuild", static_cast<std::int64_t>(layoutChanged ? 1 : 0));
         if (registeredTypeCount != 0u) {
             // The host flips the current/previous transient palette halves when
@@ -819,6 +821,7 @@ struct WindSharedResources {
         lastStructuralPlacementCapacity = placementCapacity;
         lastStructuralPlacementCount = placementCount;
         lastActivePlacementsBuffer = activeSkinnedPlacements.get();
+        lastDisplacementBounds = sceneFrame.displacementBounds;
         if (layoutChanged) RebuildLayout(context.hostData, profileRevision);
 
         BT_ZONE_SCOPE("ProceduralWind::UpdateTypes::Buckets");
@@ -836,6 +839,17 @@ struct WindSharedResources {
                 }
             });
         }
+        // The slots of one skeleton share its types.
+        std::vector<float> displacementByFirstVariant(types.size(), 0.0f);
+        if (lastDisplacementBounds) {
+            const std::size_t slots = (std::min)(sourceSlotToBaseType.size(), lastDisplacementBounds->size());
+            for (std::size_t slot = 0; slot < slots; ++slot) {
+                const auto firstVariant = sourceSlotToBaseType[slot];
+                if (firstVariant >= displacementByFirstVariant.size()) continue;
+                float& bound = displacementByFirstVariant[firstVariant];
+                bound = (std::max)(bound, (*lastDisplacementBounds)[slot]);
+            }
+        }
         std::uint64_t totalBucketCapacity = 0u;
         const std::uint32_t remapDescriptor = boneRemaps->GetSRVInfo(0).slot.index;
         const std::uint32_t baseTypeLookupDescriptor = baseTypeLookup->GetSRVInfo(0).slot.index;
@@ -848,6 +862,7 @@ struct WindSharedResources {
                 : 1u;
             type.bucketBase = static_cast<std::uint32_t>(totalBucketCapacity);
             type.bucketCapacity = bucketCapacity;
+            type.displacementBound = firstVariant < displacementByFirstVariant.size() ? displacementByFirstVariant[firstVariant] : 0.0f;
             totalBucketCapacity += bucketCapacity;
             type.diagnosticsDescriptor = diagnostics->GetUAVShaderVisibleInfo(0).slot.index;
             type.activeEntriesDescriptor = activeSkinnedPlacements ? activeSkinnedPlacements->GetSRVInfo(0).slot.index : 0u;
@@ -913,6 +928,7 @@ struct WindSharedResources {
 
     std::shared_ptr<WindTypeBlockCache> typeBlocks = std::make_shared<WindTypeBlockCache>();
     std::vector<WindTypeGPU> lastTypes;
+    std::shared_ptr<const std::vector<float>> lastDisplacementBounds; // WindSceneFrame::displacementBounds
     std::vector<std::uint32_t> lastSourceSlotToBaseType;
     std::uint32_t lastLookupCount = 0u;
     std::uint32_t lastRegisteredTypes = 0u;

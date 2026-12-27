@@ -139,6 +139,7 @@ struct Builtin {
     inline static constexpr std::string_view VsmPhysicalPageInfo = "Builtin::Shadows::VsmPhysicalPageInfo";
     inline static constexpr std::string_view VsmPhysicalPages = "Builtin::Shadows::VsmPhysicalPages";
     inline static constexpr std::string_view VsmReceiverHistory = "Builtin::Shadows::VsmReceiverHistory";
+    inline static constexpr std::string_view VsmReceiverRequests = "Builtin::Shadows::VsmReceiverRequests";
     inline static constexpr std::string_view VsmSliceCameras = "Builtin::Shadows::VsmSliceCameras";
     inline static constexpr std::string_view VsmStats = "Builtin::Shadows::VsmStats";
     inline static constexpr std::string_view VsmViewSlices = "Builtin::Shadows::VsmViewSlices";

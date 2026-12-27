@@ -284,6 +284,7 @@ void Renderer::Cleanup() {
     // These hold flecs queries, which must go before the world does.
     m_frameBuild.reset();
     m_epochBuilds.clear();
+    if (m_pObjectManager) m_pObjectManager->SetStaticShadowChangeCallback({}); // it holds m_clodInstanceChanges
     m_clodInstanceChanges.reset();
     m_debugSceneSnapshots.reset();
     m_publishedResourceEntities.clear();
@@ -311,6 +312,8 @@ void Renderer::Cleanup() {
 	m_pLightManager.reset();
 	// The object manager reads the mesh manager's geometry sequence on commit.
 	if (m_pObjectManager) m_pObjectManager->SetGeometryCoverageSource({});
+	// The material manager's commits write the mesh manager's template rows.
+	if (m_pMaterialManager) m_pMaterialManager->SetDisplacementBoundsObserver({});
 	// Its cache job reads the mesh manager.
 	if (m_clodRayTracingSystem) m_clodRayTracingSystem->Shutdown();
 	m_pMeshManager.reset();
@@ -899,6 +902,11 @@ void Renderer::Initialize(
         m_pReadbackManager->RequestReadback(std::move(texture), std::move(outputFile), std::move(callback), cubemap);
     });
 	m_pMaterialManager = MaterialManager::CreateUnique();
+	// Culling reads a material's displacement bound from the mesh templates; a Geometry root publishes the rows it changed.
+	m_pMaterialManager->SetDisplacementBoundsObserver(
+		[meshes = m_pMeshManager.get(), objects = m_pObjectManager.get()](std::span<const std::pair<uint32_t, float>> bounds) {
+			if (meshes->SetMaterialDisplacementBounds(bounds)) objects->RequireGeometryCoverage();
+		});
 	br::render::RegisterBrTerrainOverlaySource(); // OP7.4: costs nothing until an object opts in
 	br::render::RegisterMaterialRowProducer(*m_asyncStateGraph);
 	br::render::RegisterMaterialUsageBatchProducer(*m_asyncStateGraph);

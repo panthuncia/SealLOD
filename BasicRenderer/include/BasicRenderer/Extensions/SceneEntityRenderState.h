@@ -10,8 +10,9 @@ namespace br::extensions {
 struct SceneEntityRenderState {
     // The entity's row of Builtin::PerObjectBuffer (PerObjectCB: model and previous model matrix). For an instanced
     // entity, its first instance's row. The buffer is versioned: a frame binds the version of its published state
-    // (PublishedObjectBufferState, kObjectPerObjectVariant), which can be a few frames behind the scene and may not
-    // hold the row yet (compare the version's elementCount). That version's image holds the row's bytes on the CPU.
+    // (PublishedObjectBufferState, kObjectPerObjectVariant), which may not hold a new entity's row yet (compare the
+    // version's elementCount). The version can be a few frames behind the scene: the frame copies the rows of the entities
+    // that moved since over it, so the GPU has their current matrices, while the version's CPU image does not.
     std::uint32_t perObjectBufferIndex = 0;
     // The row of Builtin::SkeletonResources::SkinningInstanceInfo the entity's first skinned mesh instance is drawn
     // with: where its bone palettes (current and previous) are in Builtin::SkeletonResources::BoneTransforms.

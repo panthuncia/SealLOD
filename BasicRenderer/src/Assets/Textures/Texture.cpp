@@ -14,6 +14,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -718,30 +719,33 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromConditionedCacheFilePath(c
 			"texture-conditioned-mmap|" + path + "|" + mapError,
 			"TextureAsset: memory-mapped conditioned cache read failed for '" + path + "' because " + mapError + "; falling back to std::ifstream");
 	}
-	std::vector<uint8_t> payload;
-	const uint8_t* payloadBase = nullptr;
-	size_t payloadSize = 0;
+	std::vector<uint8_t> contents;
+	std::span<const std::byte> fileBytes;
 	if (mapped) {
-		if (header.dataOffset > mapped->Size() || header.dataSizeBytes > mapped->Size() - static_cast<size_t>(header.dataOffset)) {
-			throw std::runtime_error("conditioned texture cache mapped file ended before payload");
-		}
-		payloadBase = static_cast<const uint8_t*>(mapped->Data()) + static_cast<size_t>(header.dataOffset);
-		payloadSize = static_cast<size_t>(header.dataSizeBytes);
+		fileBytes = { static_cast<const std::byte*>(mapped->Data()), mapped->Size() };
 	}
 	else {
-		std::ifstream stream(widePath, std::ios::binary);
+		std::ifstream stream(widePath, std::ios::binary | std::ios::ate);
 		if (!stream) {
 			throw std::runtime_error("failed to open conditioned texture cache payload");
 		}
-		stream.seekg(static_cast<std::streamoff>(header.dataOffset), std::ios::beg);
-		payload.resize(static_cast<size_t>(header.dataSizeBytes), 0u);
-		stream.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
-		if (!stream || static_cast<size_t>(stream.gcount()) != payload.size()) {
+		contents.resize(static_cast<size_t>(stream.tellg()), 0u);
+		stream.seekg(0, std::ios::beg);
+		stream.read(reinterpret_cast<char*>(contents.data()), static_cast<std::streamsize>(contents.size()));
+		if (!stream || static_cast<size_t>(stream.gcount()) != contents.size()) {
 			throw std::runtime_error("failed to read conditioned texture cache payload");
 		}
-		payloadBase = payload.data();
-		payloadSize = payload.size();
+		fileBytes = std::as_bytes(std::span(contents));
 	}
+	// All of the file is read here anyway, so its checksum costs next to nothing.
+	if (br::processed_texture_cache::CheckFile(fileBytes) == br::processed_texture_cache::FileState::Damaged) {
+		throw br::processed_texture_cache::DamagedFile("conditioned texture cache file is damaged");
+	}
+	if (!br::processed_texture_cache::Fits(header, fileBytes.size())) {
+		throw std::runtime_error("conditioned texture cache file ended before its payload");
+	}
+	const uint8_t* payloadBase = reinterpret_cast<const uint8_t*>(fileBytes.data()) + static_cast<size_t>(header.dataOffset);
+	const size_t payloadSize = static_cast<size_t>(header.dataSizeBytes);
 
 	auto result = std::make_shared<TextureSourceData>();
 	result->desc.format = static_cast<rhi::Format>(header.format);

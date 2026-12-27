@@ -129,6 +129,9 @@ namespace br::render {
 		std::vector<org::modules::PipelineShaderDefine> ForwardDefinesFromBin(std::vector<org::modules::PipelineShaderDefine> defines) {
 			std::erase_if(defines, [](const org::modules::PipelineShaderDefine& d) { return d.name == L"MATERIALS_EVALUATE_PROGRAM"; });
 			defines.push_back({ L"BR_MATERIALS_FORWARD_PROGRAM", L"1" });
+			// A thin sheet alone passes the background straight through in Q, so its lobe leaves that light out (slabSurface.hlsli). Here,
+			// because the passes include the kernel by several ways before the shade interface.
+			defines.push_back({ L"SLAB_SURFACE_STRAIGHT_THROUGH_APART", L"1" });
 			return defines;
 		}
 
@@ -2131,6 +2134,7 @@ namespace br::render {
 		}
 		for (const auto& [row, rowScales] : m_paletteDisplacementRows)
 			records[row].displacement = LargestDisplacement(std::span<const DisplacementEntry>(displacement), rowScales);
+		NoteDisplacementBounds(std::move(displacement));
 		// The runtime's storage, the record words and the table's families, in one group post (the module's).
 		GiveDynamicValues();
 		::org::materials::ProgramStorage storage;
@@ -2148,6 +2152,31 @@ namespace br::render {
 		NoteShapes(std::move(shapes));
 		m_runtime.StampReleased(m_publication->PostedRootRevision());
 		++m_storagePosts;
+	}
+
+	void BrMaterialProgramTable::NoteDisplacementBounds(std::vector<DisplacementEntry> live) {
+		// The rows' targets too: each goes live on its own once its pipelines are there. None does while the passes run no dispatch.
+		if (m_activeDisplacementDispatch != 0u) {
+			for (const auto& [row, target] : m_rowInstances) {
+				if (target.program >= m_programs.size() || m_programs[target.program]->DisplacementCase() == 0u) continue;
+				const float bound = std::abs(m_runtime.DisplacementBound(target.instance).value_or(0.0f));
+				if (!std::isfinite(bound)) continue;
+				if (row >= live.size()) live.resize(size_t{ row } + 1u);
+				live[row].displacementCase = m_programs[target.program]->DisplacementCase();
+				live[row].bound = (std::max)(live[row].bound, bound);
+			}
+		}
+		std::vector<std::pair<uint32_t, float>> bounds;
+		for (uint32_t row = 0; row < live.size(); ++row) {
+			if (live[row].displacementCase != 0u && live[row].bound > 0.0f && !m_paletteDisplacementRows.contains(row)) bounds.emplace_back(row, live[row].bound);
+		}
+		for (const auto& [row, rowScales] : m_paletteDisplacementRows) {
+			if (const float bound = LargestDisplacement(std::span<const DisplacementEntry>(live), rowScales).bound; bound > 0.0f) bounds.emplace_back(row, bound);
+		}
+		std::ranges::sort(bounds);
+		if (bounds == m_displacementBounds) return;
+		m_displacementBounds = bounds;
+		m_changedDisplacementBounds = std::move(bounds);
 	}
 
 	void BrMaterialProgramTable::NoteShapes(std::unordered_map<uint32_t, RowShape> shapes) {

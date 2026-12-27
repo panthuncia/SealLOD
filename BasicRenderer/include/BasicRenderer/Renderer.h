@@ -945,8 +945,7 @@ private:
     void FlushPendingSceneExplorerEdits();
     void RunSceneMutationHooks();
     void WaitForSceneUpdateTask();
-    // The draw-set sequence the published state's culling reads: 0 while its indirect state is of an older root, nullopt while
-    // no draw set is published.
+    // The draw-set sequence the published state's culling reads, nullopt while no draw set is published.
     std::optional<std::uint64_t> PublishedDrawSetSequence() const;
     // Once per frame, after the scene's changes are ingested (SceneRetirementQueue).
     void ReleaseRetiredSceneResources();
@@ -1060,6 +1059,8 @@ private:
     flecs::query<Components::Matrix, Components::Light> m_renderSyncLightQuery;
     flecs::query<> m_renderTransformUpdatedCleanupQuery;
     bool m_renderSyncQueriesBuilt = false;
+    // Whether the frame of the last RunRenderResourceSyncStage was accepted: its transforms are then the last ones drawn.
+    bool m_syncedTransformsDrawn = false;
     std::shared_ptr<br::render::SceneFrameSnapshot> m_completedSceneSnapshot;
     mutable std::mutex m_sceneSnapshotMutex;
     bool m_hasCommittedSceneSnapshot = false;

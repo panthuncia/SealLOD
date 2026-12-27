@@ -12,6 +12,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <BasicRenderer/Assets/CachePaths.h>
@@ -22,21 +23,12 @@ namespace {
 
 constexpr std::uint32_t kLongestPath = 32767; // Windows'
 
-[[nodiscard]] bool Valid(const FileHeader& header) {
-    return header.magic == kMagic && header.version == kVersion && header.headerSize == sizeof(header) &&
-        header.dataOffset >= sizeof(header) && header.dataSizeBytes != 0;
-}
-
-[[nodiscard]] bool Fits(const FileHeader& header, std::uint64_t fileSize) {
-    return header.dataOffset <= fileSize && header.dataSizeBytes <= fileSize - header.dataOffset;
-}
-
 // Every processed texture's header, in one file. A warm load otherwise opens each of
 // thousands of cache files just to read its first bytes, and under a virtual filesystem
 // every open waits on one process-wide lock. Cache file names contain their key, so a
 // header can only change with the format version, which loading checks.
 //
-// Entries from earlier runs are immutable, so hits take no lock.
+// Entries from earlier runs are immutable, so hits take no lock (until one is forgotten, which only a damaged file causes).
 class HeaderIndex {
 public:
     static HeaderIndex& Get() {
@@ -54,7 +46,7 @@ public:
 
     void Save() const {
         std::shared_lock lock(m_recordedMutex);
-        if (!m_enabled || m_recorded.empty()) return;
+        if (!m_enabled || (m_recorded.empty() && m_forgotten.empty())) return;
         std::filesystem::path temporary(m_file);
         temporary += L".tmp";
         {
@@ -63,7 +55,9 @@ public:
             // Sorted by path, so the same entries always produce the same file.
             std::vector<const std::pair<const std::wstring, FileHeader>*> entries;
             entries.reserve(m_loaded.size() + m_recorded.size());
-            for (const auto& entry : m_loaded) entries.push_back(&entry);
+            for (const auto& entry : m_loaded) {
+                if (!m_forgotten.contains(entry.first)) entries.push_back(&entry);
+            }
             for (const auto& entry : m_recorded) entries.push_back(&entry);
             std::ranges::sort(entries, [](const auto* a, const auto* b) { return a->first < b->first; });
             for (const auto* entry : entries) {
@@ -82,7 +76,7 @@ public:
 
     [[nodiscard]] bool Find(const std::wstring& path, FileHeader& header) const {
         if (!m_enabled) return false;
-        if (const auto loaded = m_loaded.find(path); loaded != m_loaded.end()) {
+        if (const auto loaded = m_loaded.find(path); loaded != m_loaded.end() && !Forgotten(path)) {
             header = loaded->second;
             return true;
         }
@@ -94,12 +88,25 @@ public:
     }
 
     void Record(const std::wstring& path, const FileHeader& header) {
-        if (!m_enabled || m_loaded.contains(path)) return;
+        if (!m_enabled || (m_loaded.contains(path) && !Forgotten(path))) return;
         std::unique_lock lock(m_recordedMutex);
         m_recorded.insert_or_assign(path, header);
     }
 
+    void Forget(const std::wstring& path) {
+        std::unique_lock lock(m_recordedMutex);
+        m_recorded.erase(path);
+        m_forgotten.insert(path);
+        m_anyForgotten.store(true, std::memory_order_release);
+    }
+
 private:
+    [[nodiscard]] bool Forgotten(const std::wstring& path) const {
+        if (!m_anyForgotten.load(std::memory_order_acquire)) return false;
+        std::shared_lock lock(m_recordedMutex);
+        return m_forgotten.contains(path);
+    }
+
     HeaderIndex() : m_file(GetCacheFilePath(L"processed_header_index.bin", L"textures")) {
         m_enabled = !EnvironmentIs("SARP_RESOLVE_INDEX", "0");
         if (m_enabled && !EnvironmentIs("SARP_RESOLVE_INDEX_REBUILD", "1")) Load();
@@ -161,9 +168,13 @@ private:
     std::unordered_map<std::wstring, FileHeader> m_loaded;
     mutable std::shared_mutex m_recordedMutex;
     std::unordered_map<std::wstring, FileHeader> m_recorded;
+    std::unordered_set<std::wstring> m_forgotten; // of m_loaded: entries that no longer count
+    std::atomic<bool> m_anyForgotten{ false };
 };
 
 }
+
+void ForgetHeader(const std::wstring& path) { HeaderIndex::Get().Forget(path); }
 
 void SaveHeaderIndex() {
     if (const HeaderIndex* index = HeaderIndex::Opened()) index->Save();

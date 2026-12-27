@@ -38,3 +38,4 @@ _regression_drows_files_test(d241_texture_clamp_mode BasicRenderer nlohmann_json
 _regression_drows_files_test(d259_load_only_coverage BasicRenderer)
 _regression_drows_files_test(d278_upload_pitch BasicRHI::BasicRHI)
 _regression_drows_files_test(d282_environment_caches BasicRenderer)
+_regression_drows_files_test(d283_texture_cache_check BasicRenderer)

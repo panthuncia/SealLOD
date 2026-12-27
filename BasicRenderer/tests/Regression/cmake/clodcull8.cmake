@@ -37,4 +37,25 @@ if(WIN32)
     _regression8_clodcull_test(phase2_cluster_room clodcull8_phase2_cluster_room_gpu.cpp)
     _regression8_clodcull_test(overflow_occlusion clodcull8_overflow_occlusion_gpu.cpp)
     _regression8_clodcull_test(displaced_occlusion clodcull8_displaced_occlusion_gpu.cpp)
+    _regression8_clodcull_test(displaced_frustum clodcull8_displaced_frustum_gpu.cpp)
+endif()
+
+# CPU only: which template rows a change of a material's displacement bound writes.
+if(TARGET BasicRenderer)
+    set(_regression8_clodcull_template Regression_clodcull8_template_displacement)
+    add_executable(${_regression8_clodcull_template} "${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/clodcull8_template_displacement.cpp")
+    target_link_libraries(${_regression8_clodcull_template} PRIVATE BasicRenderer)
+    target_compile_features(${_regression8_clodcull_template} PRIVATE cxx_std_23)
+    target_compile_definitions(${_regression8_clodcull_template} PRIVATE NOMINMAX)
+    target_include_directories(${_regression8_clodcull_template} PRIVATE "${BR_REGRESSION_ROOT}/BasicRenderer/src"
+        $<TARGET_PROPERTY:BasicRenderer,INCLUDE_DIRECTORIES>)
+    add_test(NAME ${_regression8_clodcull_template} COMMAND ${_regression8_clodcull_template})
+    set_tests_properties(${_regression8_clodcull_template} PROPERTIES TIMEOUT 30 ENVIRONMENT "TRACY_ONLY_LOCALHOST=1")
+    if(WIN32 AND BASICRENDERER_TEST_RUNTIME_DIR)
+        set_tests_properties(${_regression8_clodcull_template} PROPERTIES WORKING_DIRECTORY "${BASICRENDERER_TEST_RUNTIME_DIR}"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
+    elseif(WIN32)
+        set_tests_properties(${_regression8_clodcull_template} PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/BasicRenderer")
+    endif()
 endif()

@@ -1,5 +1,7 @@
 #include "Integrations/Hair/BrHairSceneSource.h"
 
+#include "Scene/Objects/MovedObjectRows.h"
+
 #include <BasicRenderer/Assets/Geometry/MeshInstance.h>
 #include <BasicRenderer/Extensions/MeshCollisionProxy.h>
 #include <BasicRenderer/Extensions/RenderContext.h>
@@ -139,20 +141,28 @@ bool ReadImage(const org::services::BufferImage& image, std::size_t offset, void
     return true;
 }
 
-// The CPU image of a published per-object buffer version. A PerObjectCB row begins with the model and previous model matrix.
+// The per-object rows a frame's shaders read: the published version's CPU image, with the rows of the objects that moved since
+// (MovedObjectUploadPass copies those over it). A PerObjectCB row begins with the model and previous model matrix.
 class BrPublishedTransforms final : public org::hair::IHairFrameTransforms {
 public:
-    BrPublishedTransforms(std::shared_ptr<const org::services::BufferImage> image, std::uint32_t rowStride)
-        : m_image(std::move(image)), m_rowStride(rowStride) {}
+    BrPublishedTransforms(std::shared_ptr<const org::services::BufferImage> image, std::uint32_t rowStride,
+        std::shared_ptr<const br::render::MovedObjectRows> moved)
+        : m_image(std::move(image)), m_moved(std::move(moved)), m_rowStride(rowStride) {}
 
     bool Read(std::uint32_t row, org::hair::HairObjectMatrices& out) const override
     {
+        const auto* moved = m_moved ? m_moved->Find(br::render::kObjectPerObjectVariant) : nullptr;
+        if (const auto bytes = moved ? moved->Find(row) : std::span<const std::byte>{}; bytes.size() >= sizeof(out)) {
+            std::memcpy(&out, bytes.data(), sizeof(out));
+            return true;
+        }
         return m_rowStride >= sizeof(org::hair::HairObjectMatrices) &&
             ReadImage(*m_image, static_cast<std::size_t>(row) * m_rowStride, &out, sizeof(out));
     }
 
 private:
     std::shared_ptr<const org::services::BufferImage> m_image;
+    std::shared_ptr<const br::render::MovedObjectRows> m_moved;
     std::uint32_t m_rowStride = 0u;
 };
 
@@ -198,7 +208,7 @@ org::hair::HairFrameObjects BrFrameObjects(const UpdateContext& context)
         : nullptr;
     if (const auto version = publishedObjects ? publishedObjects->FindVersion(br::render::kObjectPerObjectVariant) : nullptr) {
         objects.rowCount = version->elementCount;
-        if (version->image) objects.transforms = std::make_shared<BrPublishedTransforms>(version->image, version->elementStride);
+        if (version->image) objects.transforms = std::make_shared<BrPublishedTransforms>(version->image, version->elementStride, context.movedObjectRows);
     }
     return objects;
 }

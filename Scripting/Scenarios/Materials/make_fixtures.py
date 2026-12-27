@@ -205,7 +205,8 @@ def thin_medium_fixtures(here):
     """D139's thin scattering medium (ThinMedium.cs): thin_medium/<object>.glb, spheres whose materials ThinMedium.cs binds to
     thin_medium/thin_medium.mtlx's programs by material name (the glTF material is a placeholder: a THIN_MEDIUM film over a base
     is a Layer, which glTF cannot write). tinted and milky: a film over a base; tinted_base and milky_base: the base alone;
-    tinted_alone and milky_alone: upright double-sided quads for the film with nothing under it, seen lit from behind."""
+    tinted_alone and milky_alone: upright double-sided quads for the film with nothing under it, seen lit from behind; blended, as a
+    film alone is drawn (a bound program keeps the placeholder's phase)."""
     out = here / "thin_medium"
     out.mkdir(exist_ok=True)
     written = []
@@ -217,6 +218,7 @@ def thin_medium_fixtures(here):
         file = f"thin_medium_{name}.glb"
         material = pbr((0.5, 0.5, 0.5), 0.5, 0.0)
         material["doubleSided"] = True
+        material["alphaMode"] = "BLEND"
         write_glb(out / file, Path(file).stem, quad(0.8, 0.8), material)
         written.append(f"thin_medium/{file}")
     return written

@@ -154,7 +154,8 @@
       "VsmFrame": {},
       "VsmSliceCameras": {},
       "VsmViewSlices": {},
-      "VsmReceiverHistory": {}
+      "VsmReceiverHistory": {},
+      "VsmReceiverRequests": {}
     },
     "PPLL": {
       "HeadPointerTexture": {},

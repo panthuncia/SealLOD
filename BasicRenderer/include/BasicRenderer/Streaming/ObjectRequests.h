@@ -369,6 +369,12 @@ struct StaticObjectRemovalPayload {
 	std::uint32_t activeDrawSetRemovalRangeCount = 0;
 	std::vector<std::uint32_t> drawRecordIndices;
 	std::vector<std::uint32_t> skinnedAssemblyPlacementIndices;
+	// What the group casts shadows with, for the shadow pages to be redrawn when it arrives or leaves: a few world spheres (xyz
+	// centre, w radius) around all its placements, wind included, displacement not; the mesh templates that cast; and the largest
+	// scale of a placement. No spheres: it casts none.
+	std::vector<DirectX::XMFLOAT4> shadowSpheres;
+	std::vector<std::uint32_t> shadowMeshTemplates;
+	float shadowMaxScale = 0.0f;
 	std::size_t drawInfoCount = 0;
 };
 

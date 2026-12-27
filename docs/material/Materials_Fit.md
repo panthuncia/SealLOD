@@ -274,7 +274,9 @@ and 1 B of path per closure. A pixel with one Slab closure costs 0 B.
 
 A budget also has a cost, in percent of one Slab closure's lighting (`FitCostModel`, `SlabFit.h`; measured in
 Materials_Budget_Study.md section 9). `PlanFit` treats it as it treats the byte cap: a merge or a fold lowers it, and with none left, the
-last resorts do (`DropExtension`, then `ToSlab`).
+last resorts do (`DropExtension`, then `ToSlab`). A thin sheet alone (a THIN_MEDIUM film with no base) is neither merged, folded into
+nor taken `ToSlab`: a Slab has no room for its transmission. Its form stays over budget instead, unless it has more closures than
+storage holds and nothing else is left to merge.
 
 | Part | Cost |
 |---|---|

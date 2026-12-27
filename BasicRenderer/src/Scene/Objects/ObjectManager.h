@@ -12,6 +12,7 @@
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "BasicRenderer/Extensions/Buffers/LazyDynamicStructuredBuffer.h"
@@ -28,6 +29,7 @@
 #include "Render/Runtime/BufferUploadPolicy.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 #include "Runtime/Publication/StateBuildRetry.h"
+#include "Scene/Objects/MovedObjectRows.h"
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Utilities/TripleGenerationMailbox.h"
@@ -125,6 +127,14 @@ public:
 	org::runtime::BulkWriteHandle BeginNormalMatrixBulkWrite(size_t minimumSize = 0);
 	void EndNormalMatrixBulkWrite(size_t dirtyOffset, size_t dirtySize);
 
+	// Render thread. The rows of `variant` (one of kMovedRowVariants) that the scene sync wrote, as byte ranges of one row each, after
+	// the End*BulkWrite calls that journaled them and while `written` is held.
+	void NoteMovedRows(std::uint64_t variant, const org::runtime::BulkWriteHandle& written, std::span<const std::pair<size_t, size_t>> rows);
+	// Render thread, after the scene sync: the noted rows that are newer than the object buffer versions of the frame's published
+	// state, for MovedObjectUploadPass. Null when there are none, or no published state.
+	std::shared_ptr<const br::render::MovedObjectRows> CaptureMovedRows(const br::render::PublishedRendererState* published);
+	br::render::MovedRowBuffers MovedRowBufferResolvers();
+
 	std::shared_ptr<org::DynamicBuffer>& GetPerObjectBuffers() {
 		return m_perObjectBuffers;
 	}
@@ -188,6 +198,8 @@ public:
 	// The static import coordinator publishes those roots, so dynamic objects
 	// depend on a static import runtime being attached.
 	void SetGeometryCoverageSource(std::function<std::uint64_t()> source);
+	// Geometry rows changed that no new draw record names: asks for a Geometry root covering them, as a commit does. Any thread.
+	void RequireGeometryCoverage();
 	[[nodiscard]] std::uint64_t RequiredGeometryCoverage() const noexcept {
 		return m_requiredGeometryCoveragePublished.load(std::memory_order_acquire);
 	}
@@ -196,6 +208,13 @@ public:
 		return it != m_activeDrawSetIndices.end() ? it->second : nullptr;
 	}
 	void SetActiveDrawSetMutationCallback(ActiveDrawSetMutationCallback callback);
+	// Static shadow casters that arrived (published or shown) or left (hidden or removed) in one call: world spheres around them,
+	// displacement included, and the draw set's write sequence (DrawSetWriteSequence) that has the change. Called on the thread that
+	// made the change, under the static mutation lock, after the active lists have the arrivals.
+	using StaticShadowChangeCallback = std::function<void(std::vector<DirectX::XMFLOAT4> spheres, std::uint64_t drawSetSequence, bool arrived)>;
+	// displacementBound gives a mesh template's displacement in object space; any thread calls it. Waits for a running mutation, so
+	// after a call with an empty callback the last one is not used any more.
+	void SetStaticShadowChangeCallback(StaticShadowChangeCallback callback, std::function<float(std::uint32_t)> displacementBound = {});
 	std::shared_ptr<SortedUnsignedIntBuffer> GetActiveDrawSetIndices(const DrawWorkloadKey& workloadKey) {
 		auto buffer = TryGetActiveDrawSetIndices(workloadKey);
 		if (!buffer) {
@@ -305,8 +324,21 @@ private:
 	std::shared_ptr<org::DynamicBuffer> m_instanceDrawRecordBuffers; // Compact draw records consumed by GPU culling
 	std::shared_ptr<org::DynamicBuffer> m_masterIndirectCommandsBuffer; // Indirect draw command buffer
 	std::shared_ptr<org::DynamicBuffer> m_normalMatrixBuffer; // Normal matrices for each object
+	const std::shared_ptr<org::DynamicBuffer>& MovedRowBuffer(std::size_t index) const; // index into kMovedRowVariants
+	std::array<br::render::MovedRowTracker, br::render::kMovedRowVariants.size()> m_movedRows{
+		br::render::MovedRowTracker(sizeof(PerObjectCB)), br::render::MovedRowTracker(sizeof(PerInstanceTransformCB)),
+		br::render::MovedRowTracker(sizeof(DirectX::XMFLOAT4X4)) };
 	std::unordered_map<DrawWorkloadKey, std::shared_ptr<SortedUnsignedIntBuffer>, DrawWorkloadKey::Hasher> m_activeDrawSetIndices; // Indices into m_drawSetCommandsBuffer for active objects per workload
 	ActiveDrawSetMutationCallback m_activeDrawSetMutationCallback;
+	// The spheres of one mutation's casters, and the displacement of the templates it met.
+	struct StaticShadowChange {
+		std::vector<DirectX::XMFLOAT4> spheres;
+		std::unordered_map<std::uint32_t, float> displacement;
+	};
+	void CollectStaticShadowsLocked(const br::render::StaticObjectRemovalPayload& payload, StaticShadowChange& change) const;
+	void ReportStaticShadowsLocked(StaticShadowChange& change, bool arrived);
+	StaticShadowChangeCallback m_staticShadowChangeCallback;
+	std::function<float(std::uint32_t)> m_templateDisplacementBound;
 	std::vector<std::uint32_t> m_drawRecordVisibilityGenerations;
 	std::shared_ptr<DynamicStructuredBuffer<SkinnedAssemblyPlacementGPU>> m_skinnedAssemblyPlacements;
 	std::shared_ptr<SortedUnsignedIntBuffer> m_activeSkinnedAssemblyPlacements;

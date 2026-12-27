@@ -416,6 +416,8 @@ set(SOURCES
     "src/Integrations/Materials/Programs/BrProviderResources.cpp"
     "src/Integrations/Materials/Store/MaterialStateArtifacts.cpp"
     "src/Scene/Objects/ObjectBufferStateArtifacts.cpp"
+    "src/Scene/Objects/MovedObjectRows.cpp"
+    "src/Scene/Objects/MovedObjectRows.h"
     "src/Runtime/Publication/PersistentRendererPublication.cpp"
     "src/Animation/Pose/PoseInstanceRegistrationService.cpp"
     "src/Animation/Pose/PoseStateArtifacts.cpp"
@@ -455,6 +457,8 @@ set(SOURCES
     "src/Modules/BrModuleTextureService.h"
     # src/RenderPasses
     "src/Scene/Views/RenderPasses/PrimaryCameraUploadPass.cpp"
+    "src/Scene/Objects/RenderPasses/MovedObjectUploadPass.cpp"
+    "src/Scene/Objects/RenderPasses/MovedObjectUploadPass.h"
     "src/Lighting/Clustered/RenderPasses/LightCullingPass.h"
     "src/Scene/Views/RenderPasses/ClearVisibilityBufferPass.h"
     "src/Diagnostics/RenderPasses/DebugGridPass.h"
@@ -517,6 +521,7 @@ set(SOURCES
     "src/Integrations/Transparency/BrOitBindings.h"
     "src/Integrations/Transparency/BrOitBindings.cpp"
     # src/Utilities
+    "src/Assets/Textures/Cache/ProcessedTextureCacheCheck.cpp"
     "src/Assets/Textures/Cache/ProcessedTextureCacheIndex.cpp"
     "src/Utilities/MathUtils.cpp"
     "src/Assets/Textures/Import/StbImage.cpp"

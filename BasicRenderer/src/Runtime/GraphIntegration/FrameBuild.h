@@ -24,6 +24,7 @@
 #include "BasicRenderer/Pipeline/UpscalingTypes.h"
 #include "BasicRenderer/Scene/Components.h"
 #include "BasicRenderer/Scene/RendererComponents.h"
+#include "Scene/Objects/MovedObjectRows.h"
 
 class SettingsSnapshot;
 namespace org::clod { struct CLodStreamingGraphBinding; }
@@ -158,6 +159,8 @@ struct FrameBuildInputs {
     Components::DepthMap depth;
     std::optional<Components::Camera> camera;
     std::shared_ptr<org::Resource> cameraBuffer;
+    // The published object buffers MovedObjectUploadPass writes, in the order of kMovedRowVariants.
+    MovedRowBuffers movedRowBuffers;
 
     // The renderer's cross-epoch objects when the build started: the primary view's visibility buffer and head pointers (with
     // CanonicalSurfaceResources; attached to the view when the build is published) and the attached streaming binding.

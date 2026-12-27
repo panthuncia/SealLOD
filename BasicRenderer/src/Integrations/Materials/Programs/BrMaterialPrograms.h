@@ -454,6 +454,11 @@ namespace br::render {
 		// (BrMaterialShapes.h), when any did since the last call or the rows that follow time or displace are not the same.
 		std::optional<MaterialShapeChanges> TakeShapeChanges() { return std::exchange(m_shapeChanges, std::nullopt); }
 
+		// Acceptance domain, after a commit: the bound that culling adds to the bounds of what draws each material row, object units, for
+		// every row with one, when any changed since the last call. A displacement that waits for its pipelines counts already, so the
+		// bounds hold the surface when it goes live. Palettes' displacement rows are among them.
+		std::optional<std::vector<std::pair<uint32_t, float>>> TakeDisplacementBounds() { return std::exchange(m_changedDisplacementBounds, std::nullopt); }
+
 		// Where the footprints go: (streaming texture id, log2 UV per pixel) pairs, called on the acceptance domain from Commit.
 		using FootprintSink = std::function<void(std::span<const std::pair<uint32_t, float>>)>;
 		void SetFootprintSink(FootprintSink sink) { m_footprintSink = std::move(sink); }
@@ -608,6 +613,9 @@ namespace br::render {
 		// The table's families in the module's program storage group (above).
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kMeshStreams, kHostFamilyCount };
 		std::unordered_map<uint32_t, PaletteRowScales> m_paletteDisplacementRows; // SetPaletteDisplacementRow
+		std::vector<std::pair<uint32_t, float>> m_displacementBounds; // by material row, as of the last post (TakeDisplacementBounds)
+		std::optional<std::vector<std::pair<uint32_t, float>>> m_changedDisplacementBounds; // until TakeDisplacementBounds
+		void NoteDisplacementBounds(std::vector<DisplacementEntry> live);
 		uint64_t m_meshStreamsRevision = 0; // BrMeshStreamsRevision at the last post
 		std::shared_ptr<BrModulePublicationService> m_publication;
 		std::shared_ptr<::org::materials::Module> m_module;

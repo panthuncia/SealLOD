@@ -241,6 +241,7 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		spdlog::error("MeshManager::AddMesh: failed to allocate logical PerMesh buffer view for mesh globalID={}", mesh->GetGlobalID());
 		return false;
 	}
+	NoteMaterialRecord(static_cast<uint32_t>(perMeshBufferView->GetOffset() / sizeof(PerMeshCB)), mesh->GetPerMeshCBData().materialDataIndex);
 	mesh->SetPerMeshBufferView(std::move(perMeshBufferView));
 
 	LogCLodSkinRemapTelemetry(*mesh);
@@ -458,6 +459,7 @@ uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CL
 	if (const auto it = m_materialPaletteRows.find(key); it != m_materialPaletteRows.end()) return it->second;
 	auto view = m_perMeshBuffers->AddData(palette.data(), palette.size() * sizeof(PerMeshCB), sizeof(PerMeshCB));
 	const uint32_t base = view ? static_cast<uint32_t>(view->GetOffset() / sizeof(PerMeshCB)) : 0u;
+	if (view) NoteMaterialRecord(base + static_cast<uint32_t>(entries.size()), displacementRow);
 	m_materialPaletteViews.push_back(std::move(view));
 	m_materialPaletteRows.emplace(std::move(key), base);
 	return base;
@@ -550,6 +552,11 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 				row.materialSlotBase = static_cast<uint32_t>(request.mesh->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
 			}
 
+			{
+				std::lock_guard displacementLock(m_templateDisplacementMutex);
+				row.displacementBound = m_templateDisplacement.BoundOf(row);
+			}
+
 			NoteVoxelMaterialRows(request, voxelRows);
 
 			org::clod::CLodStaticTemplateDesc desc;
@@ -579,6 +586,14 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			continue;
 		}
 		registration.meshTemplateIndex = created[rowIndex].meshTemplateIndex;
+		{
+			// From here on the row follows its material, which may have changed since the row was built.
+			PerMeshInstanceCB row = descs[rowIndex].row;
+			row.clodMeshMetadataIndex = created[rowIndex].clodMeshMetadataIndex;
+			std::lock_guard displacementLock(m_templateDisplacementMutex);
+			m_templateDisplacement.SetTemplate(registration.meshTemplateIndex, row);
+			if (row.displacementBound != descs[rowIndex].row.displacementBound) m_store->WriteTemplateRow(registration.meshTemplateIndex, row);
+		}
 		{
 			const auto& request = requests[requestIndex];
 			std::vector<uint32_t> materialRows;
@@ -655,6 +670,10 @@ void MeshManager::RemoveMeshInstance(MeshInstance* mesh) {
 		return;
 	}
 
+	{
+		std::lock_guard displacementLock(m_templateDisplacementMutex);
+		m_templateDisplacement.RemoveTemplate(static_cast<uint32_t>(mesh->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB)));
+	}
 	m_store->ReleaseTemplateRow(mesh->GetPerMeshInstanceBufferView());
 	mesh->SetBufferViews(nullptr);
 	m_store->AddActiveMeshlets(-static_cast<int64_t>(mesh->GetMesh()->GetCLodMeshletCount()));
@@ -1020,6 +1039,36 @@ void MeshManager::UpdatePerMeshBuffer(std::unique_ptr<org::BufferView>& view, Pe
 		return;
 	}
 	view->GetBuffer()->UpdateView(view.get(), &data);
+	NoteMaterialRecord(static_cast<uint32_t>(view->GetOffset() / sizeof(PerMeshCB)), data.materialDataIndex);
+}
+
+void MeshManager::NoteMaterialRecord(uint32_t record, uint32_t materialRow) {
+	std::lock_guard lock(m_templateDisplacementMutex);
+	br::render::BrTemplateDisplacement::ChangedRows changed;
+	m_templateDisplacement.SetRecord(record, materialRow, changed);
+	WriteTemplateRowsLocked(changed);
+}
+
+void MeshManager::WriteTemplateRowsLocked(const br::render::BrTemplateDisplacement::ChangedRows& rows) {
+	for (const auto& [index, row] : rows) m_store->WriteTemplateRow(index, row);
+}
+
+bool MeshManager::SetMaterialDisplacementBounds(std::span<const std::pair<uint32_t, float>> bounds) {
+	std::lock_guard lock(m_templateDisplacementMutex);
+	br::render::BrTemplateDisplacement::ChangedRows changed;
+	m_templateDisplacement.SetMaterialBounds(bounds, changed);
+	WriteTemplateRowsLocked(changed);
+	return !changed.empty();
+}
+
+float MeshManager::TemplateDisplacementBound(uint32_t meshTemplateIndex) const {
+	std::lock_guard lock(m_templateDisplacementMutex);
+	return m_templateDisplacement.TemplateBound(meshTemplateIndex);
+}
+
+std::shared_ptr<const std::vector<float>> MeshManager::SkinDisplacementBounds() const {
+	std::lock_guard lock(m_templateDisplacementMutex);
+	return m_templateDisplacement.SkinBounds();
 }
 
 void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
@@ -1030,7 +1079,9 @@ void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
 }
 
 std::unique_ptr<org::BufferView> MeshManager::AllocatePerMeshOverrideBuffer(const PerMeshCB& data) {
-	return m_perMeshBuffers->AddData(&data, sizeof(PerMeshCB), sizeof(PerMeshCB));
+	auto view = m_perMeshBuffers->AddData(&data, sizeof(PerMeshCB), sizeof(PerMeshCB));
+	if (view) NoteMaterialRecord(static_cast<uint32_t>(view->GetOffset() / sizeof(PerMeshCB)), data.materialDataIndex);
+	return view;
 }
 
 void MeshManager::ReleasePerMeshOverrideBuffer(std::unique_ptr<org::BufferView>& view) {
@@ -1044,6 +1095,8 @@ void MeshManager::UpdatePerMeshInstanceBuffer(std::unique_ptr<org::BufferView>& 
 	if (!view || !view->GetBuffer()) {
 		return;
 	}
+	std::lock_guard lock(m_templateDisplacementMutex);
+	m_templateDisplacement.SetTemplate(static_cast<uint32_t>(view->GetOffset() / sizeof(PerMeshInstanceCB)), data);
 	view->GetBuffer()->UpdateView(view.get(), &data);
 }
 

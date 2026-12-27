@@ -25,6 +25,10 @@
 // No other pipeline shades a surface (clodHostResolve.hlsli): a material's own bucket is skipped by the passes that shade
 // (stage 14f), and the fixed forward path that lit a material's inputs here is gone (stage 14c).
 
+// A thin sheet alone passes the background straight through, by its part of Q (ClodHostSurfaceThrough): its lobe leaves that light out.
+#if !defined(SLAB_SURFACE_STRAIGHT_THROUGH_APART) || !SLAB_SURFACE_STRAIGHT_THROUGH_APART
+#error "clodHostShade.hlsli: a forward program's defines set SLAB_SURFACE_STRAIGHT_THROUGH_APART (BrMaterialProgramForwardDefines)"
+#endif
 // The program's kernel first: it sizes the form and tree the lighting's FormSurface holds.
 #include "include/materials/clodHostResolve.hlsli"
 #define LIGHTING_FORM_SURFACES 1
@@ -35,6 +39,9 @@
 #define SLAB_LIGHTING_NO_STORAGE 1
 #include "include/lighting.hlsli"
 #include "include/utilities.hlsli"
+#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+#include "VsmShaders/vsmReceiverRequests.hlsli"
+#endif
 
 // D160: specular transmission's background (straight through and refracted) only in programs whose closures can hold it
 // (materialKernel.hlsli's MATERIALS_KERNEL_SPECULAR_THROUGH, as the capture phases' throughput kernel): the
@@ -47,6 +54,16 @@
 #endif
 #else
 #define CLOD_HOST_SPECULAR_THROUGH 0
+#endif
+
+#if SLAB_SURFACE_TRANSMISSION && SLAB_REGISTERED_THIN_SHEET_CLOSURE_KINDS != 0
+#if defined(MATERIALS_KERNEL_THIN_SHEETS)
+#define CLOD_HOST_THIN_SHEETS MATERIALS_KERNEL_THIN_SHEETS
+#else
+#define CLOD_HOST_THIN_SHEETS 1
+#endif
+#else
+#define CLOD_HOST_THIN_SHEETS 0
 #endif
 
 typedef DirectLightingOptions ClodHostShadingOptions;
@@ -65,6 +82,9 @@ float3 ClodHostSurfaceThrough(ClodHostSurface surface)
     // OP10.9: a thin specular transmission passes the background straight through (surfaceLighting.hlsli
     // MaterialsTreeSpecularThrough); a thick one refracts it (ClodHostRefractedBackground).
     through += MaterialsTreeSpecularThrough(surface.tree, surface.viewWS);
+#endif
+#if CLOD_HOST_THIN_SHEETS
+    through += MaterialsTreeSheetsThrough(surface.tree, surface.viewWS);
 #endif
     return through;
 }
@@ -159,6 +179,13 @@ float3 ClodHostShadeSurface(ClodHostSurface surface, Camera camera, uint2 pixel,
     fragment.viewWS = surface.viewWS;
     fragment.bentNormalWS = surface.normalWS;
     fragment.diffuseAmbientOcclusion = surface.tree.occlusion;
+#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+    // Shadow pages are marked from the opaque depth, which does not hold this surface.
+    if (options.virtualShadowMaps)
+    {
+        VsmRequestReceiverPages(pixel, -surface.positionVS.z);
+    }
+#endif
     ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
     const FormSurface lit = FormSurfaceFromTree(surface.tree, surface.viewWS);
     float3 radiance = lightFragmentSurface(fragment, lit, camera, perFrame.activeEnvironmentIndex, options).lighting;
