@@ -204,6 +204,10 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		spdlog::error("MeshManager::AddMesh: mesh {} was removed after its CLod upload and can't be added again", mesh->GetGlobalID());
 		return false;
 	}
+	// A merged mesh's parts register first: its upload resolves its portals to their nodes.
+	for (std::shared_ptr<Mesh> part : mesh->GetPortalParts()) {
+		if (part && !AddMesh(part, useMeshletReorderedVertices)) return false;
+	}
 
 	mesh->SetCurrentMeshManager(this);
 
@@ -562,10 +566,6 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			org::clod::CLodStaticTemplateDesc desc;
 			desc.asset = request.mesh->GetCLodAsset().get();
 			desc.row = row;
-			desc.portalParts.reserve(request.mesh->GetPortalParts().size());
-			for (const auto& part : request.mesh->GetPortalParts()) {
-				desc.portalParts.push_back(part ? part->GetCLodAsset().get() : nullptr);
-			}
 			validRequestIndices.push_back(requestIndex);
 			descs.push_back(std::move(desc));
 		}
