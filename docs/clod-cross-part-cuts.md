@@ -389,7 +389,7 @@ Triangles in memory (parts once, plus merged), and merged triangles stored per r
 - Cut at an error of 220 or less, those 17,152 parts have 9 clusters at the median, 22 at 90% and 567 at most.
 - 4,806 roots have such portals; 397 would still have some if every one over the cap could merge.
 - With F = 0.3 and at most 220, 33,957 portals would enter finer: 338 k source clusters instead of 132 k.
-- Not tested: whether the merged groups then fit the cap and the triangle budget. That needs the part geometry.
+- Tested since, in stage 0b of the plan: the merged groups fit. 47 of 21,130 portals keep no stand-in.
 
 ## 10. Addition: several portals into one part instance
 

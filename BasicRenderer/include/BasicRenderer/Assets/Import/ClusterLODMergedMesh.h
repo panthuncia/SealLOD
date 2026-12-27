@@ -14,12 +14,14 @@
 
 class Mesh;
 
-// A part's geometry, from wherever the caller keeps it (null for none).
-using ClusterLODPartGeometryResolver = std::function<std::shared_ptr<const org::clod::ClusterLODMergePartGeometry>(const Mesh&)>;
+// A cut of a part (its CLOD_BRANCH_* branch and largest error), from wherever the caller keeps it (null for none).
+using ClusterLODPartCutResolver = std::function<std::shared_ptr<const org::clod::ClusterLODMergeCut>(const Mesh& part, uint32_t branch, float maxError)>;
 
-// CLod's ExtractClusterLODMergePartGeometry on the mesh's asset. A merged mesh's portal parts come from its portal parts
+[[nodiscard]] org::clod::ClusterLODMergePartInfo DescribeClusterLODMergePart(const Mesh& mesh);
+
+// CLod's ExtractClusterLODMergeCut on the mesh's asset. The cuts of what a merged mesh's portals open come from its portal parts
 // (they must be set), through resolvePart when given, else extracted here.
-[[nodiscard]] org::clod::ClusterLODMergePartGeometry ExtractClusterLODMergePartGeometry(const Mesh& mesh, const ClusterLODPartGeometryResolver& resolvePart = {});
+[[nodiscard]] org::clod::ClusterLODMergeCut ExtractClusterLODMergeCut(const Mesh& mesh, uint32_t branch, float maxError, const ClusterLODPartCutResolver& resolvePart = {});
 
 [[nodiscard]] org::clod::ClusterLODExternalPart DescribeClusterLODExternalPart(const Mesh& part);
 

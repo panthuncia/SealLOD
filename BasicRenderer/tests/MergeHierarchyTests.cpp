@@ -5,11 +5,19 @@
 // - at any camera distance every item is drawn exactly once: by its open portal or by one drawn ancestor node,
 // - while one node's pages are out (kMergedNodesWaitForTheirSiblings): today its items are drawn by nothing,
 // - node clusters name material slots inside the palette, and host words an embedded mesh's pages carry survive the merge,
-// - with voxel items (forked parts), each branch on its own holds all of the above, and voxel-branch nodes voxelize them.
+// - with voxel items (forked parts), each branch on its own holds all of the above, and voxel-branch nodes voxelize them,
+// - with real parts of several levels (TestEntryLevels): a cut of a part is closed and has the error it says, items of different
+//   sizes enter the same part at different levels, and at every error the merged mesh, its portals and what it embeds draw
+//   each item exactly once.
 
 #include <BasicRenderer/Assets/Import/ClusterLODMergeHierarchy.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/ClusterLODShaderTypes.h>
+#include <ORGClusterLOD/CLodCacheStore.h>
+#include <ORGClusterLOD/CLodMeshAsset.h>
+#include <ORGClusterLOD/CLodVertexFormat.h>
+#include <ORGClusterLOD/ClusterLODMergedMesh.h>
+#include <ORGClusterLOD/ClusterLODUtilities.h>
 #include <ORGClusterLOD/CachePaths.h>
 
 #include <algorithm>
@@ -23,9 +31,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <limits>
+#include <optional>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -39,7 +52,7 @@ int g_failures = 0;
 		}                                                                         \
 	} while (false)
 
-// A unit sphere-ish blob: a subdivided cube, so simplification has something to do.
+// A unit sphere-ish blob, closed and facing outwards: a subdivided cube, so simplification has something to do.
 org::clod::ClusterLODMergeGeometry MakeBlob(uint32_t subdivisions, float error, uint16_t slot)
 {
 	org::clod::ClusterLODMergeGeometry g;
@@ -53,8 +66,8 @@ org::clod::ClusterLODMergeGeometry MakeBlob(uint32_t subdivisions, float error, 
 				switch (face) {
 				case 0: p = { 1, u, v }; break;
 				case 1: p = { -1, v, u }; break;
-				case 2: p = { u, 1, v }; break;
-				case 3: p = { v, -1, u }; break;
+				case 2: p = { v, 1, u }; break;
+				case 3: p = { u, -1, v }; break;
 				case 4: p = { u, v, 1 }; break;
 				default: p = { v, u, -1 }; break;
 				}
@@ -68,7 +81,7 @@ org::clod::ClusterLODMergeGeometry MakeBlob(uint32_t subdivisions, float error, 
 		for (int y = 0; y < n; ++y) {
 			for (int x = 0; x < n; ++x) {
 				const uint32_t a = base + y * (n + 1) + x, b = a + 1, c = a + (n + 1), d = c + 1;
-				g.indices.insert(g.indices.end(), { a, c, b, b, c, d });
+				g.indices.insert(g.indices.end(), { a, b, c, b, d, c });
 			}
 		}
 	}
@@ -108,6 +121,7 @@ void TestHierarchy(const Case& test)
 	std::vector<org::clod::ClusterLODMergeGeometry> geometries;
 	geometries.push_back(MakeBlob(test.subdivisions0, test.error0, 0));
 	geometries.push_back(MakeBlob(test.subdivisions1, test.error1, 1));
+	geometries.push_back(MakeBlob(test.subdivisions1, test.error1 * 1.5f, 1));
 	std::vector<org::clod::ClusterLODMergeItem> items;
 	constexpr int kSide = 12;
 	for (int z = 0; z < kSide; ++z) {
@@ -123,8 +137,7 @@ void TestHierarchy(const Case& test)
 			item.partLodSphere = { 0, 0, 0, 1.0f };
 			item.materialBase = item.geometry; // part 0's slots start at palette 0, part 1's at 1; part 1 uses its slot 1
 			if (test.voxelItems && item.geometry == 1u) {
-				item.voxelGeometry = 1u; // its triangles stand for what its voxels were made from
-				item.voxelError = test.error1 * 1.5f;
+				item.voxelGeometry = 2u; // part 1 again, at the error of its voxels
 			}
 			items.push_back(item);
 		}
@@ -453,8 +466,7 @@ org::clod::ClusterLODPrebuildArtifacts BuildFieldMesh(const std::vector<org::clo
 			item.partLodSphere = { 0, 0, 0, 1.0f };
 			item.materialBase = item.geometry;
 			if (item.geometry == 1u) {
-				item.voxelGeometry = 1u;
-				item.voxelError = 0.045f;
+				item.voxelGeometry = 2u;
 			}
 			items.push_back(item);
 		}
@@ -595,7 +607,7 @@ PageWordCounts CountPageWords(const std::vector<std::vector<std::byte>>& pages)
 void TestEmbedding()
 {
 	std::fprintf(stdout, "case embedding\n");
-	std::vector<org::clod::ClusterLODMergeGeometry> partGeometries{ MakeBlob(8, 0.02f, 0), MakeBlob(6, 0.03f, 1) };
+	std::vector<org::clod::ClusterLODMergeGeometry> partGeometries{ MakeBlob(8, 0.02f, 0), MakeBlob(6, 0.03f, 1), MakeBlob(6, 0.045f, 1) };
 	const org::clod::ClusterLODPrebuildArtifacts m1 = BuildFieldMesh(partGeometries, 0.0f);
 	const org::clod::ClusterLODPrebuildArtifacts m2 = BuildFieldMesh(partGeometries, 40.0f);
 	std::vector<org::clod::ClusterLODMergeEmbeddedMesh> embedded(2);
@@ -768,6 +780,318 @@ void TestEmbedding()
 	CHECK(outerIntoCopies == 2u + 2u); // its own two, and the two inside the nested root's copy
 	CheckPagesRefineInside(top);
 }
+
+// A closed, bumpy unit ball, built into a part of several levels.
+std::shared_ptr<const org::clod::CLodMeshAsset> BuildPart(const std::string& name, uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork)
+{
+	namespace VertexLayout = org::clod::VertexLayout;
+	constexpr uint32_t flags = org::clod::kVertexNormals | org::clod::kVertexTexcoords | org::clod::kVertexColors;
+	const uint32_t stride = VertexLayout::VertexSize(flags);
+	const org::clod::ClusterLODMergeGeometry ball = MakeBlob(subdivisions, 0.0f, 0);
+	std::vector<std::byte> vertices(ball.positions.size() * stride);
+	for (size_t v = 0; v < ball.positions.size(); ++v) {
+		const DirectX::XMFLOAT3 n = ball.positions[v];
+		const float r = 1.0f + bump * std::sin(n.x * 17.0f) * std::cos(n.y * 19.0f) + 0.5f * bump * std::sin(n.z * 41.0f);
+		const DirectX::XMFLOAT3 p{ n.x * r, n.y * r, n.z * r };
+		const DirectX::XMFLOAT4 color{ 1, 1, 1, 1 };
+		std::byte* dst = vertices.data() + v * stride;
+		std::memcpy(dst + VertexLayout::PositionOffset, &p, sizeof(p));
+		std::memcpy(dst + VertexLayout::NormalOffset, &n, sizeof(n));
+		std::memcpy(dst + VertexLayout::TexcoordOffset(flags), &ball.uvs[v], sizeof(DirectX::XMFLOAT2));
+		std::memcpy(dst + VertexLayout::ColorOffset(flags), &color, sizeof(color));
+	}
+	org::clod::ClusterLODBuilderSettings settings;
+	settings.voxelFork = fork;
+	const org::clod::ClusterLODPrebuildArtifacts built =
+		org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, nullptr, 0u, ball.indices, {}, flags, settings);
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "merge_test." + name, "/part", "", false };
+	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	std::optional<org::clod::ClusterLODPrebuiltData> loaded = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
+	CHECK(loaded.has_value());
+	return std::make_shared<const org::clod::CLodMeshAsset>(std::move(loaded));
+}
+
+// How often a closed surface goes round a point: 1 for one closed surface, 0 for none, 2 for two, and no whole number for one with
+// a hole or an overlap.
+double Winding(const org::clod::ClusterLODMergeGeometry& g, DirectX::XMFLOAT3 point)
+{
+	double total = 0.0;
+	for (size_t i = 0; i + 2u < g.indices.size(); i += 3u) {
+		double v[3][3], length[3];
+		for (int k = 0; k < 3; ++k) {
+			const DirectX::XMFLOAT3& p = g.positions[g.indices[i + k]];
+			v[k][0] = static_cast<double>(p.x) - point.x;
+			v[k][1] = static_cast<double>(p.y) - point.y;
+			v[k][2] = static_cast<double>(p.z) - point.z;
+			length[k] = std::sqrt(v[k][0] * v[k][0] + v[k][1] * v[k][1] + v[k][2] * v[k][2]);
+		}
+		const auto dot = [&](int a, int b) { return v[a][0] * v[b][0] + v[a][1] * v[b][1] + v[a][2] * v[b][2]; };
+		const double determinant = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) - v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) +
+			v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
+		total += 2.0 * std::atan2(determinant, length[0] * length[1] * length[2] + dot(0, 1) * length[2] + dot(1, 2) * length[0] + dot(2, 0) * length[1]);
+	}
+	return total / (4.0 * 3.14159265358979323846);
+}
+
+// How often each item of a branch is drawn when the renderer asks for the same error everywhere: by its open portal and by the drawn
+// nodes above it. Items without a portal (folded) are not counted.
+std::vector<uint32_t> Drawers(const org::clod::ClusterLODPrebuiltData& data, uint32_t branch, float error)
+{
+	std::vector<uint32_t> out;
+	for (const org::clod::ClusterLODGroup& proxy : data.groups) {
+		if ((proxy.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) == 0u || (Branches(proxy) & branch) == 0u) continue;
+		uint32_t covers = proxy.bounds.error > error ? 1u : 0u;
+		for (int32_t node = proxy.parentGroupId; node >= 0; node = data.groups[static_cast<uint32_t>(node)].parentGroupId) {
+			const org::clod::ClusterLODGroup& own = data.groups[static_cast<uint32_t>(node)];
+			const org::clod::ClusterLODGroup& children = data.groups[static_cast<uint32_t>(data.segments[own.firstSegment].refinedGroup)];
+			covers += own.bounds.error > error && children.bounds.error <= error ? 1u : 0u;
+		}
+		out.push_back(covers);
+	}
+	return out;
+}
+
+// Merges of real parts, each item entering its part at the level its size asks for.
+void TestEntryLevels()
+{
+	std::fprintf(stdout, "case entry levels\n");
+	using namespace org::clod;
+	const std::vector<std::shared_ptr<const CLodMeshAsset>> parts{
+		BuildPart("plain", 40, 0.06f, ClusterLODVoxelForkMode::Off),
+		BuildPart("forked", 48, 0.1f, ClusterLODVoxelForkMode::Forced),
+	};
+	std::vector<ClusterLODMergePartInfo> infos;
+	for (const auto& part : parts) infos.push_back(DescribeClusterLODMergePart(*part, false));
+	CHECK(DescribeClusterLODMergePart(*parts[0], true).reason == "skinned");
+	CHECK(infos[0].valid && infos[1].valid && !infos[0].hasVoxelBranch && infos[1].hasVoxelBranch);
+	CHECK(infos[0].finestTriangles == 40u * 40u * 12u && infos[1].finestTriangles == 48u * 48u * 12u);
+
+	// Every cut of a part, on both branches.
+	for (size_t p = 0; p < parts.size(); ++p) {
+		const std::vector<float>& errors = infos[p].cutErrors;
+		std::fprintf(stdout, "  part %zu: %zu cuts, errors %g to %g\n", p, errors.size(), errors.empty() ? 0.0f : errors.front(), errors.empty() ? 0.0f : errors.back());
+		CHECK(errors.size() >= 3u);
+		for (const uint32_t branch : { CLOD_BRANCH_TRIANGLE, CLOD_BRANCH_VOXEL }) {
+			size_t last = SIZE_MAX;
+			const size_t step = (std::max)(errors.size() / 12u, size_t{ 1 });
+			std::vector<float> asked{ 0.0f };
+			for (size_t i = 0; i < errors.size(); i += step) asked.push_back(errors[i]);
+			asked.push_back(errors.back());
+			asked.push_back(std::numeric_limits<float>::infinity());
+			for (const float maxError : asked) {
+				const ClusterLODMergeCut cut = ExtractClusterLODMergeCut(*parts[p], branch, maxError, {});
+				CHECK(cut.valid);
+				CHECK(cut.geometry.error <= maxError);
+				CHECK(std::abs(Winding(cut.geometry, { 0, 0, 0 }) - 1.0) < 1e-3);
+				const size_t triangles = cut.geometry.indices.size() / 3u;
+				CHECK(triangles <= last);
+				last = triangles;
+				if (maxError == 0.0f) CHECK(triangles == infos[p].finestTriangles && cut.geometry.error == 0.0f);
+				// An error between two changes gives the cut at the lower one.
+				const float shared = infos[p].CutErrorWithin(maxError);
+				CHECK(shared <= maxError);
+				const ClusterLODMergeCut same = ExtractClusterLODMergeCut(*parts[p], branch, shared, {});
+				CHECK(same.geometry.indices == cut.geometry.indices && same.geometry.error == cut.geometry.error);
+			}
+			if (branch == CLOD_BRANCH_VOXEL && infos[p].hasVoxelBranch) {
+				// The voxels' levels go on past the triangles they were made from.
+				const ClusterLODMergeCut coarsest = ExtractClusterLODMergeCut(*parts[p], branch, errors.back(), {});
+				const ClusterLODMergeCut triangle = ExtractClusterLODMergeCut(*parts[p], CLOD_BRANCH_TRIANGLE, errors.back(), {});
+				CHECK(coarsest.geometry.indices.size() > triangle.geometry.indices.size());
+			}
+		}
+	}
+
+	// A field of both parts at sizes a factor of 16 apart. The cuts are shared by part, branch and level.
+	struct Field
+	{
+		std::vector<ClusterLODMergeGeometry> geometries;
+		std::map<std::tuple<uint32_t, uint32_t, float>, uint32_t> cuts;
+		std::vector<ClusterLODMergeItem> items;
+	};
+	const auto makeField = [&](const ClusterLODMergeSettings& settings, bool forked, float offset) {
+		Field field;
+		for (int z = 0; z < 6; ++z) {
+			for (int x = 0; x < 6; ++x) {
+				const uint32_t p = forked ? static_cast<uint32_t>((x + z) & 1) : 0u;
+				ClusterLODMergeItem item;
+				item.part = p;
+				item.partNode = infos[p].rootNode;
+				item.partTraversalDepth = infos[p].traversalDepth;
+				item.partLodSphere = infos[p].lodSphere;
+				item.materialBase = p;
+				const float scale = std::ldexp(0.5f, (x * 7 + z * 3) % 5);
+				DirectX::XMStoreFloat4x4(&item.partToHierarchy,
+					DirectX::XMMatrixScaling(scale, scale, scale) * DirectX::XMMatrixTranslation(offset + x * 24.0f, 0.0f, z * 24.0f));
+				const float entry = infos[p].CutErrorWithin(ClusterLODMergeEntryError(settings, infos[p].radius, item.partToHierarchy));
+				const auto cut = [&](uint32_t branch) {
+					const auto [it, added] = field.cuts.try_emplace({ p, branch, entry }, static_cast<uint32_t>(field.geometries.size()));
+					if (added) field.geometries.push_back(ExtractClusterLODMergeCut(*parts[p], branch, entry, {}).geometry);
+					return it->second;
+				};
+				item.geometry = cut(CLOD_BRANCH_TRIANGLE);
+				if (infos[p].hasVoxelBranch) item.voxelGeometry = cut(CLOD_BRANCH_VOXEL);
+				field.items.push_back(item);
+			}
+		}
+		return field;
+	};
+	const auto itemCenter = [](const ClusterLODMergeItem& item) { return DirectX::XMFLOAT3(item.partToHierarchy._41, item.partToHierarchy._42, item.partToHierarchy._43); };
+
+	ClusterLODMergeSettings base;
+	base.fanout = 4;
+	base.nodeTriangleBudget = 1024;
+	base.materialSlotCount = 2;
+	base.externalParts = { DescribeClusterLODExternalPart(*parts[0]), DescribeClusterLODExternalPart(*parts[1]) };
+	base.paletteParts = { 0u, 1u };
+	std::vector<std::shared_ptr<const CLodMeshAsset>> merged;
+	std::vector<std::vector<std::pair<DirectX::XMFLOAT3, float>>> mergedItems; // center and scale
+	struct EntryCase { const char* name; bool forked; float cap, fraction; size_t minCuts; };
+	const float inf = std::numeric_limits<float>::infinity();
+	for (const EntryCase& test : { EntryCase{ "one part", false, inf, 0.05f, 1u }, EntryCase{ "one part, capped", false, 0.2f, 0.05f, 3u },
+			 EntryCase{ "forked", true, inf, 0.05f, 1u }, EntryCase{ "forked, capped", true, 0.4f, 0.05f, 4u }, EntryCase{ "from the coarsest", true, inf, inf, 1u } }) {
+		ClusterLODMergeSettings settings = base;
+		settings.maxNodeError = test.cap;
+		settings.entryErrorRadiusFraction = test.fraction;
+		const Field field = makeField(settings, test.forked, 0.0f);
+		size_t triangleCuts = 0, belowTop = 0;
+		for (const auto& [key, geometry] : field.cuts) {
+			if (std::get<1>(key) != CLOD_BRANCH_TRIANGLE) continue;
+			++triangleCuts;
+			belowTop += std::get<2>(key) < infos[std::get<0>(key)].cutErrors.back() ? 1u : 0u;
+		}
+		CHECK(triangleCuts >= test.minCuts);
+		CHECK(std::isfinite(test.fraction) ? belowTop != 0u : belowTop == 0u);
+		for (const ClusterLODMergeItem& item : field.items) {
+			const float scale = item.partToHierarchy._11;
+			const float error = field.geometries[item.geometry].error * scale;
+			CHECK(!std::isfinite(test.fraction) || error <= test.fraction * scale * infos[item.part].radius * 1.0001f);
+			CHECK(!std::isfinite(test.cap) || error <= 0.5f * test.cap * 1.0001f);
+		}
+		ClusterLODMergeStats stats{};
+		const ClusterLODPrebuildArtifacts built = BuildClusterLODMergeHierarchy(field.geometries, field.items, settings, &stats);
+		std::fprintf(stdout, "  %s: %zu triangle cuts (%zu below the top), %llu input triangles, %u nodes, %u top nodes, %u top portals, %u voxel nodes, %u folded\n", test.name,
+			triangleCuts, belowTop, static_cast<unsigned long long>(stats.inputTriangles), stats.nodes, stats.topNodes, stats.topPortals, stats.voxelNodes, stats.foldedItems);
+		CHECK(stats.nodes != 0u && (!test.forked || stats.voxelNodes != 0u));
+
+		const std::string key = std::string("test-merged:entry ") + test.name;
+		CHECK(CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload()));
+		auto loaded = CLodCache::TryLoadMergedMesh(key);
+		CHECK(loaded.has_value());
+		if (!loaded) continue;
+		const ClusterLODPrebuiltData data = loaded->prebuiltData;
+		const auto mesh = std::make_shared<const CLodMeshAsset>(std::move(loaded->prebuiltData));
+		const auto openPart = [&](uint32_t portal, uint32_t branch, float maxError) {
+			return std::make_shared<const ClusterLODMergeCut>(ExtractClusterLODMergeCut(*parts[portal], branch, maxError, {}));
+		};
+		uint32_t opened = 0, closed = 0;
+		for (float error = 0.002f; error < 40.0f; error *= 1.7f) {
+			for (const uint32_t branch : { CLOD_BRANCH_TRIANGLE, CLOD_BRANCH_VOXEL }) {
+				if (branch == CLOD_BRANCH_VOXEL && !test.forked) continue;
+				for (const uint32_t drawers : Drawers(data, branch, error)) CHECK(drawers == 1u);
+			}
+			// The geometry itself: one closed surface round each item's centre while the error is small against the item.
+			const ClusterLODMergeCut cut = ExtractClusterLODMergeCut(*mesh, CLOD_BRANCH_TRIANGLE, error, openPart);
+			CHECK(cut.valid && cut.geometry.error <= error * 1.0001f);
+			for (const ClusterLODMergeItem& item : field.items) {
+				const float scale = item.partToHierarchy._11;
+				const double winding = Winding(cut.geometry, itemCenter(item));
+				if (error < 0.1f * scale) CHECK(std::abs(winding - 1.0) < 0.01);
+				else CHECK(winding < 1.01);
+			}
+			for (const ClusterLODGroup& group : data.groups) {
+				if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u) (group.bounds.error > error ? opened : closed) += 1u;
+			}
+		}
+		CHECK(opened != 0u && closed != 0u);
+		// A portal closes only at an error over its item's entry level, so the part is never coarser than the merge when it opens.
+		for (const ClusterLODGroup& group : data.groups) {
+			if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) == 0u) continue;
+			const ClusterLODAssemblyTransform& t = data.assemblyTransforms[data.assemblyInstances[group.firstMeshlet].transformIndex];
+			const auto item = std::ranges::find_if(field.items, [&](const ClusterLODMergeItem& i) { return std::abs(i.partToHierarchy._41 - t.row0.w) < 1e-3f && std::abs(i.partToHierarchy._43 - t.row2.w) < 1e-3f; });
+			CHECK(item != field.items.end());
+			if (item == field.items.end()) continue;
+			const uint32_t geometry = Branches(group) == CLOD_BRANCH_VOXEL && item->voxelGeometry != UINT32_MAX ? item->voxelGeometry : item->geometry;
+			CHECK(group.bounds.error > field.geometries[geometry].error * item->partToHierarchy._11);
+		}
+		merged.push_back(mesh);
+		auto& placed = mergedItems.emplace_back();
+		for (const ClusterLODMergeItem& item : field.items) placed.emplace_back(itemCenter(item), item.partToHierarchy._11);
+	}
+	CHECK(merged.size() == 5u);
+	if (merged.size() != 5u) return;
+
+	// A merged mesh embedded in another enters at a cut too: through its nodes, its portals and theirs.
+	const std::vector<size_t> members{ 1u, 2u }; // the capped one part field, with top portals or several top nodes, and the forked one
+	const float placement[2] = { 0.0f, 400.0f }, size[2] = { 1.0f, 2.0f };
+	std::vector<ClusterLODMergeEmbeddedMesh> embedded(2);
+	ClusterLODMergeSettings settings = base;
+	settings.materialSlotCount = 1u;
+	settings.externalParts.clear();
+	settings.paletteParts.clear();
+	settings.entryErrorRadiusFraction = 0.001f;
+	std::vector<ClusterLODMergeGeometry> geometries;
+	std::vector<ClusterLODMergeItem> items(2);
+	for (uint32_t i = 0; i < 2u; ++i) {
+		const CLodMeshAsset& mesh = *merged[members[i]];
+		std::string reason;
+		CHECK(LoadClusterLODMergeEmbeddedMesh(mesh.GetPrebuiltData(), embedded[i], &reason));
+		const ClusterLODMergePartInfo info = DescribeClusterLODMergePart(mesh, false);
+		CHECK(info.valid);
+		ClusterLODMergeItem& item = items[i];
+		item.geometry = item.embeddedMesh = i;
+		item.partNode = info.rootNode;
+		item.partTraversalDepth = info.traversalDepth;
+		item.partLodSphere = info.lodSphere;
+		DirectX::XMStoreFloat4x4(&item.partToHierarchy, DirectX::XMMatrixScaling(size[i], size[i], size[i]) * DirectX::XMMatrixTranslation(placement[i], 0.0f, 0.0f));
+		const float entry = ClusterLODMergeEntryError(settings, info.radius, item.partToHierarchy);
+		CHECK(entry < info.cutErrors.back());
+		const ClusterLODMergeCut cut = ExtractClusterLODMergeCut(mesh, CLOD_BRANCH_TRIANGLE, entry, [&](uint32_t portal, uint32_t branch, float maxError) {
+			return std::make_shared<const ClusterLODMergeCut>(ExtractClusterLODMergeCut(*parts[portal], branch, maxError, {}));
+		});
+		CHECK(cut.valid && cut.geometry.error <= entry);
+		std::set<uint16_t> slots(cut.geometry.triangleSlots.begin(), cut.geometry.triangleSlots.end());
+		CHECK(slots.size() == (i == 0u ? 1u : 2u));
+		for (const auto& [center, scale] : mergedItems[members[i]]) CHECK(std::abs(Winding(cut.geometry, center) - 1.0) < 0.01);
+		geometries.push_back(cut.geometry);
+	}
+	settings.embeddedMeshes = embedded;
+	ClusterLODMergeStats stats{};
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODMergeHierarchy(geometries, items, settings, &stats);
+	CHECK(stats.embeddedItems == 2u);
+	const std::string key = "test-merged:entry nested";
+	CHECK(CLodCache::SaveMergedMesh(key, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	auto loaded = CLodCache::TryLoadMergedMesh(key);
+	CHECK(loaded.has_value());
+	if (!loaded) return;
+	const std::vector<ClusterLODExternalPart> table = loaded->prebuiltData.externalParts;
+	const ClusterLODPrebuiltData rootData = loaded->prebuiltData;
+	const CLodMeshAsset root(std::move(loaded->prebuiltData));
+	const auto openPart = [&](uint32_t portal, uint32_t branch, float maxError) -> std::shared_ptr<const ClusterLODMergeCut> {
+		for (const auto& part : parts) {
+			if (ClusterLODExternalPartMismatch(table[portal], *part).empty()) return std::make_shared<const ClusterLODMergeCut>(ExtractClusterLODMergeCut(*part, branch, maxError, {}));
+		}
+		return nullptr;
+	};
+	for (float error = 0.005f; error < 10.0f; error *= 2.0f) {
+		for (const uint32_t branch : { CLOD_BRANCH_TRIANGLE, CLOD_BRANCH_VOXEL }) {
+			const std::vector<uint32_t> drawers = Drawers(rootData, branch, error);
+			CHECK(!drawers.empty());
+			for (const uint32_t count : drawers) CHECK(count == 1u);
+		}
+		const ClusterLODMergeCut cut = ExtractClusterLODMergeCut(root, CLOD_BRANCH_TRIANGLE, error, openPart);
+		CHECK(cut.valid);
+		for (uint32_t i = 0; i < 2u; ++i) {
+			for (const auto& [center, scale] : mergedItems[members[i]]) {
+				const DirectX::XMFLOAT3 point{ center.x * size[i] + placement[i], center.y * size[i], center.z * size[i] };
+				const double winding = Winding(cut.geometry, point);
+				if (error < 0.1f * scale * size[i]) CHECK(std::abs(winding - 1.0) < 0.01);
+				// A coarse surface has gaps, which move the number by a little; an item drawn twice moves it by 1.
+				else CHECK(winding < 1.5);
+			}
+		}
+	}
+}
 }
 
 int main()
@@ -781,6 +1105,7 @@ int main()
 	try {
 		TestMergedMeshCache();
 		TestEmbedding();
+		TestEntryLevels();
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
 		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
 		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });

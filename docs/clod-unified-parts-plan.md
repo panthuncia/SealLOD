@@ -209,15 +209,16 @@ The last row is no different from any ordinary group, which also switches whole.
 
 #### Where merging starts: the entry level
 
-Today a merge always starts from a part's **coarsest triangles**. That is a poor source when the part's last levels are crushed: a part
-simplified to a blob 1.7 times its own size gives a merged group at least that wrong.
+Until stage 0b a merge always started from a part's **coarsest triangles**. That is a poor source when the part's last levels are crushed: a
+part simplified to a blob 1.7 times its own size gives a merged group at least that wrong. Stage 0b replaced both rows of the merge
+builder below with one rule.
 
-**The voxel paths already avoid this:**
+**The voxel paths already avoided this:**
 
 | Path | What a merged level is made from |
 |---|---|
 | Assembly builder, voxels (`selectAssemblySourceGroup`) | The coarsest level of the voxel tail that is fine enough for the assembly's grid |
-| Merge builder, voxels (`ExtractClusterLODMergePartGeometry`) | The level where the part switches to voxels, below its voxel tail |
+| Merge builder, voxels | The level where the part switches to voxels, below its voxel tail |
 | Merge builder, **triangles** | **The part's coarsest groups, always** |
 
 In all three, the portal opens the part at its **top node**. The part's own cut then picks the level: once a parent of error E is no longer
@@ -303,7 +304,7 @@ Three quarters of merged roots have portals with no merged geometry above them. 
 - **Most of them exist only because merging starts at the coarsest level.** For 17,152 of 19,299 (the triangle branch), the part's coarsest
   error is over SARP's cap of 440, so nothing may stand for it. Every one of those parts has a finer level under half the cap, of 9
   clusters at the median. With the entry level of section 3.3, at most 4,409 of the 4,806 merged roots concerned would have none left.
-  That is an upper bound: whether each merged group then stays under the cap within its triangle budget needs a real build.
+  That was an upper bound. **The real build (stage 0b) leaves 47 of 21,130 portals without a stand-in**, on the cache of that day.
 - The other 2,147 are nearly all exact parts (no simplification error) that found nothing to merge with, or did not fit the budget.
 
 ### 3.6 Who asks for what
@@ -326,7 +327,7 @@ merged geometry above them, portals below. They become one.
 
 | | Assembly builder | Merge builder | Unified |
 |---|---|---|---|
-| Entry level | Voxels: by the assembly's grid | Voxels: below the tail. Triangles: coarsest | One rule for both |
+| Entry level | Voxels: by the assembly's grid | By the placement's size, for both (stage 0b) | One rule for both |
 | Merged as | Voxels only. **Triangle-only and forked parts get nothing above them** | Triangles, plus voxels for forked parts | Per branch: simplify triangles, or voxelize |
 | Grouping | Fixed fanout, by position | By error, then position | The merge builder's |
 | Error | Parent above child, by a repair pass | Parent above child, by construction | The merge builder's |
@@ -504,6 +505,7 @@ left open.
 | Stage | State |
 |---|---|
 | 0 | **Done 2026-12-27. ORG-ClusterLOD `48310db`. Go, on one condition: the page pool is at most 4 large buffers.** Results below |
+| 0b | **Done 2026-12-27. ORG-ClusterLOD `2468a9a`.** F = 0.3 (`SARP_MERGE_ENTRY_ERROR`). Portals without a stand-in: 21,130 before, 47 after. Merged roots take 22% more on disk. Images match an unmerged scene; pass times are unchanged. Results below |
 
 #### Stage 0 results
 
@@ -561,6 +563,37 @@ writes directories in place and stage 7 reads everything from the pool, so each 
 Zorah's opening view fills the page pool, and residency then changes all the time. The camera at `ZORAH_CAMERA_T=0.15` never settles.
 Its cache took 53 minutes and 133 GB (`D:\SARPData\clodparts\zorah`).
 
+#### Stage 0b results
+SaveLab, real preprocess, 6,445 merged regions (before: 6,349), region cap 440. "Half cap only" is F = infinity: only the cap's half limits
+the entry level. Triangles are what all merged roots draw when asked for that error everywhere.
+
+| | Before | Half cap only | F = 1 | F = 0.3 | F = 0.1 | **F = 0.3, halving** |
+|---|---:|---:|---:|---:|---:|---:|
+| Stored, MiB (pages + metadata) | 1,891 | 2,186 | 2,191 | 2,297 | 2,581 | **2,299** |
+| Portals without a stand-in | 21,130 | 313 | 320 | 325 | 488 | **47** |
+| Groupings rejected | 37 | 261 | 261 | 281 | 384 | 288 |
+| Triangles, million, at error 440 | 15.65 | 8.43 | | 8.46 | 8.99 | **8.13** |
+| at 256 | 34.53 | 28.64 | 28.58 | 30.18 | 34.95 | 30.12 |
+| at 128 | 51.68 | 49.99 | 49.87 | 49.35 | 52.79 | 49.31 |
+| at 32 | 90.47 | 90.30 | 90.31 | 89.82 | 90.96 | 89.81 |
+| Merge time, warm, s | not kept | 46.2 | 48.6 | | 70.9 | 46.6 |
+
+- **The cap's half does most of the work**, not F. F = 0.3 stores 5% more than no F at all and draws the fewest triangles up to an error
+  of 128. F = 0.1 stores 12% more again and draws more.
+- **Halving** is new: a grouping the cap rejects is tried again as two halves, down to pairs. Without it 325 portals stayed uncovered,
+  nearly all light parts that had been grouped with one heavy one (a mountain peak, a palace). It costs no storage.
+- **The merged groups fit.** None is over the cap. The 47 left sit in 24 roots, mostly in twos: even the
+  pair alone was rejected, as over the cap or over four triangle budgets (4,096).
+- **Images.** At five views, from the ground to 60,000 units up, raster differs from an unmerged scene by at most 0.0028% in coverage, and
+  no 8x8 block by more than 8 of 255 in base colour. Path tracing is the same at four views. No holes, wrong materials or lost foliage.
+- **Run time** (3 launches a side, saved camera): every raster pass within 1.2%, path tracing 13.26 to 13.38 ms, with one of six launches at
+  15.6 ms, cause unknown. Resident CLod memory: raster 1,557 to 1,699 MiB, path tracing 2,069 to 1,762 MiB.
+- **No version was bumped.** The region manifest has the settings and a hash of the builder's sources, so merged roots rebuild by themselves.
+  Part caches did not change.
+- **Not covered by real content:** voxel entry levels. No part SARP merges has a voxel branch, so only the unit tests exercise them.
+- **For later stages:** `DescribeClusterLODMergePart` reads the metadata only; `ExtractClusterLODMergeCut` takes the cut of any mesh, merged
+  ones included, at any error. Stage 2's "entry level" of a portal is the item's `ClusterLODMergeEntryError`; it is not stored in the root yet.
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -588,7 +621,7 @@ Its cache took 53 minutes and 133 GB (`D:\SARPData\clodparts\zorah`).
   layout is the fallback.
 
 **Stage 0b. The entry level, in today's builder.** Independent of everything else, and probably the best return for the effort.
-- `ExtractClusterLODMergePartGeometry` returns the part's cut at a given error instead of only its coarsest groups. The merge builder asks
+- `ExtractClusterLODMergeCut` returns the part's cut at a given error; there is no way left to ask for its coarsest groups. The merge builder asks
   per item, by the rule of section 3.3, for both branches. The part's own caches do not change; merged roots are rebuilt.
 - Try F at 0.1, 0.3 and 1, and record stored bytes, portals without a stand-in and triangles per cut (`merge-report`, `merge-census`).
 - Until stage 2 makes portals wait for their entry level, a part can briefly look coarser than the merged group it replaces.
@@ -703,8 +736,7 @@ allows all three, so nothing in this plan waits for the result.
 - The cache is from 2026-12-16; later merge settings may shift the numbers.
 - Zorah and other large scans: entries per part, and hierarchy sizes, against the limits in section 4.
 - Whether ORG's synchronisation covers in-place directory writes as it does today's bits.
-- How entry levels look and what they cost in bytes in the real builder. The Zorah prototype used positions and normals only, with no
-  materials, validation or voxels, and nobody has looked at the results.
+- Voxel merges in real SARP content: no part that merges today has a voxel branch, so only the unit tests cover that side of stage 0b.
 - Portals within portals were reasoned through, not prototyped.
 - Skinned portals, which today stay open at any distance. They occur only inside single assets, so they matter in stage 9.
 - How many parts are both placed directly and reached through portals. The table in 1.3 counts them as named by a root.

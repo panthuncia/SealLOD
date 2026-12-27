@@ -11,15 +11,21 @@ namespace
 	constexpr unsigned int kMergedMeshVertexFlags = VertexFlags::VERTEX_NORMALS | VertexFlags::VERTEX_TEXCOORDS | VertexFlags::VERTEX_COLORS;
 }
 
-org::clod::ClusterLODMergePartGeometry ExtractClusterLODMergePartGeometry(const Mesh& mesh, const ClusterLODPartGeometryResolver& resolvePart)
+org::clod::ClusterLODMergePartInfo DescribeClusterLODMergePart(const Mesh& mesh)
+{
+	return org::clod::DescribeClusterLODMergePart(*mesh.GetCLodAsset(), mesh.HasBaseSkin());
+}
+
+org::clod::ClusterLODMergeCut ExtractClusterLODMergeCut(const Mesh& mesh, uint32_t branch, float maxError, const ClusterLODPartCutResolver& resolvePart)
 {
 	const auto& parts = mesh.GetPortalParts();
-	const org::clod::ClusterLODPortalPartGeometry portalPart = [&](uint32_t portal) -> std::shared_ptr<const org::clod::ClusterLODMergePartGeometry> {
+	const org::clod::ClusterLODPortalPartCut portalPart = [&](uint32_t portal, uint32_t partBranch, float partMaxError) -> std::shared_ptr<const org::clod::ClusterLODMergeCut> {
 		const Mesh* part = portal < parts.size() ? parts[portal].get() : nullptr;
 		if (!part) return nullptr;
-		return resolvePart ? resolvePart(*part) : std::make_shared<const org::clod::ClusterLODMergePartGeometry>(ExtractClusterLODMergePartGeometry(*part));
+		return resolvePart ? resolvePart(*part, partBranch, partMaxError)
+						   : std::make_shared<const org::clod::ClusterLODMergeCut>(ExtractClusterLODMergeCut(*part, partBranch, partMaxError));
 	};
-	return org::clod::ExtractClusterLODMergePartGeometry(*mesh.GetCLodAsset(), mesh.HasBaseSkin(), portalPart);
+	return org::clod::ExtractClusterLODMergeCut(*mesh.GetCLodAsset(), branch, maxError, portalPart);
 }
 
 org::clod::ClusterLODExternalPart DescribeClusterLODExternalPart(const Mesh& part)
