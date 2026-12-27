@@ -508,6 +508,7 @@ left open.
 | 0b | **Done 2026-12-27. ORG-ClusterLOD `2468a9a`.** F = 0.3 (`SARP_MERGE_ENTRY_ERROR`). Portals without a stand-in: 21,130 before, 47 after. Merged roots take 22% more on disk. Images match an unmerged scene; pass times are unchanged. Results below |
 | 1 | **Done 2026-12-27. ORG-ClusterLOD `d1388d7`.** Glossary, one accessor header, one C++ view, a GPU group struct, culling headers. Compiled shaders read the same buffers the same number of times; images, counters and pass times unchanged. Results below |
 | 2 | **Done 2026-12-27. ORG-ClusterLOD `bc86c52`.** Merged nodes and assemblies are ordinary groups, with one rule for hiding, drawing and entering. Roots no longer pin their parts. Settled images match. Settling after a jump reads about twice as much and takes about 0.15 s longer. Results below |
+| 2b | **Done 2026-12-27. ORG-ClusterLOD `cc5e8ee`.** Terrain is built in chunks of 4 x 4 cells with a merged part above them. All worlds build in 100 s instead of 286 s, in 6.6 GiB instead of 49.8 GiB. No cracks, images match, load and pass times unchanged. Results below |
 
 #### Stage 0 results
 
@@ -679,6 +680,64 @@ published bit against its dependencies and that every surface is drawn exactly o
 renderer; no run found a violation. Neither can see an occlusion fault, so `RenderingModuleGpuTests.depth-pyramid` now starts its counters at garbage,
 and `scripts/clod_parts_moves.py` in SARP fails a run in which anything drawn from the coarsest geometry is missing from the picture.
 
+#### Stage 2b results
+
+**What changed.** A world's terrain was one mesh of up to 744 blocks of cells. Now each chunk of 4 x 4 cells is a part with its own cache, and the ordinary merge
+builder makes one part above them, which is what the host places. A changed cell rebuilds its chunk and the merged part. Neighbouring chunks meet at the same
+vertices: the builder locks a chunk's outer edges (`lockExteriorEdges`), and the merge builder keeps the borders between a node's items and the outside
+(`sharedItemBorders`). Both are options any mesh can use. SARP's `docs/preprocessing.md`, "Terrain geometry", describes the result and its settings.
+
+**Build** (cold):
+
+| | One mesh | Chunks |
+|---|---:|---:|
+| Tamriel, wall; CPU | 64.8 s; 351 s | 21.7 s; 235 s |
+| Tamriel, peak memory; geometry on disk | 16.8 GiB; 911 MiB | 3.7 GiB; 922 MiB |
+| All 48 worlds, wall; CPU | 286 s; 1,787 s | 100 s; 1,059 s |
+| All 48 worlds, peak memory; on disk | 49.8 GiB; 4,141 MiB | 6.6 GiB; 4,656 MiB |
+| Files, all worlds | 193 | 7,373 |
+| Tamriel with one of 744 chunks missing | as cold | 9.5 s |
+
+The one mesh spent its time in many serial phases over the whole mesh, so there was no single cheap fix in the builder. Worlds now run on the task
+scheduler, largest first; on threads of their own they kept only 5 cores busy (233 s).
+
+**Chunk size and entry error.** Tamriel took 28.7, 27.1, 20.1, 19.6 and 21.2 s with chunks of 2, 3, 4, 6 and 8 cells. With the default merge settings (1,024 triangles
+a node, F = 0.3) all 744 portals stayed open; terrain uses fanout 4, 8,192 triangles a node and F = 0.0125. Triangles for the whole of Tamriel at 1 px of
+error, all directions, from two places on the ground and four heights:
+
+| | Ground A | Ground B | 82k up | 164k | 329k | 658k |
+|---|---:|---:|---:|---:|---:|---:|
+| One mesh | 5.27M | 4.50M | 4.22M | 3.04M | 1.63M | 0.75M |
+| Chunks | 3.22M | 2.39M | 2.27M | 1.44M | 0.95M | 0.71M |
+
+**Locked borders, not overlap.** Overlap was the first idea. Terrain alone, drawn offline from 3 places in 4 directions:
+
+| | See-through pixels per place, 1 px; 4 px | Pixels with two surfaces | On disk |
+|---|---|---|---:|
+| Locked | 0; 0 | 0.03%, as one mesh | 922 MiB |
+| Overlap of 1 quad | 1 to 5; 36 to 79 | 2 to 3% | 921 MiB |
+| Overlap of 4 quads | 0; up to 5 | 7 to 12% | 1,003 MiB |
+
+Overlap draws about 6% fewer triangles nearby and up to 40% fewer from very far, because its borders can simplify. But it only makes cracks rare, and
+two nearly equal surfaces fight in the depth buffer and are hit twice by rays. Locked borders are exact between any two levels. A test (`shared-borders`: 8 x 8 tiles,
+44 cuts) finds no open edge and no point with two normals; with free borders the same cuts have 39,225 open edges.
+
+**Two faults this showed in stage 2's runtime.** Terrain is the first merged root placed as an ordinary instance instead of a static template.
+- Its parts were registered after its hierarchy, which stopped the renderer at load.
+- Its parts' streaming ranges were never activated, so nothing finer than their pinned level could load. The store now keeps the list of parts and activates them for both kinds
+  of placement.
+
+**Measured live** (SaveLab, against stage 2): load 13.1 against 13.9 s raster and 12.0 against 12.6 s path traced; in memory at the start 1,761 against 1,846 MiB, read
+1,324 against 1,443 MiB. Four jumps read 157, 326, 281 and 37 MiB against 154, 339, 259 and 26. Raster passes are 0.3 to 0.9% faster and 3.41M against 3.66M triangles are drawn. Path
+tracing in alternating launches: one mesh 17.3, 13.7, 16.9 ms, chunks 16.1, 13.7, 16.5. The spread between launches is larger than any difference, which also
+means stage 2's 2.9% there is within what single launches show.
+
+**For the next stages:**
+- **Stage 3 must keep shared border vertices equal to the bit across parts**, positions and normals both, since displacement moves along the normal. Quantise on one
+  grid for all parts, anchored at zero with a power-of-two step, and not relative to each part's bounds.
+- Border vertices are the cost that is left: the merged part keeps about 746,000 for Tamriel, against about 360,000 if nodes grouped neighbours by shared border.
+- Overlap was judged offline only. Live runs covered Tamriel; other worlds were only built. Grass, wind, runtime virtual textures and interiors had no runs of their own.
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -687,6 +746,7 @@ and `scripts/clod_parts_moves.py` in SARP fails a run in which anything drawn fr
 | 0b | Merges start at a suitable level of each part | S to M | Low |
 | 1 | Terms, and one way to read a part | M | Low |
 | 2 | Merged geometry as ordinary groups, on today's tables | M | Medium |
+| 2b | Terrain in chunks that merge above | M | Low |
 | 3 | The format | L | Medium |
 | 4 | Roots load without their parts | L | Medium |
 | 5 | Page identity after culling | L | High for ray tracing |
@@ -731,6 +791,11 @@ and `scripts/clod_parts_moves.py` in SARP fails a run in which anything drawn fr
 - Parts are still registered with the root, so this saves pages, not table rows.
 - *Done when* the merge builder's test still finds every item drawn exactly once at any cut, the sibling test passes, and settled images
   match.
+
+**Stage 2b. Terrain in chunks that merge above.** Added while stage 2 ran: every full SARP rebuild waited for the one-mesh terrain.
+- Build each chunk of a few cells as a part, and merge them with the ordinary builder. Whatever that builder lacks is added for any mesh.
+- Settle overlap against locked borders by cracks, triangles and pictures.
+- *Done when* a cold terrain build is much faster, images match near and far, no view has cracks, and load, memory and triangles are no worse.
 
 **Stage 3. The format.**
 - Schema for all sections; packing rules; part index; part references with materials; links; validator.
@@ -810,6 +875,11 @@ test to run: Zorah's 19-million-triangle floor (`SM_StoneFloor_6m_A1`) with its 
 1. one portal at the matched entry level,
 2. several portals into the one instance (section 3.3),
 3. the floor split into several parts at build time, with locked shared borders.
+
+Terrain has since shown that the third works for a surface with regular cuts (stage 2b): watertight at any mix of levels, 39 to 53% fewer triangles for a whole
+world at equal error from up to 330k units, a third of the build time, and only what is near in detail. It needed large merge nodes and a small entry
+error (8,192 triangles, F = 0.0125): with the defaults every portal stayed open. The cost is border vertices, which cannot simplify until both sides are in one
+node. Still open for scans: where to cut a mesh without a grid, and whether separate neighbours can share nodes with the pieces.
 
 Compare triangles drawn, stored merged geometry, memory and open edges. The prototype and scripts are in `D:\SARPData\crosspart`. The format already
 allows all three, so nothing in this plan waits for the result.
