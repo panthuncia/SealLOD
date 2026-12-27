@@ -204,14 +204,19 @@ void TestTriangleHierarchy(const fs::path& root)
 	CHECK(counts.dependenciesPerPage.size() == mesh->Prebuilt().trianglePageCount);
 	const auto independent = static_cast<uint32_t>(std::ranges::count(counts.dependenciesPerPage, 0u));
 	CHECK(independent >= 1u && independent <= counts.coarsestPages);
-	// The same mesh with five portals under its first group, of two parts, and one of a third part at the top.
+	// The same mesh with five portals of two parts in one of its finer groups, and one of a third part alone in a group at the top.
 	org::clod::ClusterLODPrebuiltData withPortals = mesh->Prebuilt();
+	const auto finer = std::ranges::find_if(withPortals.segments, [](const org::clod::ClusterLODGroupSegment& s) { return s.refinedGroup >= 0; });
+	CHECK(finer != withPortals.segments.end());
+	if (finer == withPortals.segments.end()) return;
+	withPortals.groups[static_cast<size_t>(finer->refinedGroup)].flags |= org::clod::CLOD_GROUP_FLAG_HAS_PORTALS;
+	withPortals.groups.emplace_back().flags = org::clod::CLOD_GROUP_FLAG_HAS_PORTALS;
 	for (const uint32_t part : { 0u, 1u, 1u, 0u, 1u, 2u }) {
-		org::clod::ClusterLODGroup proxy;
-		proxy.flags = org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY | org::clod::CLOD_GROUP_FLAG_MERGE_CHILD;
-		proxy.parentGroupId = part < 2u ? 0 : -1;
-		proxy.firstMeshlet = static_cast<uint32_t>(withPortals.assemblyInstances.size());
-		withPortals.groups.push_back(proxy);
+		org::clod::ClusterLODNode node;
+		node.range.kind = org::clod::CLOD_NODE_PORTAL;
+		node.range.ownerGroupId = part < 2u ? static_cast<uint32_t>(finer->refinedGroup) : static_cast<uint32_t>(withPortals.groups.size() - 1u);
+		node.range.indexOrOffset = static_cast<uint32_t>(withPortals.assemblyInstances.size());
+		withPortals.nodes.push_back(node);
 		org::clod::ClusterLODAssemblyInstance instance;
 		instance.flags = org::clod::CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL;
 		instance.stackDepth = part;
@@ -219,7 +224,7 @@ void TestTriangleHierarchy(const fs::path& root)
 	}
 	const PartsCounts portals = CountParts(withPortals);
 	CHECK(portals.portals == 6u && portals.topPortals == 1u && portals.parts == 3u);
-	CHECK((portals.portalsPerGroup == std::vector<uint32_t>{ 1u, 5u }) && (portals.partsPerGroup == std::vector<uint32_t>{ 1u, 2u }));
+	CHECK((portals.portalsPerGroup == std::vector<uint32_t>{ 5u, 1u }) && (portals.partsPerGroup == std::vector<uint32_t>{ 2u, 1u }));
 	CHECK(portals.coarsestGroups == counts.coarsestGroups && portals.dependenciesPerPage == counts.dependenciesPerPage);
 }
 

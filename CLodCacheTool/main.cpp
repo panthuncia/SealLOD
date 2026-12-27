@@ -515,7 +515,7 @@ static void WriteClusterLODReport(
     std::map<int32_t, uint64_t> meshletsByDepth;
     std::map<int32_t, uint64_t> terminalSegmentsByDepth;
     uint32_t voxelGroups = 0;
-    uint32_t assemblyProxyGroups = 0;
+    uint32_t portalGroups = 0;
     uint32_t assemblyVoxelGroups = 0;
     int32_t maxAssemblyVoxelDepth = -1;
     uint32_t refinedEdges = 0;
@@ -540,7 +540,7 @@ static void WriteClusterLODReport(
         meshletsByDepth[group.depth] += group.meshletCount;
         terminalSegmentsByDepth[group.depth] += group.terminalSegmentCount;
         voxelGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u ? 1u : 0u;
-        assemblyProxyGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u ? 1u : 0u;
+        portalGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_HAS_PORTALS) != 0u ? 1u : 0u;
         if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u) {
             assemblyVoxelGroups++;
             maxAssemblyVoxelDepth = std::max(maxAssemblyVoxelDepth, group.depth);
@@ -722,7 +722,7 @@ static void WriteClusterLODReport(
         << " container='" << WideToUtf8Lossy(data.cacheSource.containerFileName) << "'\n";
     out << "Summary: groups=" << groups.size()
         << " voxel_groups=" << voxelGroups
-        << " assembly_proxy_groups=" << assemblyProxyGroups
+        << " portal_groups=" << portalGroups
         << " assembly_voxel_groups=" << assemblyVoxelGroups
         << " max_assembly_voxel_depth=" << maxAssemblyVoxelDepth
         << " segments=" << segments.size()

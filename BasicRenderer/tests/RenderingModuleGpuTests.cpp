@@ -133,6 +133,7 @@ public:
 
 struct PyramidCase {
 	uint32_t width, height, slices = 1;
+	bool reset = true; // the counters, as the module's Record does before the reductions
 };
 
 uint32_t PipelineIndex(bool array, bool continues) { return (array ? 1u : 0u) | (continues ? 2u : 0u); }
@@ -153,9 +154,13 @@ void TestDepthPyramid(Gpu& gpu) {
 		}
 	}
 
+	const auto resetCounters = gpu.Pipeline(slab_gpu_test::CompileComputeShader(DEPTH_PYRAMID_SHADER,
+		std::vector<std::wstring>{ GPU_TEST_INCLUDE_DIR, MODULE_ABI_INCLUDE_DIR }, std::vector<std::wstring>{ L"DepthPyramidResetCountersCS=CSMain" }, nullptr, L"cs_6_6"));
+
 	const PyramidCase cases[] = {
 		{ 1, 1 }, { 5, 3 }, { 64, 64 }, { 100, 700 }, { 1920, 1080 }, { 4096, 2048 }, { 4096, 4096 }, { 333, 4000, 3 }, // one dispatch
 		{ 4097, 100 }, { 5120, 1440 }, { 90, 5000 }, { 5120, 2880 }, { 8192, 8192 }, { 16384, 65 }, { 4200, 1000, 2 },   // two
+		{ 1920, 1080, 1, false }, // the control: without the reset, what the counters start at costs the coarse mips
 	};
 	uint32_t failures = 0;
 	for (const PyramidCase& test : cases) {
@@ -225,8 +230,14 @@ void TestDepthPyramid(Gpu& gpu) {
 		upload->Unmap(0, nullptr);
 
 		// Slot 0: the counters; 1: mip 0 (SRV); 2 + i: the UAV of mip 1 + i.
-		auto counters = MakeBuffer(gpu.device, D3D12_HEAP_TYPE_DEFAULT, test.slices * 4u, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+		// The counters start at what reused memory may hold: more than any dispatch has work groups.
+		auto counters = MakeBuffer(gpu.device, D3D12_HEAP_TYPE_DEFAULT, test.slices * 4u, D3D12_RESOURCE_STATE_COPY_DEST,
 			D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+		auto garbage = MakeBuffer(gpu.device, D3D12_HEAP_TYPE_UPLOAD, test.slices * 4u, D3D12_RESOURCE_STATE_GENERIC_READ);
+		void* garbageMemory = nullptr;
+		Check(garbage->Map(0, nullptr, &garbageMemory), "map counters");
+		std::fill_n(static_cast<uint32_t*>(garbageMemory), test.slices, 100000u);
+		garbage->Unmap(0, nullptr);
 		D3D12_UNORDERED_ACCESS_VIEW_DESC counterView{};
 		counterView.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
 		counterView.Buffer.NumElements = test.slices;
@@ -292,7 +303,13 @@ void TestDepthPyramid(Gpu& gpu) {
 				list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
 			}
 			transition(false);
+			list.CopyBufferRegion(counters.Get(), 0, garbage.Get(), 0, test.slices * 4u);
+			const auto countersReady = Gpu::Transition(counters.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+			list.ResourceBarrier(1, &countersReady);
 			// As the module's Record does.
+			if (test.reset) {
+				Gpu::Dispatch(list, resetCounters.Get(), Constants{}, test.slices, 1, 1);
+			}
 			for (uint32_t step = 0; step < plan.count; ++step) {
 				const auto& dispatch = plan.dispatches[step];
 				Constants constants{};
@@ -316,6 +333,7 @@ void TestDepthPyramid(Gpu& gpu) {
 
 		void* result = nullptr;
 		Check(readback->Map(0, nullptr, &result), "map readback");
+		uint32_t wrongMips = 0;
 		for (uint32_t i = 0; i < subresources; ++i) {
 			const uint32_t mip = i % mipLevels;
 			if (mip == 0u) {
@@ -331,7 +349,8 @@ void TestDepthPyramid(Gpu& gpu) {
 					unwritten += row[x] == kUnwritten;
 				}
 			}
-			if (wrong) {
+			wrongMips += wrong != 0u;
+			if (wrong && test.reset) {
 				++failures;
 				std::fprintf(stderr, "depth pyramid %ux%u (padded %ux%u) slice %u mip %u: %llu of %llu texels wrong, %llu unwritten\n", test.width, test.height, width,
 					height, i / mipLevels, mip, static_cast<unsigned long long>(wrong), static_cast<unsigned long long>(uint64_t{ w } * h),
@@ -339,6 +358,10 @@ void TestDepthPyramid(Gpu& gpu) {
 			}
 		}
 		readback->Unmap(0, nullptr);
+		if (!test.reset && wrongMips == 0u) {
+			++failures;
+			std::fputs("depth pyramid: the control, counters that do not start at zero, went unnoticed\n", stderr);
+		}
 	}
 	Require(failures == 0u, "every mip of every depth pyramid equals the reference");
 	std::printf("depth-pyramid: %zu sizes\n", std::size(cases));

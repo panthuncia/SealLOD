@@ -507,6 +507,7 @@ left open.
 | 0 | **Done 2026-12-27. ORG-ClusterLOD `48310db`. Go, on one condition: the page pool is at most 4 large buffers.** Results below |
 | 0b | **Done 2026-12-27. ORG-ClusterLOD `2468a9a`.** F = 0.3 (`SARP_MERGE_ENTRY_ERROR`). Portals without a stand-in: 21,130 before, 47 after. Merged roots take 22% more on disk. Images match an unmerged scene; pass times are unchanged. Results below |
 | 1 | **Done 2026-12-27. ORG-ClusterLOD `d1388d7`.** Glossary, one accessor header, one C++ view, a GPU group struct, culling headers. Compiled shaders read the same buffers the same number of times; images, counters and pass times unchanged. Results below |
+| 2 | **Done 2026-12-27. ORG-ClusterLOD `bc86c52`.** Merged nodes and assemblies are ordinary groups, with one rule for hiding, drawing and entering. Roots no longer pin their parts. Settled images match. Settling after a jump reads about twice as much and takes about 0.15 s longer. Results below |
 
 #### Stage 0 results
 
@@ -549,8 +550,7 @@ session that moves around.
 | Clusters in a root's coarsest groups | 26.3 | 22 | 45 | 92 | 411 |
 
 **Defects and test.** Both defects of 1.2 are fixed (`Regression_clodrt_group_identity`). `MergeHierarchyTests` walks each cut with one
-node not loaded and shows the sibling hole: 148 undrawn items. Stage 2 sets `kMergedNodesWaitForTheirSiblings` to true, and the test then
-requires none.
+node not loaded and showed the sibling hole: 148 undrawn items. Since stage 2 the test requires none.
 
 **Tools.** `scripts/clod_parts_runs.py` in SARP makes and compares runs; the state before this work is in `D:\SARPData\clodparts\pre`
 (README.txt there). The prototype is a patch in `D:\SARPData\clodparts\proto` (NOTES.txt there).
@@ -593,7 +593,7 @@ the entry level. Triangles are what all merged roots draw when asked for that er
   Part caches did not change.
 - **Not covered by real content:** voxel entry levels. No part SARP merges has a voxel branch, so only the unit tests exercise them.
 - **For later stages:** `DescribeClusterLODMergePart` reads the metadata only; `ExtractClusterLODMergeCut` takes the cut of any mesh, merged
-  ones included, at any error. Stage 2's "entry level" of a portal is the item's `ClusterLODMergeEntryError`; it is not stored in the root yet.
+  ones included, at any error. Stage 2 stores each portal's entry level, the item's `ClusterLODMergeEntryError`.
 
 #### Stage 1 results
 **Where things are.** `Plugins/ClusterLOD/docs/glossary.md` has the terms and what the code calls each. Shaders read parts through
@@ -629,6 +629,56 @@ index: streaming and the CLAS cache.
 
 **Fixed on the way:** the cluster attribution log took a global group id for a mesh-local one and dropped its top bit.
 
+#### Stage 2 results
+**What changed.** A merge node's children, clusters and portals alike, are one group (`CLOD_GROUP_FLAG_HAS_PORTALS`, at most 512 clusters). The
+merge-child flag, the proxy group per portal and their special cases are gone. The residency bit now means *usable*: the group's own pages, its
+coarser group, and the levels its portals enter are all in. Groups without pages have a bit like any other. `GetCLodGroupDependencies` gives what a
+group's portals need; the streaming system waits for it, keeps it while a usable group needs it, and clears a bit before anything it depends on goes.
+
+**Other than planned:**
+- USD assemblies have the same representation already, so no user of the proxy is left for stage 3.
+- No schema bump. The entry levels are an optional cache section, and the merge builder's revision (6) rebuilds merged roots only.
+- Traversal goes on through a wanted portal whose group is not usable yet, but only to ask for groups (`g_clodRequestOnly`). Without this, nested
+  nodes arrived one level per GPU round trip, and jumps took 0.33 to 0.54 s to settle instead of 0.20 to 0.38 s. Pure compute culling only: the work graph path loads
+  level by level.
+- A group waiting for its portals' parts holds no pages of its own, so waits cannot fill the pool.
+- Voxel groups of forked nodes still sit beside their node's group, with the hole, until stage 3.
+- Tried and left out: deriving the entry level from the group's error instead of storing it. It read at most 9% less, within the noise.
+
+**Measured** (SaveLab, raster unless noted; the state before is stage 1):
+
+| | Before | After |
+|---|---:|---:|
+| Pinned pages | 804 MiB | 668 to 672 MiB |
+| In memory at the start | 1,699 MiB, 21,290 groups | 1,846 MiB, 14,070 groups |
+| Load, warm | 12.5 to 14.7 s | 12.3 to 14.5 s |
+| Settled after four jumps to new places | 0.13, 0.24, 0.20, 0.10 s | 0.23, 0.40, 0.30, 0.16 s |
+| Read for them | 65, 137, 83, 19 MiB | 178, 319, 246, 26 MiB |
+| Read in 20 s of flight | 276 to 344 MiB | 870 to 885 MiB |
+| Path tracing, the same jumps | 0.24, 0.30, 0.30, 0.27 s | 0.23, 0.43, 0.29, 0.34 s |
+| Pool of 14 slabs: load; jumps | 40 s; 1.25, 2.11, 1.83, 0.31 s | 14 s; 0.98, 1.52, 1.51, 0.44 s (before request-only traversal) |
+| Culling, raster | 0.90 + 0.29, 0.86 + 0.75 ms | 0.88 + 0.29, 0.86 + 0.75 ms |
+| Material evaluation; path tracing | 1.044; 13.74 ms | 1.071; 14.14 ms |
+| Trees: opaque and shadow passes | | within 1.3% |
+
+- **Memory did not fall.** 132 MiB less is pinned, but one group now brings all of a node's children, seen or not. Groups with portals hold about 1.7 GiB
+  of the pool. Section 3.4 accepts this; loading by page (stages 5 and 6) and smaller vertices (stage 3) are what can reduce it.
+- **Path tracing is 2.9% and material evaluation 2.6% slower** (three launches against two, made hours apart). Not explained.
+- Settled pictures, and pictures taken while moving in steps, match. A picture taken a few frames after a jump differs in 0.4 to 0.9% of its tiles: some
+  rocks are still coarse, and some terrain is in earlier than before.
+
+**Holes in the terrain.** Runs of this stage sometimes lost large blocks of terrain, rocks and trees, for as long as the camera stayed. Residency was
+right all along. The depth pyramid's downsampler needs its counter to start at zero, and nothing zeroed it: heaps are created not zeroed, and memory
+is reused. When a graph rebuild made a new counter from used memory, the coarse mips were never written again and kept an old view's depth, which
+culled what is visible. The fault is as old as the module (2026-12-06); that it showed in 4 of about 14 launches of this stage and in none of the 3 comparable ones before
+is a matter of what memory was reused. Putting garbage in the counter gave the same hole in the same place. The pass now zeroes its counters each
+time; ten launches were clean. Runtime mipmapping had the same fault and is fixed too.
+
+**Tests and checks.** `Regression_pclod_streaming_portals` and `_smallpool` load and evict at random over merged roots with shared parts and over ordinary parts, and check each
+published bit against its dependencies and that every surface is drawn exactly once. `ORGCLOD_STREAMING_VALIDATE=1` checks the bits in the running
+renderer; no run found a violation. Neither can see an occlusion fault, so `RenderingModuleGpuTests.depth-pyramid` now starts its counters at garbage,
+and `scripts/clod_parts_moves.py` in SARP fails a run in which anything drawn from the coarsest geometry is missing from the picture.
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -659,7 +709,6 @@ index: streaming and the CLAS cache.
 - `ExtractClusterLODMergeCut` returns the part's cut at a given error; there is no way left to ask for its coarsest groups. The merge builder asks
   per item, by the rule of section 3.3, for both branches. The part's own caches do not change; merged roots are rebuilt.
 - Try F at 0.1, 0.3 and 1, and record stored bytes, portals without a stand-in and triangles per cut (`merge-report`, `merge-census`).
-- Until stage 2 makes portals wait for their entry level, a part can briefly look coarser than the merged group it replaces.
 - *Done when* the builder test still draws every item exactly once at any cut, images match at equal error, and stored size is agreed.
 
 **Stage 1. Terms, and one way to read a part.**

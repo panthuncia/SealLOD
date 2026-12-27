@@ -1,9 +1,9 @@
 // Merge hierarchy invariants (docs/merge_hierarchies.md) on a synthetic field of placed parts:
-// - every child of a node (node groups and portal proxies) carries exactly its parent's children-group bounds,
+// - what replaces a node is one group: its child nodes' clusters and its items' portals, at most kMergeGroupMaxClusters clusters,
 // - errors grow toward the root, which never refines away; with a cap, no node is over it and the top is a forest,
 // - items whose triangles are exact fold into nodes that keep them, with no portal,
 // - at any camera distance every item is drawn exactly once: by its open portal or by one drawn ancestor node,
-// - while one node's pages are out (kMergedNodesWaitForTheirSiblings): today its items are drawn by nothing,
+// - and that also while the pages of any one group are out: its parent node stands in for everything in it,
 // - node clusters name material slots inside the palette, and host words an embedded mesh's pages carry survive the merge,
 // - with voxel items (forked parts), each branch on its own holds all of the above, and voxel-branch nodes voxelize them,
 // - with real parts of several levels (TestEntryLevels): a cut of a part is closed and has the error it says, items of different
@@ -98,10 +98,62 @@ float ProjectedError(const org::clod::clodBounds& b, DirectX::XMFLOAT3 camera)
 	return b.error / distance;
 }
 
-// Stage 2 of docs/clod-unified-parts-plan.md makes a merged node's children one group, which is usable when all of it is. Until then
-// a node hides as soon as its page-less children group is wanted, whether or not the children's own pages are in, and an item under a
-// missing child is drawn by nothing. Stage 2 sets this to true: TestHierarchy then asks for exactly one drawer in that state too.
-constexpr bool kMergedNodesWaitForTheirSiblings = false;
+// A branch of a merged mesh as its groups say it is. A node is named by the group that replaces it, which its clusters refine into.
+struct MergedView {
+	const org::clod::ClusterLODPrebuiltData& data;
+	uint32_t branch;
+	std::vector<std::vector<uint32_t>> owners;              // by group: the groups with clusters that refine into it
+	std::vector<std::pair<uint32_t, uint32_t>> portals;     // the branch's: group, instance
+
+	MergedView(const org::clod::ClusterLODPrebuiltData& dataIn, uint32_t branchIn) :
+		data(dataIn), branch(branchIn), owners(dataIn.groups.size())
+	{
+		for (uint32_t g = 0; g < data.groups.size(); ++g) {
+			if (!InBranch(g)) continue;
+			for (uint32_t s = 0; s < data.groups[g].segmentCount; ++s) {
+				const int32_t refined = data.segments[data.groups[g].firstSegment + s].refinedGroup;
+				if (refined < 0) continue;
+				std::vector<uint32_t>& list = owners[static_cast<uint32_t>(refined)];
+				if (std::ranges::find(list, g) == list.end()) list.push_back(g);
+			}
+		}
+		for (const auto& portal : org::clod::CLodPartView(data).GroupPortals()) {
+			if (InBranch(portal.first)) portals.push_back(portal);
+		}
+	}
+	bool InBranch(uint32_t group) const { return (org::clod::ClusterLODGroupBranches(data.groups[group].flags) & branch) != 0u; }
+	bool IsVoxel(uint32_t group) const { return (data.groups[group].flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u; }
+	// The group that a group with clusters is replaced along with, when a node below the top owns them: itself, or for a voxel
+	// group the one it stands beside. -1 at the top.
+	int32_t Replacing(uint32_t group) const
+	{
+		if (!owners[group].empty()) return static_cast<int32_t>(group);
+		return IsVoxel(group) ? data.groups[group].parentGroupId : -1;
+	}
+	// The nodes above an item, by the groups that replace them.
+	std::vector<uint32_t> Ancestors(uint32_t portalGroup) const
+	{
+		std::vector<uint32_t> out;
+		for (int32_t g = Replacing(portalGroup); g >= 0; g = Replacing(owners[static_cast<uint32_t>(g)].front())) {
+			out.push_back(static_cast<uint32_t>(g));
+			if (out.size() > data.groups.size()) break; // a cycle: reported as a miscount
+		}
+		return out;
+	}
+	// How often an item is drawn, by the renderer's rule: a cluster hides when the group it refines into is wanted and usable, and a
+	// cluster draws and a portal is entered when their own group is. By its portal, and by each representation of a node above it (its
+	// triangles, or its voxels: a node over items of both kinds has both, for different items, and either one counts for the node).
+	template <typename Usable>
+	uint32_t Covers(uint32_t portalGroup, const std::vector<uint32_t>& ancestors, const Usable& usable) const
+	{
+		uint32_t covers = usable(portalGroup) ? 1u : 0u;
+		for (const uint32_t replacing : ancestors) {
+			if (usable(replacing)) continue;
+			covers += std::ranges::all_of(owners[replacing], usable) ? 1u : 0u;
+		}
+		return covers;
+	}
+};
 
 struct Case {
 	const char* name;
@@ -195,125 +247,92 @@ void TestHierarchy(const Case& test)
 		CHECK(instance.stackDepth <= 1u);
 	}
 
-	// Node groups: owned clusters refine into one page-less children group.
-	struct NodeInfo { uint32_t own; uint32_t children; };
-	std::vector<NodeInfo> nodes;
-	std::vector<uint32_t> proxies;
-	uint32_t rootGroups = 0;
+	const MergedView view(data, branchBit);
+	std::set<uint32_t> tops; // the top nodes, by what replaces them, and folded ones, by their group
 	for (uint32_t g = 0; g < data.groups.size(); ++g) {
 		const org::clod::ClusterLODGroup& group = data.groups[g];
-		if ((Branches(group) & branchBit) == 0u) continue;
-		if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u) {
-			proxies.push_back(g);
-			// A proxy without a parent always opens: only the top of a capped hierarchy has them.
-			CHECK(group.parentGroupId >= 0 || (capped && group.bounds.error >= (std::numeric_limits<float>::max)()));
-			continue;
+		if (!view.InBranch(g)) continue;
+		CHECK(group.meshletCount <= org::clod::kMergeGroupMaxClusters);
+		CHECK((group.pageCount != 0u) == (group.segmentCount != 0u));
+		const bool hasPortals = std::ranges::any_of(view.portals, [&](const auto& portal) { return portal.first == g; });
+		CHECK(hasPortals == ((group.flags & org::clod::CLOD_GROUP_FLAG_HAS_PORTALS) != 0u));
+		const bool top = view.Replacing(g) < 0;
+		CHECK(top == (group.bounds.error >= (std::numeric_limits<float>::max)()));
+		CHECK(top == (group.parentGroupId < 0));
+		// What nothing stands in for is not shared: a portal or a node alone.
+		if (top && hasPortals) CHECK(capped && group.segmentCount == 0u && std::ranges::count(view.portals, g, &std::pair<uint32_t, uint32_t>::first) == 1);
+		if (!top && !view.owners[g].empty()) {
+			CHECK(group.bounds.error <= test.cap);
+			// One triangle group holds a node, all of it, and voxel groups beside it.
+			CHECK(std::ranges::count_if(view.owners[g], [&](uint32_t owner) { return !view.IsVoxel(owner); }) <= 1);
+			for (const uint32_t owner : view.owners[g]) {
+				CHECK(std::memcmp(&data.groups[owner].bounds, &data.groups[view.owners[g].front()].bounds, sizeof(org::clod::clodBounds)) == 0);
+				CHECK(data.groups[owner].bounds.error >= group.bounds.error);
+				CHECK(!view.IsVoxel(owner) || view.Replacing(owner) < 0 || std::memcmp(&data.groups[owner].bounds, &data.groups[static_cast<uint32_t>(view.Replacing(owner))].bounds, sizeof(org::clod::clodBounds)) == 0);
+			}
 		}
-		if (group.segmentCount == 0u) continue; // children group
-		const int32_t refined = data.segments[group.firstSegment].refinedGroup;
-		if (refined < 0) {
-			// A folded node: exact triangles, no children.
-			CHECK(exact);
-			for (uint32_t s = 0; s < group.segmentCount; ++s) CHECK(data.segments[group.firstSegment + s].refinedGroup < 0);
-			nodes.push_back({ g, UINT32_MAX });
-			if (group.bounds.error >= (std::numeric_limits<float>::max)()) ++rootGroups;
-			continue;
+		for (uint32_t s = 0; s < group.segmentCount; ++s) {
+			const int32_t refined = data.segments[group.firstSegment + s].refinedGroup;
+			if (refined < 0) CHECK(exact); // a folded node: exact triangles, no children
+			if (top) tops.insert(refined < 0 ? g : static_cast<uint32_t>(refined));
 		}
-		for (uint32_t s = 0; s < group.segmentCount; ++s) CHECK(data.segments[group.firstSegment + s].refinedGroup == refined);
-		const org::clod::ClusterLODGroup& children = data.groups[static_cast<uint32_t>(refined)];
-		CHECK(children.segmentCount == 0u && children.pageCount == 0u);
-		CHECK(group.bounds.error >= children.bounds.error);
-		CHECK(children.bounds.error <= test.cap);
-		// A voxel-branch node's voxel groups refine into the same children group as its triangle group: count nodes once.
-		const bool sameNode = std::any_of(nodes.begin(), nodes.end(), [&](const NodeInfo& n) { return n.children == static_cast<uint32_t>(refined); });
-		nodes.push_back({ g, static_cast<uint32_t>(refined) });
-		if (group.bounds.error >= (std::numeric_limits<float>::max)() && !sameNode) ++rootGroups;
 	}
-	if (capped) CHECK(rootGroups > 1u || stats.topPortals != 0u);
-	else CHECK(rootGroups == 1u);
-	CHECK(proxies.size() == portals);
-
-	// Every child carries its parent's children-group bounds.
-	auto parentChildren = [&](uint32_t childGroup) -> const org::clod::ClusterLODGroup* {
-		const int32_t parentOwn = data.groups[childGroup].parentGroupId;
-		for (const NodeInfo& n : nodes) if (static_cast<int32_t>(n.own) == parentOwn && n.children != UINT32_MAX) return &data.groups[n.children];
-		return nullptr;
-	};
-	for (const uint32_t p : proxies) {
-		if (data.groups[p].parentGroupId < 0) continue;
-		const org::clod::ClusterLODGroup* pc = parentChildren(p);
-		CHECK(pc != nullptr);
-		if (pc) CHECK(std::memcmp(&pc->bounds, &data.groups[p].bounds, sizeof(org::clod::clodBounds)) == 0);
-	}
-	for (const NodeInfo& n : nodes) {
-		if (data.groups[n.own].parentGroupId < 0) continue;
-		const org::clod::ClusterLODGroup* pc = parentChildren(n.own);
-		CHECK(pc != nullptr);
-		if (pc) CHECK(std::memcmp(&pc->bounds, &data.groups[n.own].bounds, sizeof(org::clod::clodBounds)) == 0);
+	if (capped) CHECK(tops.size() > 1u || stats.topPortals != 0u);
+	else CHECK(tops.size() == 1u);
+	CHECK(view.portals.size() == portals);
+	CHECK(data.portalEntryErrors.size() == data.assemblyInstances.size());
+	for (const auto& [group, instance] : view.portals) {
+		const uint32_t part = data.assemblyInstances[instance].stackDepth;
+		const float entry = part == 1u && test.voxelItems && branch == org::clod::CLOD_BRANCH_VOXEL ? geometries[2].error : geometries[part].error;
+		CHECK(data.portalEntryErrors[instance] == entry);
 	}
 
-	// Exactly-once coverage: walk each item's ancestor chain under the renderer's cut rules.
-	std::vector<std::vector<uint32_t>> ancestors(proxies.size());
-	for (size_t i = 0; i < proxies.size(); ++i) {
-		int32_t parent = data.groups[proxies[i]].parentGroupId;
-		while (parent >= 0) {
-			ancestors[i].push_back(static_cast<uint32_t>(parent));
-			parent = data.groups[static_cast<uint32_t>(parent)].parentGroupId;
-		}
-		CHECK(!ancestors[i].empty() || data.groups[proxies[i]].bounds.error >= (std::numeric_limits<float>::max)());
+	// Exactly-once coverage: walk each item's nodes under the renderer's cut rules.
+	std::vector<std::vector<uint32_t>> ancestors;
+	for (const auto& [group, instance] : view.portals) {
+		ancestors.push_back(view.Ancestors(group));
+		CHECK(!ancestors.back().empty() || data.groups[group].bounds.error >= (std::numeric_limits<float>::max)());
 	}
-	auto childrenOf = [&](uint32_t own) {
-		for (const NodeInfo& n : nodes) if (n.own == own) return n.children;
-		return UINT32_MAX;
-	};
 	uint32_t opened = 0, merged = 0;
 	for (const float threshold : { 1e-5f, 1e-4f, 1e-3f, 3e-3f, 1e-2f, 3e-2f, 0.1f }) {
 		for (const float distance : { 5.0f, 40.0f, 200.0f, 1000.0f, 1e5f }) {
 			const DirectX::XMFLOAT3 camera{ 30.0f, 10.0f, -distance };
-			for (size_t i = 0; i < proxies.size(); ++i) {
-				uint32_t covers = ProjectedError(data.groups[proxies[i]].bounds, camera) > threshold ? 1u : 0u;
-				opened += covers;
-				for (const uint32_t own : ancestors[i]) {
-					const uint32_t children = childrenOf(own);
-					const bool draws = ProjectedError(data.groups[own].bounds, camera) > threshold &&
-						!(ProjectedError(data.groups[children].bounds, camera) > threshold);
-					covers += draws ? 1u : 0u;
-					merged += draws ? 1u : 0u;
-				}
-				CHECK(covers == 1u);
+			const auto wanted = [&](uint32_t group) { return ProjectedError(data.groups[group].bounds, camera) > threshold; };
+			for (size_t i = 0; i < view.portals.size(); ++i) {
+				(wanted(view.portals[i].first) ? opened : merged) += 1u;
+				CHECK(view.Covers(view.portals[i].first, ancestors[i], wanted) == 1u);
 			}
 		}
 	}
 	CHECK(exact || (opened != 0u && merged != 0u)); // the sweep saw both (exact items all fold: nothing opens)
 
-	// The same walk with everything resident except one node's pages. Usable is the renderer's rule (CLodTouchAndRequestGroupResident):
-	// a group without pages always is.
-	uint32_t holes = 0, doubles = 0;
-	for (const NodeInfo& missing : nodes) {
-		if (data.groups[missing.own].parentGroupId < 0) continue; // the coarsest groups are pinned
-		const auto usable = [&](uint32_t group) { return data.groups[group].pageCount == 0u || group != missing.own; };
+	// The same walk with everything in except one group. Streaming keeps what is under a missing group out as well.
+	uint32_t states = 0, holes = 0, doubles = 0, voxelHoles = 0;
+	for (uint32_t missing = 0; missing < data.groups.size(); ++missing) {
+		if (!view.InBranch(missing) || data.groups[missing].parentGroupId < 0) continue; // nothing stands in for the coarsest groups
+		std::vector<uint8_t> in(data.groups.size(), 1u);
+		for (uint32_t g = 0; g < data.groups.size(); ++g) {
+			for (int32_t up = static_cast<int32_t>(g); up >= 0; up = data.groups[static_cast<uint32_t>(up)].parentGroupId) in[g] &= up == static_cast<int32_t>(missing) ? 0u : 1u;
+		}
 		for (const float threshold : { 1e-3f, 1e-2f }) {
 			for (const float distance : { 5.0f, 40.0f, 200.0f, 1000.0f }) {
 				const DirectX::XMFLOAT3 camera{ 30.0f, 10.0f, -distance };
-				const auto wanted = [&](uint32_t group) { return ProjectedError(data.groups[group].bounds, camera) > threshold; };
-				for (size_t i = 0; i < proxies.size(); ++i) {
-					uint32_t covers = wanted(proxies[i]) && usable(proxies[i]) ? 1u : 0u;
-					for (const uint32_t own : ancestors[i]) {
-						const uint32_t children = childrenOf(own);
-						covers += wanted(own) && usable(own) && !(wanted(children) && usable(children)) ? 1u : 0u;
-					}
-					holes += covers == 0u ? 1u : 0u;
+				const auto usable = [&](uint32_t group) { return ProjectedError(data.groups[group].bounds, camera) > threshold && in[group] != 0u; };
+				for (size_t i = 0; i < view.portals.size(); ++i) {
+					const uint32_t covers = view.Covers(view.portals[i].first, ancestors[i], usable);
+					++states;
+					if (covers == 0u) ++(view.IsVoxel(missing) ? voxelHoles : holes);
 					doubles += covers > 1u ? 1u : 0u;
 				}
 			}
 		}
 	}
-	std::fprintf(stdout, "  one node out: %u items undrawn, %u drawn twice\n", holes, doubles);
+	std::fprintf(stdout, "  one group out: %u states, %u items undrawn, %u drawn twice; %u undrawn for a voxel group\n", states, holes, doubles, voxelHoles);
 	CHECK(doubles == 0u);
-	if (kMergedNodesWaitForTheirSiblings) CHECK(holes == 0u);
-	// The defect as it is, so that a change that fixes it has to turn the check on. Only an uncapped hierarchy with portals is sure to
-	// have a node that shows it: exact items leave no portals, and a cap leaves shallow trees whose tops are pinned.
-	else CHECK(exact || capped || holes != 0u);
+	CHECK(holes == 0u);
+	// A merged node's voxel groups are not part of the group that replaces its parent yet, which does not wait for them (stage 3 of
+	// docs/clod-unified-parts-plan.md). As it is, so that a change that fixes it has to turn the check round.
+	CHECK(test.voxelItems && !capped && branch == org::clod::CLOD_BRANCH_VOXEL ? voxelHoles != 0u : test.voxelItems || voxelHoles == 0u);
 	}
 
 	// Node clusters name palette slots.
@@ -662,7 +681,7 @@ void TestEmbedding()
 	CHECK((data.paletteParts == std::vector<uint32_t>{ 0u, 0u, 1u, 1u, 0u, 1u, 1u }));
 	CHECK(voxelGroups(data) == voxelGroups(m1.prebuiltData) + voxelGroups(m2.prebuiltData));
 
-	// Transforms: the root's own (one per proxy), then each copy's, composed with its item's.
+	// Transforms: the root's own (one per portal), then each copy's, composed with its item's.
 	const size_t copied = m1.prebuiltData.assemblyTransforms.size() + m2.prebuiltData.assemblyTransforms.size();
 	CHECK(data.assemblyTransforms.size() > copied);
 	const size_t own = data.assemblyTransforms.size() - copied;
@@ -837,16 +856,10 @@ double Winding(const org::clod::ClusterLODMergeGeometry& g, DirectX::XMFLOAT3 po
 // nodes above it. Items without a portal (folded) are not counted.
 std::vector<uint32_t> Drawers(const org::clod::ClusterLODPrebuiltData& data, uint32_t branch, float error)
 {
+	const MergedView view(data, branch);
 	std::vector<uint32_t> out;
-	for (const org::clod::ClusterLODGroup& proxy : data.groups) {
-		if ((proxy.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) == 0u || (Branches(proxy) & branch) == 0u) continue;
-		uint32_t covers = proxy.bounds.error > error ? 1u : 0u;
-		for (int32_t node = proxy.parentGroupId; node >= 0; node = data.groups[static_cast<uint32_t>(node)].parentGroupId) {
-			const org::clod::ClusterLODGroup& own = data.groups[static_cast<uint32_t>(node)];
-			const org::clod::ClusterLODGroup& children = data.groups[static_cast<uint32_t>(data.segments[own.firstSegment].refinedGroup)];
-			covers += own.bounds.error > error && children.bounds.error <= error ? 1u : 0u;
-		}
-		out.push_back(covers);
+	for (const auto& [group, instance] : view.portals) {
+		out.push_back(view.Covers(group, view.Ancestors(group), [&](uint32_t g) { return data.groups[g].bounds.error > error; }));
 	}
 	return out;
 }
@@ -999,20 +1012,19 @@ void TestEntryLevels()
 				if (error < 0.1f * scale) CHECK(std::abs(winding - 1.0) < 0.01);
 				else CHECK(winding < 1.01);
 			}
-			for (const ClusterLODGroup& group : data.groups) {
-				if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u) (group.bounds.error > error ? opened : closed) += 1u;
-			}
+			for (const auto& [group, instance] : CLodPartView(data).GroupPortals()) (data.groups[group].bounds.error > error ? opened : closed) += 1u;
 		}
 		CHECK(opened != 0u && closed != 0u);
 		// A portal closes only at an error over its item's entry level, so the part is never coarser than the merge when it opens.
-		for (const ClusterLODGroup& group : data.groups) {
-			if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) == 0u) continue;
-			const ClusterLODAssemblyTransform& t = data.assemblyTransforms[data.assemblyInstances[group.firstMeshlet].transformIndex];
+		for (const auto& [groupIndex, instance] : CLodPartView(data).GroupPortals()) {
+			const ClusterLODGroup& group = data.groups[groupIndex];
+			const ClusterLODAssemblyTransform& t = data.assemblyTransforms[data.assemblyInstances[instance].transformIndex];
 			const auto item = std::ranges::find_if(field.items, [&](const ClusterLODMergeItem& i) { return std::abs(i.partToHierarchy._41 - t.row0.w) < 1e-3f && std::abs(i.partToHierarchy._43 - t.row2.w) < 1e-3f; });
 			CHECK(item != field.items.end());
 			if (item == field.items.end()) continue;
 			const uint32_t geometry = Branches(group) == CLOD_BRANCH_VOXEL && item->voxelGeometry != UINT32_MAX ? item->voxelGeometry : item->geometry;
 			CHECK(group.bounds.error > field.geometries[geometry].error * item->partToHierarchy._11);
+			CHECK(data.portalEntryErrors[instance] == field.geometries[geometry].error);
 		}
 		merged.push_back(mesh);
 		auto& placed = mergedItems.emplace_back();

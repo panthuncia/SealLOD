@@ -234,7 +234,7 @@ A portal becomes a child link whose target is another mesh's root page, and may 
 | The root's template activates and pins all its parts | `CLodGeometryStore.cpp:515` | **Yes.** An open portal asks for the part's root page |
 | `hasPortalParts`: parts may not have portals | `CLodGeometryStore.cpp:982` | Not by the format. A portal *replaces* the transform instead of composing it, and palettes are keyed by transform. Until that changes the builder must keep embedding copies |
 | Page-less children groups | 3017 | They stay, but as ordinary groups with a readiness bit |
-| `CLOD_GROUP_FLAG_MERGE_CHILD` | `CLodMeshAsset.cpp:142` | **Yes**, if every group stores its streaming parent the same way |
+| `CLOD_GROUP_FLAG_MERGE_CHILD` (removed in stage 2 of the parts plan) | `CLodMeshAsset.cpp:142` | **Yes**, if every group stores its streaming parent the same way |
 | Part lookup through `partIndex` in cluster culling | 4793-4799 | **Yes.** The page header names its mesh |
 | `CLOD_MESH_FLAG_PART_PORTAL_ROOT` and ray tracing slots per occurrence | `rayTracingSceneBuild.hlsl` | No. One draw still makes many placed instances |
 | Palette, material bases, displacement row of the root | `MeshManager`, `clodMaterialPalette.hlsli` | No. They name host materials, and the merged stand-in uses the same slots, so the materials load with the root |

@@ -42,7 +42,7 @@ bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
         // Traversal went through a portal: this is a part instance.
         debugColor = max(HashToColor(assemblyTransformIndex + 17u), 0.18f.xxx);
     }
-    else if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_PROXY) != 0u)
+    else if ((group.flags & CLOD_GROUP_FLAG_HAS_PORTALS) != 0u)
     {
         debugColor = float3(0.82f, 0.18f, 1.0f);
     }

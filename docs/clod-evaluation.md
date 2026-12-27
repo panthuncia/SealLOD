@@ -382,8 +382,8 @@ are part portals, and whose metadata names the parts (`ClusterLODPrebuiltData::e
 build hash and host address, and the palette's parts; `ClusterLODMergedMesh.h`). Tools find a part's metadata in the
 same cache tree with `CLodCache::RelativeMetadataPath`, so they need nothing else.
 
-`Core/MergeHierarchy.h` reads the tree back from the cache: nodes (a geometry group refining into a page-less
-children group), portals (proxy groups) and, from the root's part table, the parts. `merge-report`, the `hierarchy.merge`
+`Core/MergeHierarchy.h` reads the tree back from the cache: nodes (groups refining into a group with the
+node's children), portals (members of such a group) and, from the root's part table, the parts. `merge-report`, the `hierarchy.merge`
 analyzer and the viewer all use it.
 
 | `merge-report` section | Says |

@@ -209,6 +209,11 @@ bool TextureFactory::MipmappingPass::EnqueueJob(const std::shared_ptr<org::Pixel
         /*numElements=*/ j.sliceCount,
         /*stride=*/ sizeof(uint32_t),
         /*uav=*/ true);
+    // SPD needs it at zero, or its last work group never makes the coarse mips; new memory is not zeroed.
+    const std::vector<uint32_t> zeros(j.sliceCount, 0u);
+    const auto counterTarget = org::runtime::UploadTarget::FromShared(j.counter);
+    if (m_uploads) m_uploads->UploadData(zeros.data(), zeros.size() * sizeof(uint32_t), counterTarget, 0);
+    else BUFFER_UPLOAD(zeros.data(), zeros.size() * sizeof(uint32_t), counterTarget, 0);
 
     if (j.preserveAlphaCoverage) {
         constexpr uint32_t kStatsWordsPerMip = 260u;
