@@ -164,7 +164,6 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
                 { "clod_page_reread_10s_bytes", traffic.reread10sBytes.load(std::memory_order_relaxed) },
                 { "clod_page_evicted_bytes", traffic.evictedBytes.load(std::memory_order_relaxed) },
                 { "clod_page_evicted_with_room_bytes", traffic.evictedWithRoomBytes.load(std::memory_order_relaxed) },
-                { "clod_page_evicted_by_other_part_bytes", traffic.evictedByOtherPartBytes.load(std::memory_order_relaxed) },
                 { "clod_page_pinned_slab_bytes", pool->GetPinnedSlabBytes() },
                 { "clod_page_streaming_slab_bytes", pool->GetGeneralSlabBytes() },
             };

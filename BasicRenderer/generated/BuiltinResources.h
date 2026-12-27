@@ -16,6 +16,7 @@ struct Builtin {
     inline static constexpr std::string_view AssemblyTransforms = "Builtin::CLod::AssemblyTransforms";
     inline static constexpr std::string_view GroupPageMap = "Builtin::CLod::GroupPageMap";
     inline static constexpr std::string_view Groups = "Builtin::CLod::Groups";
+    inline static constexpr std::string_view LinkTargets = "Builtin::CLod::LinkTargets";
     inline static constexpr std::string_view MeshMetadata = "Builtin::CLod::MeshMetadata";
     inline static constexpr std::string_view NodeBoneIndices = "Builtin::CLod::NodeBoneIndices";
     inline static constexpr std::string_view NodeSkinningInfos = "Builtin::CLod::NodeSkinningInfos";

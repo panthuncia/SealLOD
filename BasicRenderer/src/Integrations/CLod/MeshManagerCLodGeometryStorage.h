@@ -10,7 +10,6 @@ public:
 	void DrainCLodStreamingDomainEvents(std::vector<org::clod::CLodStreamingDomainEvent>& value, uint64_t& generation) override { m_owner.DrainCLodStreamingDomainEvents(value, generation); }
 	bool TryGetCLodParentGroup(uint32_t group, uint32_t& parent) const override { return m_owner.TryGetCLodParentGroup(group, parent); }
 	void GetCLodChildGroups(uint32_t group, std::vector<uint32_t>& children) const override { m_owner.GetCLodChildGroups(group, children); }
-	void GetCLodGroupDependencies(uint32_t group, std::vector<uint32_t>& groups) const override { m_owner.GetCLodGroupDependencies(group, groups); }
 	void SetCLodActiveBranches(uint32_t branches) override { m_owner.SetCLodActiveBranches(branches); }
 	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const override { return m_owner.GetCLodStreamingDebugStats(); }
 	void ProcessCLodDiskStreamingIO() override { m_owner.ProcessCLodDiskStreamingIO(); }

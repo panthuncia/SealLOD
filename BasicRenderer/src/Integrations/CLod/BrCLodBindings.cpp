@@ -40,6 +40,7 @@ namespace br::render {
 	X(org::clod::res::AssemblyTransforms, Builtin::CLod::AssemblyTransforms) \
 	X(org::clod::res::AssemblyInstances, Builtin::CLod::AssemblyInstances) \
 	X(org::clod::res::AssemblyMaterialBases, Builtin::CLod::AssemblyMaterialBases) \
+	X(org::clod::res::LinkTargets, Builtin::CLod::LinkTargets) \
 	X(org::clod::res::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemaps) \
 	X(org::clod::res::AssemblyBoneRemapIndices, Builtin::CLod::AssemblyBoneRemapIndices) \
 	X(org::clod::res::PageTable, Builtin::CLod::PageTable) \

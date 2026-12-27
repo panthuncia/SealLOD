@@ -35,6 +35,7 @@
       "AssemblyTransforms": {},
       "AssemblyInstances": {},
       "AssemblyMaterialBases": {},
+      "LinkTargets": {},
       "AssemblyBoneRemaps": {},
       "AssemblyBoneRemapIndices": {},
       "VoxelCubeRecords": {},
