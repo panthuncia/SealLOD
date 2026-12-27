@@ -27,6 +27,7 @@
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicRenderer/Streaming/SerializedTaskPump.h>
 #include "Assets/Textures/Streaming/TextureStreamingPolicy.h"
+#include "Runtime/Publication/StateBuildRetry.h"
 
 class TextureFactory;
 namespace br::render {
@@ -229,6 +230,11 @@ private:
 	// Set while the newest submitted table root has not reached UploadSubmitted;
 	// cleared by that root's awaiter so the worker never polls the graph.
 	std::atomic<bool> m_textureImageTableBuildInFlight{ false };
+	// How that root ended, for the next drain: 1 built, 2 failed. Set before the flag above is cleared.
+	std::atomic<int> m_textureImageTableOutcome{ 0 };
+	br::render::StateBuildRetry m_textureImageTableRetry;
+	// Takes the outcome up. After a failure the rows go under a new epoch, and the drain runs again once the wait is over.
+	void ObserveTextureImageTableOutcome();
 	std::mutex m_textureImageTableAwaiterMutex;
 	br::render::ArtifactAwaiter m_textureImageTableAwaiter;
 	std::uint32_t m_framesInFlight = 1;

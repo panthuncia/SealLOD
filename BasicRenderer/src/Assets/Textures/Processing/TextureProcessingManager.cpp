@@ -34,7 +34,7 @@
 using namespace DirectX;
 
 namespace {
-constexpr uint32_t kTextureProcessingCacheVersion = 16u;
+constexpr uint32_t kTextureProcessingCacheVersion = 17u;
 
 std::string FormatHRESULT(HRESULT hr) {
 	std::ostringstream oss;

@@ -35,6 +35,18 @@ std::wstring EnvironmentCacheKey(const std::wstring& name, const std::filesystem
 // folder, which another host may be using.
 void RemoveSupersededEnvironmentCaches(const std::filesystem::path& directory, const std::wstring& name, const std::wstring& cacheKey);
 
+// Whether an environment and a load of its source are still wanted. Loads, conversions and prefilters finish on other threads, or
+// after the GPU, and hold this instead of the environment, which may be gone by then. Written on the render thread under the
+// manager's update mutex; read on the render thread, or under that mutex.
+struct EnvironmentLife {
+	Environment* environment = nullptr; // null once it is destroyed
+	std::uint64_t load = 0; // the latest load of its source: what an older one still delivers is dropped
+	std::shared_ptr<const bool> managerAlive;
+
+	// The environment if it lives and `a_load` is its latest load, else null.
+	Environment* Loading(std::uint64_t a_load) const { return load == a_load ? environment : nullptr; }
+};
+
 class EnvironmentManager : public org::IResourceProvider {
 public:
 	using RequestReadbackFn = std::function<void(std::shared_ptr<org::PixelBuffer>, std::wstring, std::function<void()>, bool)>;
@@ -59,9 +71,19 @@ public:
 	using PrefilteredCubemapReplacedFn = std::function<void(const Environment*)>;
 	void SetPrefilteredCubemapReplacedFn(PrefilteredCubemapReplacedFn fn) { m_prefilteredCubemapReplaced = std::move(fn); }
 
-	std::unique_ptr<Environment> CreateEnvironment(std::wstring name = L"");
-	void RemoveEnvironment(Environment* environment);
-	
+	// On the render thread, once a loaded source gave an environment its cubemaps.
+	using EnvironmentLoadedFn = std::function<void(const Environment*)>;
+	void SetEnvironmentLoadedFn(EnvironmentLoadedFn fn) { m_environmentLoaded = std::move(fn); }
+
+	// Render thread. Destroying the environment removes it: its unfinished work is dropped, and its index is given out again once the
+	// GPU is past the frames that read it.
+	// blankCubemap: the sky it shows until its source has loaded. Without one its entry names no cubemap until then, and nothing may
+	// sample its sky.
+	std::unique_ptr<Environment> CreateEnvironment(std::wstring name, std::shared_ptr<org::PixelBuffer> blankCubemap);
+	// Render thread: the index of an entry with these cubemaps and no diffuse light, for frames without an environment. The first call
+	// makes it, and it stays.
+	unsigned int GetBlankEnvironmentIndex(const std::shared_ptr<org::PixelBuffer>& cubemap,
+		const std::shared_ptr<org::PixelBuffer>& prefilteredCubemap);
 
 	void UpdateEnvironmentView(const Environment& environment) {
 		m_environmentInfoBuffer->UpdateView(environment.GetEnvironmentBufferView(), &environment.m_environmentInfo);
@@ -70,9 +92,9 @@ public:
 	// Loads the environment's cached cubemap, or its HDRI, through the texture pipeline;
 	// conversion, prefiltering and SH run once it is resident.
 	void SetFromHDRI(Environment* e, const std::filesystem::path& hdriPath);
-	// Once per frame, ahead of the environment job graph. A loaded texture's upload is only posted to the frame graph's
-	// upload pass, which runs after that job graph. Work reading the texture is parked when the load completes and released
-	// one frame update later, by when the frame between them has recorded the upload.
+	// Once per frame on the render thread, ahead of the environment job graph: gives environments the sources that finished loading.
+	// A loaded texture's upload is only posted to the frame graph's upload pass, which runs after that job graph. Work reading the
+	// texture is parked then and released one frame update later, by when the frame between them has recorded the upload.
 	void ReleaseUploadedWork();
 	~EnvironmentManager();
 
@@ -101,37 +123,45 @@ private:
 	std::future<void> m_skyboxCompression;
 	Bc6hCompressorFn m_bc6hCompressor;
 	PrefilteredCubemapReplacedFn m_prefilteredCubemapReplaced;
+	EnvironmentLoadedFn m_environmentLoaded;
 	unsigned int m_reflectionCubemapResolution = 512;
 
 	// Queue ownership belongs to the renderer-scoped service. The environment
 	// artifact producer only submits owned work requests into that service.
 	br::render::EnvironmentWorkServices m_workServices;
 	std::shared_ptr<std::mutex> m_environmentUpdateMutex = std::make_shared<std::mutex>(); // Mutex for thread safety
-	// The latest SetFromHDRI of each environment, guarded by *m_environmentUpdateMutex: a load
-	// that finishes after its environment was removed, set again or the manager destroyed
-	// is dropped.
-	struct PendingSourceLoads {
-		bool alive = true;
-		std::uint64_t nextGeneration = 0;
-		std::unordered_map<const Environment*, std::uint64_t> generations;
+	// False once the manager is destroyed, guarded by *m_environmentUpdateMutex: completions check it before they touch the manager.
+	std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+	// From ~Environment, on the render thread.
+	void RemoveEnvironment(Environment& environment);
+	// Info buffer views of removed environments that the GPU is done with; any thread adds, the render thread takes them back.
+	struct ReturnedSlots {
+		std::mutex mutex;
+		std::vector<std::shared_ptr<org::BufferView>> views;
 	};
-	std::shared_ptr<PendingSourceLoads> m_pendingSourceLoads = std::make_shared<PendingSourceLoads>();
-	// Per environment, false once it is removed, guarded by *m_environmentUpdateMutex: a conversion submitted after that
-	// queues no SH or prefiltering for it.
-	std::unordered_map<const Environment*, std::shared_ptr<bool>> m_environmentAlive;
-	// cachedPrefiltered: the environment's BC6H prefiltered cubemap, loaded with its cached cubemap; null prefilters it.
+	std::shared_ptr<ReturnedSlots> m_returnedSlots = std::make_shared<ReturnedSlots>();
+	// A free index's view, with no diffuse light there: the coefficients of the environment that held it are cleared.
+	std::shared_ptr<org::BufferView> AddEnvironmentSlot();
+	std::shared_ptr<org::BufferView> m_blankSlot; // GetBlankEnvironmentIndex
+	std::shared_ptr<org::PixelBuffer> m_blankCubemap;
+	// Under *m_environmentUpdateMutex, on the render thread. cachedPrefiltered: the environment's BC6H prefiltered cubemap, loaded with its cached cubemap; null prefilters it.
 	void ApplyEnvironmentSource(Environment* e, const std::wstring& cacheKey, const std::shared_ptr<TextureAsset>& source, bool cachedCubemap,
 		const std::shared_ptr<TextureAsset>& cachedPrefiltered);
 	// Under *m_environmentUpdateMutex: loads the BC6H prefiltered cubemap cache just written and swaps it in once resident.
-	void LoadCompressedPrefilteredCubemap(Environment* e, const std::filesystem::path& path);
+	void LoadCompressedPrefilteredCubemap(const std::shared_ptr<EnvironmentLife>& life, std::uint64_t load, const std::filesystem::path& path);
 
 	std::shared_ptr<org::ResourceGroup> m_workingEnvironmentCubemapGroup; // Temporary group for prefiltered cubemap generation
 	std::shared_ptr<org::ResourceGroup> m_workingHDRIGroup; // Temporary group for prefiltered cubemap generation
 
 	std::shared_ptr<org::ResourceGroup> m_environmentPrefilteredCubemapGroup;
 	RequestReadbackFn m_requestReadback;
+	std::vector<std::function<void()>> m_finishedLoads; // guarded by *m_environmentUpdateMutex, like the next two
 	std::vector<std::function<void()>> m_workParkedForUpload;
 	std::vector<std::function<void()>> m_workAwaitingFrameUpload;
+	// What a load replaced in an environment, until the next frame's ReleaseUploadedWork. Loads are applied after the frame's uploads
+	// are flushed: that frame still samples the old cubemap through the environment's entry, and is not submitted yet, so a release
+	// now would not wait for it.
+	std::vector<std::shared_ptr<TextureAsset>> m_replacedCubemaps;
 
 	friend class Environment;
 };

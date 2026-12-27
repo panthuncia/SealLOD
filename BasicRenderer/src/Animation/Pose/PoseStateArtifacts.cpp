@@ -10,7 +10,8 @@ namespace {
 
 ArtifactBuildResult BuildPoseState(const ArtifactBuildContext& context) {
     const auto input = context.input.Get<PoseStateBuildInput>();
-    if (!input || input->activeInstanceRevision != context.revision) {
+    // The artifact's revision runs ahead of the instances' by the states that failed to build.
+    if (!input || input->activeInstanceRevision > context.revision) {
         return ArtifactBuildResult::Failure("pose-state input/revision mismatch");
     }
     auto state = std::make_shared<PublishedPoseState>();

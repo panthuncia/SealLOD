@@ -59,6 +59,7 @@
 #include <pxr/usd/usdSkel/skeletonQuery.h>
 #include <pxr/usd/usdSkel/cache.h>
 #include <pxr/usd/usdSkel/root.h>
+#include <pxr/usd/usdSkel/topology.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/transform.h>
 #include <pxr/base/gf/rotation.h>
@@ -278,67 +279,6 @@ namespace USDLoader {
 			sourceIdentifier, payload.meshes.size(), metadataMeshes, attachedMeshes, skeletonsByLayout.size());
 	}
 
-	std::shared_ptr<Animation> ProcessAnimQuery(const UsdSkelAnimQuery& animQuery, const UsdStageRefPtr& stage, double metersPerUnit, const VtTokenArray& jointOrder) {
-		if (!animQuery) {
-			return nullptr;
-		}
-		auto timeCodesPerSecond = stage->GetTimeCodesPerSecond();
-		std::string animName = animQuery.GetPrim().GetName().GetString();
-		if (loadingCache.animationMap.contains(animName)) {
-			spdlog::info("Animation {} already processed, skipping.", animName);
-			return loadingCache.animationMap[animName]; // Already processed
-		}
-
-		auto animation = std::make_shared<Animation>(animName);
-
-		std::vector<double> times;
-		if (!animQuery.GetJointTransformTimeSamples(&times)) {
-			return animation;
-		}
-
-		for (double t : times) {
-			float seconds = static_cast<float>(t / timeCodesPerSecond);
-			UsdTimeCode timeCode(t);
-
-			VtVec3fArray translations;
-			VtQuatfArray rotations;
-			VtVec3hArray scales;
-
-			bool ok = animQuery.ComputeJointLocalTransformComponents(
-				&translations, &rotations, &scales, timeCode);
-			if (!ok) {
-				continue;
-			}
-
-			for (size_t j = 0; j < jointOrder.size(); ++j) {
-				const std::string nodeName = jointOrder[j].GetString();
-
-				if (animation->nodesMap.find(nodeName) == animation->nodesMap.end()) {
-					animation->nodesMap[nodeName] = std::make_shared<AnimationClip>();
-				}
-				auto& clip = animation->nodesMap[nodeName];
-
-				// position
-				const GfVec3f& p = translations[j] * metersPerUnit;
-				clip->addPositionKeyframe(seconds,
-					DirectX::XMFLOAT3(p[0], p[1], p[2]));
-
-				// rotation
-				const GfQuatf& q = rotations[j];
-				const GfVec3f& i = q.GetImaginary();
-				clip->addRotationKeyframe(seconds,
-					XMVectorSet(i[0], i[1], i[2], q.GetReal()));
-
-				// scale
-				const GfVec3h& s = scales[j];
-				clip->addScaleKeyframe(seconds,
-					DirectX::XMFLOAT3(s[0], s[1], s[2]));
-			}
-		}
-
-		return animation;
-	}
-
 	static std::vector<int32_t> BuildUsdSkeletonParentIndices(
 		const UsdSkelTopology& topology,
 		size_t jointCount)
@@ -349,6 +289,154 @@ namespace USDLoader {
 			parentIndices.push_back(topology.GetParent(i));
 		}
 		return parentIndices;
+	}
+
+	JointPose JointPose::FromMatrix(const GfMatrix4d& matrix)
+	{
+		const GfTransform transform(matrix);
+		return { transform.GetTranslation(), transform.GetRotation().GetQuat(), transform.GetScale() };
+	}
+
+	GfMatrix4d JointPose::ToMatrix() const
+	{
+		return GfMatrix4d(1.0).SetScale(scale) * GfMatrix4d(1.0).SetRotate(rotation) * GfMatrix4d(1.0).SetTranslate(translation);
+	}
+
+	GfMatrix4d SampledSkeletonAnimation::SkeletonSpaceTransform(std::size_t timeIndex, std::size_t joint) const
+	{
+		const std::vector<JointPose>& pose = poses[timeIndex];
+		GfMatrix4d transform = pose[joint].ToMatrix();
+		// UsdSkel orders parents before their children.
+		for (int32_t parent = parentIndices[joint]; parent >= 0 && static_cast<std::size_t>(parent) < joint; parent = parentIndices[joint]) {
+			joint = static_cast<std::size_t>(parent);
+			transform = transform * pose[joint].ToMatrix();
+		}
+		return transform;
+	}
+
+	std::optional<SampledSkeletonAnimation> ReadSkeletonAnimation(const UsdSkelSkeleton& skel, const UsdStageRefPtr& stage)
+	{
+		if (!skel || !stage) {
+			return std::nullopt;
+		}
+		const UsdPrim source = UsdSkelBindingAPI(skel.GetPrim()).GetInheritedAnimationSource();
+		if (!source) {
+			return std::nullopt;
+		}
+		UsdSkelCache cache;
+		const UsdSkelAnimQuery query = cache.GetAnimQuery(source);
+		VtTokenArray joints;
+		if (!query || !skel.GetJointsAttr().Get(&joints) || joints.empty()) {
+			return std::nullopt;
+		}
+		const size_t jointCount = joints.size();
+
+		// The animation's values are in the order of its own joints, which need not be the skeleton's nor all of them.
+		const VtTokenArray animatedJoints = query.GetJointOrder();
+		std::unordered_map<std::string, size_t> animatedIndexByName;
+		for (size_t i = 0; i < animatedJoints.size(); ++i) animatedIndexByName.try_emplace(animatedJoints[i].GetString(), i);
+		std::vector<std::optional<size_t>> animatedIndices(jointCount);
+		size_t animatedCount = 0;
+		for (size_t joint = 0; joint < jointCount; ++joint) {
+			if (const auto found = animatedIndexByName.find(joints[joint].GetString()); found != animatedIndexByName.end()) {
+				animatedIndices[joint] = found->second;
+				++animatedCount;
+			}
+		}
+		if (animatedCount == 0u) {
+			spdlog::warn("USD animation '{}' moves no joint of skeleton '{}'; ignoring it.",
+				source.GetPath().GetString(), skel.GetPrim().GetPath().GetString());
+			return std::nullopt;
+		}
+
+		SampledSkeletonAnimation result;
+		result.name = source.GetName().GetString();
+		result.parentIndices = BuildUsdSkeletonParentIndices(UsdSkelTopology(joints), jointCount);
+
+		VtArray<GfMatrix4d> restTransforms, bindTransforms;
+		skel.GetRestTransformsAttr().Get(&restTransforms);
+		skel.GetBindTransformsAttr().Get(&bindTransforms);
+		std::vector<JointPose> restPose(jointCount);
+		for (size_t joint = 0; joint < jointCount; ++joint) {
+			if (restTransforms.size() == jointCount) {
+				restPose[joint] = JointPose::FromMatrix(restTransforms[joint]);
+			}
+			else if (bindTransforms.size() == jointCount) {
+				const int32_t parent = result.parentIndices[joint];
+				restPose[joint] = JointPose::FromMatrix(parent >= 0
+					? bindTransforms[joint] * bindTransforms[static_cast<size_t>(parent)].GetInverse()
+					: bindTransforms[joint]);
+			}
+		}
+
+		std::vector<double> samples;
+		query.GetJointTransformTimeSamples(&samples);
+		std::vector<double> timeCodes = samples;
+		if (!samples.empty() && stage->HasAuthoredTimeCodeRange() && stage->GetEndTimeCode() > stage->GetStartTimeCode()) {
+			const double start = stage->GetStartTimeCode();
+			const double end = stage->GetEndTimeCode();
+			timeCodes = { start };
+			for (double sample : samples) {
+				if (sample > start && sample < end) timeCodes.push_back(sample);
+			}
+			timeCodes.push_back(end);
+		}
+		const bool constant = timeCodes.empty(); // default values only
+		if (constant) timeCodes.push_back(0.0);
+
+		const double timeCodesPerSecond = stage->GetTimeCodesPerSecond() > 0.0 ? stage->GetTimeCodesPerSecond() : 24.0;
+		for (double timeCode : timeCodes) {
+			VtVec3fArray translations;
+			VtQuatfArray rotations;
+			VtVec3hArray scales;
+			if (!query.ComputeJointLocalTransformComponents(&translations, &rotations, &scales, constant ? UsdTimeCode::Default() : UsdTimeCode(timeCode)) ||
+				translations.size() != animatedJoints.size() || rotations.size() != animatedJoints.size() || scales.size() != animatedJoints.size()) {
+				continue;
+			}
+			std::vector<JointPose> pose = restPose;
+			for (size_t joint = 0; joint < jointCount; ++joint) {
+				if (const auto index = animatedIndices[joint]) {
+					pose[joint] = { GfVec3d(translations[*index]), GfQuatd(rotations[*index]), GfVec3d(scales[*index]) };
+				}
+			}
+			result.times.push_back(static_cast<float>((timeCode - timeCodes.front()) / timeCodesPerSecond));
+			result.poses.push_back(std::move(pose));
+		}
+		if (result.poses.empty()) {
+			spdlog::warn("USD animation '{}' has no readable joint transforms; ignoring it.", source.GetPath().GetString());
+			return std::nullopt;
+		}
+		result.duration = static_cast<float>((timeCodes.back() - timeCodes.front()) / timeCodesPerSecond);
+		return result;
+	}
+
+	void AppendSkeletonTrack(
+		SkeletonAnimationData& animation,
+		uint32_t joint,
+		const std::vector<float>& times,
+		const std::vector<JointPose>& poses,
+		double metersPerUnit)
+	{
+		if (poses.empty() || poses.size() != times.size()) {
+			return;
+		}
+		const bool constant = std::ranges::all_of(poses, [&](const JointPose& pose) {
+			return pose.translation == poses.front().translation && pose.rotation == poses.front().rotation && pose.scale == poses.front().scale;
+		});
+		SkeletonAnimationTrack track{ .joint = joint };
+		for (size_t key = 0; key < (constant ? 1u : poses.size()); ++key) {
+			const GfVec3d translation = poses[key].translation * metersPerUnit;
+			const GfQuatd rotation = poses[key].rotation.GetNormalized();
+			const GfVec3d& scale = poses[key].scale;
+			PackedSkeletonTransform packed;
+			packed.position = { static_cast<float>(translation[0]), static_cast<float>(translation[1]), static_cast<float>(translation[2]) };
+			packed.rotation = { static_cast<float>(rotation.GetImaginary()[0]), static_cast<float>(rotation.GetImaginary()[1]),
+				static_cast<float>(rotation.GetImaginary()[2]), static_cast<float>(rotation.GetReal()) };
+			packed.scale = { static_cast<float>(scale[0]), static_cast<float>(scale[1]), static_cast<float>(scale[2]) };
+			track.times.push_back(times[key]);
+			track.keys.push_back(packed);
+		}
+		animation.tracks.push_back(std::move(track));
 	}
 
 	static size_t CountUsdSkeletonRoots(const std::vector<int32_t>& parentIndices)
@@ -421,7 +509,7 @@ namespace USDLoader {
 			return hints;
 		}
 
-		for (const UsdPrim& prim : UsdPrimRange(stage->GetPseudoRoot())) {
+		for (const UsdPrim& prim : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
 			// On a PointInstancer this primvar is one joint token per instance, not
 			// a flattened parent/child edge list. Treating adjacent instance entries
 			// as topology pairs corrupts an otherwise valid skeleton hierarchy.
@@ -1000,31 +1088,25 @@ namespace USDLoader {
 
 	void AddPayloadSkeletonAnimation(
 		const UsdSkelSkeleton& skel,
-		UsdSkelCache& skelCache,
 		const UsdStageRefPtr& stage,
 		double metersPerUnit,
-		const VtTokenArray& rawJointOrder,
 		const std::shared_ptr<Skeleton>& skeleton)
 	{
 		if (!skel || !stage || !skeleton || skeleton->GetAnimationCount() > 0u) {
 			return;
 		}
-
-		UsdSkelBindingAPI skelAPI(skel.GetPrim());
-		UsdPrim animPrim;
-		if (!skelAPI.GetAnimationSource(&animPrim)) {
+		const auto sampled = ReadSkeletonAnimation(skel, stage);
+		if (!sampled || sampled->parentIndices.size() != skeleton->GetBoneCount()) {
 			return;
 		}
 
-		UsdSkelAnimation anim(animPrim);
-		auto animQuery = skelCache.GetAnimQuery(anim);
-		if (!animQuery) {
-			return;
+		SkeletonAnimationData animation{ .name = sampled->name, .duration = sampled->duration };
+		std::vector<JointPose> track(sampled->times.size());
+		for (size_t joint = 0; joint < sampled->parentIndices.size(); ++joint) {
+			for (size_t time = 0; time < track.size(); ++time) track[time] = sampled->poses[time][joint];
+			AppendSkeletonTrack(animation, static_cast<uint32_t>(joint), sampled->times, track, metersPerUnit);
 		}
-
-		if (auto animation = ProcessAnimQuery(animQuery, stage, metersPerUnit, rawJointOrder)) {
-			skeleton->AddAnimation(animation);
-		}
+		skeleton->AddAnimation(SkeletonArtifactCache::BuildAnimation(animation, skeleton->GetBoneNames()));
 	}
 
 }

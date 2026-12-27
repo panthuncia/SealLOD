@@ -181,6 +181,9 @@ Skyrim library sets the `geomcolor` colour space to match today's output.
   missing input takes its node definition's default; a vector's bound is its length. A slice with no finite bound: `ProgramRuntime::Register` notes a
   warning and the row is no Reyes candidate. Neither content nor a script supplies a bound (`material.program`'s
   `displacement_bound` argument is gone).
+- **Masked materials do not displace.** The rasters of displaced patches test no coverage, so a program whose alpha mode is
+  `Mask` has no displacement case (`org::materials::DisplacementCase`): it is drawn cut out and flat in every path, and `Register`
+  notes it.
 - **Displacement scale.** The slice returns the final offset, in the mesh's units; a host applies nothing on top.
   A host's own scale is a value its graphs read: an `orgm_external` (BasicRenderer's `orgm.displacement_scale` for objects,
   `terrain.displacement_scale` for terrain; `OpenPBRSurfaceArguments::displacementScaleInput` in the library), read per

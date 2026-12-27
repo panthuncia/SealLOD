@@ -2567,7 +2567,7 @@ SaveLab's references are retaken only if its programs change; they are not expec
   lobe only when the registry has a transmitting kind (`SLAB_SURFACE_TRANSMISSION`, from
   `SLAB_REGISTERED_TRANSMITTING_CLOSURE_KIND_COUNT`); without one a closure has two lobes and the code is HEAD's. The lighting
   form (`MaterialsLightingEvaluate`, `MaterialsLightingTransmissionTransfer`), the sampler (`surfaceSampling.hlsli`) and the
-  path tracer's BSDF (`pathTracingBsdf.hlsli`) carry the lobe; the view side's covers alone attenuate it (W180). CPU twin:
+  path tracer's BSDF (`pathTracingBsdf.hlsli`) carry the lobe; the view side's covers alone attenuate it, without their interreflection scales (W180). CPU twin:
   SlabCore's `SlabSurface` (`TransmissionThroughput`, three lobe probabilities per closure). `TEST_TRANSLUCENT` (CPU tests
   only) is a Lambertian reflection and transmission that exercises the lobe (`SlabKindGenericTests`).
 - **The interior extension.** The fourth extension interface, `Interior`, and the built-in kind `INTERIOR` (id 29, node

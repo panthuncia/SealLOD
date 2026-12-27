@@ -16,6 +16,7 @@
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Runtime/Publication/StateBuildRetry.h"
 
 class TextureFactory;
 class MaterialManager;
@@ -97,6 +98,7 @@ private:
 	std::uint64_t m_activeTerrainPublishedRevision = 0;
 	std::uint32_t m_terrainGraphStableFrames = 0;
 	bool m_terrainGraphDirty = false;
+	br::render::StateBuildRetry m_terrainStateRetry;
 	bool m_terrainGraphRequestPending = false;
 	bool m_terrainGraphActive = false;
 	// 0 = building, 1 = built, 2 = failed/cancelled; written by the awaiter's

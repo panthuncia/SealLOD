@@ -47,6 +47,11 @@ public:
 		compiled.resources = bundle->resourceDescriptorSlots;
 		compiled.resourceIDsHash = bundle->resourceIDsHash;
 		compiled.codeOwner = bundle;
+		if (bundle->storeKeyHigh || bundle->storeKeyLow) {
+			compiled.discardStored = [high = bundle->storeKeyHigh, low = bundle->storeKeyLow] {
+				return PSOManager::DiscardStoredShaders(high, low);
+			};
+		}
 		completion(std::move(compiled));
 	}
 

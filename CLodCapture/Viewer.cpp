@@ -51,6 +51,7 @@ namespace clodcapture {
 		std::atomic<uint32_t> outstanding{ 0u };
 		std::vector<double> sum;
 		std::vector<uint32_t> hits;
+		uint32_t hitsWidth = 0;
 		uint32_t hdrFrames = 0, coverageFrames = 0;
 		std::string error;
 	};
@@ -490,9 +491,14 @@ namespace clodcapture {
 		m_recordOutputRestore = m_output;
 		m_recordRestore = m_threshold;
 		SetOutput(OutputType::COLOR);
-		m_recording = std::make_shared<SnapshotRecording>();
-		m_recording->snapshot.label = slot == 0 ? "A" : "B";
 		m_recordingSlot = slot;
+		BeginRecording();
+	}
+
+	void Viewer::BeginRecording()
+	{
+		m_recording = std::make_shared<SnapshotRecording>();
+		m_recording->snapshot.label = m_recordingSlot == 0 ? "A" : "B";
 		m_recordingStarted = false;
 		m_recordingFramesLeft = static_cast<uint32_t>(m_snapshotFrames);
 	}
@@ -575,6 +581,11 @@ namespace clodcapture {
 								recording->snapshot.width = result.width;
 								recording->snapshot.height = result.height;
 							}
+							// The sums are laid out for the first frame's size.
+							if (result.width != recording->snapshot.width || result.height != recording->snapshot.height) {
+								recording->outstanding.fetch_sub(1u);
+								return;
+							}
 							const auto& layout = result.layouts.front();
 							for (uint32_t y = 0; y < result.height; ++y) {
 								const auto* row = reinterpret_cast<const uint16_t*>(result.data.data() + layout.offset + layout.rowPitch * y);
@@ -596,6 +607,11 @@ namespace clodcapture {
 							const size_t pixels = static_cast<size_t>(result.width) * result.height;
 							if (recording->hits.empty()) {
 								recording->hits.assign(pixels, 0u);
+								recording->hitsWidth = result.width;
+							}
+							if (result.width != recording->hitsWidth || pixels != recording->hits.size()) {
+								recording->outstanding.fetch_sub(1u);
+								return;
 							}
 							const auto& layout = result.layouts.front();
 							for (uint32_t y = 0; y < result.height; ++y) {
@@ -724,6 +740,12 @@ namespace clodcapture {
 		m_projectionDirty = true;
 		if (m_lockWorldCut && !m_forceLeaf) {
 			m_cutDirty = true;
+		}
+		// A snapshot is of one size, so one that is under way starts over. Readbacks still coming in write to the old recording, which they hold.
+		if (m_recording && m_recordingStarted) {
+			m_renderer.SetDeterministicSamplingMode(false);
+			m_sweepRequested = false;
+			BeginRecording();
 		}
 	}
 

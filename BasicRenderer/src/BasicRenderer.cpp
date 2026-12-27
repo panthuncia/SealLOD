@@ -1895,49 +1895,21 @@ private:
         }
         // A copy: builds register passes on the build thread.
         const auto passStats = service->SnapshotPassStats();
-        const auto& names = passStats.names;
-        const auto& stats = passStats.stats;
+        std::vector<br::telemetry::sampling::PassTiming> timings;
+        timings.reserve(passStats.names.size());
+        for (std::size_t index = 0; index < (std::min)(passStats.names.size(), passStats.stats.size()); ++index) {
+            timings.push_back({ passStats.names[index], passStats.stats[index].gpuTimeMs, passStats.stats[index].gpuSampleSerial });
+        }
         br::telemetry::sampling::SampleRecord sample;
-        sample.ordinal = m_nextOrdinal;
+        using Result = br::telemetry::sampling::RenderGraphSampler::Result;
+        const auto result = m_renderGraphSampler.Take(*m_configuration, timings, std::chrono::steady_clock::now(), sample);
+        if (result == Result::TimedOut) {
+            Finish(renderer, "failed", "timed out waiting for fresh render-graph GPU timestamps", hwnd, 7);
+        }
+        if (result != Result::Sampled) return;
+        sample.ordinal = m_nextOrdinal++;
         sample.before = BuildDemoSamplingReadiness(renderer);
         sample.after = sample.before;
-        sample.capture.success = true;
-        // The newest frame any configured pass has timestamps for. A pass a graph rebuild removed keeps its old name and
-        // serial: an optional pass that is behind is skipped rather than holding up every sample.
-        std::uint64_t sampleSerial = 0;
-        for (const auto& pass : m_configuration->passes) {
-            const auto found = std::ranges::find(names, pass.name);
-            const auto index = found == names.end() ? stats.size() : static_cast<std::size_t>(std::distance(names.begin(), found));
-            if (index < stats.size()) sampleSerial = (std::max)(sampleSerial, stats[index].gpuSampleSerial);
-        }
-        for (const auto& pass : m_configuration->passes) {
-            const auto found = std::ranges::find(names, pass.name);
-            if (found == names.end()) {
-                if (pass.required) sample.rejectionReason = "render graph pass not found: " + pass.name;
-                continue;
-            }
-            const auto index = static_cast<std::size_t>(std::distance(names.begin(), found));
-            const bool current = index < stats.size() && stats[index].gpuSampleSerial != 0 && stats[index].gpuSampleSerial == sampleSerial;
-            if (!current) {
-                if (pass.required) return;
-                continue;
-            }
-            for (const auto& metricId : pass.metricIds) {
-                sample.measurements.push_back({ pass.id, metricId, stats[index].gpuTimeMs });
-            }
-        }
-        if (sampleSerial <= m_lastRenderGraphSampleSerial) {
-            if (std::chrono::steady_clock::now() - m_startedAt >
-                std::chrono::milliseconds(m_configuration->readinessTimeoutMs)) {
-                Finish(renderer, "failed", "timed out waiting for fresh render-graph GPU timestamps", hwnd, 7);
-            }
-            return;
-        }
-        m_lastRenderGraphSampleSerial = sampleSerial;
-        sample.startFrame = sampleSerial;
-        sample.endFrame = sampleSerial;
-        sample.accepted = sample.rejectionReason.empty();
-        ++m_nextOrdinal;
         CommitSample(std::move(sample), renderer, hwnd);
     }
 
@@ -2023,7 +1995,7 @@ private:
     bool m_persistent{ false };
     bool m_usesNvPerf{ false };
     bool m_usesRenderGraphGpuTime{ false };
-    std::uint64_t m_lastRenderGraphSampleSerial{ 0 };
+    br::telemetry::sampling::RenderGraphSampler m_renderGraphSampler;
 };
 
 constexpr std::string_view DemoCameraStatePath = "logs/demo_camera_state.json";
@@ -3173,7 +3145,7 @@ void DemoStatisticalSamplingRun::StartExperiment(std::string label, Renderer* re
         m_phaseFrames = 0;
         m_readyStableFrames = 0;
         m_readinessSignature.clear();
-        m_lastRenderGraphSampleSerial = 0;
+        m_renderGraphSampler = {};
         m_nextOrdinal = 1;
         m_samples.clear();
         m_summaries.clear();

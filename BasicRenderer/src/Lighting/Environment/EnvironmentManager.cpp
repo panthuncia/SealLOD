@@ -15,6 +15,7 @@
 #include <spdlog/spdlog.h>
 #include <rhi.h>
 
+#include "Runtime/Device/DeletionManager.h"
 #include "Runtime/Resources/ResourceManager.h"
 #include "BasicRenderer/Scene/Environment.h"
 #include "BasicRenderer/Extensions/Buffers/LazyDynamicStructuredBuffer.h"
@@ -55,17 +56,44 @@ EnvironmentManager::EnvironmentManager(std::shared_ptr<org::runtime::IUploadServ
 		std::make_shared<ResourceGroupResolver>(m_workingEnvironmentCubemapGroup);
 }
 
-std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring name) {
+std::shared_ptr<org::BufferView> EnvironmentManager::AddEnvironmentSlot() {
+	{
+		std::lock_guard<std::mutex> lock(m_returnedSlots->mutex);
+		for (const auto& returned : m_returnedSlots->views) m_environmentInfoBuffer->Remove(returned.get());
+		m_returnedSlots->views.clear();
+	}
 	auto view = m_environmentInfoBuffer->Add();
-	std::unique_ptr<Environment> env = std::make_unique<Environment>(this, name);
-	env->SetEnvironmentBufferView(view);
-	// No diffuse environment light until the SH pass has run (coefficients[0].w stays 0). A reused index loses the coefficients
-	// of the environment that held it.
-	if (env->GetEnvironmentIndex() < kMaxEnvironmentSH) {
-		m_environmentSHBuffer->UpdateAt(env->GetEnvironmentIndex(), EnvironmentSH{});
+	const auto index = static_cast<std::uint32_t>(view->GetOffset() / sizeof(EnvironmentInfo));
+	// No diffuse environment light until the SH pass has run (coefficients[0].w stays 0).
+	if (index < kMaxEnvironmentSH) {
+		m_environmentSHBuffer->UpdateAt(index, EnvironmentSH{});
 	} else {
-		spdlog::warn("EnvironmentManager: environment {} is past the {} that have diffuse light; it gets none",
-			env->GetEnvironmentIndex(), kMaxEnvironmentSH);
+		spdlog::warn("EnvironmentManager: environment {} is past the {} that have diffuse light; it gets none", index, kMaxEnvironmentSH);
+	}
+	return view;
+}
+
+unsigned int EnvironmentManager::GetBlankEnvironmentIndex(const std::shared_ptr<org::PixelBuffer>& cubemap,
+	const std::shared_ptr<org::PixelBuffer>& prefilteredCubemap) {
+	if (!m_blankSlot) {
+		m_blankSlot = AddEnvironmentSlot();
+		m_blankCubemap = cubemap;
+		EnvironmentInfo info{};
+		info.cubeMapDescriptorIndex = cubemap->GetSRVInfo(0).slot.index;
+		info.prefilteredCubemapDescriptorIndex = prefilteredCubemap->GetSRVInfo(0).slot.index;
+		m_environmentInfoBuffer->UpdateView(m_blankSlot.get(), &info);
+		m_environmentPrefilteredCubemapGroup->AddResource(prefilteredCubemap); // what the passes that sample by index declare
+	}
+	return static_cast<unsigned int>(m_blankSlot->GetOffset() / sizeof(EnvironmentInfo));
+}
+
+std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring name, std::shared_ptr<org::PixelBuffer> blankCubemap) {
+	std::unique_ptr<Environment> env = std::make_unique<Environment>(this, name);
+	env->SetEnvironmentBufferView(AddEnvironmentSlot());
+	// The sky is sampled through the entry in every frame, and frames are drawn before the source has loaded.
+	if (blankCubemap) {
+		env->m_environmentInfo.cubeMapDescriptorIndex = blankCubemap->GetSRVInfo(0).slot.index;
+		env->m_blankCubemap = std::move(blankCubemap);
 	}
 
 	org::ImageDimensions dims;
@@ -97,7 +125,9 @@ std::unique_ptr<Environment> EnvironmentManager::CreateEnvironment(std::wstring 
 
 	m_environmentPrefilteredCubemapGroup->AddResource(prefilteredEnvironment->ImagePtr());
 
-	return std::move(env);
+	// Last: from here on, destroying it removes it.
+	env->m_life = std::make_shared<EnvironmentLife>(EnvironmentLife{ .environment = env.get(), .managerAlive = m_alive });
+	return env;
 }
 
 namespace {
@@ -245,26 +275,26 @@ std::filesystem::path PrefilteredCubemapCachePath(const std::wstring& cacheKey, 
 // environment's prefiltered cubemap. (A later launch loads the cache with the cubemap instead, SetFromHDRI.) The frame
 // graph registered the RGBA16F cubemap it replaces when it was built: m_prefilteredCubemapReplaced has the renderer rebuild
 // it, once, so it lets go.
-void EnvironmentManager::LoadCompressedPrefilteredCubemap(Environment* e, const std::filesystem::path& path) {
-	const auto found = m_environmentAlive.find(e);
-	if (found == m_environmentAlive.end()) return;
-	m_workParkedForUpload.push_back([this, e, path, alive = found->second, pending = m_pendingSourceLoads,
-		mutex = m_environmentUpdateMutex] {
+void EnvironmentManager::LoadCompressedPrefilteredCubemap(const std::shared_ptr<EnvironmentLife>& life, std::uint64_t load,
+	const std::filesystem::path& path) {
+	m_workParkedForUpload.push_back([this, life, load, path, managerAlive = m_alive, mutex = m_environmentUpdateMutex] {
+		if (!life->Loading(load)) return;
 		br::textures::TextureRequest request;
 		request.preparation = br::textures::TexturePreparation::LoadOnly;
 		request.source = br::textures::MakeFileTextureSource(path);
 		request.debugName = "Environment prefiltered cubemap";
 		auto texture = br::textures::RequestTexture(std::move(request));
-		br::textures::LoadTexture(texture, [this, e, path, texture, alive, pending, mutex](bool loaded) {
+		br::textures::LoadTexture(texture, [this, life, load, path, texture, managerAlive, mutex](bool loaded) {
 			std::lock_guard<std::mutex> lock(*mutex);
-			if (!pending->alive || !*alive) return;
+			if (!*managerAlive || !life->Loading(load)) return;
 			if (!loaded) {
 				spdlog::warn("EnvironmentManager: the BC6H prefiltered cubemap '{}' failed to load", org::PathText(path));
 				return;
 			}
-			m_workParkedForUpload.push_back([this, e, texture, alive, mutex] {
+			m_workParkedForUpload.push_back([this, life, load, texture, mutex] {
 				std::lock_guard<std::mutex> lock(*mutex);
-				if (!*alive) return;
+				Environment* const e = life->Loading(load);
+				if (!e) return;
 				texture->SetName("Environment prefiltered cubemap");
 				org::memory::SetResourceUsageHint(*texture->ImagePtr(), "Environment lighting");
 				m_environmentPrefilteredCubemapGroup->RemoveResource(e->GetEnvironmentPrefilteredCubemap().get());
@@ -321,7 +351,7 @@ void RemoveSupersededEnvironmentCaches(const std::filesystem::path& directory, c
 EnvironmentManager::~EnvironmentManager() {
 	if (m_skyboxCompression.valid()) m_skyboxCompression.wait();
 	std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
-	m_pendingSourceLoads->alive = false;
+	*m_alive = false;
 }
 
 void EnvironmentManager::SetFromHDRI(Environment* e, const std::filesystem::path& hdriPath) {
@@ -377,11 +407,11 @@ void EnvironmentManager::LoadSource(Environment* e, const std::filesystem::path&
 			}
 		}
 	}
-	std::uint64_t generation = 0;
+	const std::shared_ptr<EnvironmentLife> life = e->m_life;
+	std::uint64_t load = 0;
 	{
 		std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
-		generation = ++m_pendingSourceLoads->nextGeneration;
-		m_pendingSourceLoads->generations[e] = generation;
+		load = ++life->load;
 	}
 	// The environment's own processing starts once its sources are resident.
 	struct SourceLoads {
@@ -390,35 +420,35 @@ void EnvironmentManager::LoadSource(Environment* e, const std::filesystem::path&
 	};
 	auto loads = std::make_shared<SourceLoads>();
 	loads->remaining = prefiltered ? 2 : 1;
-	auto finish = [this, e, hdriPath, cacheKey, cubemapPath, generation, cachedCubemap, source, prefiltered, loads,
-		pending = m_pendingSourceLoads, mutex = m_environmentUpdateMutex] {
+	// The last load to finish hands the rest to the render thread (ReleaseUploadedWork), which owns the environment.
+	auto finish = [this, life, load, hdriPath, cacheKey, cubemapPath, cachedCubemap, source, prefiltered, loads,
+		managerAlive = m_alive, mutex = m_environmentUpdateMutex] {
 		std::lock_guard<std::mutex> lock(*mutex);
-		const auto it = pending->generations.find(e);
-		if (!pending->alive || it == pending->generations.end() || it->second != generation) return;
-		if (!loads->sourceLoaded && cachedCubemap) {
-			// A damaged cache (an older build cut off while it wrote one): every later launch would prefer it again. The HDRI is read
-			// from ReleaseUploadedWork, outside this lock, and without the cache, so a file that cannot be deleted is not tried again.
-			spdlog::warn("EnvironmentManager: the cached cubemap '{}' failed to load; converting the HDRI again", org::PathText(cubemapPath));
-			m_workParkedForUpload.push_back([this, e, hdriPath, cubemapPath, generation, pending, mutex] {
-				{
-					std::lock_guard<std::mutex> lock(*mutex);
-					const auto it = pending->generations.find(e);
-					if (it == pending->generations.end() || it->second != generation) return;
-				}
+		if (!*managerAlive || !life->Loading(load)) return;
+		m_finishedLoads.push_back([this, life, load, hdriPath, cacheKey, cubemapPath, cachedCubemap, source, prefiltered, loads] {
+			Environment* const e = life->Loading(load);
+			if (!e) return;
+			if (!loads->sourceLoaded && cachedCubemap) {
+				// A damaged cache (an older build cut off while it wrote one): every later launch would prefer it again. The HDRI is read
+				// without the cache, so a file that cannot be deleted is not tried again.
+				spdlog::warn("EnvironmentManager: the cached cubemap '{}' failed to load; converting the HDRI again", org::PathText(cubemapPath));
 				std::error_code error;
 				std::filesystem::remove(cubemapPath, error);
 				LoadSource(e, hdriPath, false);
-			});
-			return;
-		}
-		pending->generations.erase(it);
-		if (!loads->sourceLoaded) {
-			spdlog::error("EnvironmentManager: environment source '{}' failed to load", source->Meta().filePath);
-			return;
-		}
-		if (prefiltered && !loads->prefilteredLoaded)
-			spdlog::warn("EnvironmentManager: the BC6H prefiltered cubemap '{}' failed to load; prefiltering again", prefiltered->Meta().filePath);
-		ApplyEnvironmentSource(e, cacheKey, source, cachedCubemap, loads->prefilteredLoaded ? prefiltered : nullptr);
+				return;
+			}
+			if (!loads->sourceLoaded) {
+				spdlog::error("EnvironmentManager: environment source '{}' failed to load", source->Meta().filePath);
+				return;
+			}
+			if (prefiltered && !loads->prefilteredLoaded)
+				spdlog::warn("EnvironmentManager: the BC6H prefiltered cubemap '{}' failed to load; prefiltering again", prefiltered->Meta().filePath);
+			{
+				std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
+				ApplyEnvironmentSource(e, cacheKey, source, cachedCubemap, loads->prefilteredLoaded ? prefiltered : nullptr);
+			}
+			if (m_environmentLoaded) m_environmentLoaded(e);
+		});
 	};
 	br::textures::LoadTexture(source, [loads, finish](bool loaded) {
 		loads->sourceLoaded = loaded;
@@ -491,8 +521,8 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::wstri
 	std::error_code cacheError;
 	if (!cachedCubemap) std::filesystem::remove(prefilteredCachePath, cacheError);
 
-	auto& alive = m_environmentAlive[e];
-	if (!alive) alive = std::make_shared<bool>(true);
+	const std::shared_ptr<EnvironmentLife> life = e->m_life;
+	const std::uint64_t load = life->load;
 	std::optional<br::render::EnvironmentPrefilterWork> prefilter;
 	if (cachedPrefiltered) {
 		m_environmentPrefilteredCubemapGroup->RemoveResource(e->GetEnvironmentPrefilteredCubemap().get());
@@ -532,21 +562,21 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::wstri
 		prefilter = br::render::EnvironmentPrefilterWork{skybox->ImagePtr(), prefilteredEnvironmentCubemap,
 			e->GetReflectionCubemapResolution(), e->GetEnvironmentIndex(), m_workingEnvironmentCubemapGroup, m_environmentUpdateMutex};
 		// Once the GPU has filtered it: read it back, encode it, and swap the BC6H copy in (it also serves later launches).
-		prefilter->then = [this, e, alive, pending = m_pendingSourceLoads, mutex = m_environmentUpdateMutex,
+		prefilter->then = [this, life, load, managerAlive = m_alive, mutex = m_environmentUpdateMutex,
 			cubemap = prefilteredEnvironmentCubemap, path = prefilteredCachePath] {
-			if (!pending->alive || !*alive) return;
-			CachePrefilteredCubemap(m_requestReadback, m_bc6hCompressor, cubemap, path, [this, e, alive, pending, mutex, path] {
+			if (!*managerAlive || !life->Loading(load)) return;
+			CachePrefilteredCubemap(m_requestReadback, m_bc6hCompressor, cubemap, path, [this, life, load, managerAlive, mutex, path] {
 				std::lock_guard<std::mutex> lock(*mutex);
-				if (pending->alive && *alive) LoadCompressedPrefilteredCubemap(e, path);
+				if (*managerAlive && life->Loading(load)) LoadCompressedPrefilteredCubemap(life, load, path);
 			});
 		};
 	}
 
 	// SH and prefiltering read the environment's cubemap: queued now for a cached one, after its conversion otherwise.
-	auto filter = [work = m_workServices, alive,
+	auto filter = [work = m_workServices, life, load,
 		sh = br::render::EnvironmentSHWork{skybox->ImagePtr(), e->GetEnvironmentIndex(), e->GetReflectionCubemapResolution()},
 		prefilter = std::move(prefilter)]() mutable {
-		if (!*alive) return;
+		if (!life->Loading(load)) return;
 		work.sphericalHarmonics.Enqueue(sh);
 		if (prefilter) work.prefilter.Enqueue(*prefilter);
 	};
@@ -557,8 +587,8 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::wstri
 			cacheConvertedCubemap();
 			filter();
 		};
-		m_workParkedForUpload.push_back([work = m_workServices, job = std::move(*conversion), alive]() mutable {
-			if (*alive) work.conversion.Enqueue(std::move(job));
+		m_workParkedForUpload.push_back([work = m_workServices, job = std::move(*conversion), life, load]() mutable {
+			if (life->Loading(load)) work.conversion.Enqueue(std::move(job));
 			else job.Discard();
 		});
 	}
@@ -566,6 +596,13 @@ void EnvironmentManager::ApplyEnvironmentSource(Environment* e, const std::wstri
 }
 
 void EnvironmentManager::ReleaseUploadedWork() {
+	m_replacedCubemaps.clear(); // Of the last frame: this one's uploads hold the entries that no longer name them.
+	std::vector<std::function<void()>> finished;
+	{
+		std::lock_guard lock(*m_environmentUpdateMutex);
+		finished.swap(m_finishedLoads);
+	}
+	for (auto& load : finished) load();
 	std::vector<std::function<void()>> ready;
 	{
 		std::lock_guard lock(*m_environmentUpdateMutex);
@@ -575,23 +612,28 @@ void EnvironmentManager::ReleaseUploadedWork() {
 	for (auto& work : ready) work();
 }
 
-void EnvironmentManager::RemoveEnvironment(Environment* e) {
+void EnvironmentManager::RemoveEnvironment(Environment& e) {
 	{
-		// A conversion submitted from here on queues nothing for it (EnvironmentConversionWork::then).
+		// Every completion from here on finds no environment (EnvironmentLife), and a conversion submitted queues nothing for it.
 		std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
-		if (const auto found = m_environmentAlive.find(e); found != m_environmentAlive.end()) {
-			*found->second = false;
-			m_environmentAlive.erase(found);
-		}
+		e.m_life->environment = nullptr;
 	}
-    m_workServices.conversion.DiscardUnsubmitted([index = e->GetEnvironmentIndex()](const br::render::EnvironmentConversionWork& work) { return work.environmentIndex == index; });
-    m_workServices.prefilter.DiscardUnsubmitted([index = e->GetEnvironmentIndex()](const br::render::EnvironmentPrefilterWork& work) { return work.environmentIndex == index; });
-    m_workServices.sphericalHarmonics.DiscardUnsubmitted([index = e->GetEnvironmentIndex()](const br::render::EnvironmentSHWork& work) { return work.environmentIndex == index; });
+	// Outside the lock: the discarded work takes it.
+	const auto ofThis = [index = e.GetEnvironmentIndex()](const auto& work) { return work.environmentIndex == index; };
+	m_workServices.conversion.DiscardUnsubmitted(ofThis);
+	m_workServices.prefilter.DiscardUnsubmitted(ofThis);
+	m_workServices.sphericalHarmonics.DiscardUnsubmitted(ofThis);
 	std::lock_guard<std::mutex> lock(*m_environmentUpdateMutex);
-	m_pendingSourceLoads->generations.erase(e);
-	m_environmentInfoBuffer->Remove(e->GetEnvironmentBufferView());
-	m_environmentPrefilteredCubemapGroup->RemoveResource(e->GetEnvironmentPrefilteredCubemap().get());
-	m_workingEnvironmentCubemapGroup->RemoveResource(e->GetEnvironmentCubemap()->ImagePtr().get());
+	m_environmentPrefilteredCubemapGroup->RemoveResource(e.GetEnvironmentPrefilteredCubemap().get());
+	// Null until its source has loaded.
+	if (const auto& cubemap = e.GetEnvironmentCubemap()) m_workingEnvironmentCubemapGroup->RemoveResource(cubemap->ImagePtr().get());
+	// The cubemaps' backings wait for the GPU by themselves. The index must too: frames in flight read its entry, and SH work already
+	// submitted still writes there.
+	org::DeletionManager::GetInstance().MarkForRelease(std::shared_ptr<const void>(e.GetEnvironmentBufferView(),
+		[view = e.m_environmentBufferView, returned = m_returnedSlots](const void*) {
+			std::lock_guard<std::mutex> lock(returned->mutex);
+			returned->views.push_back(view);
+		}));
 }
 
 std::shared_ptr<org::Resource> EnvironmentManager::ProvideResource(org::ResourceIdentifier const& key) {

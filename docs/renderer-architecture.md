@@ -201,7 +201,8 @@ private parts; the module's own `MaterialsModuleOwnBoundaryAudit` fails on any h
 USD import is split into stage entry, material/texture conversion, geometry
 preprocessing, skeleton/animation conversion, and asset assembly; `USDLoader.cpp`
 owns traversal and model/payload entry orchestration. What only a USD file reaches (not BRNifly's stage) is in
-`USDFileImport.cpp` (import by path) and `USDMaterialShaders.cpp` (UsdShade materials).
+`USDFileImport.cpp` (import by path) and `USDMaterialShaders.cpp` (UsdShade materials). A whole-asset assembly keeps the
+animations of its skeletons in its skeleton artifact, unless a skeleton has wind groups: the wind then moves the assembly.
 
 ClusterLOD clustering, hierarchy, assembly, node skinning, page packing and its
 telemetry, voxel fallback and voxel-only construction, voxel packing, and validation

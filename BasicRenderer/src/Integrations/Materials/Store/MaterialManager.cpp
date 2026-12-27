@@ -2528,6 +2528,16 @@ unsigned int MaterialManager::GetMaterialSlotLocked(unsigned int materialID, std
 		}
 	}
 	TracyPlot("MaterialManager.GetMaterialSlot.Existing", int64_t{ 0 });
+	slot = AllocateMaterialSlotLocked();
+	{
+		ZoneScopedN("MaterialManager::GetMaterialSlot::StoreMapping");
+		m_materialIDSlotMapping[materialID] = slot;
+	}
+	return slot;
+}
+
+unsigned int MaterialManager::AllocateMaterialSlotLocked() {
+	unsigned int slot;
 	if (!m_freeMaterialSlots.empty()) {
 		ZoneScopedN("MaterialManager::GetMaterialSlot::ReuseFreeSlot");
 		{
@@ -2551,10 +2561,23 @@ unsigned int MaterialManager::GetMaterialSlotLocked(unsigned int materialID, std
 		}
 		m_slotsNeedingSignatureReset.push(slot);
 	}
+	return slot;
+}
+
+unsigned int MaterialManager::AcquirePaletteDisplacementRow(const std::vector<std::pair<uint32_t, float>>& rowScales) {
+	br::render::PaletteRowScales rows = br::render::CanonicalPaletteRowScales(rowScales);
+	if (rows.empty()) return 0u;
+	if (rows.size() == 1u && rows.front().second <= 1.0f) return rows.front().first;
+	unsigned int slot = 0;
 	{
-		ZoneScopedN("MaterialManager::GetMaterialSlot::StoreMapping");
-		m_materialIDSlotMapping[materialID] = slot;
+		RegistryLock registryLock(m_registryMutex);
+		const auto [found, added] = m_paletteDisplacementRows.try_emplace(rows, 0u);
+		if (!added) return found->second;
+		slot = found->second = AllocateMaterialSlotLocked();
 	}
+	PostMaterialMutation([this, slot, rows = std::move(rows)]() mutable {
+		if (m_programTable) m_programTable->SetPaletteDisplacementRow(slot, std::move(rows));
+	});
 	return slot;
 }
 
@@ -2916,6 +2939,7 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 					m_materialBufferFamilies[0]->Acknowledge(materialState->baseTable);
 					m_materialBufferFamilies[1]->Acknowledge(materialState->coverageTable);
 					m_acknowledgedMaterialPublishedRevision = revision;
+					if (revision >= m_materialStateRevision) m_materialStateRetry.Succeeded();
 				}
 			}
 		}
@@ -2928,8 +2952,21 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 		// under streaming churn that exhausts the bounded rings and strands the
 		// render-visible table at an early (often startup-only) row extent.
 		if (m_materialStateRevision > m_acknowledgedMaterialPublishedRevision) {
-			basic_telemetry::AddCounter("SARP.Material.GraphSnapshotMailboxCoalesced");
-			return 0;
+			// A root that failed is never acknowledged: after a wait, the tables as they are now are posted again.
+			if (!m_materialStateRetry.Due(*m_rendererStateRequests, m_materialStateHandle.version,
+				m_acknowledgedMaterialPublishedRevision, "Material table")) {
+				basic_telemetry::AddCounter("SARP.Material.GraphSnapshotMailboxCoalesced");
+				return 0;
+			}
+			// The root may have failed because a table's version did, and the handles kept for unchanged rows name that version.
+			bool tableFailed = false;
+			for (const auto& family : m_materialBufferFamilies) tableFailed |= family->RetireFailed(*m_rendererStateRequests);
+			if (tableFailed) {
+				m_materialTableHandles = {};
+				m_materialTableHandleRowsRevision = 0;
+			}
+			m_materialStateFingerprint = 0;
+			m_materialStateDirtyFrames = 4;
 		}
 		std::uint64_t fingerprint = publishedSlots;
 		const auto mix = [&fingerprint](std::uint64_t value) {
@@ -3078,7 +3115,9 @@ std::uint64_t MaterialManager::CommitGpuVisibleSnapshot(bool forceGraphSnapshot)
 			} else {
 				// Admission did not consume this desired state. Reopen the
 				// latest-wins mailbox; otherwise the committed fingerprint makes
-				// every later frame believe this unpublished snapshot is current.
+				// every later frame believe this unpublished snapshot is current,
+				// and its revision, never published, keeps the gate above closed.
+				--m_materialStateRevision;
 				m_materialStateFingerprint = 0;
 				m_materialStateDirtyFrames = 4;
 				basic_telemetry::AddCounter("SARP.Material.GraphSnapshotAdmissionRejected");

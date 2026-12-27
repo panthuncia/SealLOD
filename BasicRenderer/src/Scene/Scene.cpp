@@ -913,6 +913,10 @@ void Scene::SetCamera(XMFLOAT3 pos, XMFLOAT3 lookAt, XMFLOAT3 up, float fov, flo
         if (m_sceneIngestionServices.workloadRequests) {
             m_sceneIngestionServices.workloadRequests->RemoveView(m_primaryCamera.id());
         }
+        // A scene has one primary camera. Removing the component first reports the camera's stable ID to the renderer as removed,
+        // and removals are ingested before the new camera makes its view.
+        m_primaryCamera.remove<Components::Camera>();
+        m_primaryCamera.destruct();
     }
 
 	const XMMATRIX view = XMMatrixLookAtRH(XMLoadFloat3(&pos), XMLoadFloat3(&lookAt), XMLoadFloat3(&up));

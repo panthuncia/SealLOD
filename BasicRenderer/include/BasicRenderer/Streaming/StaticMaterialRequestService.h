@@ -2,6 +2,10 @@
 
 #include <BasicRenderer/Streaming/MaterialRequests.h>
 
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 class MaterialManager;
 class Material;
 
@@ -21,6 +25,8 @@ public:
     void DecrementMaterialUsageCount(const Material& material) const;
     unsigned int AcquireRasterBucket(MaterialRasterFlags flags, unsigned int count = 1u) const;
     void ReleaseRasterBucket(MaterialRasterFlags flags) const;
+    // The material row that publishes the largest displacement of these rows, each times its scale (MaterialManager).
+    unsigned int AcquirePaletteDisplacementRow(const std::vector<std::pair<std::uint32_t, float>>& rowScales) const;
 private:
     MaterialManager* m_materials = nullptr;
 };

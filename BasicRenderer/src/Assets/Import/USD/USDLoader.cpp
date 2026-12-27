@@ -188,7 +188,7 @@ namespace USDLoader {
 			// The skeleton the skinning query is of: the mesh's own or an inherited one.
 			const UsdSkelSkeleton skel = UsdSkelBindingAPI(prim).GetInheritedSkeleton();
 			if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-				skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+				skelCache.Populate(skelRoot, UsdTraverseInstanceProxies());
 			auto skelQuery = skelCache.GetSkelQuery(skel);
 			skelJointOrderRaw = skelQuery.GetJointOrder();
 
@@ -201,7 +201,7 @@ namespace USDLoader {
 			}
 
 			skeleton = BuildPayloadSkeleton(skel, skelJointOrderRaw, skelQuery, metersPerUnit);
-			AddPayloadSkeletonAnimation(skel, skelCache, stage, metersPerUnit, skelJointOrderRaw, skeleton);
+			AddPayloadSkeletonAnimation(skel, stage, metersPerUnit, skeleton);
 		}
 
 		auto processedMeshes = ProcessMesh(mesh, stage, metersPerUnit, upRot, directory, isUSDZ, skelCache, skelJointOrderRaw, skelJointOrderMapped);

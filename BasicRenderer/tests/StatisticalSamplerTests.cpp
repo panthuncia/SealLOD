@@ -1,9 +1,11 @@
 #include <BasicRenderer/Diagnostics/StatisticalSampler.h>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -21,11 +23,55 @@ br::telemetry::sampling::SampleRecord MakeSample(uint32_t ordinal, double value)
     return sample;
 }
 
+void TestRenderGraphSampler()
+{
+    using namespace std::chrono_literals;
+    using br::telemetry::sampling::PassTiming;
+    using br::telemetry::sampling::RenderGraphSampler;
+    using Result = RenderGraphSampler::Result;
+
+    br::telemetry::sampling::Configuration configuration;
+    configuration.readinessTimeoutMs = 1000;
+    configuration.passes.push_back({ .id = "optional", .name = "Optional", .metricIds = { "gpu_time" }, .required = false });
+    configuration.passes.push_back({ .id = "first", .name = "First", .metricIds = { "gpu_time" } });
+    configuration.passes.push_back({ .id = "second", .name = "Second", .metricIds = { "gpu_time" } });
+
+    const std::chrono::steady_clock::time_point start{ 1h };
+    RenderGraphSampler sampler;
+    const auto take = [&](std::vector<PassTiming> timings, std::chrono::milliseconds at, br::telemetry::sampling::SampleRecord& sample) {
+        sample = {};
+        return sampler.Take(configuration, timings, start + at, sample);
+    };
+    br::telemetry::sampling::SampleRecord sample;
+
+    Require(take({ { "Optional", 9.0, 3 }, { "First", 1.0, 5 }, { "Second", 2.0, 5 } }, 0ms, sample) == Result::Sampled &&
+            sample.accepted && sample.startFrame == 5 && sample.measurements.size() == 2 && sample.measurements.back().value == 2.0,
+        "an optional pass with old timestamps is skipped");
+    Require(take({ { "Optional", 0.0, 0 }, { "First", 1.0, 6 }, { "Second", 2.0, 6 } }, 900ms, sample) == Result::Sampled &&
+            sample.accepted && sample.measurements.size() == 2,
+        "an optional pass without timestamps is skipped");
+    Require(take({ { "First", 1.0, 6 }, { "Second", 2.0, 6 } }, 1000ms, sample) == Result::Waiting,
+        "a frame is sampled once");
+    Require(take({ { "First", 1.0, 7 }, { "Second", 2.0, 6 } }, 1800ms, sample) == Result::Waiting,
+        "a required pass that is behind holds the sample, and the timeout counts from the last sample");
+    Require(take({ { "First", 1.0, 8 }, { "Second", 2.0, 6 } }, 2000ms, sample) == Result::TimedOut,
+        "a required pass that stays behind times out");
+
+    sampler = {};
+    Require(take({ { "First", 1.0, 5 } }, 5000ms, sample) == Result::Sampled && !sample.accepted && !sample.rejectionReason.empty(),
+        "a sample without a required pass is rejected");
+    sampler = {};
+    Require(take({}, 9000ms, sample) == Result::Waiting && take({}, 10100ms, sample) == Result::TimedOut,
+        "the timeout counts from the first call");
+}
+
 } // namespace
 
 int main()
 {
     try {
+        TestRenderGraphSampler();
+
         auto configuration = br::telemetry::sampling::LoadConfiguration(STATISTICAL_SAMPLER_TEST_CONFIG);
         Require(configuration.minimumSamples == 20, "configuration minimum sample count");
         Require(configuration.passes.front().name == "HierarchicalCullingPass1", "pass parsing");

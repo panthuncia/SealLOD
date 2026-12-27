@@ -52,6 +52,10 @@ int main()
 	source.dynamicWindMetadata.bones.resize(2);
 	source.dynamicWindMetadata.bones[1].chainOriginBoneIndex = 1u;
 	source.dynamicWindMetadata.bones[1].chainBoneCount = 1u;
+	SkeletonAnimationTrack track{ .joint = 1u, .times = { 0.0f, 2.0f } };
+	track.keys.resize(2);
+	track.keys[1].position = { 1.0f, 2.0f, 3.0f };
+	source.animation = { .name = "Sway", .duration = 2.0f, .tracks = { track } };
 
 	std::string error;
 	const auto first = SkeletonArtifactCache::Save(source, &error);
@@ -65,6 +69,8 @@ int main()
 		!Check(data->evaluationOrder == std::vector<std::uint32_t>({ 0u, 1u }), "evaluation order was not cached") ||
 		!Check(data->windProfileIdentity == "sarpoverrideassets/trees/test.usd", "profile identity was not normalized") ||
 		!Check(data->windBoneInvariants.size() == 2u, "wind invariants were not cached") ||
+		!Check(data->animation.name == "Sway" && data->animation.tracks.size() == 1u && data->animation.tracks[0].times == track.times &&
+			data->animation.tracks[0].keys[1].position.z == 3.0f, "the animation did not round-trip") ||
 		!Check(data->lodVariants.size() >= 2u && data->lodVariants.size() <= 16u, "skeleton LOD variants were not generated") ||
 		!Check(data->lodVariants[0].lodToBaseBone == std::vector<std::uint32_t>({ 0u, 1u }), "LOD0 is not identity") ||
 		!Check(data->lodVariants.back().lodToBaseBone == std::vector<std::uint32_t>({ 0u }), "detail branch was not removed") ||
@@ -99,6 +105,7 @@ int main()
 	if (!Check(skeletonA != nullptr, error.c_str()) ||
 		!Check(skeletonA == skeletonB, "registry did not share the base skeleton") ||
 		!Check(skeletonA->GetBoneCount() == 2u, "resolved skeleton joint count is wrong") ||
+		!Check(skeletonA->GetAnimationCount() == 1u, "resolved skeleton lost its animation") ||
 		!Check(skeletonA->GetWindBoneInvariants().size() == 2u, "resolved skeleton lost wind invariants") ||
 		!Check(skeletonA->GetSkeletonLodVariants().size() == data->lodVariants.size(), "resolved skeleton lost LOD variants")) return 1;
 

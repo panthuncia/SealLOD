@@ -503,7 +503,7 @@ namespace USDLoader {
 		}
 
 		if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-			skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+			skelCache.Populate(skelRoot, UsdTraverseInstanceProxies());
 		UsdSkelSkeletonQuery skelQuery = skelCache.GetSkelQuery(skel);
 		if (!skelQuery) {
 			if (fallbackReason) {
@@ -766,6 +766,11 @@ namespace USDLoader {
 						return {};
 					}
 				}
+				// Faces in no subset keep the mesh's own material.
+				if (USDGeometryExtractor::HasUnassignedFaces(meshInstance.mesh, subsets, geomTimeCode) &&
+					!addMeshToBucket(meshInstance.mesh, bindAPI.ComputeBoundMaterial(), std::nullopt, meshInstance.localToStage)) {
+					return {};
+				}
 			}
 		}
 		std::vector<AssetAssemblyBucketInfo> orderedBuckets;
@@ -999,6 +1004,8 @@ namespace USDLoader {
 		std::vector<GfMatrix4d> expandedBindGlobals;
 		std::unordered_map<std::uint64_t, std::vector<uint32_t>> remapByInstanceKey;
 		std::unordered_map<std::string, uint32_t> expandedJointByAuthoredName;
+		// The animations of the assembly's skeletons, by skeleton path; none when the wind moves the assembly.
+		std::unordered_map<std::string, SampledSkeletonAnimation> animationBySkeleton;
 		UsdGeomXformCache skeletonXformCache(geomTimeCode);
 		auto skeletonInstanceTransform = [&](const PayloadSkeletonBuildMetadata& metadata, const GfMatrix4d& meshInstanceTransform) {
 			const UsdPrim skeletonPrim = stage->GetPrimAtPath(SdfPath(metadata.skeletonPath));
@@ -1037,6 +1044,11 @@ namespace USDLoader {
 			}
 
 			std::vector<uint32_t> remap(metadata.boneNames.size(), 0u);
+			const auto animationIt = animationBySkeleton.find(metadata.skeletonPath);
+			const SampledSkeletonAnimation* animation =
+				animationIt != animationBySkeleton.end() && animationIt->second.parentIndices.size() == metadata.boneNames.size()
+				? &animationIt->second
+				: nullptr;
 			const uint32_t baseJoint = static_cast<uint32_t>(expandedAssemblySkeleton.jointNames.size());
 			if (baseJoint == 0u) {
 				expandedAssemblySkeleton.windProfileIdentity = metadata.windProfileIdentity;
@@ -1083,8 +1095,9 @@ namespace USDLoader {
 				int32_t parentIndex = jointIndex < metadata.parentIndices.size()
 					? metadata.parentIndices[jointIndex]
 					: -1;
-				if (parentIndex >= 0 && static_cast<uint32_t>(parentIndex) < jointIndex) {
-					parentIndex = static_cast<int32_t>(baseJoint + static_cast<uint32_t>(parentIndex));
+				const int32_t localParent = parentIndex >= 0 && static_cast<uint32_t>(parentIndex) < jointIndex ? parentIndex : -1;
+				if (localParent >= 0) {
+					parentIndex = static_cast<int32_t>(baseJoint + static_cast<uint32_t>(localParent));
 				}
 				else {
 					parentIndex = -1;
@@ -1100,7 +1113,8 @@ namespace USDLoader {
 								bindJoint);
 						}
 					}
-					else if (!expandedBindGlobals.empty()) {
+					// Skeletons that are animated on their own do not carry each other.
+					else if (!expandedBindGlobals.empty() && animationBySkeleton.empty()) {
 						const GfVec3d rootTranslation = expandedBind.ExtractTranslation();
 						double bestDistanceSquared = std::numeric_limits<double>::infinity();
 						int32_t bestParent = -1;
@@ -1128,6 +1142,29 @@ namespace USDLoader {
 					std::string(UsdJointLeafName(metadata.boneNames[jointIndex])),
 					baseJoint + jointIndex);
 				expandedAssemblySkeleton.parentIndices.push_back(parentIndex);
+				if (animation) {
+					std::vector<JointPose> track(animation->times.size());
+					for (size_t time = 0; time < track.size(); ++time) {
+						if (localParent >= 0 && localParent == animation->parentIndices[jointIndex]) {
+							track[time] = animation->poses[time][jointIndex];
+							continue;
+						}
+						// A root takes the instance's placement; a joint given another parent keeps its place in the skeleton.
+						const GfMatrix4d jointTransform = animation->SkeletonSpaceTransform(time, jointIndex);
+						GfMatrix4d local = jointTransform * transform;
+						if (localParent >= 0) {
+							local = jointTransform * animation->SkeletonSpaceTransform(time, static_cast<size_t>(localParent)).GetInverse();
+						}
+						else if (parentIndex >= 0 && static_cast<uint32_t>(parentIndex) < expandedBindGlobals.size()) {
+							local = local * expandedBindGlobals[static_cast<uint32_t>(parentIndex)].GetInverse();
+						}
+						track[time] = JointPose::FromMatrix(local);
+					}
+					SkeletonAnimationData& expandedAnimation = expandedAssemblySkeleton.animation;
+					if (expandedAnimation.tracks.empty()) expandedAnimation.name = animation->name;
+					expandedAnimation.duration = std::max(expandedAnimation.duration, animation->duration);
+					AppendSkeletonTrack(expandedAnimation, baseJoint + jointIndex, animation->times, track, metadata.metersPerUnit);
+				}
 				DirectX::XMFLOAT4X4 inverseBind{};
 				DirectX::XMFLOAT4X4 restLocalMatrix{};
 				DirectX::XMFLOAT4X4 bindGlobalMatrix{};
@@ -1141,7 +1178,7 @@ namespace USDLoader {
 					? metadata.windSimulationGroupIndices[jointIndex]
 					: 0xFFFFFFFFu;
 				uint32_t assemblyGroup = localGroup < assemblyGroupByLocal.size() ? assemblyGroupByLocal[localGroup] : 0xFFFFFFFFu;
-				if (assemblyGroup == 0xFFFFFFFFu && !bindJoint.empty()) {
+				if (assemblyGroup == 0xFFFFFFFFu && !bindJoint.empty() && animationBySkeleton.empty()) {
 					assemblyGroup = attachedGroup();
 					generatedAttachedLocals.push_back(jointIndex);
 				}
@@ -1235,6 +1272,20 @@ namespace USDLoader {
 			}
 			return lhs.instanceIndex < rhs.instanceIndex;
 		});
+		const bool windDriven = std::ranges::any_of(skeletonAppendWork, [](const SkeletonAppendWorkItem& workItem) {
+			return std::ranges::any_of(
+				loadingCache.payloadSkeletonMetadata.at(workItem.bucket->info->skeleton.get()).windSimulationGroupIndices,
+				[](uint32_t group) { return group != 0xFFFFFFFFu; });
+		});
+		std::unordered_set<std::string> animationsRead;
+		for (const SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
+			if (windDriven || !animationsRead.insert(workItem.skeletonPath).second) {
+				continue;
+			}
+			if (auto animation = ReadSkeletonAnimation(UsdSkelSkeleton(stage->GetPrimAtPath(SdfPath(workItem.skeletonPath))), stage)) {
+				animationBySkeleton.emplace(workItem.skeletonPath, std::move(*animation));
+			}
+		}
 		for (SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
 			if (workItem.bucket == nullptr || workItem.instanceIndex >= workItem.bucket->instances.size() ||
 				workItem.instanceIndex >= workItem.bucket->instanceTransforms.size()) {

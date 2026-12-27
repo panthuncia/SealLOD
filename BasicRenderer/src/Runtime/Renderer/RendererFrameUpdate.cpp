@@ -54,6 +54,7 @@
 #include "Runtime/Frame/RendererFrameInputs.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Runtime/Publication/StateBuildRetry.h"
 #include "Diagnostics/Telemetry/FrameTaskGraphTelemetry.h"
 #include "Assets/Textures/Streaming/TextureImageTableArtifacts.h"
 #include "BasicRenderer/Streaming/ViewStateArtifacts.h"
@@ -476,6 +477,7 @@ void Renderer::Update(float elapsedSeconds) {
                             m_pSkeletonManager->AcknowledgeInverseBindGraphState(version);
                     }
                 }
+                if (m_modulePublications) m_modulePublications->RetryFailed();
                 if (m_rendererStateRequests) {
                     m_rendererStateRequests->RefreshPublication();
                 }
@@ -928,9 +930,12 @@ void Renderer::Update(float elapsedSeconds) {
             m_pLightManager->GetPublicationRevision(), 1u);
         const auto lightViewRevision = std::uint64_t{0};
         const auto uploads = currentRenderGraph ? m_orgRuntime->Uploads() : nullptr;
+        const bool lightsFailed = m_lightTableRetry->Due(*m_rendererStateRequests,
+            { { br::render::ArtifactKind::LightTable, 0, 0 }, m_lightArtifactRevision, 0 },
+            updateData.publishedRendererState ? updateData.publishedRendererState->lights.revision : 0u, "Light table");
         // Tables posted before there was a graph have no buffers: they are posted again with the first one.
         if (lightSourceRevision != m_lastLightSourceRevision ||
-            lightViewRevision != m_lastLightViewFamilyRevision || (uploads && !m_lightTablesUploaded)) {
+            lightViewRevision != m_lastLightViewFamilyRevision || (uploads && !m_lightTablesUploaded) || lightsFailed) {
             m_lightTablesUploaded = static_cast<bool>(uploads);
             ++m_lightArtifactRevision;
             m_lastLightSourceRevision = lightSourceRevision;
@@ -962,6 +967,8 @@ void Renderer::Update(float elapsedSeconds) {
             for (std::size_t i = 0; i < desiredLights->tableImages.size() && i < strides.size(); ++i) {
                 const auto& image = desiredLights->tableImages[i];
                 const auto count = image ? image->size() / strides[i] : 0;
+                // An unchanged table keeps its version, and one that failed would fail this root too.
+                m_lightTableFamilies[i]->RetireFailed(*m_rendererStateRequests);
                 const auto version = m_lightTableFamilies[i]->PostContentSnapshot(
                     *m_rendererStateRequests, uploads,
                     image ? std::span<const std::byte>(*image) : std::span<const std::byte>{},
@@ -992,8 +999,13 @@ void Renderer::Update(float elapsedSeconds) {
         BT_ZONE_SCOPE("Renderer::Update::CaptureFrameInputs::PoseState");
         const auto poseSourceRevision = (std::max<std::uint64_t>)(
             m_pSkeletonManager->GetActiveInstanceRevision(), 1u);
-        if (poseSourceRevision != m_lastPoseSourceRevision) {
+        const bool posesFailed = m_poseStateRetry->Due(*m_rendererStateRequests,
+            { { br::render::ArtifactKind::PoseState, 0, 0 }, m_poseStateRevision, 0 },
+            updateData.publishedRendererState ? updateData.publishedRendererState->poses.revision : 0u, "Pose state");
+        if (poseSourceRevision != m_lastPoseSourceRevision || posesFailed) {
         m_lastPoseSourceRevision = poseSourceRevision;
+        if (posesFailed) ++m_failedPoseStates;
+        m_poseStateRevision = poseSourceRevision + m_failedPoseStates;
         desiredPoses = std::make_shared<br::render::PoseStateBuildInput>();
         desiredPoses->activeInstanceRevision = poseSourceRevision;
         // The inverse-bind table is the only pose table with a versioned
@@ -1003,6 +1015,7 @@ void Renderer::Update(float elapsedSeconds) {
         if (auto uploads = currentRenderGraph ? m_orgRuntime->Uploads() : nullptr) {
             auto capture = m_pSkeletonManager->CaptureInverseBindGraphState();
             const auto revision = capture.writeSequence;
+            m_poseTableFamilies[0]->RetireFailed(*m_rendererStateRequests);
             const auto version = m_poseTableFamilies[0]->PostCapture(
                 *m_rendererStateRequests, uploads, revision, std::move(capture));
             if (version.revision != 0) poseRequirements.push_back(br::render::Exact(version));
@@ -1022,10 +1035,10 @@ void Renderer::Update(float elapsedSeconds) {
                 desiredPoses->retainedResources.push_back(std::move(resource));
         }
         frameIntents.push_back({
-            { br::render::ArtifactKind::PoseState, 0, 0 }, desiredPoses->activeInstanceRevision,
+            { br::render::ArtifactKind::PoseState, 0, 0 }, m_poseStateRevision,
             std::move(poseRequirements),
             br::render::ArtifactPayload::Make<br::render::PoseStateBuildInput>(desiredPoses),
-            desiredPoses->activeInstanceRevision });
+            m_poseStateRevision });
         }
     }
     if (!frameIntents.empty() && m_rendererStateRequests) {

@@ -13,4 +13,5 @@ std::shared_ptr<const MaterialUsageReservation> StaticMaterialRequestService::Re
 void StaticMaterialRequestService::DecrementMaterialUsageCount(const Material& material) const { Storage(m_materials).DecrementMaterialUsageCount(material); }
 unsigned int StaticMaterialRequestService::AcquireRasterBucket(MaterialRasterFlags flags, unsigned int count) const { return Storage(m_materials).AcquireRasterBucket(flags, count); }
 void StaticMaterialRequestService::ReleaseRasterBucket(MaterialRasterFlags flags) const { Storage(m_materials).ReleaseRasterBucket(flags); }
+unsigned int StaticMaterialRequestService::AcquirePaletteDisplacementRow(const std::vector<std::pair<std::uint32_t, float>>& rowScales) const { return Storage(m_materials).AcquirePaletteDisplacementRow(rowScales); }
 }

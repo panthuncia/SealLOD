@@ -136,7 +136,7 @@ namespace br::render {
                 Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer,
                 Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
                 Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
-                Builtin::CLod::GroupChunks, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
+                Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
                 Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::InverseSkinMatrices);
             // Compiled programs: the program host interface (BrProgramHostInterface.h: the row records, the program tables and

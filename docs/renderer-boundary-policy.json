@@ -113,6 +113,24 @@
       "source": "tests/Regression/oms6_grass_after_interior.cpp",
       "target": "BasicRenderer/BasicRenderer/src/Runtime/StateGraph/AsyncStateGraph.h",
       "reason": "Regression test only: it drives grass publication through the concrete state graph, which the host makes for itself at runtime."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "tests/Regression/terrain8_bootstrap_fallback_sun.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Runtime/Settings/SettingsManager.h",
+      "reason": "Internal test of the renderer host without a renderer: it registers the settings a Scene reads, which the renderer does at start."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "tests/Regression/terrain8_grass_scene_after_clear.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Runtime/StateGraph/AsyncStateGraph.h",
+      "reason": "Internal test of the renderer host without a renderer: it makes the state graph the grass runtime posts to, which the renderer owns."
+    },
+    {
+      "rule": "consumer-private",
+      "source": "BasicRenderer/Plugins/ClusterLOD/tests/Regression/clodraster8_merged_displacement_gpu.cpp",
+      "target": "BasicRenderer/BasicRenderer/src/Integrations/Materials/Programs/BrPaletteDisplacement.h",
+      "reason": "GPU test of merged roots whose palette mixes displaced and flat materials: it needs the displacement bound the renderer writes behind a palette."
     }
   ]
 }

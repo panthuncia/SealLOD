@@ -258,6 +258,9 @@ Transparency's `OitAvboitPersistentState` is the first user. Where it departs fr
   per group; a manifest fragment holds one root address, so one root for all families was simpler and also atomic.
 - `Resolver(family)` is a `PublishedStateResourceResolver` on the family's catalog key: a frame binds what its lease selected.
   The renderer acknowledges each committed state (`Acknowledge`), so superseded backings return to their pools.
+- **A root that fails to build is posted again** without a new post from the module (`RetryFailed`, each frame), with new versions
+  of the families whose own failed. The wait is `StateBuildRetry`'s, 250 ms doubled up to 4 s, as for every other state the
+  renderer posts. A GPU-modified family then starts again from its last intent's contents.
 - **Frames wait for each family's first publication** once it was posted (`Ready`, in the renderer's publication gate),
   so no frame binds a fallback in place of posted contents. The interface's "frames bind an empty buffer until the first
   version" still holds for a family nobody posted to.

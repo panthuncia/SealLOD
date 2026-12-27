@@ -98,7 +98,7 @@ through CLod's `ClodHostEvaluateThroughput`; OP6.3d), which gives the shading ra
 and its three AVBOIT pipelines are ready. See
 [Materials_Cutover.md](Materials_Cutover.md) stage 6.
 
-Programmable coverage (OP6.3b): a masked program whose coverage is class 3 (programmable) and that does not displace gets
+Programmable coverage (OP6.3b): a masked program whose coverage is class 3 (programmable) gets
 coverage buckets the same way, one per geometry key, flagged `MaterialRasterFlagsCoverageProgram` with its slot. The buckets
 compile the program with `BR_MATERIALS_COVERAGE_PROGRAM` (`clodHostRasterMaterial.hlsli`): the rasterizers' coverage hooks run
 its coverage slice (`MaterialsEvaluateCoverageKernel`) on CLod's raster sample, through the program host's raster mode
@@ -208,7 +208,7 @@ update recompiles all shaders. The store also remembers failed builds by their s
 A program pixel's record is allocated by a per-bin prefix sum, not per wave:
 
 - **Words per bin.** A bin of `n` pixels takes `ceil(n / 32)` blocks of 32 records of `BinRecordWords[bin]` words. That is
-  the program's record at its quality tier (`SurfaceFit().recordBytes / 4`). Records come in blocks of 32: record `i` starts at
+  the program's record at its quality tier (`GeneratedProgram::recordBytes / 4`, counted on the generated form). Records come in blocks of 32: record `i` starts at
   `base + (i & ~31) * R + (i & 31)`, and word `k` is 32 words further per `k` (layout 7).
 - **Scan.** `BlockScanCS` and `BlockOffsetsCS` scan the pixel counts and then the record words, in the same dispatches.
   The second level moves the record cursor once: word 0 by the total, word 1 = the start.

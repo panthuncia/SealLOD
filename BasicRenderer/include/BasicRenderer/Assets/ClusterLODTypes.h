@@ -41,6 +41,7 @@ struct ClusterLODAssemblySkeletonData
 	std::vector<uint32_t> windSimulationGroupIndices;
 	std::string windProfileIdentity;
 	DynamicWindMetadata dynamicWindMetadata;
+	SkeletonAnimationData animation;
 
 	bool Empty() const
 	{
@@ -57,6 +58,7 @@ struct ClusterLODAssemblySkeletonData
 		windSimulationGroupIndices.clear();
 		windProfileIdentity.clear();
 		dynamicWindMetadata = {};
+		animation = {};
 	}
 };
 

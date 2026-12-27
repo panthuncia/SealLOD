@@ -24,6 +24,7 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "RenderPasses/Base/PassReturn.h"
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
+#include "Runtime/Publication/StateBuildRetry.h"
 #include <ORGClusterLOD/Runtime/CLodRuntime.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodPagePool.h"
 #include "Interfaces/IResourceProvider.h"
@@ -184,7 +185,7 @@ private:
 	std::mutex m_materialPaletteMutex;
 	std::unordered_map<std::string, uint32_t> m_materialPaletteRows; // palette bytes -> first row
 	std::vector<std::unique_ptr<org::BufferView>> m_materialPaletteViews;
-	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette);
+	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette, uint32_t displacementRow);
 
 	// A dynamic instance's template row, by instance (the store streams its mesh for it).
 	std::unordered_map<const MeshInstance*, uint32_t> m_clodStreamingInstanceIndexByPtr;
@@ -219,8 +220,7 @@ private:
 	std::uint64_t m_geometryBufferStateRevision = 0;
 	std::uint64_t m_geometryBufferFingerprint = 0;
 	br::render::ArtifactVersionHandle m_geometryBufferStateVersion{};
-	std::uint32_t m_failedGeometryBufferStates = 0; // in a row
-	std::chrono::steady_clock::time_point m_geometryBufferRetryAt{};
+	br::render::StateBuildRetry m_geometryBufferRetry;
 	// After the newest state failed to build, drops what failed so that it is posted again. False while the retry waits.
 	bool RetireFailedBufferStateLocked();
 	std::shared_ptr<br::render::CLodResidencyStorageDirectory> m_clodResidencyStorages;

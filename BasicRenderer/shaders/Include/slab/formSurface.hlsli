@@ -188,6 +188,9 @@ void FormSurfaceSetSimple(inout FormSurface s, SlabSurfaceClosure closure)
     s.lit.closures[0] = MaterialsLightingPack(closure);
     // A tree of one closure, for the permutations that light every pixel as one (FormSurfaceIsComplex).
     s.lit.termBare[0] = 1.0f;
+#if SLAB_SURFACE_TRANSMISSION
+    s.lit.viewThrough[0] = 1.0f.xxx;
+#endif
     s.baseMask = 1u;
     s.traced = 0u;
 #else
@@ -300,11 +303,12 @@ bool FormSurfaceLoad(FragmentInfo f, uint header, out FormSurface s)
 
 #if FORM_SURFACE_SUBSURFACE_ANY
 // What light leaving the medium of closure `index` (FormSurfaceSubsurfaceOf) keeps: the closure's area weight and its covers'
-// attenuation toward the view, as the path tracer's transmission lobe. 1 for a simple pixel: weight 1, no cover.
+// attenuation of its diffuse light (MaterialsLightingSubsurfaceThrough), as the path tracer's walk entry. 1 for a simple pixel: weight
+// 1, no cover.
 float3 FormSurfaceSubsurfaceTransfer(FormSurface s, uint index)
 {
-#if FORM_SURFACE_SUBSURFACE && SLAB_SURFACE_TRANSMISSION
-    return MaterialsLightingTransmissionTransfer(s.lit, index);
+#if FORM_SURFACE_SUBSURFACE
+    return MaterialsLightingSubsurfaceThrough(s.lit, index) * MaterialsLightingClosureAt(s.lit, index).weight;
 #else
     return 1.0f.xxx;
 #endif

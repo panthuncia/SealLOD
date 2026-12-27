@@ -259,6 +259,59 @@ std::vector<Measurement> SelectMeasurements(
     return result;
 }
 
+RenderGraphSampler::Result RenderGraphSampler::Take(
+    const Configuration& configuration,
+    std::span<const PassTiming> timings,
+    std::chrono::steady_clock::time_point now,
+    SampleRecord& sample)
+{
+    if (!m_waitingSince) m_waitingSince = now;
+    const auto waiting = [&] {
+        return now - *m_waitingSince > std::chrono::milliseconds(configuration.readinessTimeoutMs)
+            ? Result::TimedOut
+            : Result::Waiting;
+    };
+    const auto find = [&](const PassConfiguration& pass) -> const PassTiming* {
+        const auto found = std::ranges::find(timings, std::string_view(pass.name), &PassTiming::name);
+        return found == timings.end() ? nullptr : &*found;
+    };
+
+    // The newest frame any configured pass has timestamps for. A pass a graph rebuild removed keeps its old name and
+    // serial: an optional pass that is behind is skipped rather than holding up every sample.
+    uint64_t serial = 0;
+    for (const auto& pass : configuration.passes) {
+        if (const auto* timing = find(pass)) serial = (std::max)(serial, timing->serial);
+    }
+    if (serial <= m_lastSerial) return waiting();
+
+    std::vector<Measurement> measurements;
+    std::string rejectionReason;
+    for (const auto& pass : configuration.passes) {
+        const auto* timing = find(pass);
+        if (!timing) {
+            if (pass.required) rejectionReason = "render graph pass not found: " + pass.name;
+            continue;
+        }
+        if (timing->serial != serial) {
+            if (pass.required) return waiting();
+            continue;
+        }
+        for (const auto& metricId : pass.metricIds) {
+            measurements.push_back({ pass.id, metricId, timing->gpuTimeMs });
+        }
+    }
+
+    m_lastSerial = serial;
+    m_waitingSince = now;
+    sample.startFrame = serial;
+    sample.endFrame = serial;
+    sample.capture.success = true;
+    sample.measurements = std::move(measurements);
+    sample.rejectionReason = std::move(rejectionReason);
+    sample.accepted = sample.rejectionReason.empty();
+    return Result::Sampled;
+}
+
 std::vector<Summary> ComputeSummaries(
     const Configuration& configuration,
     const std::vector<SampleRecord>& samples)

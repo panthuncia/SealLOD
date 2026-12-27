@@ -97,7 +97,6 @@ MeshManager::MeshManager() {
 	addStoreResource(org::clod::res::MeshTemplates);
 	addStoreResource(org::clod::res::Frame);
 
-	addStoreResource(org::clod::res::GroupChunks);
 	addStoreResource(org::clod::res::MeshMetadata);
 	addStoreResource(org::clod::res::LevelInfos);
 	addStoreResource(org::clod::res::Groups);
@@ -423,7 +422,7 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 				++templateRowsToAdd;
 			}
 			if (request.palette.size() > 1u) {
-				meshRowsToAdd += request.palette.size(); // Palette rows, unless a root with the same palette shares them.
+				meshRowsToAdd += request.palette.size() + 1u; // Palette rows and the root's displacement record, unless a root with the same palette shares them.
 			}
 		}
 	}
@@ -449,8 +448,11 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 static_assert(sizeof(org::clod::CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
 
 // Palette rows are immutable and keyed by content, so every root with the same materials shares one range. Like
-// static templates themselves, they live as long as the manager.
-uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette) {
+// static templates themselves, they live as long as the manager. One more record follows the palette's: the material row
+// the root's displacement bound is read from (clodDrawMesh.hlsli, CLodTemplateDisplacementMaterial). No cluster draws with it.
+uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& entries, uint32_t displacementRow) {
+	std::vector<org::clod::CLodMaterialPaletteEntry> palette = entries;
+	palette.push_back(MakeMaterialPaletteEntry({ displacementRow, MaterialPaletteRecord(entries.front()).rasterBucketIndex }));
 	std::string key(reinterpret_cast<const char*>(palette.data()), palette.size() * sizeof(org::clod::CLodMaterialPaletteEntry));
 	std::lock_guard lock(m_materialPaletteMutex);
 	if (const auto it = m_materialPaletteRows.find(key); it != m_materialPaletteRows.end()) return it->second;
@@ -542,7 +544,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 				}
 			}
 			if (request.palette.size() > 1u) {
-				row.materialSlotBase = AcquireMaterialPaletteRows(request.palette);
+				row.materialSlotBase = AcquireMaterialPaletteRows(request.palette, request.paletteDisplacementRow);
 				row.materialSlotCount = static_cast<uint32_t>(request.palette.size());
 			} else {
 				row.materialSlotBase = static_cast<uint32_t>(request.mesh->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
@@ -812,18 +814,14 @@ bool MeshManager::RetireFailedBufferStateLocked() {
 		return m_rendererStateRequests->Snapshot(handle.version).readiness;
 	};
 	const auto ended = [&](const br::render::ArtifactVersionHandle& handle) {
-		if (!handle) return false;
-		const auto value = readiness(handle);
-		return value == br::render::ArtifactReadiness::Failed ||
-			value == br::render::ArtifactReadiness::Cancelled ||
-			value == br::render::ArtifactReadiness::Superseded;
+		return handle && br::render::StateBuildRetry::Ended(readiness(handle));
 	};
 	if (!ended(m_geometryBufferStateVersion)) {
-		if (m_failedGeometryBufferStates != 0 && m_geometryBufferStateVersion &&
+		if (m_geometryBufferRetry.Failures() != 0 && m_geometryBufferStateVersion &&
 			br::render::ArtifactReachedMilestone(readiness(m_geometryBufferStateVersion), br::render::ArtifactReadiness::GpuReady)) {
-			m_failedGeometryBufferStates = 0;
+			m_geometryBufferRetry.Succeeded();
 		}
-		return now >= m_geometryBufferRetryAt;
+		return m_geometryBufferRetry.WaitOver(now);
 	}
 
 	// The state may have failed because a version or a gate it depends on did.
@@ -834,12 +832,9 @@ bool MeshManager::RetireFailedBufferStateLocked() {
 		binding.submittedHandle = {};
 	}
 	if (std::erase_if(m_clodResidencyGates, [&](const auto& gate) { return ended(gate.second); }) != 0) ++m_clodResidencyGateRevision;
-	// Doubles up to 4 s: a failure that persists must not cost a full build every frame.
-	const auto delay = std::chrono::milliseconds(250) * (1u << (std::min)(m_failedGeometryBufferStates, 4u));
-	++m_failedGeometryBufferStates;
-	m_geometryBufferRetryAt = now + delay;
+	const auto delay = m_geometryBufferRetry.Failed(now);
 	spdlog::warn("Geometry buffer state revision {} failed to build ({} in a row); building it again in {} ms",
-		m_geometryBufferStateRevision, m_failedGeometryBufferStates, delay.count());
+		m_geometryBufferStateRevision, m_geometryBufferRetry.Failures(), delay.count());
 	// Without a state, scene cuts wait for the next one instead of requiring the failed one.
 	m_geometryBufferStateVersion = {};
 	m_geometryBufferFingerprint = 0;

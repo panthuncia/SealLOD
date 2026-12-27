@@ -222,7 +222,7 @@ namespace br::render {
 			org::modules::ModulePipeline pipeline;
 		};
 		std::array<GeometryVariant, 2> geometryVariants{ { { kMaterialProgramReyesPatchGeometry }, { kMaterialProgramVoxelGeometry } } };
-		uint32_t DisplacementCase() const { return rt->displacementCase; } // stage 4c2; 0: no displacement output
+		uint32_t DisplacementCase() const { return rt->displacementCase; } // stage 4c2; 0: no displacement output, or masked
 		uint32_t CoverageCase() const { return rt->coverageCase; }         // OP6.3c; 0: no programmable coverage
 		// Forward/AVBOIT (stages 6 and 6c): a blended program's forward buckets, one per geometry key (the skinned bit), their raster
 		// flags and AVBOIT pipelines.
@@ -254,7 +254,7 @@ namespace br::render {
 			}
 		};
 		struct Coverage {
-			bool eligible = false;                 // masked, programmable coverage, no displacement, a slot in the raster flags
+			bool eligible = false;                 // masked, programmable coverage, a slot in the raster flags
 			std::array<CoverageBucket, 2> buckets; // without and with MaterialRasterFlagsSkinned
 		} coverage;
 		// Ray-traced reflections (stage 7): the ray hit variant, requested at the first commit; live once built.
@@ -475,9 +475,8 @@ namespace br::render {
 		return sample;
 	}
 
-	bool BrMaterialProgramHasCoverageBuckets(const org::materials::graph::Program& program, uint32_t displacementCase) {
-		return program.alphaMode == org::materials::graph::AlphaMode::Mask && program.coverage.cls == org::materials::graph::CoverageClass::Programmable &&
-			displacementCase == 0u;
+	bool BrMaterialProgramHasCoverageBuckets(const org::materials::graph::Program& program) {
+		return program.alphaMode == org::materials::graph::AlphaMode::Mask && program.coverage.cls == org::materials::graph::CoverageClass::Programmable;
 	}
 
 	uint32_t RegisterBrMaterialCoveragePrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines,
@@ -833,7 +832,7 @@ namespace br::render {
 		m_dirty = true;
 		spdlog::info("Material programs: '{}' bound to {} material row(s), program {} ({} record words, {} closures after the fit)",
 			binding.material, materialRows.size(), programIndex, m_programs[programIndex]->rt->recordWords,
-			binding.program->SurfaceFit().plan.after.closures);
+			m_programs[programIndex]->rt->closures);
 		return {};
 	}
 
@@ -899,7 +898,7 @@ namespace br::render {
 		}
 		// Programmable coverage (OP6.3b): a masked program whose coverage is class 3 tests it in buckets of its own, keyed by its
 		// slot and the skinned bit, in every raster.
-		program->coverage.eligible = BrMaterialProgramHasCoverageBuckets(*binding.program, program->DisplacementCase()) &&
+		program->coverage.eligible = BrMaterialProgramHasCoverageBuckets(*binding.program) &&
 			programIndex + 1u <= kMaterialRasterMaxForwardProgramSlot;
 		if (program->coverage.eligible) {
 			for (uint32_t skinned = 0; skinned < 2u; ++skinned) {
@@ -915,7 +914,8 @@ namespace br::render {
 		{
 			const org::materials::graph::Program& compiled = *binding.program;
 			const auto* covers = compiled.alphaMode != org::materials::graph::AlphaMode::Opaque ? compiled.FindSlice("coverage") : nullptr;
-			for (const auto* slice : { covers, compiled.FindSlice("displacement") }) {
+			const auto* displaces = program->DisplacementCase() != 0u ? compiled.FindSlice("displacement") : nullptr;
+			for (const auto* slice : { covers, displaces }) {
 				if (!slice || !slice->present) continue;
 				program->shape.timed |= slice->ReadsTime();
 				for (const std::string& name : slice->dynamicValues) {
@@ -1139,6 +1139,11 @@ namespace br::render {
 			m_materialRows.erase(row);
 			if (m_composeMaterials.contains(materialID)) m_dirty = true;
 		}
+	}
+
+	void BrMaterialProgramTable::SetPaletteDisplacementRow(uint32_t materialRow, PaletteRowScales rowScales) {
+		m_paletteDisplacementRows.insert_or_assign(materialRow, std::move(rowScales));
+		m_dirty = true;
 	}
 
 	BrMaterialProgramTable::Stats BrMaterialProgramTable::GetStats() const {
@@ -2108,6 +2113,7 @@ namespace br::render {
 			if (const auto row = m_materialRows.find(material); row != m_materialRows.end()) composeRows.push_back(row->second);
 		}
 		for (const uint32_t row : composeRows) recordCount = std::max<size_t>(recordCount, size_t{ row } + 1u);
+		for (const auto& [row, rowScales] : m_paletteDisplacementRows) recordCount = std::max<size_t>(recordCount, size_t{ row } + 1u);
 		std::vector<RowRecord> records(recordCount);
 		// The compose word (OP7.6): an object drawing the row opted into a Field source, so its pixels list for the compose pass.
 		for (const uint32_t row : composeRows) records[row].compose = 1u;
@@ -2123,6 +2129,8 @@ namespace br::render {
 			}
 			if (row < proxies.size()) record.proxyRow = proxies[row];
 		}
+		for (const auto& [row, rowScales] : m_paletteDisplacementRows)
+			records[row].displacement = LargestDisplacement(std::span<const DisplacementEntry>(displacement), rowScales);
 		// The runtime's storage, the record words and the table's families, in one group post (the module's).
 		GiveDynamicValues();
 		::org::materials::ProgramStorage storage;

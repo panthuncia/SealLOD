@@ -824,6 +824,19 @@ static bool HasMultipleAuthoredTimeSamples(const UsdAttribute& attr)
 	return timeSamples.size() > 1;
 }
 
+// One entry per face of the mesh, 1 for the faces the subsets hold.
+static std::vector<uint8_t> FacesOfSubsets(const std::vector<UsdGeomSubset>& subsets, size_t faceCount)
+{
+	std::vector<uint8_t> faces(faceCount, 0);
+	for (const UsdGeomSubset& subset : subsets) {
+		VtArray<int> subsetFaceIndices;
+		subset.GetIndicesAttr().Get(&subsetFaceIndices);
+		for (int face : subsetFaceIndices)
+			if (face >= 0 && static_cast<size_t>(face) < faces.size()) faces[face] = 1;
+	}
+	return faces;
+}
+
 // LoadGeom
 // Extracts raw vertex + index arrays from a UsdGeomMesh (optionally
 // limited to one or more subsets).  Handles face-varying expansion, optional
@@ -910,13 +923,12 @@ static void LoadGeom(
 		+ sizeof(uint32_t) * kMaxSkinInfluences + sizeof(float) * kMaxSkinInfluences;
 
 	// subset face mask
-	std::vector<uint8_t> useFace(faceVertCounts.size(), 0);
-	const bool limitToSubsetFaces = !subsets.empty();
-	for (const UsdGeomSubset& subset : subsets) {
-		VtArray<int> subsetFaceIndices;
-		subset.GetIndicesAttr().Get(&subsetFaceIndices);
-		for (int fi : subsetFaceIndices)
-			if (fi >= 0 && (size_t)fi < useFace.size()) useFace[fi] = 1;
+	std::vector<uint8_t> useFace = FacesOfSubsets(
+		options.unassignedFacesOnly ? UsdShadeMaterialBindingAPI(mesh).GetMaterialBindSubsets() : subsets,
+		faceVertCounts.size());
+	const bool limitToSubsetFaces = !subsets.empty() || options.unassignedFacesOnly;
+	if (options.unassignedFacesOnly) {
+		for (uint8_t& use : useFace) use ^= 1u;
 	}
 
 	std::string primName = mesh.GetPrim().GetName().GetString();
@@ -1758,6 +1770,29 @@ bool IsDrawnPurpose(const UsdPrim& prim)
 	return purpose != UsdGeomTokens->proxy && purpose != UsdGeomTokens->guide;
 }
 
+bool HasReadablePoints(const UsdGeomMesh& mesh, UsdTimeCode geomTimeCode)
+{
+	VtArray<GfVec3f> points;
+	return mesh.GetPointsAttr().Get(&points, geomTimeCode) && !points.empty();
+}
+
+bool HasUnassignedFaces(const UsdGeomMesh& mesh, const std::vector<UsdGeomSubset>& materialSubsets, UsdTimeCode geomTimeCode)
+{
+	VtArray<int> faceVertexCounts, holeIndices;
+	if (materialSubsets.empty() || !mesh.GetFaceVertexCountsAttr().Get(&faceVertexCounts, geomTimeCode)) {
+		return false;
+	}
+	std::vector<uint8_t> notNeeded = FacesOfSubsets(materialSubsets, faceVertexCounts.size());
+	mesh.GetHoleIndicesAttr().Get(&holeIndices, geomTimeCode);
+	for (int face : holeIndices) {
+		if (face >= 0 && static_cast<size_t>(face) < notNeeded.size()) notNeeded[face] = 1;
+	}
+	for (size_t face = 0; face < notNeeded.size(); ++face) {
+		if (!notNeeded[face] && faceVertexCounts[face] >= 3) return true;
+	}
+	return false;
+}
+
 static std::optional<UsdSkelSkinningQuery> BuildSkinningQuery(const UsdGeomMesh& mesh, const UsdSkelSkeleton& skel)
 {
 	UsdSkelBindingAPI bindAPI(mesh.GetPrim());
@@ -1799,7 +1834,7 @@ std::optional<UsdSkelSkinningQuery> GetSkinningQuery(
 	auto skinQ = BuildSkinningQuery(mesh, skel);
 	if (skinQ) {
 		if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-			skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+			skelCache.Populate(skelRoot, UsdTraverseInstanceProxies());
 	}
 	return skinQ;
 }
@@ -1835,6 +1870,9 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	auto cacheIdentity = org::clod::CLodCacheLoader::BuildIdentity(mesh, stage, subsetName, geomTimeCode, sourceIdentifierOverride);
 	if (subsets.size() > 1u) {
 		cacheIdentity.sourceIdentifier += "#combined_usd_subsets=" + std::to_string(subsets.size());
+	}
+	if (options.unassignedFacesOnly) {
+		cacheIdentity.sourceIdentifier += "#usd_faces_outside_subsets=1";
 	}
 	if (tessellationFactor > 1u) {
 		cacheIdentity.sourceIdentifier += "#usd_tessellation_factor=" + std::to_string(tessellationFactor);
@@ -1968,6 +2006,9 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	LoadGeom(rawData, skinningData, vertexSize, skinningVertexSize,
 		indices, vertexFlags, uvSets, mesh, subsets, geomTimeCode, metersPerUnit, requiredUvSetNames,
 		skinQ, skelJointOrderRaw, skelJointOrderMapped, options, builderSettings.smoothSourceNormals);
+	if (vertexSize == 0u) {
+		throw std::runtime_error("USD mesh '" + mesh.GetPrim().GetPath().GetString() + "' has no readable points; callers skip such meshes");
+	}
 	TessellateExtractedTriangles(
 		rawData,
 		skinningData,
@@ -2242,13 +2283,14 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	std::vector<UsdGeomPointInstancer> pointInstancers;
 	std::vector<SdfPath> prototypeRoots;
 	std::set<std::string> prototypeRootStrings;
-	auto primRange = UsdPrimRange(stage->GetPseudoRoot());
+	auto primRange = UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
 	for (auto primIt = primRange.begin(); primIt != primRange.end(); ++primIt) {
 		UsdGeomPointInstancer pointInstancer(*primIt);
 		if (!pointInstancer) {
 			continue;
 		}
-		if (IsDrawnPurpose(*primIt)) {
+		// The prototypes of an instancer that is not drawn are still prototypes, not meshes of the stage.
+		if (IsDrawnPurpose(*primIt) && pointInstancer.ComputeVisibility(geomTimeCode) != UsdGeomTokens->invisible) {
 			pointInstancers.push_back(pointInstancer);
 		}
 		SdfPathVector targets;
@@ -2262,7 +2304,7 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	}
 
 	UsdGeomXformCache xformCache(geomTimeCode);
-	auto rootRange = UsdPrimRange(stage->GetPseudoRoot());
+	auto rootRange = UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
 	for (auto primIt = rootRange.begin(); primIt != rootRange.end(); ++primIt) {
 		UsdGeomMesh mesh(*primIt);
 		const bool underPrototype = mesh && std::any_of(
@@ -2276,7 +2318,7 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 			imageable && imageable.ComputeVisibility(geomTimeCode) == UsdGeomTokens->invisible) {
 			continue;
 		}
-		if (!IsDrawnPurpose(mesh.GetPrim())) {
+		if (!IsDrawnPurpose(mesh.GetPrim()) || !HasReadablePoints(mesh, geomTimeCode)) {
 			continue;
 		}
 		instances.push_back({ mesh, xformCache.GetLocalToWorldTransform(GetPlacementPrim(mesh)), {} });
@@ -2320,6 +2362,8 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 			continue;
 		}
 
+		// The instance transforms are in the instancer's space.
+		const GfMatrix4d instancerToWorld = xformCache.GetLocalToWorldTransform(pointInstancer.GetPrim());
 		const size_t emittedCount = std::min(protoIndices.size(), instanceTransforms.size());
 		for (size_t prototypeIndex = 0; prototypeIndex < prototypeTargets.size(); ++prototypeIndex) {
 			const UsdPrim prototypeRoot = stage->GetPrimAtPath(prototypeTargets[prototypeIndex]);
@@ -2336,7 +2380,7 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 						return;
 					}
 				}
-				if (UsdGeomMesh mesh(prim); mesh && IsDrawnPurpose(prim)) {
+				if (UsdGeomMesh mesh(prim); mesh && IsDrawnPurpose(prim) && HasReadablePoints(mesh, geomTimeCode)) {
 					// A skeleton outside the prototype is not instanced with it.
 					UsdPrim placement = GetPlacementPrim(mesh);
 					if (!placement.GetPath().HasPrefix(prototypeRoot.GetPath())) {
@@ -2359,7 +2403,7 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 				for (const auto& [mesh, prototypeLocal] : prototypeMeshes) {
 					instances.push_back({
 						mesh,
-						prototypeLocal * instanceTransforms[instanceIndex],
+						prototypeLocal * instanceTransforms[instanceIndex] * instancerToWorld,
 						instanceIndex < assemblyBindJoints.size()
 							? assemblyBindJoints[instanceIndex].GetString()
 							: std::string{} });
@@ -2508,7 +2552,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 {
 	std::vector<UsdGeomPointInstancer> pointInstancers;
 
-	auto primRange = UsdPrimRange(stage->GetPseudoRoot());
+	auto primRange = UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
 	for (auto primIt = primRange.begin(); primIt != primRange.end(); ++primIt) {
 		UsdGeomPointInstancer pointInstancer(*primIt);
 		if (!pointInstancer) {
@@ -2752,17 +2796,22 @@ StageExtractionResult ExtractAllFromStage(
 		std::vector<UsdGeomSubset> subsets;
 		std::string primPath;
 		bool doubleSided = false;
+		bool unassignedFaces = false;
 	};
 
 	size_t totalPrims = 0;
 	std::vector<MeshWorkItem> meshWorkItems;
 	const UsdTimeCode geomTimeCode = GetUsdGeometrySampleTime(stage);
-	auto primRange = UsdPrimRange(stage->GetPseudoRoot());
+	auto primRange = UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
 	for (auto primIt = primRange.begin(); primIt != primRange.end(); ++primIt) {
 		++totalPrims;
 		UsdGeomMesh mesh(*primIt);
 		if (!mesh || !IsDrawnPurpose(*primIt))
 			continue;
+		if (!HasReadablePoints(mesh, geomTimeCode)) {
+			spdlog::warn("  Skipping mesh '{}': it has no readable points.", primIt->GetPath().GetString());
+			continue;
+		}
 
 		bool doubleSided = false;
 		UsdGeomGprim gprim(mesh.GetPrim());
@@ -2779,7 +2828,7 @@ StageExtractionResult ExtractAllFromStage(
 			UsdSkelSkeleton skel = bindAPI.GetInheritedSkeleton();
 			if (skel) {
 				if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-					skelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+					skelCache.Populate(skelRoot, UsdTraverseInstanceProxies());
 				auto skelQuery = skelCache.GetSkelQuery(skel);
 				skelJointOrderRaw = skelQuery.GetJointOrder();
 
@@ -2796,6 +2845,7 @@ StageExtractionResult ExtractAllFromStage(
 		auto subsets = bindAPI.GetMaterialBindSubsets();
 		spdlog::info("    {} material subset(s) for mesh '{}'",
 			subsets.size(), mesh.GetPrim().GetPath().GetString());
+		const bool unassignedFaces = HasUnassignedFaces(mesh, subsets, geomTimeCode);
 
 		meshWorkItems.push_back(MeshWorkItem{
 			.mesh = mesh,
@@ -2804,7 +2854,8 @@ StageExtractionResult ExtractAllFromStage(
 			.skelJointOrderMapped = std::move(skelJointOrderMapped),
 			.subsets = std::move(subsets),
 			.primPath = mesh.GetPrim().GetPath().GetString(),
-			.doubleSided = doubleSided
+			.doubleSided = doubleSided,
+			.unassignedFaces = unassignedFaces
 			});
 	}
 
@@ -2832,40 +2883,39 @@ StageExtractionResult ExtractAllFromStage(
 		const MeshWorkItem& workItem = meshWorkItems[meshIndex];
 		spdlog::info("  Found mesh #{}: '{}'", meshIndex + 1, workItem.primPath);
 
-		if (workItem.subsets.empty()) {
-			UsdShadeMaterialBindingAPI bindAPI(workItem.mesh);
-			const UsdShadeMaterial material = bindAPI.ComputeBoundMaterial();
-			MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, std::nullopt, stage, geomTimeCode, metersPerUnit,
+		// Without a subset, the whole mesh or the faces outside its subsets: they have the mesh's own material.
+		const auto extract = [&](const std::optional<UsdGeomSubset>& subset, const ExtractOptions& partOptions) {
+			const UsdShadeMaterial material = subset
+				? UsdShadeMaterialBindingAPI(*subset).ComputeBoundMaterial()
+				: UsdShadeMaterialBindingAPI(workItem.mesh).ComputeBoundMaterial();
+			MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, subset, stage, geomTimeCode, metersPerUnit,
 				requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
-				workItem.doubleSided || ShouldForceDoubleSidedByName(material, std::nullopt, options),
-				sourceIdentifier, tessellationFactor, options);
+				workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, partOptions),
+				sourceIdentifier, tessellationFactor, partOptions);
 			submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
 			submesh.cachedMaterial = USDMaterialCache::ExtractMaterialDescription(material);
 			ApplyCachedBrniflyMetadata(submesh.cachedMaterial, material, workItem.mesh);
 			submesh.cachedMaterial.forceDoubleSided = submesh.forceDoubleSidedPreview;
 			std::lock_guard lock(resultMutex);
 			result.submeshes.push_back(std::move(submesh));
+		};
+		if (workItem.subsets.empty()) {
+			extract(std::nullopt, options);
 		}
 		else {
 			TaskSchedulerManager::GetInstance().ParallelFor("USDGeometryExtractor::PreprocessSubsets", workItem.subsets.size(), [&](size_t subsetIndex) {
-				const UsdGeomSubset& subset = workItem.subsets[subsetIndex];
-				const UsdShadeMaterial material = UsdShadeMaterialBindingAPI(subset).ComputeBoundMaterial();
-				MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, std::make_optional(workItem.subsets[subsetIndex]), stage, geomTimeCode, metersPerUnit,
-					requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
-					workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, options),
-					sourceIdentifier, tessellationFactor, options);
-				submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
-				submesh.cachedMaterial = USDMaterialCache::ExtractMaterialDescription(material);
-				ApplyCachedBrniflyMetadata(submesh.cachedMaterial, material, workItem.mesh);
-				submesh.cachedMaterial.forceDoubleSided = submesh.forceDoubleSidedPreview;
-				std::lock_guard lock(resultMutex);
-				result.submeshes.push_back(std::move(submesh));
+				extract(workItem.subsets[subsetIndex], options);
 				});
+			if (workItem.unassignedFaces) {
+				ExtractOptions unassignedOptions = options;
+				unassignedOptions.unassignedFacesOnly = true;
+				extract(std::nullopt, unassignedOptions);
+			}
 		}
 		});
 
 	for (const MeshWorkItem& workItem : meshWorkItems) {
-		result.submeshesProcessed += workItem.subsets.empty() ? 1 : workItem.subsets.size();
+		result.submeshesProcessed += workItem.subsets.empty() ? 1 : workItem.subsets.size() + (workItem.unassignedFaces ? 1 : 0);
 	}
 	result.cachesBuilt = static_cast<size_t>(std::count_if(
 		result.submeshes.begin(),

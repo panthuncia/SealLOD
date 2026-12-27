@@ -65,6 +65,8 @@ struct ExtractOptions {
 	bool buildWholeAssetAssemblyCaches = false;
 	bool importSkinningAsRigidBindPose = false;
 	bool enableDoubleSidedNameHeuristic = true;
+	// Extract the faces that no materialBind subset of the mesh holds; they keep the mesh's own material. Goes with no subsets.
+	bool unassignedFacesOnly = false;
 };
 
 void ResetBenchmarkStats();
@@ -105,6 +107,15 @@ MeshPreprocessResult ExtractSubMeshGroup(
 // Whether a mesh prim is drawn by its computed purpose: default and render are, proxies (stand-ins for viewports) and guides
 // are not. A prim's purpose says nothing about its children, which may state their own.
 bool IsDrawnPurpose(const pxr::UsdPrim& prim);
+
+// Whether a mesh has points at the time. One without (an override of a missing reference, say) has nothing to draw.
+bool HasReadablePoints(const pxr::UsdGeomMesh& mesh, pxr::UsdTimeCode geomTimeCode);
+
+// Whether a mesh with materialBind subsets has drawn faces in none of them (ExtractOptions::unassignedFacesOnly).
+bool HasUnassignedFaces(
+	const pxr::UsdGeomMesh& mesh,
+	const std::vector<pxr::UsdGeomSubset>& materialSubsets,
+	pxr::UsdTimeCode geomTimeCode);
 
 // The prim whose local-to-world transform places a mesh's extracted vertices: the skeleton of a skinned mesh, whose vertices are
 // extracted in skeleton space (UsdSkel: geomBindTransform applied, the mesh's own transform ignored), else the mesh.

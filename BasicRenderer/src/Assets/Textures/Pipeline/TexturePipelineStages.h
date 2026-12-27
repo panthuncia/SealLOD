@@ -37,6 +37,12 @@ namespace br::textures
 	std::shared_ptr<TextureSourceData> ShapeSourceForTopMip(
 		const std::shared_ptr<TextureSourceData>& data, std::uint32_t topMip);
 
+	// Whether a format holds colour values that no sRGB format of the same layout can state: 8-bit gray, 16-bit integers.
+	bool LacksSrgbFormat(rhi::Format format);
+	// Stores sRGB-encoded values of such a format as RGBA8 sRGB, unchanged. Left as they are, a later step takes them for linear
+	// and encodes them again. Data of any other format is not touched.
+	void StoreInSrgbFormat(TextureSourceData& data);
+
 	// A request's ITextureMipProvider, or null for any other source.
 	std::shared_ptr<ITextureMipProvider> ProvidedTextureMipProvider(const TextureRequest& request);
 	// The full shape of a provided Processed texture its processing would leave as it is, its format as the request

@@ -295,6 +295,11 @@ void Skeleton::AddAnimation(const std::shared_ptr<Animation>& animation)
         return;
     }
 
+    // Groups that name no simulated joint say nothing about wind, and a skeleton with groups is posed by the wind, not by its animations.
+    if (std::ranges::all_of(base->m_windSimulationGroupIndices, [](uint32_t group) { return group == 0xFFFFFFFFu; })) {
+        base->m_windSimulationGroupIndices.clear();
+    }
+
     base->animations.push_back(animation);
     base->animationsByName[animation->name] = animation;
     base->m_animationConservativeBoundsScales.push_back(ComputeAnimationConservativeBoundsScale_(*animation));

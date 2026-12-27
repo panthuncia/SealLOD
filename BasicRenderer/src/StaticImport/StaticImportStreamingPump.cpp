@@ -17,6 +17,7 @@
 #include "StaticImport/StaticImportStreamingPump.h"
 // ComposeDirectStaticRasterFlags.
 #include <BasicRenderer/StaticImport/Advanced/StaticImportPreparation.h>
+#include <ORGClusterLOD/CLodMeshAsset.h>
 
 namespace br::staticimport
 {
@@ -293,6 +294,7 @@ namespace br::staticimport
 						request.mesh->SetRasterBucketIndex(rasterBucketIndex);
 					}
 					std::vector<org::clod::CLodMaterialPaletteEntry> palette;
+					std::uint32_t paletteDisplacementRow = 0;
 					const auto& paletteMaterials = request.mesh->GetMaterialPalette();
 					if (paletteMaterials.size() > 1u) {
 						BT_ZONE_SCOPE("SARP::LiveSceneBridge::DrainTemplateRequests::PrepareTemplateRows::Palette");
@@ -308,17 +310,25 @@ namespace br::staticimport
 							continue;
 						}
 						palette.reserve(paletteMaterials.size());
+						// The root's bounds hold the largest displacement among its materials.
+						std::vector<std::pair<std::uint32_t, float>> displacing;
+						const auto& slotScales = request.mesh->GetCLodAsset()->MaterialSlotScales();
 						for (std::size_t entry = 0; entry < paletteMaterials.size(); ++entry) {
 							const auto& paletteMaterial = *paletteMaterials[entry];
 							palette.push_back(MakeMaterialPaletteEntry({ request.paletteMaterialDataIndices[entry],
 								materialManager->AcquireRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, paletteMaterial)) }));
+							if ((paletteMaterial.Technique().rasterFlags & MaterialRasterFlagsGeometricDisplacement) != 0u) {
+								displacing.emplace_back(request.paletteMaterialDataIndices[entry], entry < slotScales.size() ? slotScales[entry] : 1.0f);
+							}
 						}
+						paletteDisplacementRow = displacing.empty() ? request.paletteMaterialDataIndices.front()
+							: materialManager->AcquirePaletteDisplacementRow(displacing);
 					}
 					keys.push_back(request.key);
 					meshes.push_back(request.mesh);
 					materials.push_back(request.material);
 					templateSourceRequests.push_back(request);
-					templateRequests.push_back({ request.mesh, request.material, std::move(palette) });
+					templateRequests.push_back({ request.mesh, request.material, std::move(palette), paletteDisplacementRow });
 				}
 				BT_PLOT("SARP.StaticImportService.TemplateMissingMeshBuffer", static_cast<int64_t>(missingMeshBuffer));
 				BT_PLOT("SARP.StaticImportService.TemplateMissingMaterialHeightTexture", static_cast<int64_t>(missingMaterialHeightTexture));

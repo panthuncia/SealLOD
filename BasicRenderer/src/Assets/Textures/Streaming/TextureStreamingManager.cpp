@@ -1739,10 +1739,33 @@ void TextureStreamingManager::QueueBindingChanged(TextureAsset& texture, std::sh
 	FinishBindingMailboxRequest(streamingTextureID, change.texture);
 }
 
+void TextureStreamingManager::ObserveTextureImageTableOutcome()
+{
+	const int outcome = m_textureImageTableOutcome.exchange(0, std::memory_order_acq_rel);
+	if (outcome == 1) m_textureImageTableRetry.Succeeded();
+	if (outcome != 2) return;
+	m_textureImageTableDirty = true;
+	const auto failedEpoch = m_textureImageTableHandle.version.revision;
+	// The failed epoch stays failed. When no row was written since, a commit that writes nothing gives the same rows the next one.
+	if (m_textureImageTableEpoch == failedEpoch) {
+		const auto desired = m_textureImageTableJournal.CaptureDesired();
+		m_textureImageTableEpoch = m_textureImageTableJournal.Commit({}, desired.elementCount, desired.capacity);
+	}
+	const auto delay = m_textureImageTableRetry.Failed(std::chrono::steady_clock::now());
+	spdlog::warn("TextureStreamingManager: image table epoch {} failed ({} in a row); building it again in {} ms",
+		failedEpoch, m_textureImageTableRetry.Failures(), delay.count());
+	if (m_workerQuit.load(std::memory_order_acquire) || !m_taskScope.Valid()) return;
+	(void)TaskSchedulerManager::GetInstance().ScheduleAfter(m_taskScope, delay, TaskLane::Streaming, TaskDomain::TextureControl,
+		"TextureStreamingManager::RetryImageTable",
+		[this](const br::TaskContext& context) { if (!context.StopRequested()) ScheduleDrain(); });
+}
+
 void TextureStreamingManager::PublishTextureImageTable()
 {
+	if (!m_textureImageTableBuildInFlight.load(std::memory_order_acquire)) ObserveTextureImageTableOutcome();
 	if (!m_textureImageTableDirty || !m_rendererStateRequests || !m_uploadService ||
-		!m_textureImageTableFamily || m_textureImageTableEpoch == 0) return;
+		!m_textureImageTableFamily || m_textureImageTableEpoch == 0 ||
+		!m_textureImageTableRetry.WaitOver(std::chrono::steady_clock::now())) return;
 	if (m_textureImageTableHandle) {
 		// The previous root's awaiter clears this flag at UploadSubmitted (or on
 		// failure) and re-schedules the drain, so no graph query is needed here.
@@ -1792,6 +1815,7 @@ void TextureStreamingManager::PublishTextureImageTable()
 			br::render::ArtifactReadiness::UploadSubmitted,
 			TaskLane::Streaming, TaskDomain::TextureControl,
 			[this](const br::render::ArtifactSnapshot&) {
+				m_textureImageTableOutcome.store(1, std::memory_order_release);
 				m_textureImageTableBuildInFlight.store(false, std::memory_order_release);
 				// A coalesced successor may be waiting; let the drain publish it.
 				ScheduleDrain();
@@ -1800,8 +1824,8 @@ void TextureStreamingManager::PublishTextureImageTable()
 				// A refused or failed root must clear the in-flight flag too,
 				// otherwise no later epoch is ever submitted. Its gates wait for
 				// the successor root, which also contains their rows.
+				m_textureImageTableOutcome.store(2, std::memory_order_release);
 				m_textureImageTableBuildInFlight.store(false, std::memory_order_release);
-				m_textureImageTableDirty = true;
 				spdlog::warn("TextureStreamingManager: image table epoch terminated: {}",
 					termination.error);
 				basic_telemetry::AddCounter("SARP.TextureStreaming.ImageTableEpochTerminated");

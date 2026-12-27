@@ -18,7 +18,7 @@
 namespace {
 
 constexpr auto kMagic = SKELETON_ARTIFACT_MAGIC;
-constexpr std::size_t kArtifactSectionCount = 13u;
+constexpr std::size_t kArtifactSectionCount = 14u;
 
 struct ArtifactHeader
 {

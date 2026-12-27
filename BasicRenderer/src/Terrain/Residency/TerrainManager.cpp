@@ -1156,17 +1156,26 @@ void TerrainManager::RequestGraphState()
 
 void TerrainManager::ProcessPendingUpdates()
 {
-	if (m_terrainGraphRequestPending && m_terrainGraphOutcome &&
-		m_terrainGraphOutcome->load(std::memory_order_acquire) == 2) {
+	const auto now = std::chrono::steady_clock::now();
+	const int outcome = m_terrainGraphOutcome ? m_terrainGraphOutcome->load(std::memory_order_acquire) : 0;
+	if (outcome == 1) m_terrainStateRetry.Succeeded();
+	if (m_terrainGraphRequestPending && outcome == 2) {
 		m_terrainGraphOutcome.reset();
 		m_terrainGraphRequestPending = false;
 		m_terrainGraphDirty = true;
+		// A buffer version that failed stays failed: the next state's have new revisions.
+		++m_terrainRowsRevision;
+		if (m_bufferFamilies[1] && m_rendererStateRequests)
+			m_bufferFamilies[1]->RetireFailed(*static_cast<br::render::RendererStateRequestService*>(m_rendererStateRequests));
+		const auto delay = m_terrainStateRetry.Failed(now);
+		spdlog::warn("TerrainManager: state revision {} failed ({} in a row); building it again in {} ms", m_terrainStateRevision,
+			m_terrainStateRetry.Failures(), delay.count());
 	}
 	// Row and texture-binding updates may arrive while an earlier terrain root is
 	// still building. Do not let that pending root suppress its successor: the
 	// graph coalesces revisions, whereas waiting for activation can deadlock on a
 	// root whose exact buffer snapshot has already been superseded.
-	if (m_terrainGraphDirty) {
+	if (m_terrainGraphDirty && m_terrainStateRetry.WaitOver(now)) {
 		RequestGraphState();
 	}
 }

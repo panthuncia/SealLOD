@@ -31,7 +31,6 @@ namespace br::render {
 	X(org::clod::res::MeshTemplates, Builtin::PerMeshInstanceBuffer) \
 	X(org::clod::res::Frame, kBrCLodFrameResource) \
 	X(org::clod::res::Groups, Builtin::CLod::Groups) \
-	X(org::clod::res::GroupChunks, Builtin::CLod::GroupChunks) \
 	X(org::clod::res::GroupPageMap, Builtin::CLod::GroupPageMap) \
 	X(org::clod::res::Segments, Builtin::CLod::Segments) \
 	X(org::clod::res::MeshMetadata, Builtin::CLod::MeshMetadata) \

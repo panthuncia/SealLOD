@@ -75,6 +75,7 @@
 #include "Runtime/Scheduling/TbbTaskService.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Runtime/Publication/StateBuildRetry.h"
 #include "Scene/Ingestion/SceneRetirementQueue.h"
 #include "Camera/Lens/LensManager.h"
 #include "Camera/Lens/GhostFlareManager.h"
@@ -342,6 +343,7 @@ void Renderer::Cleanup() {
     m_lightGridAttached.reset();
     m_lastLightSourceRevision = 0;
     m_lastPoseSourceRevision = 0;
+    m_poseStateRevision = 0;
     m_lightTablesUploaded = false;
     m_backbufferResources.clear();
     renderTargets.clear();
@@ -980,6 +982,8 @@ void Renderer::Initialize(
     m_poseTableFamilies[0] = makeFrameTableFamily(120, "PoseInverseBindTable", poseStrides[0],
         br::render::PublishedFragmentKind::Poses, poseVariants[0]);
     m_pSkeletonManager->SetInverseBindBackingPool(m_poseTableFamilies[0]->Configuration().pool);
+    m_lightTableRetry = std::make_unique<br::render::StateBuildRetry>();
+    m_poseStateRetry = std::make_unique<br::render::StateBuildRetry>();
     m_pTextureFactory = TextureFactory::CreateUnique(m_orgRuntime->Uploads());
     m_textureJobs = std::make_unique<br::render::TextureJobGraph>(m_orgRuntime, *m_pTextureFactory, m_numFramesInFlight);
     m_pTextureFactory->SetJobUploadService(m_textureJobs->Uploads());
@@ -998,6 +1002,14 @@ void Renderer::Initialize(
     // Only after an environment's first launch: later ones load the BC6H cache before the graph is built.
     m_pEnvironmentManager->SetPrefilteredCubemapReplacedFn([this](const Environment* environment) {
         if (m_currentEnvironment && m_currentEnvironment.get() == environment) RequestGraphRebuild("environment prefiltered cubemap replaced");
+    });
+    // A graph built while the environment loaded registered the blank cubemaps. The passes that sample by index follow the
+    // environment's entry; screen-space reflections alone hand the registered cubemap to their SDK.
+    m_pEnvironmentManager->SetEnvironmentLoadedFn([this](const Environment* environment) {
+        if (m_screenSpaceReflections && m_currentEnvironment.get() == environment &&
+            !m_pipelineRecipe.Bindings().Contains(Builtin::Environment::CurrentPrefilteredCubemap)) {
+            RequestGraphRebuild("environment loaded, for screen-space reflections", br::render::HostEpochMaskOf({ br::render::kShadingEpoch }));
+        }
     });
     if (m_frameHost) {
         m_pTextureFactory->SetReadbackService(m_readbackCaptures);

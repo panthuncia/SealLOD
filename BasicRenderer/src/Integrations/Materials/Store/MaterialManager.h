@@ -2,6 +2,7 @@
 
 #include <ORGMaterials/ProviderLibrary.h>
 #include <array>
+#include <map>
 #include <optional>
 #include <atomic>
 #include <memory>
@@ -25,9 +26,11 @@
 #include "Integrations/Materials/Store/MaterialStateArtifacts.h"
 #include <ORGMaterials/MaterialBindingSpans.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Runtime/Publication/StateBuildRetry.h"
 #include "BasicRenderer/Pipeline/RasterBucketFlags.h"
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
+#include "Integrations/Materials/Programs/BrPaletteDisplacement.h"
 #include <ORGMaterials/Graph/MaterialCoverage.h>
 #include <ORGMaterials/Graph/MaterialRow.h>
 
@@ -57,6 +60,10 @@ public:
 	unsigned int GetMaterialSlot(unsigned int materialID, std::optional<MaterialData> data = std::nullopt);
 	unsigned int AcquireRasterBucket(MaterialRasterFlags rasterFlags, unsigned int count = 1u);
 	void ReleaseRasterBucket(MaterialRasterFlags rasterFlags);
+	// The material row a hierarchy root's bounds read its displacement from: the largest of these rows' (each palette row that may
+	// displace, with the largest scale its clusters are placed with), as each goes live. One unscaled row is its own; otherwise a
+	// row of no material, which roots with the same rows share and which, like their palettes, lives as long as the manager.
+	unsigned int AcquirePaletteDisplacementRow(const std::vector<std::pair<uint32_t, float>>& rowScales);
 
 	unsigned int IncrementMaterialUsageCount(Material& material,
 		bool refreshTextureBindings = false, unsigned int count = 1u);
@@ -355,6 +362,9 @@ private:
 	// recursive, so nesting is expressed by calling this directly.
 	unsigned int GetMaterialSlotLocked(unsigned int materialID,
 		std::optional<MaterialData> data = std::nullopt);
+	// Registry lock already held. A freed slot, or a new one.
+	unsigned int AllocateMaterialSlotLocked();
+	std::map<br::render::PaletteRowScales, unsigned int> m_paletteDisplacementRows; // under m_registryMutex
 	// Registry lock already held.
 	unsigned int GetRasterBucketForFlagsLocked(MaterialRasterFlags rasterFlags) const;
 	// Registry lock already held. The usage reservation's commit applies rows
@@ -459,6 +469,7 @@ private:
 	std::chrono::steady_clock::time_point m_materialCaptureDeferredLogged{};
 	std::uint64_t m_materialStateRevision = 0;
 	br::render::ArtifactVersionHandle m_materialStateHandle{};
+	br::render::StateBuildRetry m_materialStateRetry;
 	std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 2> m_materialBufferFamilies;
 	std::uint64_t m_materialTableHandleRowsRevision = 0;
 	std::array<br::render::ArtifactVersionHandle, 2> m_materialTableHandles{};

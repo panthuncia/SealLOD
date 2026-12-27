@@ -25,6 +25,7 @@ TerrainSurface BrTerrainSurfaceEmpty()
     TerrainSurface surface = (TerrainSurface)0;
     surface.hostFeedback.selectedMaterialMipLevel = MATERIAL_DEBUG_INVALID_MIP_LEVEL;
     surface.hostFeedback.selectedMaterialMipMaxLevel = 0u;
+    surface.dielectricF0 = TERRAIN_DEFAULT_DIELECTRIC_F0;
     surface.rvtRequestedMip = MATERIAL_DEBUG_INVALID_MIP_LEVEL;
     surface.rvtResidentMip = MATERIAL_DEBUG_INVALID_MIP_LEVEL;
     surface.rvtPageTableIndex = 0xffffffffu;
@@ -38,10 +39,13 @@ TerrainSurface BrTerrainSurfaceEmpty()
     return surface;
 }
 
-// The terrain's closure 0: the slab's base layer from its albedo and metalness with the OpenPBR defaults.
+// The terrain's closure 0: the slab's base layer from its albedo and metalness with the OpenPBR defaults, whose dielectric F0 (IOR
+// 1.5) is TERRAIN_DEFAULT_DIELECTRIC_F0, moved to the surface's.
 SlabMaterialBase BrTerrainSlabBase(TerrainSurface surface)
 {
-    return MakeSlabMaterialBaseOpenPBRDefaults(surface.albedo, surface.metallic);
+    SlabMaterialBase base = MakeSlabMaterialBaseOpenPBRDefaults(surface.albedo, surface.metallic);
+    base.f0 = saturate(base.f0 + (surface.dielectricF0 - TERRAIN_DEFAULT_DIELECTRIC_F0) * (1.0f - saturate(surface.metallic)));
+    return base;
 }
 
 #endif // __BR_TERRAIN_MATERIAL_HLSLI__

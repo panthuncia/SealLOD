@@ -1074,7 +1074,7 @@ if(WIN32)
         "SLAB_SURFACE_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/slab_surface_test.hlsl\""
         "SLAB_GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\"")
     # The rendering modules' compute shaders on the GPU, without a graph: the depth pyramid's mips against a CPU reduction, the
-    # terrain RVT's frame reset.
+    # terrain RVT's frame reset, the terrain's dielectric F0.
     add_executable(RenderingModuleGpuTests "tests/RenderingModuleGpuTests.cpp")
     target_link_libraries(RenderingModuleGpuTests PRIVATE ORGDepthPyramid::DepthPyramid ORGTerrain::Terrain Microsoft::DirectX-Headers d3d12 dxgi)
     target_include_directories(RenderingModuleGpuTests PRIVATE "${BASICRENDERER_SOURCE_ROOT}/include" "${BASICRENDERER_REPO_ROOT}/Plugins/DepthPyramid/src")
@@ -1082,6 +1082,7 @@ if(WIN32)
     target_compile_definitions(RenderingModuleGpuTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
         "DEPTH_PYRAMID_SHADER=L\"${CMAKE_BINARY_DIR}/BasicRenderer/DepthPyramidShaders/DepthPyramid.hlsl\""
         "TERRAIN_RVT_FRAME_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/terrain_rvt_frame_test.hlsl\""
+        "TERRAIN_DIELECTRIC_TEST_SHADER=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/terrain_dielectric_test.hlsl\""
         "TERRAIN_HOST_STUB_DIR=L\"${BASICRENDERER_SOURCE_ROOT}/tests/data/terrain_host_stub\""
         "GPU_TEST_INCLUDE_DIR=L\"${CMAKE_BINARY_DIR}/BasicRenderer\""
         # The module ABI headers as the VSM stages them.
@@ -2276,6 +2277,7 @@ if(WIN32)
     add_test(NAME SlabKindGenericGpuTests COMMAND SlabKindGenericGpuTests)
     add_test(NAME RenderingModuleGpuTests.depth-pyramid COMMAND RenderingModuleGpuTests depth-pyramid)
     add_test(NAME RenderingModuleGpuTests.terrain-reset COMMAND RenderingModuleGpuTests terrain-reset)
+    add_test(NAME RenderingModuleGpuTests.terrain-dielectric COMMAND RenderingModuleGpuTests terrain-dielectric)
     add_test(NAME DxcSiblingMethodTests COMMAND DxcSiblingMethodTests)
     add_test(NAME MaterialsNodeImportGpuTests COMMAND MaterialsNodeImportGpuTests)
 endif()
@@ -2298,6 +2300,7 @@ if(WIN32)
         SlabKindGenericGpuTests
         RenderingModuleGpuTests.depth-pyramid
         RenderingModuleGpuTests.terrain-reset
+        RenderingModuleGpuTests.terrain-dielectric
         DxcSiblingMethodTests
         MaterialsNodeImportGpuTests
         VirtualShadowBudgetTests

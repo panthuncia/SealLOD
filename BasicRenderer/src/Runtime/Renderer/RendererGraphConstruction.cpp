@@ -1266,7 +1266,11 @@ bool Renderer::PrepareFrameRayTracing() {
             pathTraced && SettingsManager::GetInstance().getSettingGetter<bool>("pathTracingOpacityMicromaps")());
         ready = m_clodRayTracingSystem->EnsureInitialized(deviceManager.GetDevice(), deviceManager.GetRayTracingFeatures());
         // Before the build's settings snapshot, so no pass of it asks for a structure that nothing makes.
-        if (!ready) deviceManager.DisableCLodRayTracing("its acceleration structures could not be set up on this device");
+        if (!ready) {
+            deviceManager.DisableCLodRayTracing("its acceleration structures could not be set up on this device");
+            // Off for the rest of the process: what the setup made before it failed goes back to raster.
+            m_clodRayTracingSystem.reset();
+        }
     }
     if (!ready) spdlog::warn("CLod ray tracing requested but unavailable on this device; rendering with raster and shadow maps.");
     if (!ready && pathTraced && m_rasterRecipeBeforePathTracing) {
@@ -1279,6 +1283,7 @@ bool Renderer::PrepareFrameRayTracing() {
         }
         SyncPipelineTopologySettings();
         SyncPathTracingMode();
+        UpscalingManager::GetInstance().RequestHistoryReset();
     }
     return ready;
 }

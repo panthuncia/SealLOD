@@ -208,7 +208,7 @@ includes `materialKernel.hlsli`.
 **Custom nodes.**
 - The node's definition or its provider names a file and a function. The file is added to the program's includes.
 - Signature: `F(s, inputs…, outputs…)`. Under rule Provided, each float input is followed by its `dx, dy` and each
-  output by its `dx, dy`.
+  output by its `dx, dy`, whether or not anything reads the node's gradient.
 - A texture-handle input arrives as `MaterialsTexture`: `MaterialsRoleTexture(row, role)` for a literal file, or a
   handle from a list read (`MaterialsDataTexture`, or `MaterialsNullTexture()` when missing; test with
   `MaterialsTextureValid`). The function samples it with `MaterialsHostSampleRole(s, t.entry, t.role,

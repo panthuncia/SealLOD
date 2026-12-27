@@ -1,5 +1,6 @@
 #include "Assets/Cache/Skeleton/SkeletonArtifactCache.h"
 
+#include "BasicRenderer/Scene/Animation/Animation.h"
 #include "BasicRenderer/Scene/Animation/Skeleton.h"
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
@@ -28,7 +29,7 @@ namespace {
 constexpr auto kMagic = SKELETON_ARTIFACT_MAGIC;
 constexpr std::uint32_t kInvalidGroup = 0xFFFFFFFFu;
 constexpr std::uint32_t kWindFlagTrunk = 1u << 0u;
-constexpr std::size_t kArtifactSectionCount = 13u;
+constexpr std::size_t kArtifactSectionCount = 14u;
 
 struct ArtifactHeader
 {
@@ -150,6 +151,43 @@ bool ReadLodVariants(const std::vector<std::byte>& in, std::size_t& offset, std:
 			!ReadVector(in, offset, variant.baseToLodBone) || !ReadVector(in, offset, variant.lodToBaseBone)) return false;
 	}
 	return true;
+}
+
+void WriteAnimation(std::vector<std::byte>& out, const SkeletonAnimationData& animation)
+{
+	WriteString(out, animation.name);
+	WritePod(out, animation.duration);
+	WritePod(out, static_cast<std::uint64_t>(animation.tracks.size()));
+	for (const auto& track : animation.tracks) {
+		WritePod(out, track.joint);
+		WriteVector(out, track.times);
+		WriteVector(out, track.keys);
+	}
+}
+
+bool ReadAnimation(const std::vector<std::byte>& in, std::size_t& offset, SkeletonAnimationData& animation)
+{
+	std::uint64_t count = 0;
+	if (!ReadString(in, offset, animation.name) || !ReadPod(in, offset, animation.duration) || !ReadPod(in, offset, count) ||
+		count > in.size() - offset) return false;
+	animation.tracks.resize(static_cast<std::size_t>(count));
+	for (auto& track : animation.tracks) {
+		if (!ReadPod(in, offset, track.joint) || !ReadVector(in, offset, track.times) || !ReadVector(in, offset, track.keys)) return false;
+	}
+	return true;
+}
+
+bool IsValidAnimation(const SkeletonAnimationData& animation, std::size_t jointCount)
+{
+	if (!std::isfinite(animation.duration) || animation.duration < 0.0f) return false;
+	return std::ranges::all_of(animation.tracks, [&](const SkeletonAnimationTrack& track) {
+		return track.joint < jointCount && !track.times.empty() && track.times.size() == track.keys.size() && std::ranges::is_sorted(track.times) &&
+			std::ranges::all_of(track.times, [](float time) { return std::isfinite(time); }) &&
+			std::ranges::all_of(track.keys, [](const PackedSkeletonTransform& key) {
+				return std::isfinite(key.position.x + key.position.y + key.position.z) && std::isfinite(key.scale.x + key.scale.y + key.scale.z) &&
+					std::isfinite(key.rotation.x + key.rotation.y + key.rotation.z + key.rotation.w);
+			});
+	});
 }
 
 std::string NormalizeProfileIdentity(std::string value)
@@ -572,6 +610,8 @@ bool BuildArtifact(const ClusterLODAssemblySkeletonData& source, SkeletonArtifac
 	out.dynamicWindMetadata = source.dynamicWindMetadata;
 	if (out.dynamicWindMetadata.bones.empty()) out.dynamicWindMetadata.bones.resize(count);
 	if (out.dynamicWindMetadata.bones.size() != count) { error = "DynamicWind bone array is not aligned"; return false; }
+	out.animation = source.animation;
+	if (!IsValidAnimation(out.animation, count)) { error = "skeleton animation is invalid"; return false; }
 
 	out.restLocalTransforms.resize(count);
 	for (std::size_t i = 0; i < count; ++i) {
@@ -704,6 +744,8 @@ std::vector<std::byte> Serialize(
 	beginSection();
 	WriteLodVariants(out, data.lodVariants);
 	beginSection();
+	WriteAnimation(out, data.animation);
+	beginSection();
 	WritePod(out, data.maximumHierarchyDepth);
 	WritePod(out, data.validationFlags);
 	return out;
@@ -732,7 +774,8 @@ bool Deserialize(
 		ReadVector(bytes, offset, data.dynamicWindMetadata.skeletonLodTargetBoneCounts) &&
 		ReadVector(bytes, offset, data.dynamicWindMetadata.groups) &&
 		ReadVector(bytes, offset, data.dynamicWindMetadata.bones) &&
-		ReadLodVariants(bytes, offset, data.lodVariants) && ReadPod(bytes, offset, data.maximumHierarchyDepth) &&
+		ReadLodVariants(bytes, offset, data.lodVariants) && ReadAnimation(bytes, offset, data.animation) &&
+		ReadPod(bytes, offset, data.maximumHierarchyDepth) &&
 		ReadPod(bytes, offset, data.validationFlags) && offset == bytes.size();
 }
 
@@ -889,6 +932,7 @@ std::shared_ptr<Skeleton> ResolveSkeleton(const SkeletonArtifactReference& refer
 	// Retain the historical metadata bit for artifact compatibility. SkeletonManager
 	// converts computed palettes to the canonical shader-native layout before upload.
 	skeleton->SetSkinningGPUFlags(kSkinningInstanceFlagRowVectorSkinMatrix);
+	if (!data->animation.tracks.empty()) skeleton->AddAnimation(BuildAnimation(data->animation, data->jointNames));
 	{
 		std::lock_guard lock(gRegistryMutex);
 		auto& entry = gRegistry[reference.id];
@@ -900,6 +944,24 @@ std::shared_ptr<Skeleton> ResolveSkeleton(const SkeletonArtifactReference& refer
 		entry.skeleton = skeleton;
 	}
 	return skeleton;
+}
+
+std::shared_ptr<Animation> BuildAnimation(const SkeletonAnimationData& data, std::span<const std::string> jointNames)
+{
+	auto animation = std::make_shared<Animation>(data.name);
+	for (const auto& track : data.tracks) {
+		if (track.joint >= jointNames.size()) continue;
+		auto clip = std::make_shared<AnimationClip>();
+		for (std::size_t key = 0; key < track.keys.size(); ++key) {
+			clip->addPositionKeyframe(track.times[key], track.keys[key].position);
+			clip->addRotationKeyframe(track.times[key], DirectX::XMLoadFloat4(&track.keys[key].rotation));
+			clip->addScaleKeyframe(track.times[key], track.keys[key].scale);
+		}
+		// The joints play together, also those whose keys end early.
+		clip->duration = data.duration;
+		animation->nodesMap[jointNames[track.joint]] = std::move(clip);
+	}
+	return animation;
 }
 
 }

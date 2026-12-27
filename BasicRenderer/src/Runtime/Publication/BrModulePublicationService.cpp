@@ -189,17 +189,54 @@ void BrModulePublicationService::Submit(FamilyState& f, org::modules::BufferInte
 		version = f.family->PostSnapshot(m_requests, m_uploads, ++f.gpuRevision, std::span<const std::byte>(f.image), intent.elementCount, capacity);
 		if (version.revision == 0) fail("the version was not posted");
 	}
+	f.elementCount = intent.elementCount;
 	f.capacity = capacity;
 	if (version.revision != f.version.revision || version.address != f.version.address) ++m_stats.versions;
 	f.version = version;
 	f.post = post;
 }
 
-void BrModulePublicationService::PostRoot() {
+void BrModulePublicationService::Reissue(FamilyState& f) {
+	if (!StateBuildRetry::Ended(m_requests, f.version)) return;
+	ArtifactVersionID version{};
+	if (f.desc.gpuWritten) {
+		if (const auto result = f.family->RequestGpuWritten(m_requests, m_uploads, f.gpuRevision + 1, f.elementCount, f.capacity)) {
+			++f.gpuRevision;
+			version = result.version;
+		}
+	} else if (f.journal) {
+		// A commit that writes nothing: the same contents under the next revision.
+		const std::uint64_t revision = f.journal->Commit({}, f.elementCount, f.capacity);
+		version = f.family->PostCapture(m_requests, m_uploads, revision, f.journal->CaptureDesired());
+	} else {
+		version = f.family->PostSnapshot(m_requests, m_uploads, ++f.gpuRevision, std::span<const std::byte>(f.image), f.elementCount, f.capacity);
+	}
+	if (version.revision == 0) return;  // refused: the root fails again, and so waits again
+	++m_stats.versions;
+	f.version = version;
+	if (f.group == kNoGroup) return;
+	// No root that named the failed version was published, so the post's record can name the new one.
+	auto& g = m_groups[f.group - 1];
+	const auto member = static_cast<std::size_t>(std::ranges::find(g.members, static_cast<FamilyId>(&f - m_families.data() + 1)) - g.members.begin());
+	for (auto& [post, revisions] : g.history)
+		if (post == f.post && member < revisions.size()) revisions[member] = version.revision;
+}
+
+void BrModulePublicationService::RetryFailed() {
+	std::scoped_lock lock(m_mutex);
+	if (m_closed) return;
+	if (m_retry.Due(m_requests, { { ArtifactKind::ModulePublication, 0, 0 }, m_rootRevision, 0 }, m_stats.acknowledged, "Module publication"))
+		PostRoot(true);
+}
+
+void BrModulePublicationService::PostRoot(bool again) {
+	// A root names every family's version, so one that failed would fail this root too, whichever family was posted.
+	if (m_retry.Failures() != 0 && m_retry.WaitOver(StateBuildRetry::Clock::now()))
+		for (auto& f : m_families) Reissue(f);
 	// A post whose intents changed no version (the same contents again) needs no root: the published one names those versions.
 	bool changed = false;
 	for (std::size_t index = 0; index < m_families.size(); ++index) changed |= m_families[index].version != m_rootVersions[index];
-	if (!changed) return;
+	if (!changed && !again) return;
 	auto input = std::make_shared<ModulePublicationInput>();
 	std::vector<ArtifactRequirement> requirements;
 	for (std::size_t index = 0; index < m_families.size(); ++index) {

@@ -288,8 +288,16 @@ uint32_t ReadU32LE(const std::filesystem::path& path, uint64_t offset) {
     return value;
 }
 
+bool IsGlbPath(const std::filesystem::path& path) {
+    std::string extension = path.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+        });
+    return extension == ".glb";
+}
+
 std::optional<GlbBinaryChunkSpan> GetGlbBinaryChunkSpan(const std::filesystem::path& path) {
-    if (!std::filesystem::exists(path) || path.extension() != ".glb") {
+    if (!std::filesystem::exists(path) || !IsGlbPath(path)) {
         return std::nullopt;
     }
 
@@ -403,11 +411,7 @@ std::vector<BufferSource> BuildBufferSources(const json& gltf, const std::filesy
     }
 
     const auto binaryChunk = GetGlbBinaryChunkSpan(sourcePath);
-    std::string extension = sourcePath.extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-        });
-    const bool isGlb = extension == ".glb";
+    const bool isGlb = IsGlbPath(sourcePath);
     const bool hasMeshoptCompression = DocumentUsesMeshoptCompression(gltf);
     const auto& buffers = gltf["buffers"];
     bufferSources.resize(buffers.size());
@@ -432,7 +436,9 @@ std::vector<BufferSource> BuildBufferSources(const json& gltf, const std::filesy
             }
         }
         else {
-            if (!isGlb) {
+            // EXT_meshopt_compression marks the placeholder buffers whose data is only stored compressed.
+            const bool markedFallback = buffer.value(json::json_pointer("/extensions/EXT_meshopt_compression/fallback"), false);
+            if (!isGlb || markedFallback) {
                 if (hasMeshoptCompression) {
                     source.backing = BufferBacking::Fallback;
                     source.fileLength = buffer.value<uint64_t>("byteLength", 0);
@@ -1994,6 +2000,10 @@ std::vector<std::shared_ptr<Animation>> ParseAnimations(
             }
         }
 
+        // The nodes play together: a node whose keys end early holds its last value until the animation's end.
+        float duration = 0.0f;
+        for (const auto& [_, clip] : animation->nodesMap) duration = (std::max)(duration, clip->duration);
+        for (const auto& [_, clip] : animation->nodesMap) clip->duration = duration;
         animations.push_back(animation);
     }
 

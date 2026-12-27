@@ -13,6 +13,7 @@
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Runtime/Publication/StateBuildRetry.h"
 #include <ORGModuleServices/Modules/PublicationService.h>
 
 namespace org { class Resource; class IResourceResolver; }
@@ -95,6 +96,9 @@ public:
 
 	// Owner thread, after a commit: the state's versions became the published ones of their families.
 	void Acknowledge(const PublishedRendererState& state);
+	// Owner thread, each frame: when the newest root failed to build, posts it again after a wait, with new versions of the
+	// families whose own failed and the contents of their last intents. A group's versions stay those of one post.
+	void RetryFailed();
 	// Whether frames may run: the state holds a version, of any age, of every family that was posted. Frames wait for each
 	// family's first one, so no frame binds a fallback in place of posted contents.
 	[[nodiscard]] bool Ready(const PublishedRendererState* state) const;
@@ -139,6 +143,7 @@ private:
 		std::shared_ptr<org::IResourceResolver> resolver;
 		std::unique_ptr<VersionedGpuBufferJournal> journal;  // null: the GPU writes or modifies the family
 		std::vector<std::byte> image;                        // gpuModified: the last intent's contents
+		std::uint64_t elementCount = 0;  // the last intent's
 		std::uint64_t capacity = 0;
 		std::uint64_t gpuRevision = 0;
 		std::uint64_t post = 0;
@@ -157,7 +162,10 @@ private:
 	// Throws std::invalid_argument when the intent does not fit the family.
 	void Check(const FamilyState& f, const org::modules::BufferIntent& intent) const;
 	void Submit(FamilyState& f, org::modules::BufferIntent intent, std::uint64_t post);
-	void PostRoot();
+	// Posts a family's last contents as a new version when the one it has failed to build.
+	void Reissue(FamilyState& f);
+	// `again`: also when the versions are those the last root named.
+	void PostRoot(bool again = false);
 	void AdvanceCompletedRoot() const;  // under m_mutex
 
 	RendererStateRequestService& m_requests;
@@ -173,6 +181,7 @@ private:
 	mutable std::deque<std::pair<std::uint64_t, std::uint64_t>> m_superseding;
 	mutable std::uint64_t m_completedRoot = 0;
 	std::vector<ArtifactVersionID> m_rootVersions;  // what the last root named, by family
+	StateBuildRetry m_retry;
 	Stats m_stats;
 	bool m_loggedNoUploads = false;
 };

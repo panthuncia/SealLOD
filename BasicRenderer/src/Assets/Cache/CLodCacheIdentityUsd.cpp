@@ -64,7 +64,8 @@ namespace {
 
 			LayerPrimIdentity identity{};
 			identity.sourceIdentifier = GetLayerCacheSourceIdentifier(spec->GetLayer());
-			identity.primPath = spec->GetPath().GetPrimPath().GetString();
+			// With the variant selection: a prim's variants are different geometry.
+			identity.primPath = spec->GetPath().GetPrimOrPrimVariantSelectionPath().GetString();
 			if (!identity.sourceIdentifier.empty() && !identity.primPath.empty()) {
 				return identity;
 			}
@@ -98,6 +99,36 @@ namespace {
 		}
 
 		return pointsIdentity;
+	}
+
+	// The other attributes extracted with the points, where another prim's opinion is the strongest: a reference may override the
+	// normals, say, of the geometry whose points name the entry. Without the layers' paths, as in RevisionSuffix.
+	std::string OverriddenAttributesSuffix(const pxr::UsdGeomMesh& mesh, pxr::UsdTimeCode geomTimeCode)
+	{
+		const std::optional<LayerPrimIdentity> pointsIdentity = GetStrongestAuthoredValueIdentity(mesh.GetPointsAttr(), geomTimeCode);
+		if (!pointsIdentity) {
+			return {};
+		}
+		std::vector<pxr::UsdAttribute> attributes = {
+			mesh.GetNormalsAttr(), mesh.GetOrientationAttr(), mesh.GetHoleIndicesAttr(), mesh.GetSubdivisionSchemeAttr()
+		};
+		for (const pxr::UsdProperty& property : mesh.GetPrim().GetAuthoredPropertiesInNamespace("primvars")) {
+			if (const pxr::UsdAttribute attribute = property.As<pxr::UsdAttribute>()) {
+				attributes.push_back(attribute);
+			}
+		}
+		std::size_t seed = 0;
+		bool overridden = false;
+		for (const pxr::UsdAttribute& attribute : attributes) {
+			const std::optional<LayerPrimIdentity> identity = GetStrongestAuthoredValueIdentity(attribute, geomTimeCode);
+			if (!identity || (identity->sourceIdentifier == pointsIdentity->sourceIdentifier && identity->primPath == pointsIdentity->primPath)) {
+				continue;
+			}
+			boost::hash_combine(seed, attribute.GetName().GetString());
+			boost::hash_combine(seed, identity->primPath);
+			overridden = true;
+		}
+		return overridden ? std::format("#usd_overridden_attributes={:016x}", seed) : std::string{};
 	}
 
 	std::optional<SourceFile> StatSourceFile(const std::string& path)
@@ -235,6 +266,7 @@ MeshCacheIdentity BuildIdentity(
 	if (!sourceIdentifierOverride.empty()) {
 		identity.sourceIdentifier = NormalizeCacheSourcePath(sourceIdentifierOverride);
 	}
+	identity.sourceIdentifier += OverriddenAttributesSuffix(mesh, geomTimeCode);
 	identity.sourceIdentifier += MeshRevisionSuffix(mesh);
 	return identity;
 }

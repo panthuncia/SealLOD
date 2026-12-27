@@ -700,7 +700,7 @@ namespace USDLoader {
 
 	std::string BuildTriplanarSubsetCombineKey(const MeshPreprocessWorkItem& workItem)
 	{
-		if (workItem.skinQ ||
+		if (workItem.skinQ || workItem.extractOptions.unassignedFacesOnly ||
 			workItem.extractOptions.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::TriplanarStochastic) {
 			return {};
 		}
@@ -1525,7 +1525,7 @@ namespace USDLoader {
 			std::ostringstream key;
 			key << item.meshPath << '|';
 			if (item.subsets.empty()) {
-				key << "<mesh>";
+				key << (item.extractOptions.unassignedFacesOnly ? "<faces outside subsets>" : "<mesh>");
 			}
 			else {
 				for (const auto& subset : item.subsets) {
@@ -1567,6 +1567,11 @@ namespace USDLoader {
 				markSkippedMesh(prim.GetPath().GetString(), "proxy or guide purpose");
 				mesh = UsdGeomMesh();
 			}
+			if (mesh && !USDGeometryExtractor::HasReadablePoints(mesh, geomTimeCode)) {
+				spdlog::warn("Skipping USD mesh '{}': it has no readable points.", prim.GetPath().GetString());
+				markSkippedMesh(prim.GetPath().GetString(), "no readable points");
+				mesh = UsdGeomMesh();
+			}
 			if (mesh) {
 				const std::string meshPath = mesh.GetPrim().GetPath().GetString();
 				if (IsBrNiflyCollisionMesh(mesh)) {
@@ -1591,7 +1596,7 @@ namespace USDLoader {
 					UsdSkelSkeleton skel = bindAPI.GetInheritedSkeleton();
 					if (skel) {
 						if (const UsdSkelRoot skelRoot = UsdSkelRoot::Find(skel.GetPrim()))
-							preprocessSkelCache.Populate(skelRoot, UsdPrimDefaultPredicate);
+							preprocessSkelCache.Populate(skelRoot, UsdTraverseInstanceProxies());
 						auto skelQuery = preprocessSkelCache.GetSkelQuery(skel);
 						skelJointOrderRaw = skelQuery.GetJointOrder();
 
@@ -1670,12 +1675,19 @@ namespace USDLoader {
 						});
 				}
 				else {
+					// Faces in no subset keep the mesh's own material: one more part, without a subset.
+					std::vector<std::optional<UsdGeomSubset>> parts(subsets.begin(), subsets.end());
+					if (USDGeometryExtractor::HasUnassignedFaces(mesh, subsets, geomTimeCode)) {
+						parts.push_back(std::nullopt);
+					}
 					std::vector<MeshPreprocessWorkItem> subsetWorkItems;
-					subsetWorkItems.reserve(subsets.size());
-					for (const auto& subset : subsets) {
-						auto mat = UsdShadeMaterialBindingAPI(subset).ComputeBoundMaterial();
+					subsetWorkItems.reserve(parts.size());
+					for (const std::optional<UsdGeomSubset>& subset : parts) {
+						const std::string subsetName = subset ? subset->GetPrim().GetName().GetString() : std::string("<faces outside subsets>");
+						auto mat = subset ? UsdShadeMaterialBindingAPI(*subset).ComputeBoundMaterial() : bindAPI.ComputeBoundMaterial();
 						ProcessMaterial(mat, stage, stageOptions, isUSDZ, directory, importSettings.loadMaterialTextures);
 						auto extractOptions = BuildGeometryExtractOptions(mesh, mat, stageOptions);
+						extractOptions.unassignedFacesOnly = !subset;
 						extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
 							retainArtifactsForAssetAssembly ||
 							(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
@@ -1685,7 +1697,7 @@ namespace USDLoader {
 							spdlog::info(
 								"Temporarily skipping BRNifly vertex-alpha overlay mesh '{}' subset '{}' material '{}' (zwrite={}, decal={}, dynamicDecal={}, cutoff={}).",
 								meshPath,
-								subset.GetPrim().GetName().GetString(),
+								subsetName,
 								mat ? mat.GetPrim().GetPath().GetString() : std::string("<unbound>"),
 								extractOptions.brniflyZBufferWrite,
 								extractOptions.brniflyDecal,
@@ -1697,7 +1709,7 @@ namespace USDLoader {
 						subsetWorkItems.push_back(MeshPreprocessWorkItem{
 							.meshPath = meshPath,
 							.mesh = mesh,
-							.subsets = { subset },
+							.subsets = subset ? std::vector<UsdGeomSubset>{ *subset } : std::vector<UsdGeomSubset>{},
 							.material = mat,
 							.requiredUvSetNames = getRequiredUvSetNames(mat),
 							.skinQ = skinQ,
@@ -1710,7 +1722,7 @@ namespace USDLoader {
 						if (inferredDoubleSided) {
 							spdlog::info("USD double-sided heuristic enabled for mesh '{}' subset '{}' material '{}'",
 								meshPath,
-								subset.GetPrim().GetName().GetString(),
+								subsetName,
 								mat ? mat.GetPrim().GetName().GetString() : std::string("<unbound>"));
 						}
 					}
@@ -1767,7 +1779,7 @@ namespace USDLoader {
 					throw std::runtime_error("Missing preprocessed USD mesh data");
 				}
 				const MeshPreprocessWorkItem& workItem = workItems[workIndex];
-				if (!workItem.subsets.empty() ||
+				if (!workItem.subsets.empty() || workItem.extractOptions.unassignedFacesOnly ||
 					workItem.skinQ ||
 					workItem.extractOptions.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 					continue;

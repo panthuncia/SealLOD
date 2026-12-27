@@ -101,6 +101,7 @@ class EnvironmentJobGraph;
 class RendererStatePublisher;
 class RendererStateRequestService;
 class BrModulePublicationService;
+class StateBuildRetry;
 class AsyncStateGraph;
 class VersionedBufferFamily;
 class VersionedBufferRuntime;
@@ -583,6 +584,8 @@ private:
     bool m_lightTablesUploaded = false; // the last light tables posted had their buffers
     std::uint64_t m_lastLightViewFamilyRevision = 0;
     std::uint64_t m_lastPoseSourceRevision = 0;
+    std::uint64_t m_poseStateRevision = 0;  // of the last pose state posted: its source's, plus the states that failed to build
+    std::uint64_t m_failedPoseStates = 0;
     MaterialEvaluationBuildInputs m_materialEvaluationInputs;
     // Persistent producer state survives graph rebuilds and full/producer
     // recipe switches. It is released only with the renderer/device lifetime.
@@ -640,6 +643,8 @@ private:
     std::shared_ptr<br::render::BrModulePublicationService> m_modulePublications;
     std::array<std::unique_ptr<br::render::VersionedBufferFamily>, br::render::LightTableFamilyCount> m_lightTableFamilies;
     std::array<std::unique_ptr<br::render::VersionedBufferFamily>, 4> m_poseTableFamilies;
+    std::unique_ptr<br::render::StateBuildRetry> m_lightTableRetry;
+    std::unique_ptr<br::render::StateBuildRetry> m_poseStateRetry;
     TaskScope m_rendererStateCommitScope;
     TaskScope m_presentationTailScope;
     ShaderVariantRequestService m_shaderVariantRequestService;

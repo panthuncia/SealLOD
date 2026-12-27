@@ -27,6 +27,7 @@
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "Render/Runtime/BufferUploadPolicy.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Runtime/Publication/StateBuildRetry.h"
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Utilities/TripleGenerationMailbox.h"
@@ -349,8 +350,7 @@ private:
 	br::render::ArtifactVersionHandle m_activeSkinnedPlacementSubmittedHandle{};
 	std::vector<br::render::ArtifactVersionHandle> m_objectBufferCutVersions;
 	std::unordered_map<std::uint64_t, std::uint64_t> m_failedBufferBuilds; // by catalog variant
-	std::uint32_t m_failedObjectBufferRoots = 0; // in a row
-	std::chrono::steady_clock::time_point m_objectBufferRetryAt{};
+	br::render::StateBuildRetry m_objectBufferRetry;
 	std::shared_ptr<br::render::ResidentGeometryCoverage> m_residentGeometryCoverage;
 	br::render::ArtifactVersionHandle m_geometryCoverageGate{};
 	std::uint64_t m_geometryCoverageGateRevision = 1;

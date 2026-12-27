@@ -75,7 +75,7 @@ bool BrTerrainBakeContext(float3 position, float3 positionDx, float3 positionDy,
 
 void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
     int sampleFlags, int slot, float skip, out float weight, out float3 baseColor, out float3 normalOut, out float roughness,
-    out float metallic, out float height, out float heightScale)
+    out float metallic, out float height, out float heightScale, out float dielectricF0)
 {
     weight = 0.0f;
     baseColor = 0.0f.xxx;
@@ -84,6 +84,7 @@ void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx,
     metallic = 0.0f;
     height = 0.0f;
     heightScale = 0.0f;
+    dielectricF0 = TERRAIN_DEFAULT_DIELECTRIC_F0;
     TerrainLayerContext ctx;
     TerrainLayerSample layer;
     if (skip > 0.0f || slot < 0 || !BrTerrainBakeContext(position, positionDx, positionDy, normal, terrainSet, sampleFlags, ctx) ||
@@ -96,6 +97,8 @@ void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx,
     normalOut = normalize(mul(layer.normalTS, ctx.basis));
     roughness = layer.roughness;
     metallic = layer.metallic;
+    dielectricF0 = layer.dielectricF0;
+    g_brTerrainBakeDielectric += layer.weight * (1.0f - layer.metallic) * float2(layer.dielectricF0 - TERRAIN_DEFAULT_DIELECTRIC_F0, 1.0f);
     height = layer.hasHeight ? layer.height : 0.0f;
     heightScale = layer.hasHeight ? layer.heightScale : 0.0f;
 }
@@ -114,7 +117,8 @@ void TerrainLayerOcclusionNode(MaterialsHostSample s, float3 position, float3 po
 }
 
 void TerrainRvtNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
-    int sampleFlags, out float valid, out float3 albedo, out float3 normalOut, out float roughness, out float metallic, out float occlusion)
+    int sampleFlags, out float valid, out float3 albedo, out float3 normalOut, out float roughness, out float metallic, out float occlusion,
+    out float dielectricF0)
 {
     valid = 0.0f;
     albedo = 0.0f.xxx;
@@ -122,6 +126,7 @@ void TerrainRvtNode(MaterialsHostSample s, float3 position, float3 positionDx, f
     roughness = 0.0f;
     metallic = 0.0f;
     occlusion = 0.0f;
+    dielectricF0 = TERRAIN_DEFAULT_DIELECTRIC_F0;
 }
 
 void TerrainGlintNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, int terrainSet, out float4 glint)
@@ -420,7 +425,7 @@ bool BrTerrainLayerContextAt(MaterialsHostSample s, float3 position, float3 posi
 // terrain.layer: one layer of the region at the sample (TerrainSampleLayer), its normal to world space by the terrain basis.
 void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
     int sampleFlags, int slot, float skip, out float weight, out float3 baseColor, out float3 normalOut, out float roughness,
-    out float metallic, out float height, out float heightScale)
+    out float metallic, out float height, out float heightScale, out float dielectricF0)
 {
     weight = 0.0f;
     baseColor = 0.0f.xxx;
@@ -429,6 +434,7 @@ void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx,
     metallic = 0.0f;
     height = 0.0f;
     heightScale = 0.0f;
+    dielectricF0 = TERRAIN_DEFAULT_DIELECTRIC_F0;
     TerrainLayerContext ctx;
     TerrainLayerSample layer;
     if (skip > 0.0f || slot < 0 || !BrTerrainLayerContextAt(s, position, positionDx, positionDy, normal, terrainSet, sampleFlags, ctx) ||
@@ -441,6 +447,7 @@ void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx,
     normalOut = normalize(mul(layer.normalTS, ctx.basis));
     roughness = layer.roughness;
     metallic = layer.metallic;
+    dielectricF0 = layer.dielectricF0;
     BrTerrainLandAdjust(s, position, positionDx, positionDy, normal, terrainSet, sampleFlags, normalOut, roughness, metallic);
 #if defined(HOST_MATERIALS_SURFACE_HLSLI)
     // The record's metallic workflow flag (bit 8), as the custom form sets it from the blend (BrTerrainNodeSurface).
@@ -467,7 +474,8 @@ void TerrainLayerOcclusionNode(MaterialsHostSample s, float3 position, float3 po
 // terrain.rvt: the RVT's surface where resident (TerrainTrySampleRvtSurface, vertex colour 1: the graph multiplies it in); on a
 // miss, valid 0 and the empty surface's values (the shading normal for its normal).
 void TerrainRvtNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
-    int sampleFlags, out float valid, out float3 albedo, out float3 normalOut, out float roughness, out float metallic, out float occlusion)
+    int sampleFlags, out float valid, out float3 albedo, out float3 normalOut, out float roughness, out float metallic, out float occlusion,
+    out float dielectricF0)
 {
     float3 dpdx;
     float3 dpdy;
@@ -481,6 +489,7 @@ void TerrainRvtNode(MaterialsHostSample s, float3 position, float3 positionDx, f
     roughness = surface.roughness;
     metallic = surface.metallic;
     occlusion = saturate(surface.ambientOcclusion);
+    dielectricF0 = surface.dielectricF0;
     if (hit)
     {
         BrTerrainLandAdjust(s, position, dpdx, dpdy, normal, terrainSet, sampleFlags, normalOut, roughness, metallic);
@@ -509,10 +518,10 @@ void TerrainGlintNode(MaterialsHostSample s, float3 position, float3 positionDx,
 #endif // MATERIALS_HOST_RASTER_SAMPLE
 
 #if defined(BR_TERRAIN_LAYER_NODE_STUBS)
-// Raster samples and point hosts (no surface): the layer nodes weigh nothing.
+// Raster samples and point hosts (no surface): the layer nodes weigh nothing. The module's headers may not be in.
 void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
     int sampleFlags, int slot, float skip, out float weight, out float3 baseColor, out float3 normalOut, out float roughness,
-    out float metallic, out float height, out float heightScale)
+    out float metallic, out float height, out float heightScale, out float dielectricF0)
 {
     weight = 0.0f;
     baseColor = 0.0f.xxx;
@@ -521,6 +530,7 @@ void TerrainLayerNode(MaterialsHostSample s, float3 position, float3 positionDx,
     metallic = 0.0f;
     height = 0.0f;
     heightScale = 0.0f;
+    dielectricF0 = 0.04f;
 }
 
 void TerrainLayerOcclusionNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
@@ -531,7 +541,8 @@ void TerrainLayerOcclusionNode(MaterialsHostSample s, float3 position, float3 po
 }
 
 void TerrainRvtNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, float3 normal, int terrainSet,
-    int sampleFlags, out float valid, out float3 albedo, out float3 normalOut, out float roughness, out float metallic, out float occlusion)
+    int sampleFlags, out float valid, out float3 albedo, out float3 normalOut, out float roughness, out float metallic, out float occlusion,
+    out float dielectricF0)
 {
     valid = 0.0f;
     albedo = 0.0f.xxx;
@@ -539,6 +550,7 @@ void TerrainRvtNode(MaterialsHostSample s, float3 position, float3 positionDx, f
     roughness = 0.0f;
     metallic = 0.0f;
     occlusion = 1.0f;
+    dielectricF0 = 0.04f;
 }
 
 void TerrainGlintNode(MaterialsHostSample s, float3 position, float3 positionDx, float3 positionDy, int terrainSet, out float4 glint)

@@ -505,7 +505,8 @@ void CLodDebugPanel::DrawVirtualShadows() {
         setCLodDirectionalVirtualShadowAutoLodBias(m_clodDirectionalVirtualShadowAutoLodBias);
     }
     // Texel density, as a bias in mips: +1 halves the shadow texels per unit length, -1 doubles them. The sun picks
-    // its clip from distance to the camera, so this scales its density everywhere by the same factor.
+    // its clip from distance to the camera, so this scales its density everywhere by the same factor. The sum with the
+    // automatic bias stops at 0, where every clip is read up to its edge.
     if (ImGui::SliderFloat("Directional VSM Texel Density", &m_clodDirectionalVirtualShadowLodBias, -4.0f, 4.0f, "%+.2f mips")) {
         setCLodDirectionalVirtualShadowLodBias(m_clodDirectionalVirtualShadowLodBias);
     }

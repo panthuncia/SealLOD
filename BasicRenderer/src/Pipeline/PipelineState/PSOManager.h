@@ -328,7 +328,8 @@ private:
 
     br::PipelineState BuildComputePipeline(const ComputeRecipe& recipe, const br::diagnostics::RecompileOptions* options = nullptr);
     br::PipelineState RegisterComputePipeline(br::PipelineState state, ComputeRecipe recipe);
-    br::PipelineState BuildRayTracingPipeline(const RayTracingPipelineRecipe& recipe);
+    // discardRefused: when the device refuses stored libraries, delete them and build from source, once.
+    br::PipelineState BuildRayTracingPipeline(const RayTracingPipelineRecipe& recipe, bool discardRefused = true);
     br::PipelineState RegisterPipeline(
         br::PipelineState state,
         std::string id,

@@ -1,6 +1,8 @@
 #include "Lighting/PathTracing/RenderPasses/PathTracePass.h"
 
 #include "Runtime/Settings/RendererSettingsHelpers.h"
+#include <BasicRenderer/Streaming/RendererStateArtifacts.h>
+#include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 
 using br::runtime::renderer_settings::ReadEnvironmentString;
 
@@ -193,7 +195,7 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
     builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
     builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::InstanceDrawRecordBuffer,
         Builtin::PerMeshInstanceBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
-        Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::GroupChunks, Builtin::CLod::GroupPageMap,
+        Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::GroupPageMap,
         Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
         Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo,
         Builtin::NormalMatrixBuffer,
@@ -301,12 +303,21 @@ PathTraceRun PathTracePass::MakeRun(const UpdateContext& update) const {
         const auto fragment = [published](br::render::PublishedFragmentKind kind) {
             return published ? published->Fragment(kind).revision : 0ull;
         };
-        std::array<uint64_t, 14> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
+        // Where the instances are and what each one draws: the write sequences of the object buffers this frame binds, which move only
+        // when a row is written. Not the whole object fragment or the poses, which wind and skinning move every frame: rays see
+        // no skinned instance, and a tree in the wind at rest.
+        const auto objects = published ? published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>() : nullptr;
+        const auto objectWrites = [&objects](std::uint64_t variant) {
+            const auto version = objects ? objects->FindVersion(variant) : nullptr;
+            return version ? version->writeSequence : 0ull;
+        };
+        std::array<uint64_t, 16> scene = { stats.instances, stats.clustersInBvh, stats.clasBuildsTotal, stats.clasFreedTotal,
             context->materialTextureStreamingStats.totalResidentBytes, (uint64_t(frame.maxBounces) << 32u) | frame.flags,
             camera, settings.getSettingGetter<uint64_t>("pathTracingCameraModelHash")(), context->environmentRevision,
             context->lightTables ? HashLightTables(*context->lightTables) : 0ull, fragment(br::render::PublishedFragmentKind::Materials),
             fragment(br::render::PublishedFragmentKind::TextureImages), fragment(br::render::PublishedFragmentKind::Terrain),
-            fragment(br::render::PublishedFragmentKind::Modules) };
+            fragment(br::render::PublishedFragmentKind::Modules), objectWrites(br::render::kObjectInstanceTransformVariant),
+            objectWrites(br::render::kObjectDrawRecordVariant) };
         // The lens's focus is per frame, outside the lens hash: the GPU restarts the frame it moves (LensFocusRestart), and this
         // word (the manual focus, or the autofocus epoch last read back) keeps accumulatedFrames from counting past that.
         if (m_lens && frame.lens && frame.lens->Active()) scene[7] ^= m_lens->FocusRestartKey() * 0x9E3779B97F4A7C15ull;

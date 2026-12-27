@@ -1109,7 +1109,7 @@ br::PipelineState PSOManager::BuildComputePipeline(const ComputeRecipe& recipe, 
     rhi::PipelinePtr pso;
     const auto start = std::chrono::steady_clock::now();
     auto result = dev.CreatePipeline(items, (uint32_t)std::size(items), pso);
-    if (Failed(result) && DiscardStoredShaders(compiled.storeKeyHigh, compiled.storeKeyLow)) {
+    if (br::MayRefuseBytecode(result) && DiscardStoredShaders(compiled.storeKeyHigh, compiled.storeKeyLow)) {
         // Built from source once more: a stored artifact the device rejects must not fail the pipeline.
         compiled = CompileShaders(sib);
         soCS.bytecode = rhi::DXIL(compiled.computeShader.Get());
@@ -1202,7 +1202,7 @@ std::vector<std::string> RayTracingPipelineRecipe::GroupNames() const {
     return names;
 }
 
-br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRecipe& recipe)
+br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRecipe& recipe, bool discardRefused)
 {
     if (DeviceManager::GetInstance().GetBackend() != rhi::Backend::D3D12) {
         throw std::runtime_error("Ray tracing pipeline '" + recipe.debugName + "' needs the D3D12 backend");
@@ -1389,13 +1389,13 @@ br::PipelineState PSOManager::BuildRayTracingPipeline(const RayTracingPipelineRe
 
     rhi::PipelinePtr pso;
     const auto start = std::chrono::steady_clock::now();
-    auto created = DeviceManager::GetInstance().GetDevice().CreatePipeline(items, static_cast<uint32_t>(std::size(items)), pso);
-    if (Failed(created) && DiscardStoredShaders(library.storeKeyHigh, library.storeKeyLow)) {
-        // Built from source once more: a stored artifact the device rejects must not fail the pipeline.
-        library = CompileShaderLibrary(ShaderLibraryInfo(recipe.libraryPath, recipe.target), defines);
-        bytecode = rhi::DXIL(library.libraryBlob.Get());
-        for (size_t index = 0; index < recipe.shaders.size(); ++index) shaders[index].bytecode = bytecode;
-        created = DeviceManager::GetInstance().GetDevice().CreatePipeline(items, static_cast<uint32_t>(std::size(items)), pso);
+    const auto created = DeviceManager::GetInstance().GetDevice().CreatePipeline(items, static_cast<uint32_t>(std::size(items)), pso);
+    if (discardRefused && br::MayRefuseBytecode(created)) {
+        // Built from source once more: a stored artifact the device rejects must not fail the pipeline. The device does not say
+        // which library it refused, so every stored one goes.
+        bool discarded = DiscardStoredShaders(library.storeKeyHigh, library.storeKeyLow);
+        for (const ShaderLibraryBundle& extra : extraLibraries) discarded |= DiscardStoredShaders(extra.storeKeyHigh, extra.storeKeyLow);
+        if (discarded) return BuildRayTracingPipeline(recipe, false);
     }
     if (Failed(created)) {
         throw std::runtime_error("Failed to create ray tracing pipeline '" + recipe.debugName + "'");

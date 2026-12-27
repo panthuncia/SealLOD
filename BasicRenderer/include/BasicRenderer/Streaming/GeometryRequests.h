@@ -16,6 +16,9 @@ struct StaticMeshTemplateRequest {
 	// A hierarchy root's palette rows (Mesh::GetMaterialPalette order), each built from a material its template
 	// admitted. Empty for an ordinary mesh.
 	std::vector<org::clod::CLodMaterialPaletteEntry> palette;
+	// With a palette: the material row whose displacement bounds the root's (StaticMaterialRequestService::
+	// AcquirePaletteDisplacementRow), or the first entry's when none of its materials displaces.
+	uint32_t paletteDisplacementRow = 0;
 };
 
 struct StaticMeshTemplateRegistration {

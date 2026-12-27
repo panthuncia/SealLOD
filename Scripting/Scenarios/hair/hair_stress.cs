@@ -82,6 +82,8 @@
 //                          120 steps, within the same 20 s), so a long groom still swinging down is not measured as
 //                          lingering; the frames after B1's settle are kept as after_mean_settle.
 //   HAIR_STRESS_SUBSTEPS - hair.sim substeps (2, the default since step S19e; was 4).
+//   HAIR_STRESS_FRAME_RATE - rendered frames a simulated second (60): 120 or 144 leaves frames with no 1/60 s step between those with one, as a
+//                          renderer above 60 fps does (with --script-fixed-dt one over it).
 //   HAIR_STRESS_TUNNELS  - 0 turns off hair.sim count_tunnels (on by default: points a collider passed through, by case).
 //   HAIR_STRESS_FAST_PULL - the fast solver's shape pull, hair.sim shape_compliance (0.01; a large value is none; step S17e).
 //   HAIR_STRESS_SAG_FREE - 0: hair.sim rod_sag_free and fast_sag_free false (the rod's plain rest state; with ORGHAIR_ROD_SHAPE_COMPLIANCE=0
@@ -158,7 +160,9 @@
 [Scenario("hair-stress", TimeoutSeconds = 7200, Description = "Simulation stress cases (shake, wind, drop, turn) on three grooms, with metrics written to files.")]
 public sealed class HairStress : Scenario
 {
-    const double FrameSeconds = 1.0 / 60.0;
+    const double StepSeconds = 1.0 / 60.0;
+    static readonly double FrameSeconds = 1.0 / (double.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_FRAME_RATE"),
+        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var frameRate) && frameRate > 0 ? frameRate : 60.0);
     // The head: the demo's sphere (radius 0.5) scaled to 9 cm.
     const double HeadRadius = 0.09;
     const float HeadScale = (float)(HeadRadius / 0.5);
@@ -1146,7 +1150,7 @@ public sealed class HairStress : Scenario
                     foreach (var p in System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(stabilityAsked).EnumerateObject()) stability[p.Name] = p.Value;
                 }
                 uint substepsAsked = uint.TryParse(Environment.GetEnvironmentVariable("HAIR_STRESS_SUBSTEPS"), out var sub) && sub > 0 ? sub : 2u;
-                if (!stability.ContainsKey("substep_seconds")) stability["substep_seconds"] = FrameSeconds / substepsAsked;
+                if (!stability.ContainsKey("substep_seconds")) stability["substep_seconds"] = StepSeconds / substepsAsked;
                 if (!stability.ContainsKey("stick")) stability["stick"] = Environment.GetEnvironmentVariable("ORGHAIR_ROD_STICK") == "1";
                 inverse["stability"] = stability;
             }
@@ -1309,7 +1313,7 @@ public sealed class HairStress : Scenario
         // scenario is about the solver.
         var controls = commands.Invoke("hair.sim", new {
             enabled = false, gravity = new[] { 0.0, -9.81, 0.0 }, damping = 3.0, stretch_compliance = 0.0, bend_compliance = 1e-5, shape_compliance = fastPull,
-            step_seconds = FrameSeconds, substeps, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
+            step_seconds = StepSeconds, substeps, max_steps = 4, wind = new[] { 0.0, 0.0, 0.0 }, gust_amplitude = 0.5, gust_frequency = 0.7,
             friction = 0.3, collision_margin = 0.002, teleport_distance = 1.0, frame_seconds = FrameSeconds, follow_publication = follow,
             lod_full_coverage = 1.0, lod_level0_coverage = 0.125, lod_off_coverage = 0.03, lod_rate = 2.0, lod_force_level = 8.0, lod_point_budget = 0,
             promote_seconds = 0.25, demote_seconds = 0.25, count_tunnels = countTunnels, rod_sag_free = sagFree, fast_sag_free = sagFree,
@@ -1451,7 +1455,7 @@ public sealed class HairStress : Scenario
                         System.Globalization.CultureInfo.InvariantCulture, out var everyAsked) && everyAsked > 0 ? everyAsked : 5.0;
                     ulong idleStart = StepsNow(ctx);
                     for (double t = every; t <= idleSeconds + 1e-6; t += every) {
-                        while (StepsNow(ctx) < idleStart + (ulong)Math.Round(t / FrameSeconds)) await Step(ctx);
+                        while (StepsNow(ctx) < idleStart + (ulong)Math.Round(t / StepSeconds)) await Step(ctx);
                         if (captures) { Capture(ctx, $"stress_{groom.Name}_{stress.Name}_0_idle_{t:F0}"); await WaitForCapture(ctx); }
                         var windowRows = Between(StepsNow(ctx) - 30);
                         var idleState = await DumpGuides(ctx, _outBase + "_dump.bin", $"{groom.Name}_{stress.Name}_idle_{t:F0}");
@@ -1553,7 +1557,7 @@ public sealed class HairStress : Scenario
                 // follows it. The frames after the mean settle are kept as B1's window (after_mean_settle).
                 ulong? fastSettled = null;
                 if (settleFastest) {
-                    double spent = (postStart - motionEnd) * FrameSeconds;
+                    double spent = (postStart - motionEnd) * StepSeconds;
                     fastSettled = await Settle(ctx, motionEnd, Math.Max(SettleLimitSeconds - spent, RestWindowFrames * FrameSeconds), fastest: true);
                 }
                 ulong windowStart = StepsNow(ctx);
@@ -1624,7 +1628,7 @@ public sealed class HairStress : Scenario
                         settledStates.Add(state);
                         repeatResults.Add(new() {
                             ["repeat"] = repeat, ["settled_back"] = backSettled.HasValue, ["settled_after"] = repeatSettled.HasValue,
-                            ["settle_seconds"] = Json(repeatSettled.HasValue ? (repeatSettled.Value - repeatEnd) * FrameSeconds : double.NaN),
+                            ["settle_seconds"] = Json(repeatSettled.HasValue ? (repeatSettled.Value - repeatEnd) * StepSeconds : double.NaN),
                             ["settled_fastest"] = settleFastest ? (object?)repeatFast.HasValue : null,
                             ["deviation_peak_m"] = Json(Max(repeatRows.Select(r => r.Deviation))),
                             ["strain_max"] = Json(Max(repeatRows.Select(r => r.StretchMax))),
@@ -1668,7 +1672,7 @@ public sealed class HairStress : Scenario
                     shoulderAfter = onAfter.Count;
                     shoulderKept = onBefore.Count(p => onAfter.TryGetValue(p.Key, out var at) && Vec3.Distance(at, p.Value) < 0.01);
                 }
-                double settleSeconds = postSettled.HasValue ? (postSettled.Value - motionEnd) * FrameSeconds : double.NaN;
+                double settleSeconds = postSettled.HasValue ? (postSettled.Value - motionEnd) * StepSeconds : double.NaN;
                 var result = new Dictionary<string, object?> {
                     ["groom"] = groom.Name, ["case"] = stress.Name, ["motion"] = stress.Motion, ["motion_frames"] = stress.Frames,
                     ["guides"] = motionRows.Count > 0 ? motionRows[0].Guides : 0u,
@@ -1676,7 +1680,7 @@ public sealed class HairStress : Scenario
                     ["settle_seconds"] = Json(settleSeconds),
                     ["rest_sleeping_share"] = Json(sleepingShare), // step S19c
                     ["settled_fastest"] = settleFastest ? (object?)fastSettled.HasValue : null,
-                    ["settle_seconds_fastest"] = Json(fastSettled.HasValue ? (fastSettled.Value - motionEnd) * FrameSeconds : double.NaN),
+                    ["settle_seconds_fastest"] = Json(fastSettled.HasValue ? (fastSettled.Value - motionEnd) * StepSeconds : double.NaN),
                     ["stretch_max"] = Json(Max(stressRows.Select(r => r.StretchMax))),
                     ["stretch_mean_peak"] = Json(Max(stressRows.Select(r => r.StretchMean))),
                     ["stretch_mean_motion"] = Json(Mean(motionRows.Select(r => r.StretchMean))),

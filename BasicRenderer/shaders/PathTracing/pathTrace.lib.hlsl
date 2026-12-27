@@ -328,7 +328,8 @@ bool PathTraceFindSubsurface(MaterialsLightingSurface s, out uint closure, out u
 }
 
 // The walk's entry: closure c's diffuse loses w A (A from the medium, the conversion's inverse) and gains a transmission lobe of
-// albedo w; the sampler is prepared again. Only for a hit from outside.
+// albedo w, which its covers attenuate as they do the diffuse light it replaces (MaterialsLightingSubsurfaceThrough: the exit then
+// applies no cover); the sampler is prepared again. Only for a hit from outside.
 void PathTraceSubsurfaceFold(inout PathBsdfContext context, uint c, uint4 words, float weight)
 {
     float3 sigmaA, sigmaS;
@@ -336,12 +337,14 @@ void PathTraceSubsurfaceFold(inout PathBsdfContext context, uint c, uint4 words,
     PathTraceDecodeMedium(words, sigmaA, sigmaS, g);
     const float3 sigmaT = sigmaA + sigmaS;
     const float3 A = SlabSubsurfaceMultipleScatteringAlbedo(sigmaS / max(sigmaT, 1.0e-20f), g);
+    const float3 through = MaterialsLightingSubsurfaceThrough(context.lit, c);
     [unroll]
     for (uint i = 0u; i < MATERIALS_LIGHTING_MAX_CLOSURES; ++i) {
         if (i == c) {
             context.lit.closures[i].p0.rgb = max(context.lit.closures[i].p0.rgb - weight * A, 0.0f.xxx);
             context.lit.closures[i].p2.w = SlabPackTransmission(weight.xxx);
             context.lit.transmitting |= 1u << i;
+            context.lit.viewThrough[i] = through;
         }
     }
     context.lobes = MaterialsSamplingPrepare(context.lit, context.viewDir);
@@ -533,11 +536,10 @@ void PathTraceWritePrimaryMiss(uint2 pixel, float3 direction, Camera camera)
         RWTexture2D<float4> specularAlbedo = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_ALBEDO_UAV];
         specularAlbedo[pixel] = 0.0f.xxxx;
     }
-    if (CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
-        RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
-        specularHit[pixel] = camera.zFar;
-    }
 }
+
+// PathTracePayload::hitT of a hit whose material does not resolve: the path ends, and the hit wrote no guides.
+#define PATH_TRACE_HIT_UNRESOLVED -2.0f
 
 #if !defined(PATH_TRACE_PROGRAM)
 // Material programs (OP5 stage 9): the radiance hit group a general hit's material shades in, or 0 to keep the general group,
@@ -724,6 +726,7 @@ void PathTraceRayGen()
     float walkMultipleP = 1.0f;
 #endif
     uint freeCrossings = 0u; // Hits that took no bounce (PATH_TRACE_INTERIOR_FREE).
+    float reflectionDistance = camera.zFar; // How far the ray from the primary surface went; far when none was traced or it hit nothing.
     for (uint bounce = 0u; bounce < maxBounces + freeCrossings;) {
         PathTracePayload payload = (PathTracePayload)0;
         payload.rngState = rng.state;
@@ -776,6 +779,18 @@ void PathTraceRayGen()
 
         rng.state = payload.rngState;
         rng.increment = payload.rngIncrement;
+#if SLAB_SURFACE_TRANSMISSION
+        const bool walkSegment = inWalk; // inside a medium: not a surface the guides describe
+#else
+        const bool walkSegment = false;
+#endif
+        if (bounce == 0u && !walkSegment && payload.hitT == PATH_TRACE_HIT_UNRESOLVED) {
+            // Nothing is shaded here, so the guides say so, as for the sky.
+            PathTraceWritePrimaryMiss(pixel, ray.Direction, camera);
+        }
+        if (bounce == 1u && !walkSegment && hit.IsHit()) {
+            reflectionDistance = hit.GetRayTCurrent();
+        }
 #if SLAB_SURFACE_TRANSMISSION
         wavelength = payload.wavelength;
         // Beer-Lambert through the entered volume (OP10.9): the segment to this hit, before anything found here counts.
@@ -1026,10 +1041,10 @@ void PathTraceRayGen()
         ++bounce;
     }
 
-    if (guidesOnly && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
-        // No bounce was traced to say how far the reflection is.
+    if (CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
+        // Written here for every pixel, however its path ended: the texture shares its memory with others and no pass clears it.
         RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
-        specularHit[pixel] = camera.zFar;
+        specularHit[pixel] = reflectionDistance;
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) {
         radiance = 0.0f.xxx;
@@ -1081,12 +1096,6 @@ void PathTraceRadianceMiss(inout PathTracePayload payload)
         ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
         StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
         PathTraceWritePrimaryMiss(DispatchRaysIndex().xy, WorldRayDirection(), cameras[perFrame.mainCameraIndex]);
-    }
-    else if (payload.bounce == 1u && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
-        ConstantBuffer<PerFrameBuffer> perFrame = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::PerFrameBuffer)];
-        StructuredBuffer<Camera> cameras = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::CameraBuffer)];
-        RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
-        specularHit[DispatchRaysIndex().xy] = cameras[perFrame.mainCameraIndex].zFar;
     }
 }
 
@@ -1145,10 +1154,6 @@ PathLightSample PathTraceShadeForm(inout PathTracePayload payload, PathBsdfConte
     const bool isPrimary = payload.bounce == 0u;
     if (isPrimary) {
         PathTraceWritePrimarySurface(DispatchRaysIndex().xy, motionVector, position, context);
-    }
-    else if (payload.bounce == 1u && CLOD_RT_PT_SPECULAR_HIT_UAV != CLOD_RT_PT_NO_DESCRIPTOR) {
-        RWTexture2D<float> specularHit = ResourceDescriptorHeap[CLOD_RT_PT_SPECULAR_HIT_UAV];
-        specularHit[DispatchRaysIndex().xy] = t;
     }
 
     PathRng rng;
@@ -1329,7 +1334,7 @@ void PathTraceShadeWalkExit(inout PathTracePayload payload, PathBsdfContext cont
 [shader("closesthit")]
 void PathTraceUnboundClosestHit(inout PathTracePayload payload, BuiltInTriangleIntersectionAttributes attributes)
 {
-    payload.hitT = -1.0f;
+    payload.hitT = PATH_TRACE_HIT_UNRESOLVED;
     if (PathWatchEnabled()) {
         PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, 0u, DispatchRaysIndex().xy,
             uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), 0u, 0u.xxx, uint3(0u, asuint(RayTCurrent()), 0u), 0u.xxx);
@@ -1452,7 +1457,7 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
     PathTraceProgramHit hit;
     if (!PathTraceEvaluateProgram(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(), attributes.barycentrics,
             HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE, position, rayDirection, coneWidth, payload.bounce == 0u, hit)) {
-        payload.hitT = -1.0f;
+        payload.hitT = PATH_TRACE_HIT_UNRESOLVED;
         if (PathWatchEnabled()) {
             StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
             const CLodRtClasInfo info = clasInfo[ClusterID()];

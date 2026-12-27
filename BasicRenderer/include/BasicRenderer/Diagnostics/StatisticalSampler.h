@@ -1,12 +1,15 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
@@ -103,6 +106,34 @@ std::vector<Measurement> SelectMeasurements(
     const Configuration& configuration,
     const br::telemetry::nvperf::CaptureResult& capture,
     std::string& rejectionReason);
+
+// A render graph pass's latest GPU timestamps. The serial counts frames; 0 means it has none yet.
+struct PassTiming {
+    std::string_view name;
+    double gpuTimeMs = 0.0;
+    uint64_t serial = 0;
+};
+
+// Takes samples of the configured passes from render graph timestamps, one per frame the timestamps are complete for.
+class RenderGraphSampler {
+public:
+    enum class Result {
+        Waiting,
+        Sampled,
+        TimedOut  // No sample for the configuration's readinessTimeoutMs, counted from the first call or the last sample.
+    };
+
+    // Fills the sample's measurements, frames and acceptance when the result is Sampled. The rest is the caller's.
+    Result Take(
+        const Configuration& configuration,
+        std::span<const PassTiming> timings,
+        std::chrono::steady_clock::time_point now,
+        SampleRecord& sample);
+
+private:
+    uint64_t m_lastSerial = 0;
+    std::optional<std::chrono::steady_clock::time_point> m_waitingSince;
+};
 
 class Database {
 public:

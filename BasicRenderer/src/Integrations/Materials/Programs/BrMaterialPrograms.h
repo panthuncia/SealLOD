@@ -193,6 +193,7 @@
 
 #include "BasicRenderer/Pipeline/MaterialBinKeys.h"
 #include "Integrations/Materials/Programs/BrMaterialShapes.h"
+#include "Integrations/Materials/Programs/BrPaletteDisplacement.h"
 #include "Interfaces/IResourceProvider.h"
 
 namespace br::render {
@@ -283,8 +284,8 @@ namespace br::render {
 	// A program's raster key (OP6.5): the MaterialRasterFlags its metadata gives a material row, by the rule the material's
 	// technique follows (PickTechnique): an alpha test does not imply two sides, as in rays.
 	uint32_t BrMaterialProgramKeyFlags(bool alphaTest, bool twoSided);
-	// Whether a program's coverage runs in coverage buckets: masked, programmable coverage, no displacement.
-	bool BrMaterialProgramHasCoverageBuckets(const org::materials::graph::Program& program, uint32_t displacementCase);
+	// Whether a program's coverage runs in coverage buckets: masked, programmable coverage. (A masked program does not displace.)
+	bool BrMaterialProgramHasCoverageBuckets(const org::materials::graph::Program& program);
 	// The preprocess: a coverage slot for a programmable coverage's program, from its bin defines, so its bucket's pipelines
 	// compile ahead of a runtime (as RegisterBrMaterialForwardPrecompileSlot).
 	uint32_t RegisterBrMaterialCoveragePrecompileSlot(const std::vector<org::modules::PipelineShaderDefine>& binDefines,
@@ -424,6 +425,9 @@ namespace br::render {
 		// Acceptance domain. The material is no longer in use and its row may go to another: UnbindRow, and the row's dynamic
 		// values go with the material.
 		void RetireRow(uint32_t materialRow, uint32_t materialID);
+		// Acceptance domain. A row of no material (MaterialManager::AcquirePaletteDisplacementRow): its record's displacement is the
+		// largest of these rows', each times its scale, whichever of them are live.
+		void SetPaletteDisplacementRow(uint32_t materialRow, PaletteRowScales rowScales);
 		// Acceptance domain. The raster key of a row whose program's raster flags differ from its material's (OP6.5): `flags` are
 		// the MaterialRasterFlags the program's metadata gives (BrMaterialProgramKeyFlags), nullopt when they match or the row has
 		// no such program. The row's clusters draw in that key's raster bucket once its pipelines are built (the row records'
@@ -603,6 +607,7 @@ namespace br::render {
 		static_assert(sizeof(RowRecord) == 64u);
 		// The table's families in the module's program storage group (above).
 		enum HostFamily : uint32_t { kRowRecords, kBucketFlags, kMeshStreams, kHostFamilyCount };
+		std::unordered_map<uint32_t, PaletteRowScales> m_paletteDisplacementRows; // SetPaletteDisplacementRow
 		uint64_t m_meshStreamsRevision = 0; // BrMeshStreamsRevision at the last post
 		std::shared_ptr<BrModulePublicationService> m_publication;
 		std::shared_ptr<::org::materials::Module> m_module;

@@ -102,7 +102,6 @@ namespace USDLoader {
 		std::unordered_map<std::string, std::shared_ptr<Skeleton>> skeletonMap;
 		std::unordered_map<const Skeleton*, PayloadSkeletonBuildMetadata> payloadSkeletonMetadata;
 		std::unordered_map<std::string, AssemblySkeletonTopologyHints> assemblySkeletonTopologyHintsByStage;
-		std::unordered_map<std::string, std::shared_ptr<Animation>> animationMap;
 
 		void Clear() {
 			materialTemplateCache.clear();
@@ -117,7 +116,6 @@ namespace USDLoader {
 			skeletonMap.clear();
 			payloadSkeletonMetadata.clear();
 			assemblySkeletonTopologyHintsByStage.clear();
-			animationMap.clear();
 		}
 	};
 

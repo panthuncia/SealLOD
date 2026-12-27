@@ -56,6 +56,22 @@ struct SkeletonLodVariant
 	std::vector<std::uint32_t> lodToBaseBone;
 };
 
+// One joint's keys, in its parent's space: a time in seconds and a transform each. A single key holds for the whole animation.
+struct SkeletonAnimationTrack
+{
+	std::uint32_t joint = 0;
+	std::vector<float> times;
+	std::vector<PackedSkeletonTransform> keys;
+};
+
+// An animation of a skeleton's joints. Joints without a track keep their rest transform; every track loops at the duration.
+struct SkeletonAnimationData
+{
+	std::string name;
+	float duration = 0.0f;
+	std::vector<SkeletonAnimationTrack> tracks;
+};
+
 struct SkeletonArtifactData
 {
 	std::vector<std::string> jointNames;
@@ -70,11 +86,12 @@ struct SkeletonArtifactData
 	std::string windProfileIdentity;
 	DynamicWindMetadata dynamicWindMetadata;
 	std::vector<SkeletonLodVariant> lodVariants;
+	SkeletonAnimationData animation;
 	std::uint32_t maximumHierarchyDepth = 0;
 	std::uint32_t validationFlags = 0;
 };
 
-inline constexpr std::uint32_t SKELETON_ARTIFACT_SCHEMA_VERSION = 4;
+inline constexpr std::uint32_t SKELETON_ARTIFACT_SCHEMA_VERSION = 5; // 5: the source's animation
 static_assert(SKELETON_ARTIFACT_SCHEMA_VERSION <= 99u,
 	"The fixed-width skeleton artifact magic supports two decimal schema digits.");
 inline constexpr std::array<char, 8> SKELETON_ARTIFACT_MAGIC{

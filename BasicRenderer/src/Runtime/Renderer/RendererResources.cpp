@@ -612,15 +612,21 @@ void Renderer::SetEnvironmentInternal(std::wstring name) {
     if (std::filesystem::exists(envpath)) {
 		m_warnedUsingFallbackEnvironment = false;
 		m_preFrameDeferredFunctions.defer([envpath, name, this]() { // Don't change this during rendering
-            m_currentEnvironment = m_pEnvironmentManager->CreateEnvironment(name);
+            m_currentEnvironment = m_pEnvironmentManager->CreateEnvironment(name, m_defaultEnvironmentCubemap);
             m_pEnvironmentManager->SetFromHDRI(m_currentEnvironment.get(), envpath);
 			::ResourceManager::GetInstance().SetActiveEnvironmentIndex(m_currentEnvironment->GetEnvironmentIndex());
 			});
     }
     else {
-        m_currentEnvironment.reset();
-        ::ResourceManager::GetInstance().SetActiveEnvironmentIndex(0);
-        RequestGraphRebuild("environment missing, using the blank one");
+        // Deferred like the above, so that the last of several requests made in one frame wins.
+        m_preFrameDeferredFunctions.defer([this]() {
+            m_currentEnvironment.reset();
+            // Without the stand-ins (the recipe binds its own environment) nothing is known to be blank.
+            const bool blank = m_pEnvironmentManager && m_defaultEnvironmentCubemap && m_defaultEnvironmentPrefilteredCubemap;
+            ::ResourceManager::GetInstance().SetActiveEnvironmentIndex(blank
+                ? m_pEnvironmentManager->GetBlankEnvironmentIndex(m_defaultEnvironmentCubemap, m_defaultEnvironmentPrefilteredCubemap) : 0u);
+            RequestGraphRebuild("environment missing, using the blank one");
+        });
         if (!m_warnedUsingFallbackEnvironment) {
             spdlog::warn("Environment file not found: {}. Falling back to blank environment resources.", org::PathText(envpath));
             m_warnedUsingFallbackEnvironment = true;

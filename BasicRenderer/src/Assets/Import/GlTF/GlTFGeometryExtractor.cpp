@@ -958,7 +958,9 @@ ParsedDocument ParseDocument(const std::string& filePath) {
 			}
 		}
 		else {
-			if (extension != ".glb") {
+			// The extension marks its placeholders, which a .glb has besides the buffer that is its binary chunk.
+			const bool markedFallback = buffer.value(json::json_pointer("/extensions/EXT_meshopt_compression/fallback"), false);
+			if (extension != ".glb" || markedFallback) {
 				if (doc.hasMeshoptCompression) {
 					// EXT_meshopt_compression: URI-less buffers are fallback placeholders.
 					// The actual data is stored on bufferViews via the extension and will

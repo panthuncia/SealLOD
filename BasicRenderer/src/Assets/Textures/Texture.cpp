@@ -1131,6 +1131,7 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromDDSFilePath(const std::fil
 	result->hasFullMipChain = metadata.mipLevels == CalcFullMipCount(
 		result->desc.imageDimensions[0].width,
 		result->desc.imageDimensions[0].height);
+	if (preferSRGB) br::textures::StoreInSrgbFormat(*result);
 	return result;
 }
 
@@ -1203,6 +1204,7 @@ std::shared_ptr<TextureSourceData> BuildSourceDataFromWICFilePath(const std::fil
 	result->hasFullMipChain = metadata.mipLevels == CalcFullMipCount(
 		result->desc.imageDimensions[0].width,
 		result->desc.imageDimensions[0].height);
+	if (preferSRGB) br::textures::StoreInSrgbFormat(*result);
 	return result;
 }
 
@@ -1435,7 +1437,38 @@ std::shared_ptr<TextureSourceData> LoadTextureSourceDataFromImageBytes(
 	result->hasFullMipChain = metadata.mipLevels == CalcFullMipCount(
 		result->desc.imageDimensions[0].width,
 		result->desc.imageDimensions[0].height);
+	if (preferSRGB) br::textures::StoreInSrgbFormat(*result);
 	return result;
+}
+
+bool br::textures::LacksSrgbFormat(rhi::Format format)
+{
+	const DXGI_FORMAT dxgi = rhi::ToDxgi(format);
+	return dxgi != DXGI_FORMAT_UNKNOWN && !DirectX::IsCompressed(dxgi) && !DirectX::IsPlanar(dxgi) &&
+		DirectX::FormatDataType(dxgi) == DirectX::FORMAT_TYPE_UNORM && !DirectX::IsSRGB(DirectX::MakeSRGB(dxgi));
+}
+
+void br::textures::StoreInSrgbFormat(TextureSourceData& data)
+{
+	if (!LacksSrgbFormat(data.desc.format)) return;
+	const DXGI_FORMAT source = rhi::ToDxgi(data.desc.format);
+	for (std::size_t index = 0; index < data.subresources.size(); ++index) {
+		if (!data.subresources[index]) continue;
+		auto& dims = data.desc.imageDimensions.at(index);
+		const DirectX::Image image{ dims.width, dims.height, source, static_cast<std::size_t>(dims.rowPitch), static_cast<std::size_t>(dims.slicePitch),
+			data.subresources[index]->data() };
+		// Encoded in and encoded out: the values stay as they are.
+		DirectX::ScratchImage converted;
+		const HRESULT hr = DirectX::Convert(image, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DirectX::TEX_FILTER_SRGB | DirectX::TEX_FILTER_FORCE_NON_WIC,
+			DirectX::TEX_THRESHOLD_DEFAULT, converted);
+		const DirectX::Image* result = SUCCEEDED(hr) ? converted.GetImage(0, 0, 0) : nullptr;
+		if (!result) throw std::runtime_error("an sRGB image could not be converted to RGBA8");
+		dims.rowPitch = result->rowPitch;
+		dims.slicePitch = result->slicePitch;
+		data.subresources[index] = std::make_shared<std::vector<uint8_t>>(result->pixels, result->pixels + result->slicePitch);
+	}
+	data.desc.format = rhi::helpers::ToRHI(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+	data.desc.channels = static_cast<unsigned short>(rhi::helpers::FormatChannelCount(data.desc.format));
 }
 
 std::shared_ptr<TextureDirectStorageReloadJobHandle> br::textures::BeginCacheWindowUpload(

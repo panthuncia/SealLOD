@@ -196,6 +196,8 @@ namespace br::textures
 		if (!provider || request.preparation != TexturePreparation::Processed) return std::nullopt;
 		auto shape = provider->DescribeTexture();
 		if (!shape || shape->desc.imageDimensions.empty()) return std::nullopt;
+		// Reading it changes its format (StoreInSrgbFormat).
+		if (request.preferSRGB && LacksSrgbFormat(shape->desc.format)) return std::nullopt;
 		// The processing decision reads only the shape: mips, compression, the request's conversions.
 		TextureSourceData stub;
 		stub.desc = shape->desc;
@@ -260,6 +262,7 @@ namespace br::textures
 			}
 		}
 		data->desc.format = WithSrgbPreference(data->desc.format, request.preferSRGB);
+		if (request.preferSRGB) StoreInSrgbFormat(*data);
 		return data;
 	}
 }

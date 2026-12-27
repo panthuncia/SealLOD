@@ -68,6 +68,33 @@ void HashDefines(ContentHasher& hash, const std::vector<PipelineShaderDefine>& d
 	}
 }
 
+// What the stages were compiled from, by name: sources, entry points, targets and defines (a recompile's overrides included).
+uint64_t SourceHash(const PipelineCompileRequest& request) {
+	ContentHasher hash;
+	for (const auto& stage : request.stages) {
+		hash.Add(stage.stage);
+		HashShader(hash, stage.source);
+	}
+	HashDefines(hash, request.defines);
+	return hash.Value();
+}
+
+uint64_t BytecodeHash(const std::vector<rhi::ShaderBinary>& stages) {
+	ContentHasher hash;
+	for (const auto& stage : stages) {
+		hash.Add(stage.size);
+		const auto* bytes = static_cast<const uint8_t*>(stage.data);
+		for (size_t i = 0; i < stage.size; ++i) hash.Add(bytes[i]);
+	}
+	return hash.Value();
+}
+
+// The device refused a pipeline whose bytecode may be at fault.
+class PipelineRefused final : public std::runtime_error {
+public:
+	using std::runtime_error::runtime_error;
+};
+
 void HashSampler(ContentHasher& hash, const rhi::SamplerDesc& sampler) {
 	const auto& [minFilter, magFilter, mipFilter, addressU, addressV, addressW, mipLodBias, minLod, maxLod, maxAnisotropy,
 		compareEnable, compareOp, reduction, borderPreset, borderColor, unnormalizedCoordinates] = sampler;
@@ -377,6 +404,19 @@ void LogSlowPipeline(const std::string& name, std::chrono::steady_clock::time_po
 	if (seconds > 1.0) spdlog::info("Pipeline '{}' took {:.1f} s to create ({} KB of bytecode)", name, seconds, bytecodeBytes / 1024);
 }
 
+bool MayRefuseBytecode(rhi::Result result) noexcept {
+	switch (result) {
+	case rhi::Result::OutOfMemory:
+	case rhi::Result::DeviceLost:
+	case rhi::Result::DeviceRemoved:
+	case rhi::Result::DeviceHung:
+	case rhi::Result::DeviceReset:
+		return false;
+	default:
+		return rhi::Failed(result);
+	}
+}
+
 std::vector<std::string> PipelineDeclarationScope::Await() {
 	std::vector<std::string> failures;
 	if (!m_library) return failures;
@@ -472,32 +512,50 @@ void PipelineLibrary::StartBuild(PipelineLibraryEntryPtr entry, DeviceInstanceId
 			m_buildsPending.fetch_sub(1, std::memory_order_acq_rel);
 			if (m_compilesInFlight.fetch_sub(1, std::memory_order_acq_rel) == 1) m_compilesInFlight.notify_all();
 		};
-		std::shared_ptr<std::atomic<bool>> completed = std::make_shared<std::atomic<bool>>(false);
+		DeviceInfo device;
+		std::shared_ptr<const PipelineCompileRequest> request;
 		try {
-			const auto device = FindDevice(id);
+			device = FindDevice(id);
 			if (!device.device) throw std::runtime_error("device instance " + std::to_string(static_cast<uint8_t>(id)) + " is not registered");
-			auto request = std::make_shared<PipelineCompileRequest>(MakeRequest(*entry, id, device.backend, overrides, bypassCache));
-			m_compiler->Compile(*request, [this, entry, device, request, finish, completed, generation, label](CompiledPipeline compiled) {
-				completed->store(true, std::memory_order_release);
-				std::shared_ptr<PipelineStatePayload> payload;
-				std::string error = std::move(compiled.error);
-				if (error.empty()) {
-					try {
-						payload = CreatePipeline(*entry, *request, device, compiled, generation, label);
-					} catch (const std::exception& e) {
-						error = e.what();
-					}
-				}
-				finish(std::move(payload), std::move(error));
-			});
+			request = std::make_shared<PipelineCompileRequest>(MakeRequest(*entry, id, device.backend, overrides, bypassCache));
 		} catch (const std::exception& e) {
-			if (!completed->load(std::memory_order_acquire)) finish(nullptr, e.what());
-			else spdlog::error("PipelineCompiler threw after completing '{}': {}", entry->Name(), e.what());
+			finish(nullptr, e.what());
+			return;
 		}
+		CompileAndCreate(entry, device, std::move(request), generation, label, finish, true);
 	};
 	auto job = std::make_shared<decltype(run)>(std::move(run));
 	m_buildsPending.fetch_add(1, std::memory_order_acq_rel); // Until finish: from here, so a queued build counts.
 	if (!m_tasks || !m_tasks->Submit(m_scope, runtime::TaskPriority::Streaming, "BR.Pipeline.Build", [job] { (*job)(); })) (*job)();
+}
+
+void PipelineLibrary::CompileAndCreate(PipelineLibraryEntryPtr entry, const DeviceInfo& device,
+	std::shared_ptr<const PipelineCompileRequest> request, uint64_t generation, std::string label, BuildCompletion finish, bool discardRefused) {
+	const auto completed = std::make_shared<std::atomic<bool>>(false);
+	try {
+		m_compiler->Compile(*request, [this, entry, device, request, finish, completed, generation, label, discardRefused](CompiledPipeline compiled) {
+			completed->store(true, std::memory_order_release);
+			std::shared_ptr<PipelineStatePayload> payload;
+			std::string error = std::move(compiled.error);
+			if (error.empty()) {
+				try {
+					payload = CreatePipeline(*entry, *request, device, compiled, generation, label);
+				} catch (const PipelineRefused& e) {
+					if (discardRefused && compiled.discardStored && compiled.discardStored()) {
+						CompileAndCreate(entry, device, request, generation, label, finish, false);
+						return;
+					}
+					error = e.what();
+				} catch (const std::exception& e) {
+					error = e.what();
+				}
+			}
+			finish(std::move(payload), std::move(error));
+		});
+	} catch (const std::exception& e) {
+		if (!completed->load(std::memory_order_acquire)) finish(nullptr, e.what());
+		else spdlog::error("PipelineCompiler threw after completing '{}': {}", entry->Name(), e.what());
+	}
 }
 
 PipelineLayoutBinding PipelineLibrary::ResolveLayout(const PipelineLayoutRef& layout, DeviceInstanceId id, const DeviceInfo& device) {
@@ -569,8 +627,11 @@ std::shared_ptr<PipelineStatePayload> PipelineLibrary::CreatePipeline(const Pipe
 	rhi::PipelinePtr pipeline;
 	auto mutableDevice = device.device;
 	const auto start = std::chrono::steady_clock::now();
-	if (rhi::Failed(mutableDevice.CreatePipeline(items.data(), static_cast<uint32_t>(items.size()), pipeline)))
-		throw std::runtime_error("CreatePipeline failed");
+	if (const auto result = mutableDevice.CreatePipeline(items.data(), static_cast<uint32_t>(items.size()), pipeline); rhi::Failed(result)) {
+		const auto message = std::string("CreatePipeline failed: ") + rhi::ResultName(result);
+		if (MayRefuseBytecode(result)) throw PipelineRefused(message);
+		throw std::runtime_error(message);
+	}
 	const std::string debugName = entry.Name().empty() ? std::string("BR pipeline") : entry.Name();
 	pipeline->SetName(debugName.c_str());
 	size_t bytecodeBytes = 0;
@@ -578,7 +639,7 @@ std::shared_ptr<PipelineStatePayload> PipelineLibrary::CreatePipeline(const Pipe
 	LogSlowPipeline(debugName, start, bytecodeBytes);
 
 	auto payload = std::make_shared<PipelineStatePayload>(std::move(pipeline), compiled.resourceIDsHash, compiled.resources,
-		generation, compiled.sourceHash, compiled.bytecodeHash, !label.empty() ? std::move(label) : generation == 1 ? std::string("initial") : "generation-" + std::to_string(generation));
+		generation, SourceHash(request), BytecodeHash(compiled.stages), !label.empty() ? std::move(label) : generation == 1 ? std::string("initial") : "generation-" + std::to_string(generation));
 	payload->layoutOwner = layout.owner;
 	payload->layout = layout.layout;
 	return payload;

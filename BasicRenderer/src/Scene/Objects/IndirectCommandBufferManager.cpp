@@ -24,6 +24,7 @@
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Runtime/Publication/StateBuildRetry.h"
 
 IndirectCommandBufferManager::IndirectCommandBufferManager() = default;
 
@@ -108,10 +109,7 @@ void IndirectCommandBufferManager::ReleaseRetiredViews(std::uint64_t publishedRo
 
 bool IndirectCommandBufferManager::RetireFailedRoot() {
     const auto ended = [this](const br::render::ArtifactVersionHandle& handle) {
-        const auto readiness = m_rendererStateRequests->Snapshot(handle.version).readiness;
-        return readiness == br::render::ArtifactReadiness::Failed ||
-            readiness == br::render::ArtifactReadiness::Cancelled ||
-            readiness == br::render::ArtifactReadiness::Superseded;
+        return br::render::StateBuildRetry::Ended(m_rendererStateRequests->Snapshot(handle.version).readiness);
     };
     std::lock_guard lock(m_submissionCacheMutex);
     if (!m_admittedRoot) return false;
@@ -441,8 +439,7 @@ void IndirectCommandBufferManager::ScheduleDesiredBuild() {
 	// prevents low-frame-rate bursts from outrunning bounded backing rings.
 	// Failed roots double the wait, up to 4 s: a failure that persists must not
 	// cost a full rebuild four times a second.
-	const auto delay = std::chrono::milliseconds(250) *
-		(1u << (std::min)(m_failedRootBuilds.load(std::memory_order_acquire), 4u));
+	const auto delay = br::render::StateBuildRetry::Delay(m_failedRootBuilds.load(std::memory_order_acquire));
     const auto accepted = TaskSchedulerManager::GetInstance().ScheduleAfter(
 		m_buildScope, delay, TaskLane::Streaming,
         TaskDomain::General, "IndirectCommandBufferManager::BuildDesiredState",

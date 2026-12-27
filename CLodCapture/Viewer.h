@@ -220,6 +220,7 @@ private:
 
 	// Snapshot state
 	struct SnapshotRecording;
+	void BeginRecording();
 	std::shared_ptr<SnapshotRecording> m_recording;
 	int m_recordingSlot = -1;
 	int m_pendingAfter = -1;  // a second snapshot to take when this one finishes

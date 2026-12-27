@@ -143,8 +143,10 @@ float ClodHostRayRowCoverage(MaterialCoverageInfo coverage, float2 uv, float foo
 //   answers any-hit must reproduce (see ClodHostRtSampleAlpha).
 // - A CLOD_RASTER_FLAG_RAY_TRANSLUCENT row (a material drawn in the transparent phases, or one whose surface transmits;
 //   MaterialManager BuildCoverageRow, Materials_Cutover.md D166 and D168) sets translucent and returns false: its
-//   translucency's opacity is the coverage (no cutoff), and what the covered share lets through is the row's constants
+//   translucency's opacity is the coverage, and what the covered share lets through is the row's constants
 //   (rayTransmission, rayAbsorption: SlabCore DeriveRayThrough, the material at a neutral sample), not the surface at the hit.
+// - A row that is both (a masked surface that transmits) is cut at its cutoff first, as raster cuts it: where the test fails there
+//   is no surface, and where it passes the surface covers the whole hit.
 bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip, out bool translucent, out CLodRtTranslucency translucency)
 {
     // The flags alone first, the rest of the row after the program's dispatch: loading the whole row here cost alpha-tested shadow
@@ -182,7 +184,12 @@ bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip
         covered = CLodRtAlphaIsOpaque(alpha, coverage.cutoff);
     }
     if (translucent) {
-        translucency.opacity = saturate(alpha);
+        const bool tested = (coverage.rasterFlags & CLOD_RASTER_FLAG_ALPHA_TEST) != 0u;
+        if (tested && !covered) {
+            translucent = false;
+            return true;
+        }
+        translucency.opacity = tested ? 1.0f : saturate(alpha);
         translucency.transmission = coverage.rayTransmission.rgb;
         translucency.thick = coverage.rayTransmission.w > 0.5f;
         translucency.sigmaA = coverage.rayAbsorption.rgb;
@@ -192,10 +199,12 @@ bool ClodHostRayThrough(CLodRasterSample sample, float footprintUv, bool testMip
 }
 
 // The identity of the opacity micromaps baked offline for the row's coverage (CLodOpacityMicromapCache.h; BasicRenderer's
-// MaterialCoverageOmmIdentity), else 0.
+// MaterialCoverageOmmIdentity), else 0. A translucent row uses none: a known opaque micro-triangle ends the ray without asking what
+// the surface transmits.
 uint ClodHostOmmIdentity(uint rasterMaterial)
 {
-    return ClodHostLoadCoverage(rasterMaterial).ommIdentity;
+    const MaterialCoverageInfo coverage = ClodHostLoadCoverage(rasterMaterial);
+    return (coverage.rasterFlags & CLOD_RASTER_FLAG_RAY_TRANSLUCENT) != 0u ? 0u : coverage.ommIdentity;
 }
 
 // What a ray tracing instance drawing the material adds to a ray's hit group index. BasicRenderer has one set of hit groups:

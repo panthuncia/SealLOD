@@ -3,15 +3,19 @@
 // shaders.
 //   depth-pyramid   every mip against a CPU reduction, on both sides of one SPD dispatch's 4096 texels
 //   terrain-reset   the RVT's frame reset: a content change drops every page, the same content keeps every page
-// An argument names the one to run; none runs both.
+//   terrain-dielectric   a layer's specular level times its RMAOS alpha as the F0 of the direct evaluation, of the layer samples
+//                   and of a page; default terrain keeps 0.04 exactly and its pages' colour blocks
+// An argument names the one to run; none runs them all.
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "SlabGpuHarness.h"
@@ -40,12 +44,22 @@ public:
 		constants.Constants = { 4, 0, kRootConstants };
 		D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc{};
 		desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-		desc.Desc_1_1 = { 1, &constants, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED };
+		desc.Desc_1_1 = { 1, &constants, 0, nullptr,
+			D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED };
 		ComPtr<ID3DBlob> blob, errors;
 		Check(D3D12SerializeVersionedRootSignature(&desc, &blob, &errors), "root signature");
 		Check(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)), "root");
 		D3D12_DESCRIPTOR_HEAP_DESC heapDesc{ D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 64, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
 		Check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap)), "descriptor heap");
+		// One sampler, linear and wrapping: the terrain layers'.
+		D3D12_DESCRIPTOR_HEAP_DESC samplerHeapDesc{ D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+		Check(device->CreateDescriptorHeap(&samplerHeapDesc, IID_PPV_ARGS(&samplers)), "sampler heap");
+		D3D12_SAMPLER_DESC sampler{};
+		sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+		sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+		sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+		sampler.MaxLOD = D3D12_FLOAT32_MAX;
+		device->CreateSampler(&sampler, samplers->GetCPUDescriptorHandleForHeapStart());
 		Check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "fence");
 	}
 
@@ -70,8 +84,8 @@ public:
 		Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE, IID_PPV_ARGS(&allocator)), "allocator");
 		ComPtr<ID3D12GraphicsCommandList> list;
 		Check(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COMPUTE, allocator.Get(), nullptr, IID_PPV_ARGS(&list)), "list");
-		ID3D12DescriptorHeap* heaps[] = { heap.Get() };
-		list->SetDescriptorHeaps(1, heaps);
+		ID3D12DescriptorHeap* heaps[] = { heap.Get(), samplers.Get() };
+		list->SetDescriptorHeaps(2, heaps);
 		list->SetComputeRootSignature(root.Get());
 		record(*list.Get());
 		Check(list->Close(), "close");
@@ -110,6 +124,7 @@ public:
 	ID3D12Device* device = nullptr;
 	ComPtr<ID3D12RootSignature> root;
 	ComPtr<ID3D12DescriptorHeap> heap;
+	ComPtr<ID3D12DescriptorHeap> samplers;
 	ComPtr<ID3D12Fence> fence;
 	uint64_t fenceValue = 0;
 };
@@ -467,18 +482,232 @@ void TestTerrainReset(Gpu& gpu) {
 	}
 }
 
+// ---- The terrain's dielectric F0: a layer's specular level times its RMAOS alpha.
+
+// terrain_dielectric_test.hlsl's order. The layers' RMAOS textures start at kRmaosSlot.
+enum DielectricSlot : uint32_t { DSets, DFrame, DLayers, DLayerRefs, DRegions, DStochasticLayers, DWeightBlocks, DResults, DBlocks, DAtlas };
+constexpr uint32_t kRmaosSlot = 16;
+
+struct DielectricResult {
+	float albedo, metallic, dielectricF0, layerF0;
+	std::array<uint32_t, 4> constantBlock;
+	float pageMin, pageMax;
+};
+
+ComPtr<ID3D12Resource> SampledTexture(Gpu& gpu, uint32_t slot, uint32_t width, uint32_t height, DXGI_FORMAT format, ID3D12Resource* source, uint32_t rowPitch) {
+	D3D12_HEAP_PROPERTIES defaultHeap{};
+	defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+	D3D12_RESOURCE_DESC desc{};
+	desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	desc.Width = width;
+	desc.Height = height;
+	desc.DepthOrArraySize = 1;
+	desc.MipLevels = 1;
+	desc.Format = format;
+	desc.SampleDesc.Count = 1;
+	ComPtr<ID3D12Resource> texture;
+	Check(gpu.device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture)), "texture");
+	gpu.Run([&](ID3D12GraphicsCommandList& list) {
+		D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+		to.pResource = texture.Get();
+		to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		from.pResource = source;
+		from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		from.PlacedFootprint.Footprint = { format, width, height, 1, rowPitch };
+		list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+		const D3D12_RESOURCE_BARRIER barrier = Gpu::Transition(texture.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		list.ResourceBarrier(1, &barrier);
+	});
+	gpu.device->CreateShaderResourceView(texture.Get(), nullptr, gpu.Slot(slot));
+	return texture;
+}
+
+void TestTerrainDielectric(Gpu& gpu) {
+	using namespace org::terrain::gpu;
+	const auto compile = [&](const wchar_t* decode) {
+		return gpu.Pipeline(slab_gpu_test::CompileComputeShader(TERRAIN_DIELECTRIC_TEST_SHADER, std::vector<std::wstring>{ TERRAIN_HOST_STUB_DIR, GPU_TEST_INCLUDE_DIR, MODULE_ABI_INCLUDE_DIR },
+			{ std::wstring(L"TERRAIN_DIELECTRIC_DECODE=") + decode }, nullptr, L"cs_6_6"));
+	};
+	const auto evaluate = compile(L"0");
+	const auto decode = compile(L"1");
+
+	// Every layer's base colour is kAlbedo, so the blend's F0 is the mean of the layers' own. rmaos -1: the layer has no texture.
+	constexpr float kAlbedo = 0.5f;
+	constexpr std::array<std::array<float, 4>, 3> kRmaos = { { { 0.5f, 0.0f, 1.0f, 1.0f }, { 0.5f, 0.0f, 1.0f, 0.5f }, { 0.5f, 1.0f, 1.0f, 0.5f } } };
+	struct Layer {
+		bool pbr;
+		float level;
+		int rmaos;
+	};
+	const std::vector<Layer> layers = {
+		{ false, 0.08f, 0 },  // 0: not PBR: its level and texture are not read
+		{ true, 0.04f, 0 },   // 1: what a PBR layer is by default
+		{ true, 0.08f, 1 },   // 2: 0.08 * 0.5: the default again
+		{ true, 0.2f, 1 },    // 3: 0.1
+		{ true, 0.08f, 0 },   // 4: 0.08
+		{ true, 0.5f, 0 },    // 5: over the largest a page holds
+		{ true, 0.12f, 2 },   // 6: a metal: its level shows nowhere
+		{ true, 0.08f, -1 },  // 7: PBR without its texture: the default
+		{ true, 0.0f, 0 },    // 8: no reflectance
+	};
+	struct Region {
+		std::vector<uint32_t> layers;
+		std::vector<uint32_t> weights; // of 255
+		bool isDefault;
+	};
+	const std::vector<Region> regions = {
+		{ { 0 }, { 255 }, true }, { { 1 }, { 255 }, true }, { { 0, 1, 7 }, { 90, 100, 65 }, true }, { { 2 }, { 255 }, true }, { { 6 }, { 255 }, true },
+		{ { 3 }, { 255 }, false }, { { 4 }, { 255 }, false }, { { 5 }, { 255 }, false }, { { 8 }, { 255 }, false }, { { 0, 3 }, { 100, 155 }, false },
+		{ { 3, 6 }, { 128, 127 }, false }, { { 4, 6, 1 }, { 120, 60, 75 }, false },
+	};
+	constexpr uint32_t kCases = 256; // a multiple of the kernel's 64 threads
+
+	std::vector<ComPtr<ID3D12Resource>> kept;
+	const auto shared = [&](size_t bytes) {
+		uint8_t* mapped = nullptr;
+		kept.push_back(SharedBuffer(gpu.device, bytes, mapped));
+		return mapped;
+	};
+	const auto rows = [&](uint32_t slot, const auto& data) {
+		using Row = std::remove_cvref_t<decltype(data[0])>;
+		std::memcpy(shared(data.size() * sizeof(Row)), data.data(), data.size() * sizeof(Row));
+		D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+		view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+		view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		view.Buffer.NumElements = static_cast<UINT>(data.size());
+		view.Buffer.StructureByteStride = sizeof(Row);
+		gpu.device->CreateShaderResourceView(kept.back().Get(), &view, gpu.Slot(slot));
+	};
+	const auto written = [&](uint32_t slot, uint32_t stride) {
+		uint8_t* const mapped = shared(size_t{ kCases } * stride);
+		D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
+		view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+		view.Buffer.NumElements = kCases;
+		view.Buffer.StructureByteStride = stride;
+		gpu.device->CreateUnorderedAccessView(kept.back().Get(), nullptr, &view, gpu.Slot(slot));
+		return mapped;
+	};
+
+	std::vector<TerrainLayerInfo> layerRows;
+	for (const Layer& l : layers) {
+		TerrainLayerInfo row{};
+		row.diffuseTextureIndex = row.normalTextureIndex = row.heightTextureIndex = row.rmaosTextureIndex = TERRAIN_INVALID_DESCRIPTOR;
+		row.diffuseSamplerIndex = row.normalSamplerIndex = row.heightSamplerIndex = row.rmaosSamplerIndex = TERRAIN_INVALID_DESCRIPTOR;
+		row.stochasticLayerIndex = TERRAIN_INVALID_DESCRIPTOR;
+		if (l.rmaos >= 0) {
+			row.rmaosTextureIndex = kRmaosSlot + static_cast<uint32_t>(l.rmaos);
+			row.rmaosSamplerIndex = 0;
+		}
+		row.normalChannels = { 0u, 1u, 2u };
+		row.flags = l.pbr ? TERRAIN_LAYER_FLAG_PBR : 0u;
+		row.fallbackColor = { kAlbedo, kAlbedo, kAlbedo, 1.0f };
+		row.uvScale = row.heightScale = row.roughnessScale = 1.0f;
+		row.specularLevel = l.level;
+		layerRows.push_back(row);
+	}
+	std::vector<TerrainLayerRefInfo> references;
+	std::vector<TerrainRegionInfo> regionRows;
+	std::vector<uint32_t> weightBlocks; // a region's lattice is 2 x 2 samples a layer, one word, all the same
+	for (uint32_t i = 0; i < regions.size(); ++i) {
+		TerrainRegionInfo row{};
+		row.regionX = static_cast<int32_t>(i);
+		row.layerRefStart = static_cast<uint32_t>(references.size());
+		row.layerRefCount = static_cast<uint32_t>(regions[i].layers.size());
+		row.weightBlockStart = static_cast<uint32_t>(weightBlocks.size() * 4u);
+		row.weightSampleSide = 2;
+		row.weightSamplesPerLayer = 4;
+		regionRows.push_back(row);
+		for (size_t l = 0; l < regions[i].layers.size(); ++l) {
+			references.push_back({ regions[i].layers[l], 0u, 0u, 0u });
+			weightBlocks.push_back(regions[i].weights[l] * 0x01010101u);
+		}
+	}
+	TerrainSetInfo set{};
+	set.regionCountX = set.regionCount = static_cast<uint32_t>(regions.size());
+	set.regionCountY = 1;
+	set.layerCount = static_cast<uint32_t>(layers.size());
+	set.layerRefCount = static_cast<uint32_t>(references.size());
+	set.weightBlockCount = static_cast<uint32_t>(weightBlocks.size() * 4u);
+	set.regionSizeWorld = 64.0f;
+
+	rows(DSets, std::vector<TerrainSetInfo>{ set });
+	rows(DLayers, layerRows);
+	rows(DLayerRefs, references);
+	rows(DRegions, regionRows);
+	rows(DStochasticLayers, std::vector<TerrainStochasticLayerInfo>(1));
+	rows(DWeightBlocks, weightBlocks);
+	static_assert(sizeof(TerrainFrameConstants) <= 256);
+	shared(256); // the frame, all zero: no RVT, parallax or stochastic tiling
+	const D3D12_CONSTANT_BUFFER_VIEW_DESC frameView{ kept.back()->GetGPUVirtualAddress(), 256 };
+	gpu.device->CreateConstantBufferView(&frameView, gpu.Slot(DFrame));
+	const auto* results = reinterpret_cast<const DielectricResult*>(written(DResults, sizeof(DielectricResult)));
+	const auto* blocks = reinterpret_cast<const std::array<uint32_t, 4>*>(written(DBlocks, 16));
+	ID3D12Resource* const blockBuffer = kept.back().Get();
+	for (uint32_t i = 0; i < kRmaos.size(); ++i) {
+		std::memcpy(shared(256), kRmaos[i].data(), sizeof(kRmaos[i]));
+		ID3D12Resource* const source = kept.back().Get();
+		kept.push_back(SampledTexture(gpu, kRmaosSlot + i, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, source, 256));
+	}
+
+	gpu.Run([&](ID3D12GraphicsCommandList& list) { Gpu::Dispatch(list, evaluate.Get(), {}, kCases / 64u, 1, 1); });
+	kept.push_back(SampledTexture(gpu, DAtlas, kCases * 4u, 4, DXGI_FORMAT_BC7_UNORM, blockBuffer, kCases * 16u));
+	gpu.Run([&](ID3D12GraphicsCommandList& list) { Gpu::Dispatch(list, decode.Get(), {}, kCases / 64u, 1, 1); });
+
+	constexpr float kDefault = 0.04f, kLargest = 0.2f;
+	constexpr float kPageTolerance = 1.6f * kLargest / 255.0f; // half a step of rounding and one of the block's shared low bit
+	uint32_t failures = 0;
+	const auto expect = [&](bool condition, uint32_t index, const char* what, float actual, float expected) {
+		if (!condition && ++failures <= 16u) {
+			std::printf("terrain-dielectric: case %u (region %zu): %s: %.7f, expected %.7f\n", index, index % regions.size(), what, actual, expected);
+		}
+	};
+	for (uint32_t i = 0; i < kCases; ++i) {
+		const Region& region = regions[i % regions.size()];
+		const DielectricResult& r = results[i];
+		// Community Shaders' F0 of each layer, lerp(alpha * level, albedo, metallic), blended by weight.
+		float f0 = 0.0f, weights = 0.0f;
+		for (size_t l = 0; l < region.layers.size(); ++l) {
+			const Layer& layer = layers[region.layers[l]];
+			const bool textured = layer.pbr && layer.rmaos >= 0;
+			const float level = textured ? std::min(kRmaos[layer.rmaos][3] * layer.level, kLargest) : kDefault;
+			const float metallic = textured ? kRmaos[layer.rmaos][1] : 0.0f;
+			const float weight = static_cast<float>(region.weights[l]);
+			f0 += weight * (level + (kAlbedo - level) * metallic);
+			weights += weight;
+		}
+		f0 /= weights;
+		const auto blended = [&](float dielectric) { return dielectric + (r.albedo - dielectric) * r.metallic; };
+		expect(std::abs(blended(r.dielectricF0) - f0) <= 1.0e-5f, i, "the direct evaluation's F0", blended(r.dielectricF0), f0);
+		expect(std::abs(r.layerF0 - f0) <= 1.0e-5f, i, "the layer samples' F0", r.layerF0, f0);
+		expect(std::abs(blended(r.pageMin) - f0) <= kPageTolerance && std::abs(blended(r.pageMax) - f0) <= kPageTolerance, i, "the page's F0", blended(r.pageMin), f0);
+		if (region.isDefault) {
+			expect(r.dielectricF0 == kDefault, i, "a default blend is exactly the default", r.dielectricF0, kDefault);
+			expect(r.pageMin == kDefault && r.pageMax == kDefault, i, "and so is its page", r.pageMin, kDefault);
+			// The block with 0.04 in its alpha is the block of a constant 255 but for the alpha endpoints, bits 49 to 62.
+			constexpr uint32_t kAlphaBits = 0x3fffu << 17;
+			const auto &a = blocks[i], &b = r.constantBlock;
+			expect(a[0] == b[0] && ((a[1] ^ b[1]) & ~kAlphaBits) == 0u && a[2] == b[2] && a[3] == b[3], i, "its colour block is unchanged", 0.0f, 0.0f);
+		}
+	}
+	std::printf("terrain-dielectric: %u cases over %zu regions, %u failures\n", kCases, regions.size(), failures);
+	Require(failures == 0u, "the terrain's dielectric F0");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
 	try {
 		const std::string only = argc > 1 ? argv[1] : "";
-		Require(only.empty() || only == "depth-pyramid" || only == "terrain-reset", "unknown test " + only);
+		Require(only.empty() || only == "depth-pyramid" || only == "terrain-reset" || only == "terrain-dielectric", "unknown test " + only);
 		Gpu gpu;
 		if (only.empty() || only == "depth-pyramid") {
 			TestDepthPyramid(gpu);
 		}
 		if (only.empty() || only == "terrain-reset") {
 			TestTerrainReset(gpu);
+		}
+		if (only.empty() || only == "terrain-dielectric") {
+			TestTerrainDielectric(gpu);
 		}
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "FAILED: %s\n", e.what());

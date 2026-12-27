@@ -642,6 +642,7 @@ foreach(_area IN ITEMS bruse clodbuild clodrt hair matcore matrt oms orggraph or
     pclod pfiles pgraph pshader hcore hhost
     bruse6 clodbuild6 clodrt6 clodvox6 hair6 matcore6 matrt6 oms6 orggraph6 orgres6 rhidx126 rhivk6 screen6 slab6 stoter6 vsm6
     bruse7 clodbuild7 clodrt7 clodvox7 hair7 matcore7 oms7 orggraph7 orgres7 rhidx127 rhivk7 screen7 slab7 vsm7
+    clodcull8 clodraster8 hair8 import8 light8 matgraph8 orgexec8 orghost8 posters8 rhi8 rhiprog8 rt8 shadows8 slab8
     drows_clod drows_core drows_files drows_material drows_scene drows_shadows drows_tools)
     include("${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/cmake/${_area}.cmake")
 endforeach()

@@ -45,7 +45,7 @@ struct PathTraceState {
     // What accumulated samples depend on. Averaging across a change would keep what is no longer there. The settings that
     // change the image are in entry 5, the camera's view and unjittered projection in 6, and pathTracingCameraModelHash
     // (whatever else shapes primary rays, such as a lens) mixed with tableCodeHash in 7.
-    std::array<uint64_t, 14> accumulationScene{};
+    std::array<uint64_t, 16> accumulationScene{};
     // Frames traced since the last restart: the accumulation buffer's alpha once they have executed. Read under mutex.
     uint64_t accumulatedFrames = 0u;
     uint64_t accumulationRestarts = 0u;

@@ -45,9 +45,9 @@ struct CompiledPipeline {
 	std::shared_ptr<const void> codeOwner; // Keeps the stages' code alive until the pipeline is created.
 	org::PipelineResources resources;
 	uint64_t resourceIDsHash = 0;
-	uint64_t sourceHash = 0;
-	uint64_t bytecodeHash = 0;
 	std::string error;
+	// Set when the stages came from a stored artifact: deletes it, so the next Compile builds from source. True when it did.
+	std::function<bool()> discardStored;
 };
 
 struct PipelineLayoutBinding {
@@ -57,6 +57,10 @@ struct PipelineLayoutBinding {
 
 // Logs a pipeline the device took over a second to create, from `start` to now: its name, the time and its bytecode's size.
 void LogSlowPipeline(const std::string& name, std::chrono::steady_clock::time_point start, size_t bytecodeBytes);
+
+// Whether a failed pipeline creation may be the bytecode's fault, so that a stored artifact is worth building again. Not when
+// the device is gone or out of memory: then every pipeline fails, and good artifacts would be deleted.
+bool MayRefuseBytecode(rhi::Result result) noexcept;
 
 // The shader compiler side of pipeline construction. Called on task service threads.
 class PipelineCompiler {
@@ -204,6 +208,10 @@ private:
 	DeviceInfo FindDevice(org::DeviceInstanceId id);
 	void StartBuild(PipelineLibraryEntryPtr entry, org::DeviceInstanceId id, std::vector<PipelineShaderDefine> overrides,
 		bool bypassCache, uint64_t generation, std::string label, BuildCompletion completion);
+	// Compiles and creates the pipeline, then calls finish once. When the device refuses a stored artifact, it is discarded and
+	// built from source, once.
+	void CompileAndCreate(PipelineLibraryEntryPtr entry, const DeviceInfo& device, std::shared_ptr<const PipelineCompileRequest> request,
+		uint64_t generation, std::string label, BuildCompletion finish, bool discardRefused);
 	std::shared_ptr<org::PipelineStatePayload> CreatePipeline(const PipelineLibraryEntry& entry, const PipelineCompileRequest& request,
 		const DeviceInfo& device, const CompiledPipeline& compiled, uint64_t generation, std::string label);
 	PipelineLayoutBinding ResolveLayout(const PipelineLayoutRef& layout, org::DeviceInstanceId id, const DeviceInfo& device);

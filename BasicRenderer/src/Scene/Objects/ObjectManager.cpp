@@ -575,14 +575,11 @@ bool ObjectManager::RetireFailedBufferStateLocked() {
 	const auto now = std::chrono::steady_clock::now();
 	const auto ended = [this](const br::render::ArtifactVersionHandle& handle) {
 		if (!handle) return false;
-		const auto readiness = m_rendererStateRequests->Snapshot(handle.version).readiness;
-		return readiness == br::render::ArtifactReadiness::Failed ||
-			readiness == br::render::ArtifactReadiness::Cancelled ||
-			readiness == br::render::ArtifactReadiness::Superseded;
+		return br::render::StateBuildRetry::Ended(m_rendererStateRequests->Snapshot(handle.version).readiness);
 	};
 	const auto activeRevision = m_activeObjectBufferStateRevision.load(std::memory_order_acquire);
-	if (m_objectBufferStateRevision != 0 && activeRevision == m_objectBufferStateRevision) m_failedObjectBufferRoots = 0;
-	if (activeRevision >= m_objectBufferStateRevision || !ended(m_objectBufferStateVersion)) return now >= m_objectBufferRetryAt;
+	if (m_objectBufferStateRevision != 0 && activeRevision == m_objectBufferStateRevision) m_objectBufferRetry.Succeeded();
+	if (activeRevision >= m_objectBufferStateRevision || !ended(m_objectBufferStateVersion)) return m_objectBufferRetry.WaitOver(now);
 
 	// The root may have failed because a version it depends on did.
 	const auto retire = [&](std::uint64_t variant, br::render::ArtifactVersionID& version, br::render::ArtifactVersionHandle& handle) {
@@ -600,12 +597,9 @@ bool ObjectManager::RetireFailedBufferStateLocked() {
 		m_geometryCoverageGate = {};
 		++m_geometryCoverageGateRevision;
 	}
-	// Doubles up to 4 s: a failure that persists must not cost a full build every frame.
-	const auto delay = std::chrono::milliseconds(250) * (1u << (std::min)(m_failedObjectBufferRoots, 4u));
-	++m_failedObjectBufferRoots;
-	m_objectBufferRetryAt = now + delay;
+	const auto delay = m_objectBufferRetry.Failed(now);
 	spdlog::warn("Object buffer state revision {} failed to build ({} in a row); building it again in {} ms",
-		m_objectBufferStateRevision, m_failedObjectBufferRoots, delay.count());
+		m_objectBufferStateRevision, m_objectBufferRetry.Failures(), delay.count());
 	// Without a root nothing depends on the failed versions: static cuts and the indirect state wait for the next one.
 	m_objectBufferStateVersion = {};
 	m_objectBufferCutVersions.clear();

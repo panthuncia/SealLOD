@@ -243,13 +243,16 @@ use CPU twins from `GradientInputs`.
    keeps zero weights. Each closure is traced back to its canonical node: surface nodes are renamed `c<id>` before
    evaluation, and the lowered slab's source label names it. The reference's stand-in for the empty surface is pruned
    (`PruneClosures`, normal form N3). Two annotations feed the record size: `basis` (closures that read one normal port,
-   or one literal normal, share a basis; a field surface has its own) and `variant` (a glint).
+   or one literal normal, share a basis; a field surface and a merge of different normals have their own) and `variant` (a glint).
 2. **Plans.** `PlanFit(shape, budget)` per preset in `CompileOptions::budgets` (OD5 by default: `high` 4/2/96 B,
    `medium` 2/1/96 B and a cost cap, `low` 1/0/36 B), and SurfaceLite at `kSurfaceLiteBudget` (1/0/36 B: one closure, no cover). The
    plans read only the shape, so a weight edit gives the same plans (tested).
 3. **Record bytes** are storage layout 7's (`FitRecordBytes`): 4n + 16 per Slab + 8 per Fuzz + 16 + 8, 16 or 32 per registered kind +
    4 per extra basis + 16 per variant. One Slab without a variant is the simple pixel (0 B). `ProgramFit::recordBytes`
    counts a fitted single Slab as 20 B (a merge makes F90 free), and an unfitted one as 0 B only when `maySimple`.
+   It is an estimate, which picks the plans and the tier: the record a bin gets is `GeneratedProgram::recordBytes`, the same count over
+   the surface the generator emits, so what the kernel writes always fits (a field surface over a layered default, for one, has more
+   closures there than in `FitForm`'s shape).
 4. **Last resorts.** `FitOpKind::DropVariant` (cost 4) and `FitOpKind::ToSlab` of a registered kind (cost 5) are
    candidates only while the record is over its byte cap and nothing else reduces anything. Tested: a glinting slab
    (36 B) under a 24 B cap drops the variant; a registered kind (36 B) under 24 B becomes a Slab.

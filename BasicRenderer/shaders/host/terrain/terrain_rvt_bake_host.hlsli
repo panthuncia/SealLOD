@@ -17,6 +17,11 @@ struct MaterialsHostSample
     float3 dpdyWS;
 };
 
+// Over the layers the program has sampled for the texel (TerrainLayerNode): the sums of w (1 - m) (F0 - TERRAIN_DEFAULT_DIELECTRIC_F0)
+// and of w (1 - m), for paint weight w, metallic m and dielectric F0. The closure does not carry the layers' dielectric F0, and the
+// bake needs it to tell the metallic apart (terrain_rvt_bake.hlsli). A ratio of the two, so sampling every layer twice is the same.
+static float2 g_brTerrainBakeDielectric = 0.0f.xx;
+
 struct MaterialsHostKernelInput
 {
     MaterialsHostSample sample;
