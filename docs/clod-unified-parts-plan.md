@@ -41,7 +41,7 @@ Shader line numbers are from `Plugins/ClusterLOD/shaders/`, which is being edite
 
 | # | The study says | What the code or data shows | Effect here |
 |---|---|---|---|
-| 1 | The page-less rule is safe today, because parts are pinned | Portals are not the only children of a merged node: 17,457 of 36,090 page-less groups also stand for **merged siblings, which are streamed**. The parent hides as soon as that group is wanted (`workGraphCulling.hlsl` 3017), whether or not the sibling is in. By reading, that is a hole today until it loads. Not reproduced yet | Make the siblings one ordinary group (section 3.2) |
+| 1 | The page-less rule is safe today, because parts are pinned | Portals are not the only children of a merged node: 17,457 of 36,090 page-less groups also stand for **merged siblings, which are streamed**. The parent hides as soon as that group is wanted (`workGraphCulling.hlsl` 3017), whether or not the sibling is in. By reading, that is a hole today until it loads. `MergeHierarchyTests` now shows it (stage 0) | Make the siblings one ordinary group (section 3.2) |
 | 2 | One bit on the page-less group is enough | Portals and siblings decide for themselves: `CLodInstanceRootWantsTraversal` and `CLodPrepareRenderableLeaf` never look at the page-less group. With only the parent gated, both levels would draw. The first also opens a portal when the *parent's* pages are missing, a second rule the study does not mention | Same: one group, one word |
 | 3 | Portals without a stand-in are an edge case, so keep their parts pinned | **4,806 of 6,318 merged roots have them**, 19,310 portals in all. Pinning them forces the loads we want to avoid | Section 3.5 |
 | 4 | A part needs only a record, so eager loading goes away | It starts earlier. `MergedMeshAssetSource` loads every part's **whole asset** before the root is ready, and the root's palette takes its materials from those loaded meshes | Host work is its own stage (stage 4) |
@@ -53,12 +53,14 @@ Shader line numbers are from `Plugins/ClusterLOD/shaders/`, which is being edite
 | 10 | The ray tracing view just sees coarser stand-ins | True for parts behind portals. But today everything's coarsest level is pinned, so rays always hit *something*. Without pins, an unloaded root is missing from reflections and shadows | Roots are held by the host (section 3.6) |
 | 11 | A traversal record grows to 16 bytes | It can stay at 12 if a part's hierarchy blocks are at most 32 KiB (section 4.5) | No larger frontiers |
 
-Two defects found on the way, worth fixing whatever happens to this plan:
+Two defects found on the way, both fixed in stage 0 (`Regression_clodrt_group_identity`):
 
 - **CLAS reuse.** The signature that validates a cached CLAS covers only page placement. If another mesh got the same group index
-  and pages, the old CLAS would pass. Nothing frees group indices today, so it cannot happen yet.
+  and pages, the old CLAS would pass. Nothing frees group indices today, so it could
+  not happen yet. The signature now starts from the group's bounds, errors and counts.
 - **Ray traced visibility.** Its hash key keeps 20 bits of the CLAS ID (`rayTracedVisibility.hlsl` 54), but there are 2^21 IDs. Two
-  clusters of one instance can be taken for the same record.
+  clusters of one instance could be taken for the same record. The key now holds 22 bits of CLAS ID and 21 bits of each draw, and ray
+  tracing stays off, with a message, if a pool is larger than that.
 
 ### 1.3 Where the study's recommendation changes
 
@@ -379,7 +381,7 @@ The leaf and its links must hold bit-identical bounds and errors, or the two sid
 | Data | Size | Note |
 |---|---|---|
 | Part records | 32 B each | root page address, flags for each branch's base, coarse sphere, two errors |
-| Pool slabs | at most 64 rows | address to descriptor |
+| Pool slabs | at most 4 buffers | contiguous descriptors, so an address gives the descriptor without a read (section 4.5) |
 | Used-page and requested bits | 128 KiB for used pages | one bit per 4 KiB of pool |
 | Templates, palettes, displacement, draws, skinning, bones | host rows | they name host things, or belong to a draw |
 | CLAS, BLAS and micromap caches | fixed pools | rekeyed by page (stage 5) |
@@ -400,8 +402,11 @@ absent part costs a record and a small CPU entry, and no more.
 
 ### 4.5 Addresses
 
-With pages at 4 KiB steps, **20 bits address a 4 GiB pool** directly: 6 bits of slab, 14 of offset. No page table read is needed. It
+With pages at 4 KiB steps, **20 bits address a 4 GiB pool** directly: 2 bits of slab, 18 of offset. No page table read is needed. It
 requires dropping the separate 4 MiB pinned slabs, which this plan does anyway.
+
+**The pool must be a few large buffers**, at most 4 of up to 1 GiB, with descriptors next to each other. Today's 64 MiB slabs become
+regions inside them. The cost of choosing a buffer per thread grows with the number of buffers (stage 0's result in section 7).
 
 | Record | Packing |
 |---|---|
@@ -481,10 +486,10 @@ remap that raster, shading and ray tracing also look up by transform.
 
 | Risk | Detail | Answer |
 |---|---|---|
-| **Culling gets slower** | Reads become raw loads from slabs chosen per thread. These kernels are sensitive to register use | Stage 0 measures it; stop there if it fails |
+| **Culling gets slower** | Reads become raw loads from slabs chosen per thread. These kernels are sensitive to register use | Measured in stage 0: 2 to 6% faster if the pool is at most 4 buffers, 10 to 20% slower with 32. So the pool is a few large buffers (section 4.5) |
 | **First view of a place takes longer** | After a jump: root, then the parts behind its portals, then their finer pages. Three trips of roughly 150 ms where hierarchies are all in memory today | Hosts hold roots; reads for parts start with the root. Judge by time until the picture is stable |
 | **Holes from a wrong entry** | The hardest kind of bug to see | A debug mode that checks each published entry against its dependencies, and a test that loads and evicts at random |
-| **Writes into slabs in use** | Directories change in buffers that older frames read | Same single upload point as today's bits. If barriers cost too much, keep directories in one separate buffer |
+| **Writes into slabs in use** | Directories change in buffers that older frames read | Same single upload point as today's bits. Measured in stage 0: 64k groups' entries a frame cost 0.03 ms and do not slow culling |
 | **Large groups with portals thrash** | One needed part keeps its neighbours in | Limit a group's total bytes in the builder |
 | **Cache rebuild** | All CLod caches, NIF and grass payloads, once. USD assets again in stage 9 | One schema bump for stages 3 and 4 |
 | **Ray tracing on Vulkan** | Never run there | Out of scope; say so in the result |
@@ -498,7 +503,63 @@ left open.
 
 | Stage | State |
 |---|---|
-| 0 | in progress |
+| 0 | **Done 2026-12-27. ORG-ClusterLOD `48310db`. Go, on one condition: the page pool is at most 4 large buffers.** Results below |
+
+#### Stage 0 results
+
+**Go.** A prototype read nodes, links, directory entries, portals and placements from raw slabs chosen per thread. A GPU pass filled the
+slabs from today's tables, and each launch switched between the two, so both sides drew the same geometry: the visibility counters agree,
+but for the few that vary by themselves. Culling pass 1, milliseconds, 3 rounds a launch:
+
+| Slab buffers | Skyrim (SaveLab), tables to slabs | Zorah, tables to slabs |
+|---|---|---|
+| 1 | 0.914 to 0.885, **-3.2%** (2 launches) | 1.037 to 0.977, **-5.8%** (2) |
+| 4 | 0.935 to 0.894, **-4.4%** (3) | 1.041 to 1.001 and 1.051 to 1.033, **-2.7%** (2) |
+| 4, descriptors looked up in a slab table | | 1.041 to 1.072, +3.0% (2) |
+| 32, descriptors looked up in a slab table | 0.941 to 1.134, **+20.5%** (2) | 1.042 to 1.148, **+10.2%** (2) |
+
+- Culling pass 2 is within 2% for 1 and 4 buffers. The shadow cull on Zorah (0.13 ms) is not slower.
+- The cost comes from choosing a descriptor per thread, and it grows with the number of different buffers. One table lookup more costs
+  about 5%. The layout itself is faster than today's tables. So: at most 4 buffers, today's 64 MiB slabs as regions in them, and
+  descriptors in a row (section 4.5).
+- For one Skyrim run the links were also copied into the buffer that holds the cluster's page (the "1" row). It makes no difference.
+- The prototype kept today's record sizes. The packed addresses of 4.5 and the page-local layout were not timed.
+- **Directory writes** into slabs being read: 4k groups a frame 0.011 ms, 64k groups 0.030 ms. No effect on culling.
+
+**Parts opened**, Skyrim SaveLab, 5,063 roots naming 7,001 parts: 25% after standing still, 57% after a 5 m orbit, 62% after flying at
+25 m/s; 12,206 of their 17,657 groups. No part is both named and placed directly. So the plan saves memory at the start, and less in a
+session that moves around.
+
+**Roots waiting for parts** (warm): 690 to 1,020 of 5,063 roots had a missing part when first asked for. Median 0, 90th percentile 10 to
+990 ms, 99th 1.2 to 1.9 s, longest 1.6 to 2.1 s. Stage 4 removes this wait.
+
+**Counts in the deployed cache** (`CLodEval parts-census`, 37,178 meshes):
+
+| | Mean | Median | 90% | 99% | Most |
+|---|---|---|---|---|---|
+| Parts per root | 24.9 | 17 | 51 | 137 | 427 |
+| Parts per group with portals | 3.3 | 2 | 7 | 12 | 41 |
+| Portals per group with portals | 4.2 | 3 | 8 | 15 | 84 |
+| Pages a page depends on | 1.28 | 1 | 4 | 7 | 15 |
+| Coarsest groups per part | 1.00 | 1 | 1 | 1 | 2 |
+| Clusters in them | 6.1 | 1 | 14 | 72 | 483 |
+| Clusters in a root's coarsest groups | 26.3 | 22 | 45 | 92 | 411 |
+
+**Defects and test.** Both defects of 1.2 are fixed (`Regression_clodrt_group_identity`). `MergeHierarchyTests` walks each cut with one
+node not loaded and shows the sibling hole: 148 undrawn items. Stage 2 sets `kMergedNodesWaitForTheirSiblings` to true, and the test then
+requires none.
+
+**Tools.** `scripts/clod_parts_runs.py` in SARP makes and compares runs; the state before this work is in `D:\SARPData\clodparts\pre`
+(README.txt there). The prototype is a patch in `D:\SARPData\clodparts\proto` (NOTES.txt there).
+
+**Not explained: GPU errors with the prototype on Zorah.** In 2 of about 12 such launches the driver logged errors (event 153), one of
+which ended the program; a third stopped answering, with slabs that were too small. The two came at the time when the prototype refilled
+all its slabs every frame. There were none in 7 launches on Skyrim, nor in the reference launches on Zorah without the prototype. The
+cause was not looked for, because every try risks the machine. The timing points at the fill pass, but the slab reads are not ruled out. Stage 6
+writes directories in place and stage 7 reads everything from the pool, so each should start with a small test of that kind.
+
+Zorah's opening view fills the page pool, and residency then changes all the time. The camera at `ZORAH_CAMERA_T=0.15` never settles.
+Its cache took 53 minutes and 133 GB (`D:\SARPData\clodparts\zorah`).
 
 ### Content
 
@@ -638,8 +699,7 @@ allows all three, so nothing in this plan waits for the result.
 
 ## 9. Not checked
 
-- No timing was taken and nothing was run. The merged-sibling hole is from reading the shaders.
-- How many named parts are ever opened in play. Stage 0 counts it.
+- The merged-sibling hole was never seen in a running game. A test shows it on the CPU model of the cut (stage 0).
 - The cache is from 2026-12-16; later merge settings may shift the numbers.
 - Zorah and other large scans: entries per part, and hierarchy sizes, against the limits in section 4.
 - Whether ORG's synchronisation covers in-place directory writes as it does today's bits.

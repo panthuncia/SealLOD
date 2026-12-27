@@ -30,6 +30,19 @@ add_test(NAME Regression_clodrt_F3 COMMAND Regression_clodrt_dispatch_args)
 set_tests_properties(Regression_clodrt_F3 PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
 list(APPEND _clodrt_cases Regression_clodrt_F3)
 
+# Whose CLAS and whose visibility record a group's hits get. Same harness.
+add_executable(Regression_clodrt_group_identity "${_clodrt_tests}/clodrt_group_identity_gpu_test.cpp")
+target_link_libraries(Regression_clodrt_group_identity PRIVATE ORGModuleServices::ORGModuleServices Microsoft::DirectX-Headers d3d12 dxgi)
+target_include_directories(Regression_clodrt_group_identity PRIVATE "${_clodrt_br}/BasicRenderer/tests" "${_clodrt_br}/BasicRenderer/tests/Regression"
+    "${_clodrt_br}/BasicRenderer/include" "${_clodrt_clod}/include")
+target_compile_features(Regression_clodrt_group_identity PRIVATE cxx_std_23)
+target_compile_definitions(Regression_clodrt_group_identity PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "CLOD_STRUCTS=\"${_clodrt_clod}/shaders/include/clodStructs.hlsli\""
+    "CLOD_RT_GROUPS=\"${_clodrt_clod}/shaders/include/clodRayTracingGroups.hlsli\"")
+add_test(NAME Regression_clodrt_group_identity COMMAND Regression_clodrt_group_identity)
+set_tests_properties(Regression_clodrt_group_identity PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
+list(APPEND _clodrt_cases Regression_clodrt_group_identity)
+
 set_tests_properties(${_clodrt_cases} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 # As _basicrenderer_runtime_tests: the renderer's DLLs and dxcompiler.dll are in its runtime directory.
 if(BASICRENDERER_TEST_RUNTIME_DIR)
@@ -38,5 +51,5 @@ if(BASICRENDERER_TEST_RUNTIME_DIR)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
 endif()
 # The renderer's DLLs.
-set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F3 PROPERTIES
+set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F3 Regression_clodrt_group_identity PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_OUTPUT_ROOT}")

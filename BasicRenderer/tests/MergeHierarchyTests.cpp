@@ -3,6 +3,7 @@
 // - errors grow toward the root, which never refines away; with a cap, no node is over it and the top is a forest,
 // - items whose triangles are exact fold into nodes that keep them, with no portal,
 // - at any camera distance every item is drawn exactly once: by its open portal or by one drawn ancestor node,
+// - while one node's pages are out (kMergedNodesWaitForTheirSiblings): today its items are drawn by nothing,
 // - node clusters name material slots inside the palette, and host words an embedded mesh's pages carry survive the merge,
 // - with voxel items (forked parts), each branch on its own holds all of the above, and voxel-branch nodes voxelize them.
 
@@ -83,6 +84,11 @@ float ProjectedError(const org::clod::clodBounds& b, DirectX::XMFLOAT3 camera)
 	const float distance = (std::max)(std::sqrt(dx * dx + dy * dy + dz * dz) - b.radius, 0.1f);
 	return b.error / distance;
 }
+
+// Stage 2 of docs/clod-unified-parts-plan.md makes a merged node's children one group, which is usable when all of it is. Until then
+// a node hides as soon as its page-less children group is wanted, whether or not the children's own pages are in, and an item under a
+// missing child is drawn by nothing. Stage 2 sets this to true: TestHierarchy then asks for exactly one drawer in that state too.
+constexpr bool kMergedNodesWaitForTheirSiblings = false;
 
 struct Case {
 	const char* name;
@@ -266,6 +272,35 @@ void TestHierarchy(const Case& test)
 		}
 	}
 	CHECK(exact || (opened != 0u && merged != 0u)); // the sweep saw both (exact items all fold: nothing opens)
+
+	// The same walk with everything resident except one node's pages. Usable is the renderer's rule (CLodTouchAndRequestGroupResident):
+	// a group without pages always is.
+	uint32_t holes = 0, doubles = 0;
+	for (const NodeInfo& missing : nodes) {
+		if (data.groups[missing.own].parentGroupId < 0) continue; // the coarsest groups are pinned
+		const auto usable = [&](uint32_t group) { return data.groups[group].pageCount == 0u || group != missing.own; };
+		for (const float threshold : { 1e-3f, 1e-2f }) {
+			for (const float distance : { 5.0f, 40.0f, 200.0f, 1000.0f }) {
+				const DirectX::XMFLOAT3 camera{ 30.0f, 10.0f, -distance };
+				const auto wanted = [&](uint32_t group) { return ProjectedError(data.groups[group].bounds, camera) > threshold; };
+				for (size_t i = 0; i < proxies.size(); ++i) {
+					uint32_t covers = wanted(proxies[i]) && usable(proxies[i]) ? 1u : 0u;
+					for (const uint32_t own : ancestors[i]) {
+						const uint32_t children = childrenOf(own);
+						covers += wanted(own) && usable(own) && !(wanted(children) && usable(children)) ? 1u : 0u;
+					}
+					holes += covers == 0u ? 1u : 0u;
+					doubles += covers > 1u ? 1u : 0u;
+				}
+			}
+		}
+	}
+	std::fprintf(stdout, "  one node out: %u items undrawn, %u drawn twice\n", holes, doubles);
+	CHECK(doubles == 0u);
+	if (kMergedNodesWaitForTheirSiblings) CHECK(holes == 0u);
+	// The defect as it is, so that a change that fixes it has to turn the check on. Only an uncapped hierarchy with portals is sure to
+	// have a node that shows it: exact items leave no portals, and a cap leaves shallow trees whose tops are pinned.
+	else CHECK(exact || capped || holes != 0u);
 	}
 
 	// Node clusters name palette slots.
