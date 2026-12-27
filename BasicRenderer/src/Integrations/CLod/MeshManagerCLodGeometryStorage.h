@@ -8,7 +8,7 @@ public:
 	explicit MeshManagerCLodGeometryStorage(MeshManager& owner) : m_owner(owner) {}
 	void GetCLodStreamingDomainSnapshot(org::clod::CLodStreamingDomainSnapshot& value) const override { m_owner.GetCLodStreamingDomainSnapshot(value); }
 	void DrainCLodStreamingDomainEvents(std::vector<org::clod::CLodStreamingDomainEvent>& value, uint64_t& generation) override { m_owner.DrainCLodStreamingDomainEvents(value, generation); }
-	bool TryGetCLodParentGroup(uint32_t group, uint32_t& parent) const override { return m_owner.TryGetCLodParentGroup(group, parent); }
+	void GetCLodParentGroups(uint32_t group, std::vector<uint32_t>& parents) const override { m_owner.GetCLodParentGroups(group, parents); }
 	void GetCLodChildGroups(uint32_t group, std::vector<uint32_t>& children) const override { m_owner.GetCLodChildGroups(group, children); }
 	void SetCLodActiveBranches(uint32_t branches) override { m_owner.SetCLodActiveBranches(branches); }
 	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const override { return m_owner.GetCLodStreamingDebugStats(); }

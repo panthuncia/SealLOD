@@ -101,7 +101,7 @@ public:
 	// streaming consumes incremental domain events instead.
 	void GetCLodStreamingDomainSnapshot(org::clod::CLodStreamingDomainSnapshot& outSnapshot) const { m_store->GetCLodStreamingDomainSnapshot(outSnapshot); }
 	void DrainCLodStreamingDomainEvents(std::vector<org::clod::CLodStreamingDomainEvent>& outEvents, uint64_t& outGeneration) { m_store->DrainCLodStreamingDomainEvents(outEvents, outGeneration); }
-	bool TryGetCLodParentGroup(uint32_t groupGlobalIndex, uint32_t& outParentGlobalIndex) const { return m_store->TryGetCLodParentGroup(groupGlobalIndex, outParentGlobalIndex); }
+	void GetCLodParentGroups(uint32_t groupGlobalIndex, std::vector<uint32_t>& outParentGroups) const { m_store->GetCLodParentGroups(groupGlobalIndex, outParentGroups); }
 	void GetCLodChildGroups(uint32_t parentGroupGlobalIndex, std::vector<uint32_t>& outChildGroups) const { m_store->GetCLodChildGroups(parentGroupGlobalIndex, outChildGroups); }
 	// The CLOD_BRANCH_* the frame's views take (forked DAGs). With the voxel branch active, parents and children follow
 	// it; otherwise the triangle branch's. The streaming system sets this (CLodStreamingSystem::SetActiveBranches).
