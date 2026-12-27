@@ -1,0 +1,650 @@
+# CLod parts: one paged geometry format, everything streamed
+
+Status: plan, 2026-12-27. Nothing here is built or timed. It replaces the format proposal in
+[clod-self-contained-pages.md](clod-self-contained-pages.md) ("the study") and most of the store work in
+[clod-streamout-plan.md](clod-streamout-plan.md) ("the stream-out plan"). Section 1 audits the study.
+
+Code claims were read in the code. Data claims were measured on the study's cache (`D:/sarp_op97b_cold`, 37,154 meshes, schema 85).
+Shader line numbers are from `Plugins/ClusterLOD/shaders/`, which is being edited, so they may move.
+
+## 0. In short
+
+- **Goal.** All geometry data of a part lives in pages: hierarchy, links, portals, transforms and clusters. The fourteen global
+  tables go, except the host's template rows. What remains per known part is one 32-byte record.
+- **Three concepts.** A **part** is a self-contained piece of geometry. A **portal** is a link in a part that opens another part. A
+  **root** is a part the host loads directly instead of one reached through a portal.
+- **Loading a root loads that root.** The parts behind its portals stay on disk until a view wants a group that needs them.
+- **Merged geometry is ordinary geometry.** What a merged node refines into becomes one normal group, whose members are clusters and
+  portals. Its special flags and page-less groups go. Only portals remain special, and only because they name another part.
+- **Cuts can cross parts.** Some merged groups can draw while their neighbours have refined through portals, at any depth, with no shader
+  special case. The builder makes this work by starting each merge from the level of the part that suits it, not always from the
+  part's coarsest.
+- **One residency rule.** Every "can the finer level replace this?" question becomes a test of one word. Today there are three
+  different rules, and one of them can leave holes.
+- **The page becomes the unit of streaming.** Requests, residency, use and eviction are per page. Groups remain only as the unit
+  of level-of-detail choice.
+- **Order of work.** First the residency rule on today's tables, then the format with one cache rebuild, then page identity
+  downstream of culling, then traversal, then delete the tables. Each stage leaves the tree working.
+- **Main risk.** Traversal and cluster culling speed. Stage 0 measures it before the format is fixed.
+
+## 1. Audit of the study
+
+### 1.1 What holds up
+
+- The table inventory, the size totals and the pinned figure. I recomputed the pinned pages and got the same 1,679 MiB.
+- A root page per mesh, holding the hierarchy and the coarsest geometry.
+- Keeping finer geometry out of the hierarchy's pages.
+- Child links stored beside the parent's clusters.
+- The warning that page-less groups count as resident without a test.
+
+### 1.2 What is wrong or missing
+
+| # | The study says | What the code or data shows | Effect here |
+|---|---|---|---|
+| 1 | The page-less rule is safe today, because parts are pinned | Portals are not the only children of a merged node: 17,457 of 36,090 page-less groups also stand for **merged siblings, which are streamed**. The parent hides as soon as that group is wanted (`workGraphCulling.hlsl` 3017), whether or not the sibling is in. By reading, that is a hole today until it loads. Not reproduced yet | Make the siblings one ordinary group (section 3.2) |
+| 2 | One bit on the page-less group is enough | Portals and siblings decide for themselves: `CLodInstanceRootWantsTraversal` and `CLodPrepareRenderableLeaf` never look at the page-less group. With only the parent gated, both levels would draw. The first also opens a portal when the *parent's* pages are missing, a second rule the study does not mention | Same: one group, one word |
+| 3 | Portals without a stand-in are an edge case, so keep their parts pinned | **4,806 of 6,318 merged roots have them**, 19,310 portals in all. Pinning them forces the loads we want to avoid | Section 3.5 |
+| 4 | A part needs only a record, so eager loading goes away | It starts earlier. `MergedMeshAssetSource` loads every part's **whole asset** before the root is ready, and the root's palette takes its materials from those loaded meshes | Host work is its own stage (stage 4) |
+| 5 | DirectStorage never shows the CPU the bytes | Ordinary pages are read through a mapped file and uploaded by the CPU. Only pinned pages use GPU reads, and those are checksummed through the mapping first (`CLodDiskStreaming.cpp` 379-415) | No obstacle to parsing pages on the CPU, though this plan avoids needing to |
+| 6 | One readback ring of three frames per round trip | The ring has at least 8 slots, but latency depends on fences. A code comment puts a load at about 150 ms. The residency bit goes up in a second upload after the payload | Round trips cost more than implied (section 6) |
+| 7 | "Coarsest groups" have spare room in their pages | The packer's test for "coarsest" ignores the merge flag, so merged children share those pages | Fix the packer's rule; pack the base on purpose |
+| 8 | Group residency can become page residency | Not by itself: 11,500 pages hold several groups, and in 11,398 of them the groups have different parents. One such page can depend on up to 46 others | New packing rule. Costs 0.7% (section 4.4) |
+| 9 | `.clodmeta` is the metadata to convert | NIF payloads and grass data embed their own copies | They must store a reference instead |
+| 10 | The ray tracing view just sees coarser stand-ins | True for parts behind portals. But today everything's coarsest level is pinned, so rays always hit *something*. Without pins, an unloaded root is missing from reflections and shadows | Roots are held by the host (section 3.6) |
+| 11 | A traversal record grows to 16 bytes | It can stay at 12 if a part's hierarchy blocks are at most 32 KiB (section 4.5) | No larger frontiers |
+
+Two defects found on the way, worth fixing whatever happens to this plan:
+
+- **CLAS reuse.** The signature that validates a cached CLAS covers only page placement. If another mesh got the same group index
+  and pages, the old CLAS would pass. Nothing frees group indices today, so it cannot happen yet.
+- **Ray traced visibility.** Its hash key keeps 20 bits of the CLAS ID (`rayTracedVisibility.hlsl` 54), but there are 2^21 IDs. Two
+  clusters of one instance can be taken for the same record.
+
+### 1.3 Where the study's recommendation changes
+
+The study asked whether the format is worth its cost *for stream-out*, and answered no. With "nothing unneeded is resident" as the goal,
+the answer changes, but the numbers should be clear about where the gain is. The coarsest pages of the whole cache:
+
+| Loaded because | Meshes | Coarsest pages | What frees it |
+|---|---:|---:|---|
+| It is a merged root | 6,318 | 512 MiB | The host releasing the root |
+| Only a root's portal names it | 13,334 | 461 MiB | **Portals loading on demand** |
+| Neither; placed directly | 17,502 | 707 MiB | The host releasing the root |
+
+- Portals on demand save at most 461 MiB over the whole world, and less in one scene, because roots share parts.
+- They also save the CPU work of importing every named part before a root can draw. That may matter more for load time. It is not
+  measured.
+- The larger share needs hosts to release roots, which this plan makes simple: a handle, not a retirement protocol.
+
+## 2. Terms
+
+| Term | Meaning | Replaces |
+|---|---|---|
+| **Part** | A self-contained piece of geometry: its pages, and nothing outside them |
+| **Entry level** | The level of a part that merged geometry above a portal was built from. Chosen per placement by the builder | mesh asset, merged mesh, external part, assembly part |
+| **Root** | A part the host loads directly. A *role*, not a type: the same part can be a root and also be reached through portals | merge root, hierarchy root, static template's mesh |
+| **Part instance** | An entry in a part's instance table: another part, a transform and a material base | assembly instance, assembly transform |
+| **Portal** | A member of a group that opens a part instance at a target node. Normally an instance has one portal | assembly instance, `INSTANCE_ROOT`, part portal |
+| **Placement** | One part as reached through one portal under one draw | occurrence |
+| **Merged part** | A part whose geometry was simplified from other parts. Matters to the builder only | merged mesh |
+| **Base** | What must be in memory before a part can draw at all: root page and coarsest groups | coarsest ranges, root groups, pinned groups |
+| **Root page** | A part's first page | |
+| **Top node** | Where traversal of a part starts | root node |
+| **Group** | The unit of level-of-detail choice: clusters, portals or both, which appear and disappear together | also the page-less children group, assembly proxy and merge child |
+| **Run** | One group's clusters within one page | segment, group chunk |
+| **Cluster** | The unit of culling and raster | meshlet |
+| **Entry** | One word in a part's directory: a page, or a group with portals; usable or not | page map entry, non-resident bit |
+| **Part record** | A known part's row on the GPU | mesh metadata |
+| **Template**, **draw** | Host rows: a root with its materials; one placed object | mesh template; mesh instance |
+
+Rules:
+
+- "Root" is never used for a node, a group or a level. "Root constants" and "root page" are the only other uses.
+- "Mesh" means the host's source mesh. "Instance" is for ray tracing instances and skinning.
+- "Terminal" is dropped. Today it means the finest geometry for a segment and a stuck coarse group for a group.
+- There are no links to nodes within a part. A piece used several times inside one asset is a part of its own. Several parts may share
+  one file.
+
+`docs/merge_hierarchies.md` in SARP defines a root as "a mesh built offline from a region's placements". That becomes a merged part.
+
+## 3. Residency
+
+### 3.1 The directory
+
+Each root page contains the part's **directory**: one 32-bit word per entry.
+
+| Entry | Word when usable |
+|---|---|
+| 0: the root page itself | (its address is in the part record) |
+| A geometry or hierarchy page | pool address, 20 bits, and flags |
+| A group that has portals | flags only; its clusters' pages have entries of their own |
+
+- Zero means not usable. A further flag marks an entry that can never load, so shadows do not wait for it, as today.
+- The CPU makes an entry usable only when **everything it depends on is usable**. The GPU never checks a chain.
+- Entries change at one point in the frame's graph, before culling, so every reader in a frame decides alike.
+
+What an entry depends on is worked out offline and stored in the part's file:
+
+| Entry | Depends on |
+|---|---|
+| Geometry page | the pages of its groups' parents, and the hierarchy pages on the way to its leaves |
+| Hierarchy page | its parent hierarchy page |
+| Group with portals | its own pages if it has clusters, its parents' pages, and **the base of every part its portals open** |
+
+These dependencies have no cycles. I checked all 111,025 pages of the cache; the only loops are pages that hold both a parent and its
+child, which load together anyway.
+
+### 3.2 Merged geometry is ordinary geometry
+
+**Does a merged part hide all at once today?** Not the whole part, but each merged *node* does. A merged part is a tree of nodes with
+about 8 children each, and different nodes already refine independently. Within one node everything switches together.
+
+**That is what an ordinary group does too.** Clusters made by simplifying a group all hide together when that group is wanted. Merged
+geometry differs only in how the builder writes it down:
+
+| | Ordinary geometry | Merged geometry today |
+|---|---|---|
+| A cluster refines into | a group with clusters | a page-less group with nothing in it |
+| The finer content is | that group's clusters | separate groups and portals, each carrying a copy of the page-less group's bounds and error |
+| Finer content is resident when | the group's bit says so | assumed |
+
+**So they can be one group.** The page-less group takes its children's clusters and portals as members. Each child's clusters go on
+refining into their own finer group, which a group's runs already allow.
+
+I checked this on all 6,318 merged parts. **Every child has exactly the bounds and error of its page-less group**, so the cut does not
+change. The 36,090 page-less groups become:
+
+| Group | Count |
+|---|---:|
+| Portals only | 18,633 |
+| Clusters and portals | 16,983 |
+| Clusters only | 474 |
+
+The combined groups hold 24 clusters at the median, 75 at 90% and 193 at 99%. **Five exceed the limit of 512**; the builder must give those
+nodes fewer children.
+
+**What goes away:** page-less groups, `CLOD_GROUP_FLAG_MERGE_CHILD`, the proxy group per portal, the parent lookup made for merged
+children, their exemption from the coarsest set, and the sibling hole of section 1.2.
+
+**The rule for the cut**, for every group:
+
+- **A cluster is hidden** when the group it refines into is wanted and usable.
+- **A cluster draws, and a portal is entered,** when its own group is wanted and usable.
+
+Both read the same word: the group's own entry if it has portals, otherwise its first page's. So there is neither a hole nor a double
+draw. Traversal still visits groups that are not usable, to request them, so all levels wanted within one part are requested in the same
+frame.
+
+**What cannot be made ordinary:**
+
+- **A portal needs another part's base.** That is why a group with portals has an entry of its own. This is about portals, not merging.
+- **Voxels.** A voxel group's kind and material slot are group flags, so today triangles and voxels, or two voxel materials, cannot share a
+  group. The new format moves both to the run. Seven parts in this cache have a voxel branch.
+
+**Regrouping merged levels is not planned.** Merged clusters could be regrouped by neighbourhood at each level, as the ordinary builder
+does, instead of staying in a fixed tree. In a prototype on Zorah this gave no clear gain in triangles and kept more in memory
+([findings](clod-cross-part-cuts.md), section 5.5).
+
+### 3.3 Cuts across parts
+
+Measured and prototyped in [clod-cross-part-cuts.md](clod-cross-part-cuts.md).
+
+**No special case is needed to hide what stands in for a part.** The stand-in's clusters refine into the group that holds the portal, and the
+portal belongs to that same group. Both sides test the same sphere, error and word, so they cannot disagree. The builder has one duty:
+**a portal is one indivisible member when groups are formed.** The error metrics do the rest.
+
+**What a cut can then do:**
+
+| | Possible |
+|---|---|
+| One merged group draws while the next has refined through its portals | yes |
+| Different parts, or different placements of one part, at different levels | yes |
+| Different groups inside one placement at different levels, once its portal is open | yes |
+| The same through portals within portals | yes, once stage 9 allows them |
+| Half of one placement refined through its portal, the other half still merged | **no** |
+
+The last row is no different from any ordinary group, which also switches whole.
+
+#### Where merging starts: the entry level
+
+Today a merge always starts from a part's **coarsest triangles**. That is a poor source when the part's last levels are crushed: a part
+simplified to a blob 1.7 times its own size gives a merged group at least that wrong.
+
+**The voxel paths already avoid this:**
+
+| Path | What a merged level is made from |
+|---|---|
+| Assembly builder, voxels (`selectAssemblySourceGroup`) | The coarsest level of the voxel tail that is fine enough for the assembly's grid |
+| Merge builder, voxels (`ExtractClusterLODMergePartGeometry`) | The level where the part switches to voxels, below its voxel tail |
+| Merge builder, **triangles** | **The part's coarsest groups, always** |
+
+In all three, the portal opens the part at its **top node**. The part's own cut then picks the level: once a parent of error E is no longer
+good enough, the part draws groups finer than E and passes over its coarser ones. So starting a merge at a finer level changes the
+builder, and **neither the shaders nor the portal record**.
+
+**The rule, for triangles and voxels alike:** use the coarsest cut of the part whose error is at most a share F of the *placement's own*
+radius, and at most half the region's error cap if there is one. F = 0.3 is the starting value.
+
+Measured with the Zorah prototype ([findings](clod-cross-part-cuts.md), section 9), triangles drawn:
+
+| Scene, distance | From the coarsest level | Entry level, F = 0.3 | Part finished, for comparison |
+|---|---:|---:|---:|
+| A, 32 radii | 68,216 | **46,661** | 46,973 |
+| C, 16 | 496,362 | **261,380** | 389,366 |
+| C, 32 | 360,429 | **88,774** | 302,097 |
+| D, 8 | 277,892 | **162,893** | 181,975 |
+| D, 32 | 75,691 | **28,682** | 46,657 |
+
+- **The price** is merged geometry stored per root: 8.5 k to 44 k triangles in A, 7 k to 335 k in C, 326 k to 732 k in D. Triangles in memory
+  were about level or lower in A and C. In D, which has many small parts, they rose by up to 72% (357 k to 615 k at 4 radii) and fell only beyond 16 radii.
+- **SARP** gains stand-ins (section 3.5). Of its 256,833 portals, 33,957 would enter finer; the rest already start from a level that is
+  accurate for their size.
+- The voxel assemblies size the entry by the whole assembly. In the prototype, the placement's own size worked better in scene D.
+
+**When a portal is ready.** The part opened through its top node could briefly show a level *coarser* than the merged group it replaced.
+So a portal waits for the pages of its **entry level**, and the coarser pages those depend on, not just for the part's base. This is one more page
+list for the CPU, in the record that names the part. The shader still tests one word.
+
+**What it settles about parts with several coarsest groups.** They need no special builder step. The current builder's last resort
+nearly always ends a part in one group (in SARP, all but one of 13,334), and the bad quality of that last level no longer matters to
+merges. The step "finish the part" from the earlier version of this plan is dropped.
+
+#### Several portals into one part instance
+
+The format separates the two things a portal says today. A part has an **instance table** (which part, where, with which materials), and a
+**portal** is an instance number and a target node. Any number of portals may lead into one instance.
+
+**The format allows it; the builder emits one portal per instance for now.** The split costs a 4-byte index per portal. It is also the natural
+place for what belongs to an instance and not to a portal: the ray tracing instance, the material base, and a "ready" entry if one is needed.
+The triangle and voxel branches of a forked part, two portals today, share one instance.
+
+**What several portals would need:**
+
+- **Together they form a complete level.** A finer group is usually shared by several coarser ones, so it can only open when all the
+  portals above it are open. Groups can therefore open at different *times*, but one instance can seldom be entered at different *levels*.
+- **Shared finer groups are reached once**, by a portal of their own, or by giving each group one owner among its parents.
+- **A ready entry per instance.** Pages of a part are shared by all its instances, so a page's own state cannot say that one instance is only half
+  open. Without this entry the prototype drew millions of surfaces twice or not at all when pages were missing.
+- **One traversal bit**, for "this group is entered from outside: ignore its own error, and do not hide clusters while the instance is half
+  open". The record has none free.
+- **Locked seams** between the parent's groups.
+
+**Why not now:** there is almost nothing to split. In SARP's cache, 37,582 of 37,630 levels that can refine are a single group. Of the 48 others, 42
+cannot be split into independent pieces. In the prototype, entering 105 placements through 510 portals changed the triangles drawn by -5% to
++8% ([findings](clod-cross-part-cuts.md), section 10).
+
+**When to use it:** very large parts among small ones, such as a floor or cliff face of millions of triangles, where the near end should be
+open and the far end merged. Splitting such a part into several parts when it is built does the same with no runtime cost, if its pieces can keep
+their shared border locked.
+
+### 3.4 What refining into portals costs
+
+| Per merged root | Median | 90% | 99% | Largest |
+|---|---:|---:|---:|---:|
+| Distinct parts it names | 18 | 56 | 151 | 448 |
+| Their coarsest pages (loaded today) | 0.88 MiB | 2.2 MiB | 4.7 MiB | 14.7 MiB |
+| **Per group under a merged node** | | | | |
+| Distinct parts needed | 5 | 8 | 16 | 42 |
+| Pages needed, its own included | 204 KiB | 640 KiB | 1.3 MiB | 3.7 MiB |
+
+A group needs all its parts, even those off screen, because it switches as one. The builder's limit on children per node is
+therefore also the limit on forced loading. The largest groups are worth splitting there.
+
+### 3.5 Portals without a stand-in
+
+Three quarters of merged roots have portals with no merged geometry above them. Nothing covers for such a part while it loads.
+
+- Each becomes **a top group with one portal**, requested when a view sees it. It is not part of the base, so it holds up neither the
+  root nor the other portals.
+- When a host loads a root, these parts are also queued as low-priority reads, so they are usually in before they are seen.
+- They concern 1,525 distinct parts and 94 MiB for the whole world, so the cost of being generous here is small.
+- **Most of them exist only because merging starts at the coarsest level.** For 17,152 of 19,299 (the triangle branch), the part's coarsest
+  error is over SARP's cap of 440, so nothing may stand for it. Every one of those parts has a finer level under half the cap, of 9
+  clusters at the median. With the entry level of section 3.3, at most 4,409 of the 4,806 merged roots concerned would have none left.
+  That is an upper bound: whether each merged group then stays under the cap within its triangle budget needs a real build.
+- The other 2,147 are nearly all exact parts (no simplification error) that found nothing to merge with, or did not fit the budget.
+
+### 3.6 Who asks for what
+
+| Asked by | What | How long |
+|---|---|---|
+| **Host** | A root, through a `RootHandle` | Its base stays while the handle lives |
+| **Views** | Groups with portals, and pages, by request | Until least recently used |
+
+- Hosts hold roots, so nothing the host considers loaded disappears from reflections or shadows, or pops in when the camera turns.
+- A host with a very large world can take a handle that is **not held**. Then a visible draw requests the root like anything else, and
+  the root may be missing for a moment.
+- The part record holds the bounds and errors needed to judge such a draw before its root page is loaded.
+- Ray tracing and shadow views may request groups with portals. Finer pages follow today's rules for who may stream.
+
+### 3.7 One builder for merges and assemblies
+
+`ClusterLODAssembly.cpp` (USD assemblies) and `ClusterLODMergeHierarchy.cpp` (merged regions) solve the same problem twice: placed parts,
+merged geometry above them, portals below. They become one.
+
+| | Assembly builder | Merge builder | Unified |
+|---|---|---|---|
+| Entry level | Voxels: by the assembly's grid | Voxels: below the tail. Triangles: coarsest | One rule for both |
+| Merged as | Voxels only. **Triangle-only and forked parts get nothing above them** | Triangles, plus voxels for forked parts | Per branch: simplify triangles, or voxelize |
+| Grouping | Fixed fanout, by position | By error, then position | The merge builder's |
+| Error | Parent above child, by a repair pass | Parent above child, by construction | The merge builder's |
+| Error cap, folding, dissolving | No | Yes | Yes, as settings |
+| Parts | Copied into the file | Named, never copied | Parts of one file, or named |
+| Skinning | Bone remap per placement | None | Remap on the portal; skinned placements keep an open portal at first |
+
+**What stays different is only how a node makes its geometry.** Triangles are simplified from the entry level, and errors add up. Voxels are
+traced against source triangles, so their error is their width. Both take the same input (sources with an error) and
+return the same output (runs, with an error above their children's), so this is one function per kind, not two paths.
+
+- Triangle-only USD assemblies gain merged levels. Today each of their placements stays open at any distance.
+- **To check first:** the assembly builder traces its voxels against the parts' original triangles, the merge builder against the
+  triangles where the part switches to voxels. Compare both images before dropping one.
+
+## 4. The format
+
+Sizes are targets for stage 0 to confirm, not decisions.
+
+### 4.1 Pages
+
+Every page starts with a common header: kind, **owning part** (written at load), content stamp, vertex flags, slot count and the
+offsets of its sections. A page has any of these sections:
+
+| Section | Contents | In |
+|---|---|---|
+| Mutable block | directory, and the part index of each part its portals name | root page only |
+| Nodes | blocks of up to 8 siblings | root and hierarchy pages |
+| Part instances, bone remaps | 48-byte transform, material base, link number, entry level pages (CPU only) | root and hierarchy pages |
+| Portals | instance number, target node (normally the top node), entry | root and hierarchy pages |
+| Node bone lists | for skinned parts | beside the nodes |
+| Runs | group error and bounds, first cluster, count, kind, material slot, flags | geometry pages, and root pages with geometry |
+| Links | one per entry the page's clusters refine into | same |
+| Clusters and their data | as today, triangle or voxel | same |
+
+- **The root page** holds the mutable block, the hierarchy, then the coarsest groups. All of it fits one page of up to 256 KiB for
+  36,488 of 37,154 meshes. The rest get separate pages for their coarsest geometry, which still belong to the base.
+- **Hierarchy above 32 KiB** goes to hierarchy pages: 384 parts, 25 MiB. This uses the same directory and dependency rules, so it
+  belongs in the first version. Leaving it out would mean a second format change.
+- **Only the mutable block and the owner word are written after a page is made.** The rest is the file's bytes.
+
+### 4.2 Links
+
+A cluster's 16-bit refined group becomes an index into its page's links. A link has the finer group's sphere, its three errors, and the
+entry with flags: **32 bytes**. A link in a forked part has a second record for the voxel branch directly after it. At one per segment,
+that is at most 4.3 MiB for the whole cache.
+
+The leaf and its links must hold bit-identical bounds and errors, or the two sides disagree. The validator checks this.
+
+### 4.3 What stays global
+
+| Data | Size | Note |
+|---|---|---|
+| Part records | 32 B each | root page address, flags for each branch's base, coarse sphere, two errors |
+| Pool slabs | at most 64 rows | address to descriptor |
+| Used-page and requested bits | 128 KiB for used pages | one bit per 4 KiB of pool |
+| Templates, palettes, displacement, draws, skinning, bones | host rows | they name host things, or belong to a draw |
+| CLAS, BLAS and micromap caches | fixed pools | rekeyed by page (stage 5) |
+
+A part gets a record when a host loads it or when a loaded page's portals name it. It loses the record when neither is true. A named but
+absent part costs a record and a small CPU entry, and no more.
+
+### 4.4 Packing rules
+
+1. Groups share a page only if they have **the same parents**. Splitting today's pages this way takes the pool allocation from 10,017 to
+   10,084 MiB (+0.7%). The split was estimated by cluster count.
+2. A group that needs several pages does not share them. They become usable together, and links test the first. 1,990 of 5,805 such
+   groups share today; the cost of this rule is not measured.
+3. The base uses the runtime's definition of coarsest, and is packed for the root page. A portal also lists the pages of its entry
+   level, which it must wait for.
+4. A group's clusters are contiguous in a page, and a page has at most 8 groups. That is today's maximum by chance; make it a rule.
+5. A part has at most 32,767 entries. The largest here has 12,078. A larger scan must be split into parts.
+
+### 4.5 Addresses
+
+With pages at 4 KiB steps, **20 bits address a 4 GiB pool** directly: 6 bits of slab, 14 of offset. No page table read is needed. It
+requires dropping the separate 4 MiB pinned slabs, which this plan does anyway.
+
+| Record | Packing |
+|---|---|
+| Traversal node, 1 word | page 20, block 9 (64-byte steps in 32 KiB), 3 flags. The fourth flag moves to the transform word |
+| Transform name, 1 word | page 20, index 10, one bit for "composed at run time", one flag |
+| Visible cluster | page 20 replaces slab and offset (34 bits) and the 21-bit group |
+| Request, shadow dependency | part 17, entry 15: **one 32-bit word**, so the shadow library's key does not change |
+
+The traversal record is then full. Several portals into one part instance (section 3.3) would need one more bit. The transform name already
+identifies the part instance.
+
+The pool is 2.25 GiB by default. A host that wants more than 4 GiB needs 8 KiB steps.
+
+### 4.6 The file
+
+- One schema (`clod_page.format.jsonc`) describes every page section. The generator needs arrays within records and 16-bit fields.
+- Each part also has a **part index**, read by the CPU only: page locations, sizes, checksums, dependencies, and
+  references to other parts. It is loaded with the part and dropped with it.
+- So the CPU never parses hierarchy pages, and needs no group, parent or child arrays.
+- A **part reference** names the other part and, for each of its slots, the material. Today only a loaded part can supply materials.
+- NIF payloads, grass data and `ClodSerialization` store part references instead of copies of the metadata.
+
+## 5. The runtime
+
+### 5.1 Streaming
+
+The worker keeps the same shape: requests, reads, upload, publish, evict. What changes is the unit.
+
+| Today | Then |
+|---|---|
+| About 285 bytes for every group index, resident or not | State for each loaded part, page and group with portals |
+| Residency bit per group, plus page map entry | One directory word |
+| Pages shared by groups that wait for each other | A page has one state |
+| Pinned pool without a cap | Bases in the ordinary pool, kept by handles and by usable groups that name them |
+| Parents and children from the hierarchy | Dependencies from the part index |
+
+- **Publishing.** Today the page map is written with the payload and a separate bit guards it. The directory word replaces both, so it
+  must be written only after the payload's fence, as the bit is.
+- **Groups with portals** need a counter of missing dependencies, and each part needs a list of the groups that name it. The most shared part here is named
+  by 1,783 roots, but only loaded ones count.
+- **Use.** If anything in a group with portals is used, all its pages and parts count as used, as they can only leave together.
+- **Eviction** goes the other way round from loading: make the entry unusable, and all that depends on it; wait for the frames; reuse the
+  page. A part's root page goes last.
+- **Priority.** Bases and groups with portals come before finer pages, with a share of the budget reserved for them.
+- **Failure.** A part that is missing or does not match its reference keeps the groups that name it unusable. The stand-in stays.
+
+### 5.2 Releasing
+
+Dropping the last `RootHandle` makes the base evictable. When the root page is gone and no loaded portal names the part, its record is
+freed after the frames and readbacks that could name it. This replaces the stream-out plan's eight-step retirement, its table
+compaction and its index reuse rules.
+
+### 5.3 Portals within portals
+
+Today a portal **replaces** the transform, so parts reached through portals may not have portals. The builder copies them in instead.
+Allowing it needs composed transforms made during traversal, in a per-frame buffer, with the inverse, material base and bone
+remap that raster, shading and ray tracing also look up by transform.
+
+- The format allows it from the start: the "composed at run time" bit.
+- The runtime follows last (stage 9). No merged root in this cache embeds another, and only 11 other meshes use instances within
+  themselves, so nothing current gains from doing it earlier.
+- A merged part used inside another needs a stand-in for everything in it at its entry level. In 4,806 of SARP's 6,318 merged parts some portals have
+  none. The entry level fixes most (section 3.5); the rest need a build without the cap.
+- A portal in a directly loaded root keeps using its stored transform, without a composed copy.
+
+### 5.4 Ray tracing
+
+- CLAS entries are keyed by **page and run**, and validated by the page's content stamp. The placement signature goes.
+- A direct table over every possible run would take about 126 MiB. Use a small hash of entries, rebuilt each frame as the BLAS cache does.
+- Micromaps are keyed by part identity, group and material, so they survive a page moving.
+- Hit shading finds everything in the page header and the portal's transform. Pages must stay until the frames that trace them are
+  done, as now.
+- Voxel geometry cannot be traced. A group with portals carries a flag saying whether every part behind them has
+  triangles; without it, rays keep the stand-in.
+
+## 6. Costs and risks
+
+| Risk | Detail | Answer |
+|---|---|---|
+| **Culling gets slower** | Reads become raw loads from slabs chosen per thread. These kernels are sensitive to register use | Stage 0 measures it; stop there if it fails |
+| **First view of a place takes longer** | After a jump: root, then the parts behind its portals, then their finer pages. Three trips of roughly 150 ms where hierarchies are all in memory today | Hosts hold roots; reads for parts start with the root. Judge by time until the picture is stable |
+| **Holes from a wrong entry** | The hardest kind of bug to see | A debug mode that checks each published entry against its dependencies, and a test that loads and evicts at random |
+| **Writes into slabs in use** | Directories change in buffers that older frames read | Same single upload point as today's bits. If barriers cost too much, keep directories in one separate buffer |
+| **Large groups with portals thrash** | One needed part keeps its neighbours in | Limit a group's total bytes in the builder |
+| **Cache rebuild** | All CLod caches, NIF and grass payloads, once. USD assets again in stage 9 | One schema bump for stages 3 and 4 |
+| **Ray tracing on Vulkan** | Never run there | Out of scope; say so in the result |
+
+## 7. Stages
+
+### Progress
+
+Started 2026-12-27 on branch `clod-unified-parts` (SARP, BasicRenderer, ORG-ClusterLOD). One line per finished stage: commit, result, what is
+left open.
+
+| Stage | State |
+|---|---|
+| 0 | in progress |
+
+### Content
+
+| Stage | Content | Size | Risk |
+|---|---|---|---|
+| 0 | Measure and decide | S | Low |
+| 0b | Merges start at a suitable level of each part | S to M | Low |
+| 1 | Terms, and one way to read a part | M | Low |
+| 2 | Merged geometry as ordinary groups, on today's tables | M | Medium |
+| 3 | The format | L | Medium |
+| 4 | Roots load without their parts | L | Medium |
+| 5 | Page identity after culling | L | High for ray tracing |
+| 6 | Streaming by entry | L | High |
+| 7 | Traversal over pages; delete the tables | L | **High** |
+| 8 | Handles, release, one pool | M | Medium |
+| 9 | Portals within portals; assets split into parts | L | Medium |
+
+**Stage 0. Measure and decide.**
+- Time node traversal reading from a raw slab buffer, and cluster culling with links in place of group reads, on Zorah and a Skyrim view.
+  Several launches per variant.
+- Time directory writes into slabs that are being read.
+- Count, over a session, how many named parts are ever opened and how long roots wait for part imports.
+- Add these counts to `CLodEval`: parts per root and per group, dependencies per page, coarsest groups per part and their clusters.
+- Fix the two defects in section 1.2, and write a test for the merged-sibling hole.
+- *Go on if* culling is no slower than today within 2%. If not, stages 1, 2 and 4 still stand, and the study's one-block-per-mesh
+  layout is the fallback.
+
+**Stage 0b. The entry level, in today's builder.** Independent of everything else, and probably the best return for the effort.
+- `ExtractClusterLODMergePartGeometry` returns the part's cut at a given error instead of only its coarsest groups. The merge builder asks
+  per item, by the rule of section 3.3, for both branches. The part's own caches do not change; merged roots are rebuilt.
+- Try F at 0.1, 0.3 and 1, and record stored bytes, portals without a stand-in and triangles per cut (`merge-report`, `merge-census`).
+- Until stage 2 makes portals wait for their entry level, a part can briefly look coarser than the merged group it replaces.
+- *Done when* the builder test still draws every item exactly once at any cut, images match at equal error, and stored size is agreed.
+
+**Stage 1. Terms, and one way to read a part.**
+- Put section 2 in the submodule as the glossary, and correct SARP's `merge_hierarchies.md`.
+- Rename only what survives: node kinds, top node, placement, base, draw and template indices. Do not rename the slots, tables and chunk
+  types that stage 7 deletes.
+- Give the GPU group its own struct. Today it reuses CPU fields under other names.
+- Move traversal and culling code shared by the compute path out of `workGraphCulling.hlsl` into headers.
+- Route every group, segment, node and metadata read through one accessor header, and one C++ view.
+- *Done when* compiled shaders match, or differ only where explained.
+
+**Stage 2. Merged geometry as ordinary groups, on today's tables.**
+- The merge builder writes each page-less group and its children as one group. Merged parts are rebuilt; other caches are not.
+- Clusters need nothing else: the existing residency bit, parents and eviction apply. Remove the merge-child and proxy code.
+- A group with portals gets its residency bit only when its pages and its parts' entry levels are in. Portals test that bit, and the shader no
+  longer treats groups without pages as always resident. Requesting such a group loads those pages.
+- Roots no longer pin their parts. Portals without a stand-in get their own request.
+- Record a shadow dependency for a group waiting on parts, which nothing does today.
+- Merged nodes with voxels keep today's layout, and its hole, until stage 3 moves kind and slot to the run.
+- Parts are still registered with the root, so this saves pages, not table rows.
+- *Done when* the merge builder's test still finds every item drawn exactly once at any cut, the sibling test passes, and settled images
+  match.
+
+**Stage 3. The format.**
+- Schema for all sections; packing rules; part index; part references with materials; links; validator.
+- Merge the assembly builder into the merge builder (section 3.7).
+- Today's tables are filled from the new file by a loader, so the runtime does not change yet.
+- `CLodEval`, the merger, the micromap baker, NIF, grass and terrain read the new file.
+- *Done when* a preprocess gives the same clusters and errors as before, and settled images match.
+
+**Stage 4. Roots load without their parts.**
+- `MergedMeshAssetSource` stops waiting for part assets. The palette comes from the part references.
+- CLod loads parts itself, from their file. Hosts stop holding part meshes.
+- Palette materials are still registered with the root, because the merged stand-in uses the same slots.
+- Portals on today's tables name a part's node, so an opened part is registered on demand and its portals are filled in then.
+- *Done when* loading a root reads no other part's file, and load time is compared on a warm run.
+
+**Stage 5. Page identity after culling.**
+- 20-bit addresses and the owner word. Visible clusters carry page and run.
+- Raster, shading, Reyes, shadows and hit shading read the page header instead of group and metadata rows.
+- CLAS and micromaps are rekeyed. Run the old and new lookups side by side in a debug build until they agree.
+
+**Stage 6. Streaming by entry.**
+- The CPU works on parts, pages and groups with portals. Requests carry part and entry.
+- The old bits and page map are written from the new state until stage 7 removes their readers.
+- *Done when* the random load and evict test and the shadow dependency tests pass.
+
+**Stage 7. Traversal over pages; delete the tables.**
+- Compute path first, then the work graph, which only has to keep compiling and drawing correctly.
+- Both paths can be built at once for comparison, within this stage only.
+- Then remove the tables, the group range index, global index rebasing and the tables' publication in the hosts.
+- *Done when* counts match exactly, images match, and culling is within 2%.
+
+**Stage 8. Handles, release, one pool.**
+- `RootHandle` replaces template activation. SARP drops handles when a cell leaves, using the stream-out plan's stage 1 and 3 hooks.
+- Remove the pinned pool. Return empty slabs.
+- *Done when* walking a long loop through the world and back returns memory to where it started.
+
+**Stage 9. Portals within portals.**
+- Composed transforms at run time; the builder stops copying merged parts; USD libraries become parts in one file.
+- Merged parts meant for nesting are built without an error cap.
+
+Stages 2 and 4 are useful without the rest. Stages 5 to 7 are one effort and should not be left half done.
+
+### What this does to the stream-out plan
+
+| Its stage | Now |
+|---|---|
+| 0, measure | Merge with stage 0 here |
+| 1, use counts for idle templates | Do now if pinned memory hurts today. The counts become handles in stage 8 |
+| 2, retirement in the store | Do not build |
+| 3, release from asset libraries | Still needed, in stage 8 |
+| 4, return slabs | Stage 8 |
+| 5 and 6, shrink and compact tables | Do not build |
+
+## 8. Decisions for the owner
+
+**All accepted as recommended on 2026-12-27.**
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Who keeps a root's base loaded? | **The host's handle.** Fully on-demand roots as an option, since they pop in and go missing from rays |
+| 2 | Portals without a stand-in | **Load on demand, with early reads.** The alternative is making them part of the root's base, at most 94 MiB |
+| 3 | A group loads all the parts behind its portals, off screen too? | **Yes.** Anything finer shows holes or needs a stand-in per portal |
+| 4 | Spilled hierarchies in the first version? | **Yes.** It is the same mechanism, and avoids a second format change |
+| 5 | Pool addressed directly, 4 GiB at most? | **Yes**, unless a host is planned that needs more |
+| 6 | Portals within portals | **Format now, runtime last** |
+| 7 | Are materials loaded with the root, though its parts are not? | **Yes for now.** Textures already stream by use |
+| 8 | Build stage 2 on tables that will be deleted? | **Yes.** The rule and the CPU logic carry over, it fixes a likely hole, and it is the first real saving |
+| 9 | An instance table, with any number of portals into an instance? | **Yes in the format, not yet in the builder or shaders.** It costs 4 bytes per portal. Parts have almost nothing to split today |
+| 10 | Start merges from a suitable level instead of the coarsest? | **Yes**, for triangles as voxels already do, and first (stage 0b). It stores more merged geometry per root |
+| 11 | One builder for merges and USD assemblies? | **Yes**, in stage 3 |
+
+### Left for later: very large parts among small ones
+
+A floor or cliff face of millions of triangles should be open at its near end and merged at its far end. One portal cannot do that. The
+test to run: Zorah's 19-million-triangle floor (`SM_StoneFloor_6m_A1`) with its neighbours, as
+
+1. one portal at the matched entry level,
+2. several portals into the one instance (section 3.3),
+3. the floor split into several parts at build time, with locked shared borders.
+
+Compare triangles drawn, stored merged geometry, memory and open edges. The prototype and scripts are in `D:\SARPData\crosspart`. The format already
+allows all three, so nothing in this plan waits for the result.
+
+## 9. Not checked
+
+- No timing was taken and nothing was run. The merged-sibling hole is from reading the shaders.
+- How many named parts are ever opened in play. Stage 0 counts it.
+- The cache is from 2026-12-16; later merge settings may shift the numbers.
+- Zorah and other large scans: entries per part, and hierarchy sizes, against the limits in section 4.
+- Whether ORG's synchronisation covers in-place directory writes as it does today's bits.
+- How entry levels look and what they cost in bytes in the real builder. The Zorah prototype used positions and normals only, with no
+  materials, validation or voxels, and nobody has looked at the results.
+- Portals within portals were reasoned through, not prototyped.
+- Skinned portals, which today stay open at any distance. They occur only inside single assets, so they matter in stage 9.
+- How many parts are both placed directly and reached through portals. The table in 1.3 counts them as named by a root.
