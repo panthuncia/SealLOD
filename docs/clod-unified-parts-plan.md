@@ -656,7 +656,7 @@ group's portals need; the streaming system waits for it, keeps it while a usable
 | Read for them | 65, 137, 83, 19 MiB | 178, 319, 246, 26 MiB |
 | Read in 20 s of flight | 276 to 344 MiB | 870 to 885 MiB |
 | Path tracing, the same jumps | 0.24, 0.30, 0.30, 0.27 s | 0.23, 0.43, 0.29, 0.34 s |
-| Pool of 14 slabs: load; jumps | 40 s; 1.25, 2.11, 1.83, 0.31 s | 14 s; 0.98, 1.52, 1.51, 0.44 s (before request-only traversal) |
+| Pool of 14 slabs: load; jumps | 40 s; 1.25, 2.11, 1.83, 0.31 s | 14 s; 0.84, 1.46, 1.43, 0.47 s |
 | Culling, raster | 0.90 + 0.29, 0.86 + 0.75 ms | 0.88 + 0.29, 0.86 + 0.75 ms |
 | Material evaluation; path tracing | 1.044; 13.74 ms | 1.071; 14.14 ms |
 | Trees: opaque and shadow passes | | within 1.3% |
