@@ -186,9 +186,14 @@ frame.
 - **Voxels.** A voxel group's kind and material slot are group flags, so today triangles and voxels, or two voxel materials, cannot share a
   group. The new format moves both to the run. Seven parts in this cache have a voxel branch.
 
-**Regrouping merged levels is not planned.** Merged clusters could be regrouped by neighbourhood at each level, as the ordinary builder
-does, instead of staying in a fixed tree. In a prototype on Zorah this gave no clear gain in triangles and kept more in memory
-([findings](clod-cross-part-cuts.md), section 5.5).
+**Regrouping: for one surface in pieces, not for merged objects.** Clusters can be regrouped by neighbourhood at each level, as the ordinary
+builder does, instead of staying in a fixed tree.
+
+- **Terrain is built this way since stage 2d.** Its chunks are pieces of one surface, and in a fixed tree their shared borders stay locked
+  at every level. Regrouped, a border is inside a group one level later. The result is one ordinary part without portals, and distant terrain
+  takes about half the triangles.
+- **Merged objects keep the fixed tree.** They share no surface, and in a prototype on Zorah regrouping gave no clear gain in triangles and
+  kept more in memory ([findings](clod-cross-part-cuts.md), section 5.5).
 
 ### 3.3 Cuts across parts
 
@@ -514,6 +519,7 @@ left open.
 | 2 | **Done 2026-12-27. ORG-ClusterLOD `bc86c52`.** Merged nodes and assemblies are ordinary groups, with one rule for hiding, drawing and entering. Roots no longer pin their parts. Settled images match. Settling after a jump reads about twice as much and takes about 0.15 s longer. Results below |
 | 2b | **Done 2026-12-27. ORG-ClusterLOD `cc5e8ee`.** Terrain is built in chunks of 4 x 4 cells with a merged part above them. All worlds build in 100 s instead of 286 s, in 6.6 GiB instead of 49.8 GiB. No cracks, images match, load and pass times unchanged. Results below |
 | 2c | **Done 2026-12-27. ORG-ClusterLOD `0a27095`.** No opening: a merged cluster refines into one member by the ordinary test, and only roots are pinned. A 20 s flight reads a third of what it did (314 MiB), because the pool may grow before it evicts and has small pages. Jumps settle as before. Culling is 4% slower. The second merge level stays off. Results below |
+| 2d | **Done 2026-12-27. ORG-ClusterLOD `db06348`.** Terrain is one ordinary part, built from chunks and regrouped across their borders at every level. Distant terrain takes about half the triangles, all worlds build in 51 s, and culling is no slower. No holes. Locked borders and overlap stay as options; overlap leaks. Results below |
 
 #### Stage 0 results
 
@@ -806,6 +812,74 @@ shadow maps) differ from stage 2 by no more than two launches do, at the same pa
 - Member sets with several targets stay for locked terrain borders and voxels, and are tested (`MergeHierarchyTests`, `pclod_streaming_random`).
 - `ORGCLOD_STREAMING_VALIDATE=1` checks every parent. It found that the first version of the all-parents change evicted coarser groups without their finer ones.
 
+#### Stage 2d results
+
+**What changed.** A world's terrain is one ordinary part again. It is built from chunks: three levels inside each chunk with its border kept, then ordinary levels over the clusters of
+all chunks, grouped anew by neighbourhood each time (`ClusterLODPiecewiseBuild.h`; section 3.2). There are no portals, merged groups, member sets or skirts in terrain, and nothing in traversal, streaming or the
+shaders knows about it. Coarser vertices get the source's normals and colours averaged over 0.2 of their edges' length.
+
+**The choices** (`SARP_TERRAIN_BORDERS`; SARP's `docs/preprocessing.md`, "Terrain geometry"):
+- `regrouped` is the default.
+- `locked` is stage 2b's form.
+- `overlap` lets chunks reach `SARP_TERRAIN_OVERLAP_QUADS` quads (the skirt, 1 by default) into each other. **It leaks at every width**, so it is not the default: offline 363 and 2,149 background pixels over
+  28 views at 1 and 4 px with 1 quad, 331 and 1,240 with 4 quads. Live with 1 quad, 11 to 37 pixels a picture in four of five poses at 4 px, against at most 4 with closed borders, all but one of them on silhouettes.
+
+**Triangles.** Tamriel's terrain in thousands, in view, at the locked form's quality (offline):
+
+| | Near, high, far at 1 px | At 4 px |
+|---|---|---|
+| Locked (2b) | 379, 477, 203 | 154, 181, 92 |
+| Regrouped | 333, 425, 107 | 129, 133, 37 |
+| Overlap of 1 quad | 332, 414, 183 | 122, 151, 62 |
+
+So distant terrain needs about half of the locked form's triangles. Little of that shows in a full frame, where terrain is a small part: 3.34M against 3.37M triangles at the saved view.
+
+**Build.** Stage 2b's figures, then this stage's, cold and outside MO2:
+
+| | Locked, 2b | Regrouped |
+|---|---:|---:|
+| Tamriel, wall; CPU | 21.7; 235 s | 11.4; 60 s |
+| All 48 worlds, wall; CPU | 100; 1,059 s | 51; 283 s |
+| All 48 worlds, peak memory; on disk | 6.6 GiB; 4,656 MiB | 10.9 GiB; 4,153 MiB |
+
+- Half of the wall time comes from the preprocessor's new heap. Its workers waited for the default heap's lock, so it now asks for Windows' segment heap in its manifest: Tamriel 23.6 to 11.4 s with the same files. The locked form was not
+  timed with it alone; on the new heap it took 21.1 s for Tamriel.
+- A changed cell builds its whole world again. The builder can store the chunks' levels, but Tamriel's are 855 MiB, so they are not stored.
+- The full preprocess took 73 s with every merged region rebuilt. The terrain stage, sharing the cores with it, took 65 s.
+
+**Live** (SaveLab; the same executable with both forms, three launches a side, alternating):
+
+| | Locked | Regrouped |
+|---|---:|---:|
+| Culling pass 1; pass 2 | 0.955; 0.296 ms | 0.924; 0.289 ms |
+| Raster pass 1; materials | 0.850; 1.074 ms | 0.841; 1.060 ms |
+| Path tracing, one launch | 13.68 ms | 13.70 ms |
+| Load | 11.7 to 13.9 s | 12.4 to 13.9 s |
+
+| Moves run, against 2c's | 2c | 2d |
+|---|---:|---:|
+| Pinned slabs | 680 MiB | 676 MiB |
+| Four jumps settle in | 0.20, 0.27, 0.50, 0.15 s | 0.20, 0.37, 0.53, 0.20 s |
+| Four jumps: real reads | 205 MiB | 193 MiB |
+| 20 s flight: real reads; read again | 314; 214 MiB | 295; 208 MiB |
+
+- **No holes.** Nothing is missing early or at rest in Tamriel or the Soul Cairn, whose land has gaps. `ORGCLOD_STREAMING_VALIDATE=1` found no violation. All pictures at rest and on the way match 2c's; only the
+  pictures drawn from the coarsest geometry alone differ, as that geometry is another.
+- **All worlds.** Offline, 288 cuts through the 48 worlds, half of them with a quarter of the groups missing, have no open edge, no triangle turned over and one height at every point.
+- **Shadows, layers, displacement.** Shadows and layer blending look the same in both forms, near and far. With terrain displacement switched on for a test (it is off by default, and only a build
+  can change that), there are no holes either, and the pictures differ from the locked form's by at most 4.2 of 255 in any tile at 1 px.
+- **Geometric error.** Offline it is 0.08 against 0.06 px rms at the default threshold of 1 px, and 0.27 against 0.20 at 4 px. Live, at 1 px, regrouped and locked pictures differ as much as two launches of one form do
+  (0.1 to 0.5 of 255 on average over tiles, 5.3 at most). Nothing is visible, at 4 px either.
+
+**Not covered:** grass, wind and interiors had no runs of their own; path tracing had one launch a side; terrain in other worlds than Tamriel, the Soul Cairn and one of 125 cells was checked offline only.
+
+**For the next stages:**
+- **Packing rule 1 (section 4.4) does not fit terrain.** 79% of its groups have several parents, and Tamriel's 11,376 groups have 9,147 different sets of parents. Today 3,740 of its 3,833 pages hold groups with different parents.
+  With one set a page there would be at least 9,147 pages of about 95 KiB on average. Stage 3 should let a page list the parents of all its groups, or accept the small pages, and measure it.
+- Links stay few: 24,380 for those 11,376 groups, and at most 6 parents a group.
+- A large mesh of any host can be built this way. Voxels, skinning and several materials are not supported.
+- One pixel can show the background where a cluster drawn by the hardware meets one drawn in software. It is not terrain's fault (SARP `docs/open-defects.md`).
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -816,7 +890,7 @@ shadow maps) differ from stage 2 by no more than two launches do, at the same pa
 | 2 | Merged geometry as ordinary groups, on today's tables | M | Medium |
 | 2b | Terrain in chunks that merge above | M | Low |
 | 2c | Page requests only: links by member, small pool pages | M | Medium |
-| 2d | Terrain chunks overlap or have skirts by default, instead of locked borders | M | Low |
+| 2d | Terrain without locked borders: chunks regrouped into one part | M | Low |
 | 3 | The format | L | Medium |
 | 4 | Roots load without their parts | L | Medium |
 | 5 | Page identity after culling | L | High for ray tracing |
@@ -874,6 +948,10 @@ shadow maps) differ from stage 2 by no more than two launches do, at the same pa
 - Pin only the bases of held roots, and give what that frees to the pool.
 - *Done when* every item is drawn exactly once at any cut with any pages missing, no new pixel is open, and culling is at most 2% slower or the trade is agreed.
 
+**Stage 2d. Terrain without locked borders.** Locked borders cost triangles at every distance.
+- Compare overlap, skirts, a grid hierarchy and regrouping offline; build the best one, and keep locked borders and overlap as options.
+- *Done when* distant terrain takes fewer triangles, no view has holes, still or moving, and culling is no slower.
+
 **Stage 3. The format.**
 - Schema for all sections; packing rules; part index; part references with materials; links with targets in any part; validator. The loader writes part numbers into targets.
 - Merge the assembly builder into the merge builder (section 3.7), with member sets for voxels and for surfaces with locked borders.
@@ -886,6 +964,9 @@ shadow maps) differ from stage 2 by no more than two launches do, at the same pa
 - CLod loads parts itself, from their file. Hosts stop holding part meshes. A target's part is registered when a page that names it loads.
 - Palette materials are still registered with the root, because the merged stand-in uses the same slots.
 - Portals on today's tables name a part's node, so an opened part is registered on demand and its portals are filled in then.
+- Second merge level (off after 2c: pinned 680 to 220 MiB, but objects near a region's edge can be missing because a root is placed with its first
+  region's cell). Load a root when any of its cells is near, bring one finer level in early, then measure again as default. Measurements are in
+  [stage 2c's results](#stage-2c-results).
 - *Done when* loading a root reads no other part's file, and load time is compared on a warm run.
 
 **Stage 5. Page identity after culling.**
