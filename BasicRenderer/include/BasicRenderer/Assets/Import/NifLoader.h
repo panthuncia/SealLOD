@@ -104,10 +104,11 @@ bool FinalizeObjectReyesPayloadCache(
 	std::string* failureReason = nullptr,
 	std::string stagingContentHash = {});
 
-// A NIF material in the bytes a payload stores it in, for a merged mesh's palette (ClusterLODExternalPart::material): its owner then has the
+// A NIF material in the bytes a payload stores it in, for a merged mesh's palette (org::clod::CLodCache::SaveMaterial): its owner then has the
 // material without the payload it came from. Decoding gives null for bytes of another payload version or damaged ones. textureSearchRoots:
-// those the NIF was imported with.
-std::vector<std::byte> EncodeMaterial(const Material& material);
-std::shared_ptr<Material> DecodeMaterial(std::span<const std::byte> bytes, const std::vector<std::string>& textureSearchRoots, bool loadTextures);
+// the folders its texture paths are relative to, for decoding with loadTextures. None when the paths are the host's own, which then loads
+// the textures (SARP: game paths, resolved in its archives and mods).
+std::vector<std::byte> EncodeMaterial(const Material& material, const std::vector<std::string>& textureSearchRoots = {});
+std::shared_ptr<Material> DecodeMaterial(std::span<const std::byte> bytes, bool loadTextures);
 
 } // namespace NifLoader

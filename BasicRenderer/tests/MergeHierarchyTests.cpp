@@ -375,6 +375,39 @@ void TestHierarchy(const Case& test)
 	CHECK(slotsSeen == 0x5u); // part 0's slot 0 (base 0) and part 1's slot 1 (base 1) reach the merged geometry
 }
 
+// Palette materials: stored once by content, refused when damaged, written again by a save, and deleted when no merged mesh names them.
+// used: the parts of the one merged mesh on disk.
+void TestMaterials(const std::vector<org::clod::ClusterLODExternalPart>& used)
+{
+	using namespace org::clod;
+	const auto bytesOf = [](const std::string& text) { const auto bytes = std::as_bytes(std::span(text)); return std::vector<std::byte>(bytes.begin(), bytes.end()); };
+	const auto files = [] {
+		std::vector<std::filesystem::path> out;
+		for (const auto& entry : std::filesystem::directory_iterator(GetCacheRootPath() / "clod" / "materials")) out.push_back(entry.path());
+		return out;
+	};
+	CHECK(used.size() == 2u && used[0].material != 0u && used[1].material != 0u && used[0].material != used[1].material);
+	for (const ClusterLODExternalPart& part : used) CHECK(CLodCache::TryLoadMaterial(part.material) == bytesOf(part.assetKey));
+	CHECK(CLodCache::SaveMaterial({}) == uint64_t{ 0 });
+	CHECK(CLodCache::TryLoadMaterial(0u).empty() && CLodCache::TryLoadMaterial(used[0].material ^ 1u).empty());
+
+	const std::vector<std::byte> other = bytesOf("a material no merged mesh names");
+	const uint64_t name = CLodCache::SaveMaterial(other).value_or(0u);
+	CHECK(name != 0u && CLodCache::SaveMaterial(other) == name && files().size() == 3u);
+	for (const auto& file : files()) {
+		if (file.stem() != std::format("{:016x}", name)) continue;
+		std::fstream(file, std::ios::binary | std::ios::in | std::ios::out).put('A');
+		CHECK(CLodCache::TryLoadMaterial(name).empty());
+		std::filesystem::resize_file(file, 5u);
+		CHECK(CLodCache::TryLoadMaterial(name).empty());
+	}
+	CHECK(CLodCache::SaveMaterial(other) == name && CLodCache::TryLoadMaterial(name) == other);
+
+	CHECK(CLodCache::RemoveUnusedMaterials() == 1u && files().size() == 2u);
+	CHECK(CLodCache::TryLoadMaterial(name).empty());
+	for (const ClusterLODExternalPart& part : used) CHECK(!CLodCache::TryLoadMaterial(part.material).empty());
+}
+
 // A merged mesh's references survive its cache: the external parts and palette are in its metadata, it can be listed
 // by key prefix, and removing it removes it. The builder rejects a palette that does not match the clusters' slots.
 void TestMergedMeshCache()
@@ -407,6 +440,7 @@ void TestMergedMeshCache()
 		part.partIndex = p;
 		part.meshIndex = 2u * p;
 		part.nodeCount = 9u + p;
+		part.material = org::clod::CLodCache::SaveMaterial(std::as_bytes(std::span(part.assetKey))).value_or(0u);
 		settings.externalParts.push_back(part);
 	}
 	settings.paletteParts = { 0u, 1u, 1u };
@@ -434,6 +468,7 @@ void TestMergedMeshCache()
 		CHECK(loaded->prebuiltData.materialSlotCount == 3u);
 		CHECK(loaded->prebuiltData.assemblyInstances.size() == built.prebuiltData.assemblyInstances.size());
 	}
+	TestMaterials(settings.externalParts);
 	const auto listed = org::clod::CLodCache::ListMergedMeshes("test-merged:");
 	CHECK(listed.size() == 1u && listed.front() == key);
 	CHECK(org::clod::CLodCache::ListMergedMeshes("other-prefix:").empty());

@@ -909,7 +909,7 @@ right complaint each time, and damage it at random 2,000 times in memory with no
 
 | Stage | Reads | Where |
 |---|---|---|
-| 4 | The other part's key, build and content; its slots' materials | Metadata: `externalParts` (with `material`), `partIndex.referenceContent` |
+| 4 | The other part's key, build and content; its slots' materials | Metadata: `externalParts` (`material` is the name of its encoded material: `CLodCache::TryLoadMaterial`, then `NIFLoader::DecodeMaterial`), `partIndex.referenceContent` |
 | 4 | Which part and node a portal opens, and what must be in first | Hierarchy pages: portals, part instances; links' targets with their part |
 | 5 | Owner, page number, stamp, vertex flags, slot count | Every page: part header (the loader writes `owner`) |
 | 5 | A cluster's kind, slot, branches, group, errors, and what it refines into | Runs and links; a cluster's link is the upper half of `kindFlagsAndBoneCount` |
@@ -984,7 +984,7 @@ Of the 37,274 parts both caches have (dependencies: pages with the parents of a 
   runtime share.
 - Readers can use `CLodCache::PartSections` for the new sections. Portals and nodes in pages are in another order than in the tables: `PartIndex::nodeNumbers` and `portalNumbers` translate.
 - The encoder looks up other parts in the cache while it saves. A part must be saved before what refers to it.
-- Decoding a part reference's material needs the texture folders the NIF was imported with; they are not in it.
+- Decoding a part reference's material needs the texture folders the NIF was imported with. Settled in 3b: they are part of the encoding.
 
 ### Content
 

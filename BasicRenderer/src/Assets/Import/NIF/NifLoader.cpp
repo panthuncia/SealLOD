@@ -2923,11 +2923,12 @@ std::string MeasureSourceVersion(const fs::path& path)
 
 } // namespace
 
-std::vector<std::byte> EncodeMaterial(const Material& material)
+std::vector<std::byte> EncodeMaterial(const Material& material, const std::vector<std::string>& textureSearchRoots)
 {
     std::ostringstream stream(std::ios::binary);
     BinaryWriter writer(stream);
     writer.Pod(kPayloadCacheVersion);
+    WriteStringVector(writer, textureSearchRoots);
     WriteMaterialDescription(writer, material.ToCacheDescription());
     WriteMaterialSource(writer, material);
     const std::string bytes = std::move(stream).str();
@@ -2935,13 +2936,14 @@ std::vector<std::byte> EncodeMaterial(const Material& material)
     return { encoded.begin(), encoded.end() };
 }
 
-std::shared_ptr<Material> DecodeMaterial(std::span<const std::byte> bytes, const std::vector<std::string>& textureSearchRoots, bool loadTextures)
+std::shared_ptr<Material> DecodeMaterial(std::span<const std::byte> bytes, bool loadTextures)
 {
     BinaryReader reader(bytes);
     std::uint32_t version = 0;
+    std::vector<std::string> textureSearchRoots;
     MaterialDescription desc{};
     std::optional<org::materials::skyrim::ShaderInputs> skyrimShader;
-    if (!reader.Pod(version) || version != kPayloadCacheVersion || !ReadMaterialDescription(reader, desc, textureSearchRoots, loadTextures) ||
+    if (!reader.Pod(version) || version != kPayloadCacheVersion || !ReadStringVector(reader, textureSearchRoots) || !ReadMaterialDescription(reader, desc, textureSearchRoots, loadTextures) ||
         !ReadMaterialSource(reader, skyrimShader, desc) || !reader.AtEnd()) {
         return nullptr;
     }

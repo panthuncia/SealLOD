@@ -136,7 +136,7 @@ void PrepareMaterial(Context& context)
 		if (!context.Control(material != nullptr, std::string(what) + " is made")) return;
 		const auto toBytes = [](const std::vector<std::byte>& in) { const auto* at = reinterpret_cast<const std::uint8_t*>(in.data()); return Bytes(at, at + in.size()); };
 		const Bytes valid = toBytes(NifLoader::EncodeMaterial(*material));
-		const auto again = NifLoader::DecodeMaterial(std::as_bytes(std::span(valid)), {}, false);
+		const auto again = NifLoader::DecodeMaterial(std::as_bytes(std::span(valid)), false);
 		const auto kindOf = [](const Material& of) { return of.GetGraphSource() ? std::optional(of.GetGraphSource()->kind) : std::nullopt; };
 		if (!context.Control((kindOf(*material) == MaterialGraphSourceKind::Skyrim) == (material == skyrim), std::string(what) + " has the source it should")) return;
 		const auto is = [&](const std::shared_ptr<Material>& decoded) {
@@ -146,7 +146,7 @@ void PrepareMaterial(Context& context)
 		};
 		if (!context.Control(again && is(again) && toBytes(NifLoader::EncodeMaterial(*again)) == valid, std::string(what) + " comes back whole")) return;
 		context.AddDamaged(what, valid, 4, [](const Bytes& bytes, const Damage& damage) -> std::string {
-			return NifLoader::DecodeMaterial(std::as_bytes(std::span(bytes)), {}, false) && damage.type == Damage::Type::Truncate ? "a material from cut bytes" : "";
+			return NifLoader::DecodeMaterial(std::as_bytes(std::span(bytes)), false) && damage.type == Damage::Type::Truncate ? "a material from cut bytes" : "";
 		});
 	}
 }

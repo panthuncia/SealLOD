@@ -61,7 +61,7 @@ SARP pulls BasicRenderer with `EXCLUDE_FROM_ALL`, so these targets only build wh
 | `view <suite>` | Opens the viewer on a built variant. See [The viewer](#the-viewer). |
 | `merge-report <path>` | Describes merge-hierarchy roots. See [Merge-hierarchy roots](#merge-hierarchy-roots). `--json`, or `--out f.json`. |
 | `parts-census <tree> --out f.csv` | Every mesh in a cache tree, from its metadata: parts per root and per group, coarsest groups and their clusters, and how many pages each page depends on. A row per mesh; prints the distributions. `--threads`. See `Core/PartsCensus.h`. |
-| `validate <cache root>` | Every rule of the page format on every entry, packed or loose, and what pages, dependencies and links cost. Exit 1 when an entry breaks a rule |
+| `validate <cache root>` | Every rule of the page format on every entry, packed or loose, what pages, dependencies and links cost, the MiB of each section and of rounding, and whether the materials that part references name are there. Exit 1 when an entry breaks a rule |
 | `digest <cache root> --out prefix` | What every part holds, whatever pages it is packed into: two caches with equal digests draw the same clusters at the same errors |
 | `view-root <root>` | Opens the viewer on one merge-hierarchy root and its parts. |
 | `merge-census <tree> --out prefix` | Every merge root in a cache tree through `hierarchy.merge`: results files, `prefix.roots.csv` with a row per root, totals and worst roots. `--reach-cut`, `--threads`. |
