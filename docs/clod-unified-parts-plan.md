@@ -1230,6 +1230,10 @@ decodes it, `PagePool::GetPageAddress` makes it.
   wrapped past 512 MiB and gave wrong UVs in pages there. They now take the byte base apart from the bit offset.
 - The GPU page table was read by nobody and is gone.
 
+**Owner word and content stamp (step 2, done).** The page header's `owner` is written into the same upload as the page (into the staging copy; after
+a DirectStorage read to video memory, by an upload of that one word when the load is completed). A page map entry names a page only after that, so nobody
+reads a page without its owner. The build writes the content stamp. The random streaming test's model of the GPU accepts a page only with the right owner.
+
 **Readers after culling: the checklist.** What each reads of today's tables, and what it reads instead.
 
 | Reader | Today | Instead |
