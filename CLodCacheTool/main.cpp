@@ -516,8 +516,6 @@ static void WriteClusterLODReport(
     std::map<int32_t, uint64_t> terminalSegmentsByDepth;
     uint32_t voxelGroups = 0;
     uint32_t portalGroups = 0;
-    uint32_t assemblyVoxelGroups = 0;
-    int32_t maxAssemblyVoxelDepth = -1;
     uint32_t refinedEdges = 0;
     uint32_t terminalSegments = 0;
     uint32_t invalidSegmentRanges = 0;
@@ -541,10 +539,6 @@ static void WriteClusterLODReport(
         terminalSegmentsByDepth[group.depth] += group.terminalSegmentCount;
         voxelGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u ? 1u : 0u;
         portalGroups += (group.flags & org::clod::CLOD_GROUP_FLAG_HAS_PORTALS) != 0u ? 1u : 0u;
-        if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u) {
-            assemblyVoxelGroups++;
-            maxAssemblyVoxelDepth = std::max(maxAssemblyVoxelDepth, group.depth);
-        }
         terminalSegments += group.terminalSegmentCount;
 
         if (!std::isfinite(group.bounds.error) || group.bounds.error < 0.0f ||
@@ -723,8 +717,6 @@ static void WriteClusterLODReport(
     out << "Summary: groups=" << groups.size()
         << " voxel_groups=" << voxelGroups
         << " portal_groups=" << portalGroups
-        << " assembly_voxel_groups=" << assemblyVoxelGroups
-        << " max_assembly_voxel_depth=" << maxAssemblyVoxelDepth
         << " segments=" << segments.size()
         << " refined_edges=" << refinedEdges
         << " terminal_segments=" << terminalSegments
@@ -967,12 +959,12 @@ static void WriteClusterLODReport(
         }
     }
 
-    out << "\nAssembly voxel groups (first 256):\n";
+    out << "\nVoxel groups (first 256):\n";
     out << "group,depth,parent,flags,error,center_x,center_y,center_z,radius,segments,page_base,page_count,leaf_refs\n";
-    uint32_t assemblyVoxelRows = 0u;
-    for (uint32_t groupIndex = 0; groupIndex < static_cast<uint32_t>(groups.size()) && assemblyVoxelRows < 256u; ++groupIndex) {
+    uint32_t voxelRows = 0u;
+    for (uint32_t groupIndex = 0; groupIndex < static_cast<uint32_t>(groups.size()) && voxelRows < 256u; ++groupIndex) {
         const org::clod::ClusterLODGroup& group = groups[groupIndex];
-        if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) == 0u) {
+        if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) == 0u) {
             continue;
         }
         out << groupIndex << ","
@@ -987,19 +979,19 @@ static void WriteClusterLODReport(
             << group.pageMapBase << ","
             << group.pageCount << ","
             << groupLeafRefs[groupIndex] << "\n";
-        ++assemblyVoxelRows;
+        ++voxelRows;
     }
 
-    out << "\nAssembly voxel segments (first 512):\n";
+    out << "\nVoxel segments (first 512):\n";
     out << "segment,owner_group,owner_depth,refined_group,refined_depth,meshlets,page,first_meshlet,bounds_x,bounds_y,bounds_z,bounds_radius\n";
-    uint32_t assemblySegmentRows = 0u;
-    for (uint32_t groupIndex = 0; groupIndex < static_cast<uint32_t>(groups.size()) && assemblySegmentRows < 512u; ++groupIndex) {
+    uint32_t voxelSegmentRows = 0u;
+    for (uint32_t groupIndex = 0; groupIndex < static_cast<uint32_t>(groups.size()) && voxelSegmentRows < 512u; ++groupIndex) {
         const org::clod::ClusterLODGroup& group = groups[groupIndex];
-        if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) == 0u ||
+        if ((group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) == 0u ||
             group.firstSegment + group.segmentCount > segments.size()) {
             continue;
         }
-        for (uint32_t offset = 0; offset < group.segmentCount && assemblySegmentRows < 512u; ++offset) {
+        for (uint32_t offset = 0; offset < group.segmentCount && voxelSegmentRows < 512u; ++offset) {
             const uint32_t segmentIndex = group.firstSegment + offset;
             const org::clod::ClusterLODGroupSegment& segment = segments[segmentIndex];
             const int32_t refinedDepth = segment.refinedGroup >= 0 && static_cast<uint32_t>(segment.refinedGroup) < groups.size()
@@ -1020,7 +1012,7 @@ static void WriteClusterLODReport(
                 << bounds.y << ","
                 << bounds.z << ","
                 << bounds.w << "\n";
-            ++assemblySegmentRows;
+            ++voxelSegmentRows;
         }
     }
 

@@ -50,7 +50,7 @@
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <ORGClusterLOD/ClusterLODMergedMesh.h>
 #include "BasicRenderer/Assets/Geometry/VertexLayout.h"
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include <BasicRenderer/Assets/DefaultCLodSettings.h>
@@ -2495,7 +2495,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 
 	constexpr const char* kAssetAssemblySubsetName = "CLodAssetAssembly";
 	constexpr const char* kAssetAssemblyPrimName = "__CLodAssetAssembly";
-	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=22#authored_up_axis_baked=1#assembly_parent_voxel_coverage=source_triangles_instanced_embree#assembly_proxy_errors_track_voxel_boundaries=1#assembly_portal_cut=2#part_library=1#structural_root_proxy_force_open=1#part_voxel_tail=1#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
+	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=23#authored_up_axis_baked=1";
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	(void)identityMesh;
@@ -2583,7 +2583,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 		return std::nullopt;
 	}
 
-	std::vector<org::clod::ClusterLODAssemblyPart> parts;
+	std::vector<const org::clod::ClusterLODPrebuildArtifacts*> parts;
 	std::unordered_map<size_t, uint32_t> partByResultIndex;
 	auto addPart = [&](size_t resultIndex) -> uint32_t {
 		const auto existing = partByResultIndex.find(resultIndex);
@@ -2596,12 +2596,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 			throw std::runtime_error("USD assembly part is missing retained CLod artifacts");
 		}
 		const uint32_t partIndex = static_cast<uint32_t>(parts.size());
-		parts.push_back(org::clod::ClusterLODAssemblyPart{
-			.artifacts = submesh.transientArtifacts.get(),
-			.coverageVertices = &submesh.ingest.GetVertices(),
-			.coverageIndices = &submesh.ingest.GetIndices(),
-			.coverageVertexSize = submesh.ingest.GetVertexSize(),
-			.doubleSidedCoverageTriangles = submesh.forceDoubleSidedPreview });
+		parts.push_back(submesh.transientArtifacts.get());
 		partByResultIndex.emplace(resultIndex, partIndex);
 		return partIndex;
 	};
@@ -2636,13 +2631,9 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 	}
 
 	try {
-		org::clod::ClusterLODBuilderSettings assemblySettings = org::clod::GetDefaultBuilderSettings(sourceIdentifier);
-		assemblySettings.doubleSidedVoxelSourceNormals = std::any_of(
-			parts.begin(),
-			parts.end(),
-			[](const org::clod::ClusterLODAssemblyPart& part) { return part.doubleSidedCoverageTriangles; });
-		org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts =
-			org::clod::BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(parts, instances, assemblySettings, 8u);
+		org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
+		settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
+		org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts = org::clod::BuildClusterLODAssembly(parts, instances, settings);
 		org::clod::CLodCacheLoader::MeshCacheIdentity assemblyIdentity{};
 		if (firstRootMesh) {
 			assemblyIdentity = org::clod::CLodCacheLoader::BuildIdentity(firstRootMesh, stage, "CLodAssembly", geomTimeCode, sourceIdentifier);
@@ -2657,7 +2648,7 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 		const UsdPrim defaultPrim = stage->GetDefaultPrim();
 		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
 		assemblyIdentity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
-		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=10#authored_up_axis_baked=1#assembly_double_sided_coverage=1#assembly_scaled_coverage_rays=1#weighted_voxel_coverage=1#hierarchical_voxel_sggx=2";
+		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=11#authored_up_axis_baked=1";
 		assemblyIdentity.sourceIdentifier += identitySuffix;
 		assemblyIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 

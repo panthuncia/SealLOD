@@ -32,12 +32,7 @@ bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
     const uint groupIndex = CLodVisibleClusterGroupID(packedCluster);
     const CLodGpuGroup group = CLodLoadClusterGroup(groupIndex);
 
-    if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u)
-    {
-        // Parent assembly LOD selected: this voxel payload represents collapsed child instances.
-        debugColor = float3(1.0f, 0.58f, 0.08f);
-    }
-    else if (assemblyTransformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL)
+    if (assemblyTransformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL)
     {
         // Traversal went through a portal: this is a part instance.
         debugColor = max(HashToColor(assemblyTransformIndex + 17u), 0.18f.xxx);
@@ -62,17 +57,6 @@ bool CLodAssemblyDirectPartId(uint visClusterIndex, out uint directPartId)
     if (VISBUF_VISIBLE_CLUSTER_TRANSFORM_INDICES_DESCRIPTOR_INDEX == 0xFFFFFFFFu)
     {
         return false;
-    }
-
-    ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
-    const uint4 packedCluster = CLodLoadVisibleClusterPacked(visibleClusterBuffer, visClusterIndex);
-    const uint groupIndex = CLodVisibleClusterGroupID(packedCluster);
-    const CLodGpuGroup group = CLodLoadClusterGroup(groupIndex);
-
-    if ((group.flags & CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u)
-    {
-        directPartId = 0x40000000u ^ groupIndex;
-        return true;
     }
 
     StructuredBuffer<uint2> visibleClusterTransformIndices =

@@ -749,19 +749,14 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                     distributionCounter(depthBin, 5u));
             }
             spdlog::info(
-                "SARP CLOD assembly traversal telemetry: frame={} instance_roots={} part_instance_roots={} assembly_part(traverse={} voxel_leaves={} voxel_raster={} triangle_buckets={}) assembly_voxel(leaves={} rejected_error={} suppressed_by_child={} nonresident={} raster_work={})",
+                "SARP CLOD assembly traversal telemetry: frame={} instance_roots={} part_instance_roots={} assembly_part(traverse={} voxel_leaves={} voxel_raster={} triangle_buckets={})",
                 requestedFrame,
                 counter(org::clod::CLodWorkGraphCounterIndex::PortalRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::PartPortalRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartTraversalRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartVoxelLeafRecords),
                 counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartVoxelRasterWorkRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartTriangleBucketRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelLeafRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelRejectedByErrorRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelSuppressedByChildRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelNonResidentRecords),
-                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyVoxelRasterWorkRecords));
+                counter(org::clod::CLodWorkGraphCounterIndex::AssemblyPartTriangleBucketRecords));
 			spdlog::info(
 				"SARP CLOD animated node bounds: frame={} explicit_evaluations={} explicit_frustum_rejections={} overflow_fallbacks={} assembly_fallbacks={} invalid_data_fallbacks={}",
 				requestedFrame,

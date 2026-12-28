@@ -75,7 +75,7 @@
 #include "BasicRenderer/Assets/Import/Filetypes.h"
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
-#include <BasicRenderer/Assets/Import/ClusterLODUtilities.h>
+#include <ORGClusterLOD/ClusterLODMergedMesh.h>
 #include "BasicRenderer/Scene/Animation/Skeleton.h"
 #include "Assets/Cache/Skeleton/SkeletonArtifactCache.h"
 #include "BasicRenderer/Scene/Components.h"
@@ -837,7 +837,7 @@ namespace USDLoader {
 				return false;
 			}
 			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
-			if (!prebuilt || prebuilt->groups.empty() || prebuilt->assemblyInstances.empty()) {
+			if (!prebuilt || prebuilt->groups.empty()) {
 				meshes.clear();
 				return false;
 			}
@@ -891,7 +891,7 @@ namespace USDLoader {
 
 		struct BuildBucket {
 			const AssetAssemblyBucketInfo* info = nullptr;
-			std::vector<org::clod::ClusterLODAssemblyPart> parts;
+			std::vector<const org::clod::ClusterLODPrebuildArtifacts*> parts;
 			std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
 			std::unordered_map<const MeshPreprocessResult*, uint32_t> partByResult;
 			std::vector<MeshUvSetData> representativeUvSets;
@@ -920,14 +920,7 @@ namespace USDLoader {
 			}
 			else {
 				partIndex = static_cast<uint32_t>(bucket.parts.size());
-				bucket.parts.push_back(org::clod::ClusterLODAssemblyPart{
-					.artifacts = result.transientArtifacts.get(),
-					.coverageVertices = &result.ingest.GetVertices(),
-					.coverageIndices = &result.ingest.GetIndices(),
-					.coverageVertexSize = result.ingest.GetVertexSize(),
-					.coverageSkinningVertices = &result.ingest.GetSkinningVertices(),
-					.coverageSkinningVertexSize = result.ingest.GetSkinningVertexSize(),
-					.doubleSidedCoverageTriangles = result.forceDoubleSidedPreview });
+				bucket.parts.push_back(result.transientArtifacts.get());
 				bucket.partByResult.emplace(&result, partIndex);
 			}
 			bucket.instances.push_back(org::clod::ClusterLODAssemblyInstanceSpec{
@@ -1331,16 +1324,12 @@ namespace USDLoader {
 				return fail("material bucket produced no parts or instances");
 			}
 			try {
-				org::clod::ClusterLODBuilderSettings assemblySettings = org::clod::GetDefaultBuilderSettings(sourceIdentifier);
-				assemblySettings.doubleSidedVoxelSourceNormals =
-					bucket.forceDoubleSided ||
-					(bucket.info != nullptr && bucket.info->forceDoubleSided);
-				org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts =
-					org::clod::BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(
-						bucket.parts,
-						bucket.instances,
-						assemblySettings,
-						8u);
+				org::clod::ClusterLODMergeStats stats;
+				org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
+				settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
+				org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts = org::clod::BuildClusterLODAssembly(bucket.parts, bucket.instances, settings, &stats);
+				spdlog::info("USD CLod assembly: {} placements of {} parts, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes; root {} triangles, error {}",
+					bucket.instances.size(), bucket.parts.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.rootTriangles, stats.rootError);
 
 				if (bucket.info != nullptr && bucket.info->key.skinned && !expandedSkeletonArtifact.Empty()) {
 					assemblyArtifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
@@ -1359,8 +1348,8 @@ namespace USDLoader {
 					return fail("material-bucket cache save failed");
 				}
 				auto prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
-				if (!prebuiltData || prebuiltData->assemblyInstances.empty()) {
-					return fail("material-bucket cache could not be reopened after save or contained no assembly instances");
+				if (!prebuiltData) {
+					return fail("material-bucket cache could not be reopened after save");
 				}
 
 				std::shared_ptr<Material> material = Material::GetDefaultMaterial();

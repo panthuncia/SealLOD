@@ -333,6 +333,8 @@ Three quarters of merged roots have portals with no merged geometry above them. 
 
 ### 3.7 One builder for merges and assemblies
 
+**Done in stage 3b**; what was decided is in its results. `ClusterLODAssembly.cpp` is gone. The text below is the plan.
+
 `ClusterLODAssembly.cpp` (USD assemblies) and `ClusterLODMergeHierarchy.cpp` (merged regions) solve the same problem twice: placed parts,
 merged geometry above them, portals below. They become one.
 
@@ -351,8 +353,8 @@ traced against source triangles, so their error is their width. Both take the sa
 return the same output (runs, with an error above their children's), so this is one function per kind, not two paths.
 
 - Triangle-only USD assemblies gain merged levels. Today each of their placements stays open at any distance.
-- **To check first:** the assembly builder traces its voxels against the parts' original triangles, the merge builder against the
-  triangles where the part switches to voxels. Compare both images before dropping one.
+- **Checked in stage 3b:** the assembly builder traced its voxels against the parts' original triangles, the merge builder against the
+  triangles where the part switches to voxels. The second is as good at the same number of rays, and the number of rays matters more.
 
 ## 4. The format
 

@@ -2545,6 +2545,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (clodAlphaSwitch) demoPipelineOptions.clodAlpha = clodAlphaSwitch[0] == '1';
     // Opt-in: BR_DEMO_TERRAIN_RVT=1 adds terrain RVT, which CLod's Reyes passes need.
     if (const char* rvt = std::getenv("BR_DEMO_TERRAIN_RVT")) demoPipelineOptions.terrainRvt = rvt[0] == '1';
+    // Opt-in: BR_DEMO_CLOD_VOXELS=1 draws CLod's voxels.
+    if (const char* voxels = std::getenv("BR_DEMO_CLOD_VOXELS")) demoPipelineOptions.clodVoxels = voxels[0] == '1';
     auto pipelineRecipe = br::pipeline::MakeBasicRendererDemoPipeline(demoPipelineOptions);
     pipelineRecipe.AddExtension("Hair", [hairRuntime, &moduleHost] {
         return std::make_unique<br::render::BrHairExtension>(hairRuntime, &moduleHost, org::hair::HairExtensionDesc{});

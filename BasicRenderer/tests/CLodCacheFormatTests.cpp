@@ -13,6 +13,7 @@
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 
+#include <ORGClusterLOD/ClusterLODMergedMesh.h>
 #include "Build/ClusterLODVoxelClosure.h"  // the module's private header (Plugins/ClusterLOD/src)
 #include "../src/Assets/Textures/Cache/ProcessedTextureCache.h"
 
@@ -442,8 +443,8 @@ void TestVoxelForkRoundTrip(const fs::path& root, const SourceMesh& source)
 }
 
 // A whole-asset assembly with a forked part (an automatic fork is what a stalled foliage part gets without the sloppy
-// fallback). The assembly copies the part with its branches, rebuilds its shadow records over the assembly, and uses direct
-// instance roots, so each view resolves the part's fork below its instances.
+// fallback). The assembly copies the part with its branches, rebuilds its shadow records over the assembly, and merges its
+// placements in each branch, so that a view that chose a branch draws only that branch below and above a portal.
 void TestForkedAssemblyPart(const fs::path& root, const SourceMesh& source)
 {
 	const org::clod::ClusterLODPrebuildArtifacts forked =
@@ -457,32 +458,19 @@ void TestForkedAssemblyPart(const fs::path& root, const SourceMesh& source)
 	const uint32_t partShadows = static_cast<uint32_t>(forkedGroups.size()) - copied;
 	CHECK(partShadows > 0u);
 
-	const std::vector<org::clod::ClusterLODAssemblyPart> parts = {
-		org::clod::ClusterLODAssemblyPart{ .artifacts = &forked, .coverageVertices = &source.vertices, .coverageIndices = &source.indices, .coverageVertexSize = MeshVertexLayout::BaseVertexSize },
-		org::clod::ClusterLODAssemblyPart{ .artifacts = &plain, .coverageVertices = &source.vertices, .coverageIndices = &source.indices, .coverageVertexSize = MeshVertexLayout::BaseVertexSize },
-	};
+	const std::array parts{ &forked, &plain };
 	std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances(3);
 	instances[1].transform.row0.w = 2.0f;
 	instances[2].partIndex = 1u;
 	instances[2].transform.row1.w = 2.0f;
 
-	bool threw = false;
-	try {
-		(void)org::clod::BuildClusterLODAssemblyArtifacts(parts, instances, org::clod::GetDefaultBuilderSettings(), 8u, true);
-	}
-	catch (const std::runtime_error&) {
-		threw = true;
-	}
-	CHECK(threw);  // assembly voxel parents are in no branch
-
-	const org::clod::ClusterLODPrebuildArtifacts assembly =
-		org::clod::BuildClusterLODAssemblyArtifactsPreservingTriangleOnly(parts, instances, org::clod::GetDefaultBuilderSettings(), 8u);
+	org::clod::ClusterLODMergeStats stats;
+	const org::clod::ClusterLODPrebuildArtifacts assembly = org::clod::BuildClusterLODAssembly(parts, instances, org::clod::ClusterLODAssemblySettings(), &stats);
 	const org::clod::ClusterLODPrebuiltData& built = assembly.prebuiltData;
 	CHECK(built.groups.size() > copied);
 	uint32_t shadows = 0u;
 	for (uint32_t index = 0; index < built.groups.size(); ++index) {
 		const org::clod::ClusterLODGroup& group = built.groups[index];
-		CHECK((group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) == 0u);
 		if ((group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
 			++shadows;
 			CHECK(group.segmentCount == 0u && group.pageCount == 0u);
@@ -513,7 +501,19 @@ void TestForkedAssemblyPart(const fs::path& root, const SourceMesh& source)
 			CHECK(oldShadow.parentGroupId == newShadow.parentGroupId && oldShadow.maxParentError == newShadow.maxParentError);
 		}
 	}
-	CHECK(built.assemblyInstances.size() == instances.size());
+	// Each placement is drawn once in each branch: by a portal, or by merged triangles that are its finest.
+	uint32_t portals[2]{};
+	for (const org::clod::ClusterLODNode& node : built.nodes) {
+		if (node.range.kind != org::clod::CLOD_NODE_PORTAL) continue;
+		const uint32_t branches = org::clod::ClusterLODGroupBranches(built.groups[node.range.ownerGroupId].flags);
+		CHECK(branches != 0u);
+		portals[0] += (branches & org::clod::CLOD_BRANCH_TRIANGLE) != 0u ? 1u : 0u;
+		portals[1] += (branches & org::clod::CLOD_BRANCH_VOXEL) != 0u ? 1u : 0u;
+	}
+	std::fprintf(stderr, "forked assembly: portals=%u/%u folded=%u merged nodes=%u/%u\n", portals[0], portals[1], stats.foldedItems, stats.nodes, stats.voxelBranchNodes);
+	CHECK(portals[0] + stats.foldedItems == instances.size());
+	CHECK(portals[1] >= portals[0] && portals[1] <= instances.size());
+	CHECK(stats.nodes > 0u && stats.voxelBranchNodes > 0u);
 	CHECK(built.voxelPageCount > 0u);
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/forked-assembly", "", false };

@@ -167,6 +167,52 @@ struct MergedView {
 	}
 };
 
+struct Sweep { uint32_t opened = 0, merged = 0; };
+
+// Each item drawn once, under the renderer's rule: from everywhere, with everything in, and with any pages missing.
+Sweep SweepDraws(const MergedView& view)
+{
+	std::vector<std::vector<uint32_t>> chains;
+	for (const auto& [group, instance] : view.portals) {
+		chains.push_back(view.Chain(group));
+		CHECK(chains.back().size() > 1u || view.data.groups[group].bounds.error >= (std::numeric_limits<float>::max)());
+	}
+	Sweep out;
+	uint32_t states = 0, holes = 0, doubles = 0;
+	std::mt19937 random(7u);
+	std::vector<uint8_t> in(view.data.groups.size()), parts(view.data.groups.size());
+	for (uint32_t trial = 0; trial < 60u; ++trial) {
+		const uint32_t missing = trial == 0u ? 0u : 2u + trial % 5u * 24u; // of 100
+		for (uint32_t g = 0; g < view.data.groups.size(); ++g) {
+			const bool top = view.InBranch(g) && view.StandIn(view.Lead(g)) < 0;
+			in[g] = top || random() % 100u >= missing ? 1u : 0u;
+			parts[g] = top || random() % 100u >= missing ? 1u : 0u;
+		}
+		// A group that is in has its coarser one in. The top is in, and what a portal at the top enters is not tried without.
+		std::vector<uint8_t> closed = in;
+		for (uint32_t g = 0; g < view.data.groups.size(); ++g) {
+			for (int32_t up = static_cast<int32_t>(g); up >= 0; up = view.data.groups[static_cast<uint32_t>(up)].parentGroupId) closed[g] &= in[static_cast<uint32_t>(up)];
+		}
+		for (const float threshold : { 1e-5f, 1e-4f, 1e-3f, 3e-3f, 1e-2f, 3e-2f, 0.1f }) {
+			for (const float distance : { 5.0f, 40.0f, 200.0f, 1000.0f, 1e5f }) {
+				const DirectX::XMFLOAT3 camera{ 30.0f + static_cast<float>(trial), 10.0f, -distance };
+				const auto wanted = [&](uint32_t group) { return ProjectedError(view.data.groups[group].bounds, camera) > threshold; };
+				for (size_t i = 0; i < view.portals.size(); ++i) {
+					(wanted(view.portals[i].first) ? out.opened : out.merged) += 1u;
+					const uint32_t draws = view.Draws(chains[i], wanted, [&](uint32_t g) { return closed[g] != 0u; }, [&](uint32_t g) { return parts[g] != 0u; });
+					++states;
+					holes += draws == 0u ? 1u : 0u;
+					doubles += draws > 1u ? 1u : 0u;
+				}
+			}
+		}
+	}
+	std::fprintf(stdout, "  draws: %u states, %u items undrawn, %u drawn twice\n", states, holes, doubles);
+	CHECK(doubles == 0u);
+	CHECK(holes == 0u);
+	return out;
+}
+
 struct Case {
 	const char* name;
 	uint32_t subdivisions0, subdivisions1;
@@ -314,45 +360,9 @@ void TestHierarchy(const Case& test)
 		CHECK(data.portalEntryErrors[instance] == entry);
 	}
 
-	// Each item drawn once, under the renderer's rule: from everywhere, with everything in, and with any pages missing.
-	std::vector<std::vector<uint32_t>> chains;
-	for (const auto& [group, instance] : view.portals) {
-		chains.push_back(view.Chain(group));
-		CHECK(chains.back().size() > 1u || data.groups[group].bounds.error >= (std::numeric_limits<float>::max)());
-	}
-	uint32_t opened = 0, merged = 0, states = 0, holes = 0, doubles = 0;
-	std::mt19937 random(7u);
-	std::vector<uint8_t> in(data.groups.size()), parts(data.groups.size());
-	for (uint32_t trial = 0; trial < 60u; ++trial) {
-		const uint32_t missing = trial == 0u ? 0u : 2u + trial % 5u * 24u; // of 100
-		for (uint32_t g = 0; g < data.groups.size(); ++g) {
-			const bool top = view.InBranch(g) && view.StandIn(view.Lead(g)) < 0;
-			in[g] = top || random() % 100u >= missing ? 1u : 0u;
-			parts[g] = top || random() % 100u >= missing ? 1u : 0u;
-		}
-		// A group that is in has its coarser one in. The top is in, and what a portal at the top enters is not tried without.
-		std::vector<uint8_t> closed = in;
-		for (uint32_t g = 0; g < data.groups.size(); ++g) {
-			for (int32_t up = static_cast<int32_t>(g); up >= 0; up = data.groups[static_cast<uint32_t>(up)].parentGroupId) closed[g] &= in[static_cast<uint32_t>(up)];
-		}
-		for (const float threshold : { 1e-5f, 1e-4f, 1e-3f, 3e-3f, 1e-2f, 3e-2f, 0.1f }) {
-			for (const float distance : { 5.0f, 40.0f, 200.0f, 1000.0f, 1e5f }) {
-				const DirectX::XMFLOAT3 camera{ 30.0f + static_cast<float>(trial), 10.0f, -distance };
-				const auto wanted = [&](uint32_t group) { return ProjectedError(data.groups[group].bounds, camera) > threshold; };
-				for (size_t i = 0; i < view.portals.size(); ++i) {
-					(wanted(view.portals[i].first) ? opened : merged) += 1u;
-					const uint32_t draws = view.Draws(chains[i], wanted, [&](uint32_t g) { return closed[g] != 0u; }, [&](uint32_t g) { return parts[g] != 0u; });
-					++states;
-					holes += draws == 0u ? 1u : 0u;
-					doubles += draws > 1u ? 1u : 0u;
-				}
-			}
-		}
-	}
-	std::fprintf(stdout, "  draws: %u states, %u items undrawn, %u drawn twice; %u member sets without a stand-in\n", states, holes, doubles, prunedSets);
-	CHECK(exact || (opened != 0u && merged != 0u)); // the sweep saw both (exact items all fold: nothing opens)
-	CHECK(doubles == 0u);
-	CHECK(holes == 0u);
+	const Sweep sweep = SweepDraws(view);
+	std::fprintf(stdout, "  %u member sets without a stand-in\n", prunedSets);
+	CHECK(exact || (sweep.opened != 0u && sweep.merged != 0u)); // the sweep saw both (exact items all fold: nothing opens)
 	}
 	if (test.shared || (test.voxelItems && !capped)) CHECK(stats.passThroughNodes != 0u); // sizes are mixed, so sets were too
 
@@ -856,8 +866,8 @@ void TestEmbedding()
 	CheckPagesRefineInside(top);
 }
 
-// A closed, bumpy unit ball, built into a part of several levels.
-std::shared_ptr<const org::clod::CLodMeshAsset> BuildPart(const std::string& name, uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork)
+// A closed, bumpy unit ball of several levels.
+org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork)
 {
 	namespace VertexLayout = org::clod::VertexLayout;
 	constexpr uint32_t flags = org::clod::kVertexNormals | org::clod::kVertexTexcoords | org::clod::kVertexColors;
@@ -877,13 +887,82 @@ std::shared_ptr<const org::clod::CLodMeshAsset> BuildPart(const std::string& nam
 	}
 	org::clod::ClusterLODBuilderSettings settings;
 	settings.voxelFork = fork;
-	const org::clod::ClusterLODPrebuildArtifacts built =
-		org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, nullptr, 0u, ball.indices, {}, flags, settings);
+	return org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, nullptr, 0u, ball.indices, {}, flags, settings);
+}
+
+// The same as a part's cache entry.
+std::shared_ptr<const org::clod::CLodMeshAsset> BuildPart(const std::string& name, uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork)
+{
+	const org::clod::ClusterLODPrebuildArtifacts built = BuildBall(subdivisions, bump, fork);
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "merge_test." + name, "/part", "", false };
 	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built.prebuiltData, built.cacheBuildData.AsPayload()));
 	std::optional<org::clod::ClusterLODPrebuiltData> loaded = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
 	CHECK(loaded.has_value());
 	return std::make_shared<const org::clod::CLodMeshAsset>(std::move(loaded));
+}
+
+// Placements of parts that are in the file itself (a USD assembly): each drawn once in each branch, whatever is in, those that cannot merge
+// by a portal that is open at every distance.
+void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case assembly, %s\n", name);
+	const ClusterLODPrebuildArtifacts ball = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off);
+	const ClusterLODPrebuildArtifacts other = BuildBall(48, 0.1f, forked ? ClusterLODVoxelForkMode::Forced : ClusterLODVoxelForkMode::Off);
+	CHECK(forked == (other.prebuiltData.voxelPageCount != 0u));
+	const std::array parts{ &ball, &other };
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(100u);
+	uint32_t keptOpen = 0;
+	for (uint32_t i = 0; i < instances.size(); ++i) {
+		ClusterLODAssemblyInstanceSpec& spec = instances[i];
+		spec.partIndex = i % 3u == 0u ? 1u : 0u;
+		const float scale = 1.0f + 0.5f * static_cast<float>(i * 7u % 4u);
+		spec.transform = { { scale, 0, 0, static_cast<float>(i % 10u) * 5.0f }, { 0, scale, 0, 0 }, { 0, 0, scale, static_cast<float>(i / 10u) * 5.0f } };
+		if (keptOpenEvery != 0u && i % keptOpenEvery == 0u) {
+			spec.boneRemapIndices = { i, i + 1u }; // each with its own bones
+			++keptOpen;
+		}
+	}
+	ClusterLODMergeStats stats;
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, ClusterLODAssemblySettings(), &stats);
+	const ClusterLODPrebuiltData& data = built.prebuiltData;
+	std::fprintf(stdout, "  nodes=%u levels=%u top portals=%u folded=%u groups=%zu portals=%zu\n", stats.nodes, stats.levels, stats.topPortals, stats.foldedItems, data.groups.size(),
+		data.assemblyInstances.size());
+	CHECK((stats.nodes != 0u) == (keptOpen != instances.size()));
+	CHECK(data.externalParts.empty());
+	const auto position = [](const ClusterLODAssemblyTransform& t) { return std::pair(t.row0.w, t.row2.w); };
+	for (uint32_t branch = 1u; branch <= (forked ? 2u : 1u); ++branch) {
+		const MergedView view(data, forked ? branch : CLOD_BRANCH_ALL);
+		const Sweep sweep = SweepDraws(view);
+		CHECK(sweep.opened != 0u && (sweep.merged != 0u) == (stats.nodes != 0u));
+		// A placement has one portal in the branch, or none and is among the merged nodes' finest triangles. Portals enter their part's top.
+		std::map<std::pair<float, float>, uint32_t> placed;
+		uint32_t open = 0;
+		for (const auto& [group, instance] : view.portals) {
+			const ClusterLODAssemblyInstance& portal = data.assemblyInstances[instance];
+			CHECK((portal.flags & CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) == 0u && portal.targetNode < data.nodes.size());
+			const auto at = position(data.assemblyTransforms[portal.transformIndex]);
+			CHECK(++placed[at] == 1u);
+			const auto spec = std::ranges::find_if(instances, [&](const ClusterLODAssemblyInstanceSpec& s) { return position(s.transform) == at; });
+			CHECK(spec != instances.end());
+			if (spec == instances.end()) continue;
+			const bool skinned = !spec->boneRemapIndices.empty();
+			CHECK(!skinned || view.StandIn(group) < 0); // nothing merged stands in for what moves
+			open += skinned ? 1u : 0u;
+			std::vector<uint32_t> bones;
+			if (portal.transformIndex < data.assemblyBoneRemaps.size()) {
+				const ClusterLODAssemblyBoneRemap& remap = data.assemblyBoneRemaps[portal.transformIndex];
+				bones.assign(data.assemblyBoneRemapIndices.begin() + remap.remapIndexBase, data.assemblyBoneRemapIndices.begin() + remap.remapIndexBase + remap.remapIndexCount);
+			}
+			CHECK(bones == spec->boneRemapIndices);
+		}
+		CHECK(open == keptOpen);
+		if (branch == 1u) CHECK(view.portals.size() + stats.foldedItems == instances.size());
+		else CHECK(stats.voxelNodes != 0u || stats.nodes == 0u); // the forked part's placements merge into voxels there
+	}
+	// What is saved passes the validator (ORGCLOD_VALIDATE_SAVES).
+	CLodCacheLoader::MeshCacheIdentity identity{ std::string("merge_test.assembly ") + name, "/assembly", "", false };
+	CHECK(CLodCacheLoader::SavePrebuilt(identity, data, built.cacheBuildData.AsPayload()));
 }
 
 // How often a closed surface goes round a point: 1 for one closed surface, 0 for none, 2 for two, and no whole number for one with
@@ -1200,6 +1279,10 @@ int main()
 		TestMergedMeshCache();
 		TestEmbedding();
 		TestEntryLevels();
+		TestAssembly("rigid", false, 0u);
+		TestAssembly("forked", true, 0u);
+		TestAssembly("some skinned", false, 7u);
+		TestAssembly("skinned", true, 1u);
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
 		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
 		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });

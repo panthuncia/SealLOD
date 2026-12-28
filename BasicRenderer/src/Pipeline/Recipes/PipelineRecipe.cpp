@@ -381,9 +381,11 @@ PipelineRecipe MakePathTracedRecipe(const PipelineRecipe& base)
     return recipe;
 }
 
+constexpr ClusterLodVoxelOptions kClodVoxels{ .workRecordCapacity = 1u << 20 };
+
 PipelineRecipe MakeBasicRendererDemoPipeline(DemoPipelineOptions options)
 {
-    return MakeStandardPipeline(options.terrainRvt, ReyesMode::Disabled, options.clodAlpha, true, std::nullopt);
+    return MakeStandardPipeline(options.terrainRvt, ReyesMode::Disabled, options.clodAlpha, true, options.clodVoxels ? std::optional(kClodVoxels) : std::nullopt);
 }
 
 PipelineRecipe MakeSarpPipeline()
@@ -393,7 +395,7 @@ PipelineRecipe MakeSarpPipeline()
         ReyesMode::Enabled,
         true,
         true,
-        ClusterLodVoxelOptions{ .workRecordCapacity = 1u << 20 });
+        kClodVoxels);
 }
 
 std::vector<std::string> DropUnsupportedTechniques(PipelineRecipe& recipe, rhi::Backend backend)

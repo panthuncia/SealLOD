@@ -36,7 +36,6 @@ struct GroupInfo {
 	uint32_t firstChild = 0, childCount = 0;
 	uint32_t firstParent = 0, parentCount = 0;
 	bool voxel = false;
-	bool assemblyVoxel = false;
 	bool terminal = false;  // has segments of original geometry
 	// Merge-hierarchy roots only (docs/merge_hierarchies.md in SARP).
 	int32_t mergeNode = -1;  // the node whose geometry (or children group) this is

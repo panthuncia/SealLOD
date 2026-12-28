@@ -92,7 +92,6 @@ namespace clodcapture {
 				GroupInfo& out = info.groups[groupIndex];
 				out.depth = group.depth;
 				out.voxel = IsVoxel(group);
-				out.assemblyVoxel = (group.flags & org::clod::CLOD_GROUP_FLAG_IS_ASSEMBLY_VOXEL) != 0u;
 				out.leaveError = HasMeasuredError(group) ? group.bounds.error : kNoError;
 				float enter = kNoError;
 				for (uint32_t segmentIndex = group.firstSegment; segmentIndex < group.firstSegment + group.segmentCount; ++segmentIndex) {

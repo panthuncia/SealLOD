@@ -167,7 +167,7 @@ namespace USDLoader {
 			part.name = "__CachedMaterialCLodAssembly";
 			for (auto& entry : *manifest) {
 				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(entry.identity);
-				if (!prebuilt || prebuilt->assemblyInstances.empty()) {
+				if (!prebuilt) {
 					loadingCache.Clear();
 					spdlog::warn("USD cached material assembly is incomplete for source '{}' material '{}'.", options.sourceIdentifier, entry.material.name);
 					return std::nullopt;

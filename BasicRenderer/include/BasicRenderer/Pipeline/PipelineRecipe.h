@@ -431,6 +431,9 @@ struct DemoPipelineOptions {
     // Terrain RVT (TerrainRvtTechnique). CLod's Reyes passes read its resources, so a demo run with Reyes (the
     // clodDisableReyesRasterization setting off) needs it.
     bool terrainRvt = false;
+    // CLod's voxels (ClusterLodVoxelTechnique). Without it, views draw the triangle branch of forked parts at every distance and nothing of
+    // voxels that have no fork: for models made for voxel LOD.
+    bool clodVoxels = false;
 };
 PipelineRecipe MakeBasicRendererDemoPipeline(DemoPipelineOptions options = {});
 // The same scene and output stages, with path tracing in place of raster, material evaluation and deferred lighting.
