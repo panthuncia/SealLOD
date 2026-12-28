@@ -528,6 +528,7 @@ left open.
 | 2d | **Done 2026-12-27. ORG-ClusterLOD `db06348`.** Terrain is one ordinary part, built from chunks and regrouped across their borders at every level. Distant terrain takes about half the triangles, all worlds build in 51 s, and culling is no slower. No holes. Locked borders and overlap stay as options; overlap leaks. Results below |
 | 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
+| 4 | **Items 1 to 5 done 2026-12-28. ORG-ClusterLOD `f0e0c72`. The second merge level is next.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading takes about 1.5 s longer; pass times are the same. Results below |
 
 #### Stage 0 results
 
@@ -1061,8 +1062,9 @@ result with the tables, field by field.
 | Four jumps settle in | 0.21, 0.25, 0.48, 0.20 s | 0.21, 0.23, 0.51, 0.19 s |
 
 - Pictures of the raster view differ from 3a's as much as two launches of 3b differ from each other. The moves run has no holes and no odd tiles.
-- **Path tracing varies by 3.8 ms between launches of one build**, so one launch a side, as 2d and 3a were compared, says nothing about 0.16 ms. The slower mean here is not explained: the pages are the same as 3a's, and 3a's build was not run again beside this one.
-- Culling pass 1 is 4% above 3a's single launch, on the same pages and shaders. This was not compared in launches side by side either.
+- **Path tracing has two speeds, one a launch** (measured after 3b, four launches of its build): about 13.4 ms and about 17.1 ms, at the same GPU clock. The launches of stage 2b show both too, and an earlier note found that the driver compiles
+  one shader in several ways. So one launch a side says nothing: take four a side and compare the fast ones with the fast ones. 3a's 13.86 ms and 3b's 13.20 ms are both fast launches.
+- Culling pass 1 is not slower: four more launches of the same build took 0.907, 0.913, 0.901 and 0.912 ms (stage 4's before side). The 0.951 and 0.956 ms were noise between sessions. The shaders had changed since 3a, though only by code that no kernel uses.
 - Grass was drawn with wind on, with impostors and with voxels from 6 cells out (`SARP_GRASS_MERGED_TO_VOXEL_CELL_DISTANCE=6`, as the default never reaches them). A second launch read the cells that the first had stored without refusing any.
   Cells were still loading when the pictures were taken.
 
@@ -1081,6 +1083,83 @@ result with the tables, field by field.
 - Compare `partIndex.referenceContent[i]` with the content hash of the part that is there before following links into it. The preprocessor now rebuilds a region when they differ; a part that the renderer imports again by itself can still differ.
 - A payload names its parts, so a host can load a part from the name alone (`TryLoadReferenced`), without the payload's meshes.
 - `runs/3b/readers.*` is the digest to compare with.
+
+#### Stage 4 results
+
+**What changed.** Registering a root reads its own entry and nothing of the parts it names. The geometry store (ORG-ClusterLOD, `CLodGeometryStoreParts.cpp`) loads those itself:
+- *Asking.* A part that is not loaded has a **stand-in group**: no clusters, never resident. The portals' link groups name it, so the shared rule keeps those portals shut, and a view that asks for the group asks for the part. No shader and no request format changed.
+  Until the part is there, the portal also has the stack depth `CLOD_PORTAL_PART_NOT_LOADED`, which no traversal follows.
+- *Reading.* At most 8 parts at a time, by name (`TryLoadReferenced`), in blocking tasks.
+- *Registering and attaching* is a streaming task: at most 4 ms a turn, and at most 1 ms at a time under the authoring lock. All parts registered since a root's last turn are attached to it at once. Nothing of it runs on the render thread.
+- *Portals without a stand-in* ask for their part as soon as the root is registered, at the highest priority.
+- *Wrong parts.* `partIndex.referenceContent[i]` is compared with the content of the part that is there before any link is followed. A part that is missing, damaged, of another build or of other content is refused, with one line in the log, and is not tried again. Its stand-in stays.
+- *Materials* come from the references (`CLodCache::TryLoadMaterial`) and are registered with the root, as decided.
+
+**Found on the way, and fixed:**
+- Draw records waited for a geometry root that covers their rows. With parts attached all the time that root is always a new one, so placements were published late. They only ask for such a root now (`ObjectManager::RequireGeometryCoverage`).
+- A batch of template materials ended after 256 joins. Merged regions name the same materials again and again, so it now ends after 256 different ones.
+- The transform index of a waiting portal has to be rebased before the portal is stored. The new test found this one: parts would have appeared in the wrong place.
+
+**What still reads parts through the host.**
+
+| | |
+|---|---|
+| Ray and path tracing | Do not: they follow the same portals. Micromaps ask the store for each group's container |
+| Picking, statistics, draw records | Name the root, as before |
+| Shadows | Ask through the stand-in groups, and are drawn again when a part arrives |
+| Wind | Skinned parts are never merged, so no part loaded by name is skinned |
+| Voxel materials | Rows are made when a part is attached |
+| Grass | Uses no such parts |
+| Tools, the preprocessor, USD assemblies | Still pass parts in (`Mesh::SetPortalParts`); an assembly's parts are in its own file |
+
+**Live, SaveLab, warm.** Before is `9202207`:
+
+| | Before | Stage 4 |
+|---|---:|---:|
+| Assets that the host loads | 2,603 | 1,181 |
+| Entries read during the load | not counted | 5,740 to 5,759, about 3,010 of them roots |
+| Parts registered after loading | all 5,461 | about 2,730 of 5,461 named, 1.6 MiB of tables |
+| Load, raster view, same session | 12.2, 12.3, 11.5 s | 13.2, 13.7, 13.7 s |
+| Culling pass 1, same session | 0.926, 0.927, 0.928 ms | 0.930, 0.932, 0.947 ms |
+| Culling pass 2 | 0.287 to 0.302 ms | 0.272 to 0.288 ms |
+| Hardware; software raster pass 1 | 0.835 to 0.840; 0.739 to 0.746 ms | 0.83 to 0.84; 0.725 to 0.740 ms |
+| Materials | 1.057 to 1.084 ms | 1.046 to 1.060 ms |
+| Visible clusters | 66,471 | 66,471 |
+| Load, path traced view, same session | 11.3, 11.6, 11.6, 11.9 s | 13.1, 12.4, 13.1, 12.9 s |
+| Path tracing, same session | 13.69, 15.91, 16.64, 16.36 ms | 14.80, 16.33, 13.34, 13.94 ms |
+| Pinned slabs | 732 MiB | 732 MiB |
+| Four jumps settle in | 0.21, 0.23, 0.51, 0.19 s | 0.20, 0.41, 0.54, 0.20 s |
+| 20 s flight: read; read again | 296; 213 MiB | 294; 215 MiB |
+| Frames over 20 ms in the moves run | 7, longest 36.6 ms | 3, longest 27.3 ms |
+| Interior (Dragonsreach): load; visible | 7.8 s; 2,057 | 8.0 s; 2,057 |
+
+- **The load is about 1.5 s slower, not faster** (12%). The geometry is there after about 9.6 s; the rest is textures, which start the wait for a stable picture over again. That the parts' later arrival makes the textures later is inferred, not shown.
+- Path tracing has two speeds, so compare the fast launches: 13.69 before, 13.34 and 13.94 ms now. It is no slower.
+- **A root opens no other part's file.** `clod_reads_*` in the sampling report counts entries, merged meshes, materials and loose containers. 5,740 entries are the roots and the parts that views asked for. In the interior no part is named and none is read.
+- About half the parts are needed at rest anyway, since the view opens them. The gain is in what a root costs before it is looked at, which is what the second merge level needs.
+- The pinned memory is the same: pinned are the roots' bases.
+
+**Moves, with `ORGCLOD_STREAMING_VALIDATE=1`.** No holes at rest, early after a jump or in flight, and no error of the check:
+
+| | Tamriel | Soul Cairn |
+|---|---:|---:|
+| Parts named | 5,464 | 302 |
+| Loaded after the load; after the jumps; after the flight | about 2,730; 4,074; 4,174 | 210; 290; 294 |
+| Their tables | 2.4 MiB | 190 KB |
+| Jumps settle in | 0.20, 0.41, 0.54, 0.20 s | 0.08, 0.11, 0.11, 0.06 s |
+
+Nothing is released yet (stage 8), so these only grow. The bases of loaded parts are streamed pages and can be evicted; the tables stay.
+
+**Tests.** `clod_parts_by_name` loads roots and parts and evicts in 30 random orders, and takes a missing, a changed and a damaged part, each in a process of its own: 6 parts load, 1 is refused, its portal stays shut and the other 8 open.
+`pclod_streaming_random lateparts` lets parts arrive late or fail in 100 random runs of the streaming system. The full ctest run passes, 742 of 742;
+the run before it had three failures that did not come back (SARP `docs/open-defects.md`).
+
+**Not covered:** merged regions with voxels (SaveLab has none), a flight in the path traced view, and other interiors.
+
+**Traps when measuring** (SARP `docs/open-defects.md`):
+- `clod_parts_runs.py --side pre` is the snapshot from before stage 0, with other cache versions. It shares the deployed cache: it refused the payloads, imported everything again, and replaced `nif_meta_index/manifest.tsv` with a short one, after which today's host
+  refused the pack's payloads too. That was undone, and the script now refuses that side unless told otherwise. For a before side, deploy the host of the commit before.
+- The first launch after another host rebuilds the terrain material cache, and may settle with an empty scene.
 
 ### Content
 

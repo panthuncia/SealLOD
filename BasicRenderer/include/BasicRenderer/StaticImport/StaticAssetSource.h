@@ -20,6 +20,8 @@
 #include <BasicRenderer/Assets/RenderableAsset.h>
 #include <BasicRenderer/StaticImport/StaticSceneRecipe.h>
 
+class Material;
+
 namespace br::staticimport
 {
 	// Lifecycle of an asynchronously requested asset.
@@ -88,6 +90,10 @@ namespace br::staticimport
 
 		// The reason the asset can never be imported as static geometry, if known.
 		virtual std::optional<std::string> KnownUnsupportedStaticImportReason(std::string_view assetKey) const = 0;
+
+		// The material that a merged mesh stores for one of its parts (CLodCache::SaveMaterial, NifLoader::EncodeMaterial), so that the
+		// part need not be loaded for it: as the asset's own import would give it. Null when it is not there. Any thread.
+		[[nodiscard]] virtual std::shared_ptr<Material> LoadStoredMaterial(std::uint64_t material, std::string_view assetKey);
 
 		// ---- Material variants ----
 		//

@@ -577,7 +577,13 @@ void ObjectManager::SetGeometryCoverageSource(std::function<std::uint64_t()> sou
 
 void ObjectManager::RequireGeometryCoverage() {
 	std::lock_guard mutationLock(m_staticPublicationMutationMutex);
-	RecordGeometryRequirementLocked();
+	// The draw records do not wait for it: during a load, parts are attached faster than Geometry roots are published.
+	if (m_geometryCoverageSource) PublishGeometryRequirementLocked(m_geometryCoverageSource());
+}
+
+void ObjectManager::PublishGeometryRequirementLocked(std::uint64_t coverage) {
+	m_requiredGeometryCoveragePublished.store(
+		(std::max)(m_requiredGeometryCoveragePublished.load(std::memory_order_relaxed), coverage), std::memory_order_release);
 }
 
 void ObjectManager::RecordGeometryRequirementLocked() {
@@ -586,7 +592,7 @@ void ObjectManager::RecordGeometryRequirementLocked() {
 	// journals, so any Geometry root covering this value contains them.
 	if (!m_geometryCoverageSource) return;
 	m_requiredGeometryCoverage = (std::max)(m_requiredGeometryCoverage, m_geometryCoverageSource());
-	m_requiredGeometryCoveragePublished.store(m_requiredGeometryCoverage, std::memory_order_release);
+	PublishGeometryRequirementLocked(m_requiredGeometryCoverage);
 }
 
 void ObjectManager::ScheduleDesiredBufferStatePublish() {

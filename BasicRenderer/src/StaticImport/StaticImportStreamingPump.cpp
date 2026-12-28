@@ -194,12 +194,6 @@ namespace br::staticimport
 						++duplicateKeys;
 						continue;
 					}
-					// A hierarchy root's parts register first: its upload resolves its portals to their nodes.
-					for (const auto& part : request.mesh->GetPortalParts()) {
-						if (part && !part->GetPerMeshBufferView() && queuedMeshesToRegister.insert(part.get()).second) {
-							meshesToRegister.push_back(part);
-						}
-					}
 					if (!request.mesh->GetPerMeshBufferView() && queuedMeshesToRegister.insert(request.mesh.get()).second) {
 						meshesToRegister.push_back(request.mesh);
 					}

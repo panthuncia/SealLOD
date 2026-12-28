@@ -146,6 +146,12 @@ public:
 	std::shared_ptr<org::ResourceGroup> GetCLodSlabResourceGroup() const { return m_store->GetCLodSlabResourceGroup(); }
 	void SetCLodStreamingUploadFunction(org::clod::PagePool::UploadFn fn) { m_store->SetCLodStreamingUploadFunction(std::move(fn)); }
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) { m_store->SetCLodStreamingWakeFunction(std::move(fn)); }
+	void RequestCLodPart(uint32_t standInGroup, uint32_t priority) { m_store->RequestCLodPart(standInGroup, priority); }
+	void ServiceCLodParts() { m_store->ServiceCLodParts(); }
+	org::clod::CLodPartLoadStats GetCLodPartLoadStats() const { return m_store->GetCLodPartLoadStats(); }
+	// Called, on a background thread, when portals open parts that were loaded since: a geometry state has to publish them. Set before
+	// anything is added.
+	void SetPartsAttachedObserver(std::function<void()> observer) { m_partsAttachedObserver = std::move(observer); }
 	uint64_t GetActiveMeshletCount() const { return m_store->GetActiveMeshletCount(); }
 
 	// The displacement bound of every material row that displaces, object units (MaterialManager::SetDisplacementBoundsObserver). Writes
@@ -205,6 +211,12 @@ private:
 	std::unordered_map<const MeshInstance*, uint32_t> m_clodStreamingInstanceIndexByPtr;
 	// Both require the store's authoring mutex.
 	void DrainPendingTemplatePrepares();
+	// The rows whose geometry in this template has voxels go to rows, those of parts that are not loaded yet to m_voxelRowsByPart.
+	void NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows);
+	// True when the part is loaded and has voxels. Of one that is not loaded, the row is noted when it is.
+	bool PartHasVoxels(const org::clod::ClusterLODExternalPart& part, uint32_t materialRow);
+	void OnPartsAttached(std::span<const org::clod::CLodAttachedPart> parts);
+	std::unordered_map<std::string, std::vector<uint32_t>> m_voxelRowsByPart;
 	void PrepareStaticMeshTemplateResources(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
 	tbb::concurrent_queue<br::render::StaticMeshTemplateRequest> m_pendingTemplatePrepares;
 	std::atomic_bool m_templatePrepareScheduled{ false };
@@ -253,6 +265,8 @@ private:
 	void EnqueueGeometryResidencyDelta(br::render::GeometryResidencyDelta delta);
 	// The store's domain-event observer: residency deltas for the published residency.
 	void PublishGeometryResidencyDelta(const org::clod::CLodStreamingDomainEvent& event);
+
+	std::function<void()> m_partsAttachedObserver;
 
 	ViewManager* m_pViewManager;
 	std::unique_ptr<MeshManagerCLodGeometryStorage> m_clodGeometryStorage;

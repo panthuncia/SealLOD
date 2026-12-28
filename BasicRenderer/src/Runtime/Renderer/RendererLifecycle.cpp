@@ -907,6 +907,8 @@ void Renderer::Initialize(
 		[meshes = m_pMeshManager.get(), objects = m_pObjectManager.get()](std::span<const std::pair<uint32_t, float>> bounds) {
 			if (meshes->SetMaterialDisplacementBounds(bounds)) objects->RequireGeometryCoverage();
 		});
+	// The mesh manager stops its background work before the object manager goes.
+	m_pMeshManager->SetPartsAttachedObserver([objects = m_pObjectManager.get()] { objects->RequireGeometryCoverage(); });
 	br::render::RegisterBrTerrainOverlaySource(); // OP7.4: costs nothing until an object opts in
 	br::render::RegisterMaterialRowProducer(*m_asyncStateGraph);
 	br::render::RegisterMaterialUsageBatchProducer(*m_asyncStateGraph);

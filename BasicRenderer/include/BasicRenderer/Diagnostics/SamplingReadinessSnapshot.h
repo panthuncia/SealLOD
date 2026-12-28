@@ -66,7 +66,7 @@ struct SamplingReadinessSnapshot {
     uint32_t residentClodAllocations = 0;
     uint64_t residentClodAllocationBytes = 0;
     uint64_t totalClodStreamedBytes = 0;
-    std::vector<std::pair<const char*, uint64_t>> clodPageTraffic; // org::clod::PagePool::Traffic and the pool's size, by name
+    std::vector<std::pair<const char*, uint64_t>> clodPageTraffic; // org::clod::PagePool::Traffic, the parts loaded by name, what was read from the cache, and the pool's size, by name
     uint32_t queuedClodRequests = 0;
     uint32_t inFlightClodGroups = 0;
     uint32_t completedClodResults = 0;

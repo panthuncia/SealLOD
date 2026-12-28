@@ -17,6 +17,17 @@ foreach(_id F1 F2 F4 F5)
     list(APPEND _clodrt_cases Regression_clodrt_${_id})
 endforeach()
 
+# Stage 4 of docs/clod-unified-parts-plan.md: a root's parts, loaded by name. Same harness, with a cache of its own.
+add_executable(Regression_clod_parts_by_name "${_clodrt_tests}/clod_parts_by_name.cpp")
+target_link_libraries(Regression_clod_parts_by_name PRIVATE BasicRenderer ORGModuleServices::ORGModuleServices d3d12 dxgi)
+target_include_directories(Regression_clod_parts_by_name PRIVATE "${_clodrt_clod}/src/Runtime")
+target_compile_features(Regression_clod_parts_by_name PRIVATE cxx_std_23)
+target_compile_definitions(Regression_clod_parts_by_name PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+foreach(_id order missing content damaged)
+    add_test(NAME Regression_clod_parts_by_name_${_id} COMMAND Regression_clod_parts_by_name ${_id})
+    list(APPEND _clodrt_cases Regression_clod_parts_by_name_${_id})
+endforeach()
+
 # F3. Modelled on RenderingModuleGpuTests, same file. WARP by default; unset BR_GPU_TESTS_WARP to run on the hardware adapter.
 add_executable(Regression_clodrt_dispatch_args "${_clodrt_tests}/clodrt_dispatch_args_gpu_test.cpp")
 target_link_libraries(Regression_clodrt_dispatch_args PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)

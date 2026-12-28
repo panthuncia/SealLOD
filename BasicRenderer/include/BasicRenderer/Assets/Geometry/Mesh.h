@@ -197,7 +197,7 @@ public:
 	void SetMaterialPalette(std::vector<std::shared_ptr<Material>> palette) { m_materialPalette = std::move(palette); }
 	const std::vector<std::shared_ptr<Material>>& GetMaterialPalette() const { return m_materialPalette; }
 	// A hierarchy root's parts, in the order its part portals name them (ClusterLODAssemblyInstance::stackDepth).
-	// They register before the root, and the root's template keeps their streaming active.
+	// For tools that read the geometry of what a merged mesh's portals open. The renderer loads those parts itself.
 	void SetPortalParts(std::vector<std::shared_ptr<Mesh>> parts) { m_portalParts = std::move(parts); }
 	const std::vector<std::shared_ptr<Mesh>>& GetPortalParts() const { return m_portalParts; }
 	// What a merged mesh's cache says its portals open and its palette slots take (ClusterLODPrebuiltData).

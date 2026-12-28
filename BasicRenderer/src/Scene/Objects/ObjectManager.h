@@ -198,7 +198,7 @@ public:
 	// The static import coordinator publishes those roots, so dynamic objects
 	// depend on a static import runtime being attached.
 	void SetGeometryCoverageSource(std::function<std::uint64_t()> source);
-	// Geometry rows changed that no new draw record names: asks for a Geometry root covering them, as a commit does. Any thread.
+	// Geometry rows changed that no new draw record names: asks for a Geometry root covering them, which no draw record waits for. Any thread.
 	void RequireGeometryCoverage();
 	[[nodiscard]] std::uint64_t RequiredGeometryCoverage() const noexcept {
 		return m_requiredGeometryCoveragePublished.load(std::memory_order_acquire);
@@ -261,6 +261,7 @@ private:
 
 	std::uint64_t SealDesiredBufferStateLocked();
 	void RecordGeometryRequirementLocked();
+	void PublishGeometryRequirementLocked(std::uint64_t coverage);
 	// Forgets a submitted root that ended without being built, and the versions it depended on that ended too, so that the
 	// next cut submits them again under new revisions. False until the wait before that attempt is over.
 	bool RetireFailedBufferStateLocked();
@@ -401,7 +402,7 @@ private:
 	// coherent cut only after its admission gates open.
 	mutable std::mutex m_staticPublicationMutationMutex;
 	std::function<std::uint64_t()> m_geometryCoverageSource;
-	std::uint64_t m_requiredGeometryCoverage = 0; // m_staticPublicationMutationMutex
+	std::uint64_t m_requiredGeometryCoverage = 0; // what the draw records need; m_staticPublicationMutationMutex
 	std::atomic<std::uint64_t> m_requiredGeometryCoveragePublished{ 0 };
 	std::shared_ptr<org::LazyDynamicStructuredBuffer<PerMeshInstanceCB>> m_perMeshInstanceBuffers; // Indices into m_perObjectBuffers for each mesh instance in each object
     uint64_t m_drawSetDeclarationRevision = 1u;

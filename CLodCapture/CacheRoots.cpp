@@ -88,33 +88,17 @@ bool CacheRootSource::Load(const std::filesystem::path& rootMetadata, std::strin
 	}
 
 	std::vector<std::shared_ptr<Material>> palette;
-	std::vector<std::shared_ptr<Material>> partMaterial(hierarchy->parts.size());
 	const size_t slots = std::max<size_t>(hierarchy->paletteParts.size(), hierarchy->materialSlots);
 	for (uint32_t slot = 0; slot < slots; ++slot) {
 		const uint32_t part = slot < hierarchy->paletteParts.size() ? hierarchy->paletteParts[slot] : 0u;
 		palette.push_back(MakePaletteMaterial(part, slot));
-		if (part < partMaterial.size() && !partMaterial[part]) {
-			partMaterial[part] = palette.back();
-		}
 	}
 
-	std::vector<std::shared_ptr<Mesh>> parts;
-	for (uint32_t i = 0; i < hierarchy->parts.size(); ++i) {
-		const org::clod::eval::MergePart& part = hierarchy->parts[i];
-		auto mesh = LoadMesh(*part.cache, partMaterial[i] ? partMaterial[i] : palette.front(), outError);
-		if (!mesh) {
-			outError = std::format("part {} ({}): {}", i, part.label, outError);
-			return false;
-		}
-		const org::clod::ClusterLODCacheSource& source = part.cache->Prebuilt().cacheSource;
-		org::clod::RecordCLodMeshSource(mesh->GetGlobalID(), part.label, "portal part", 0u, source.sourceIdentifier, source.primPath, source.subsetName);
-		parts.push_back(std::move(mesh));
-	}
+	// CLod loads the parts by their names in the cache.
 	auto root = LoadMesh(*rootCache, palette.front(), outError);
 	if (!root) {
 		return false;
 	}
-	root->SetPortalParts(parts);
 	root->SetMaterialPalette(std::move(palette));
 
 	Root entry;

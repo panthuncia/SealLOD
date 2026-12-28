@@ -21,6 +21,7 @@
 #include <shared_mutex>
 #include <thread>
 
+#include <tbb/concurrent_unordered_set.h>
 #include <tbb/concurrent_queue.h>
 #include <span>
 #include <stdexcept>
@@ -897,15 +898,6 @@ namespace br::staticimport
 					const auto& cacheSource = mesh->GetCLodCacheSource();
 					org::clod::RecordCLodMeshSource(key.meshID, group.ModelPath(), part.name, static_cast<std::uint32_t>(key.rasterFlags),
 						cacheSource.sourceIdentifier, cacheSource.primPath, cacheSource.subsetName, mesh);
-					// A hierarchy root's parts have no template of their own, but their clusters are what a root draws up close.
-					for (const auto& portalPart : mesh->GetPortalParts()) {
-						if (!portalPart) {
-							continue;
-						}
-						const auto& partSource = portalPart->GetCLodCacheSource();
-						org::clod::RecordCLodMeshSource(portalPart->GetGlobalID(), group.ModelPath(), "portal part", static_cast<std::uint32_t>(key.rasterFlags),
-							partSource.sourceIdentifier, partSource.primPath, partSource.subsetName, portalPart);
-					}
 					outRequests.push_back(StaticTemplateRequest{
 						.key = key,
 						.mesh = mesh,
@@ -1177,15 +1169,18 @@ namespace br::staticimport
 			// always succeeds, however many materials it brings (a merged root's whole palette).
 			[[nodiscard]] bool TryJoin(std::span<const std::shared_ptr<Material>> materials)
 			{
-				// A batch waits for all its materials' textures, so its size bounds how long
-				// one slow texture can hold back unrelated templates.
-				constexpr std::uint32_t kMaxJoins = 256;
-				const auto count = static_cast<std::uint32_t>(materials.size());
+				// A batch waits for all its materials' textures, so the number of them bounds how long
+				// one slow texture can hold back unrelated templates. Each counts once: merged roots
+				// repeat the same materials, and the lane takes milliseconds a batch.
+				constexpr std::uint32_t kMaxMaterials = 256;
 				const auto previous = _state.fetch_add(1, std::memory_order_acq_rel);
 				bool joined = false;
 				if ((previous & kClosed) == 0) {
-					const auto joins = _joins.fetch_add(count, std::memory_order_relaxed);
-					joined = joins == 0 || joins + count <= kMaxJoins;
+					std::uint32_t added = 0;
+					for (const auto& material : materials) added += _materialIDs.insert(material->GetMaterialID()).second ? 1u : 0u;
+					joined = _materialCount.fetch_add(added, std::memory_order_relaxed) + added <= kMaxMaterials ||
+						!_joinedOnce.load(std::memory_order_relaxed);
+					if (joined) _joinedOnce.store(true, std::memory_order_relaxed);
 				}
 				if (joined) {
 					for (const auto& material : materials) _posted.push(material);
@@ -1215,7 +1210,9 @@ namespace br::staticimport
 		private:
 			static constexpr std::uint64_t kClosed = 1ull << 63;
 			std::atomic<std::uint64_t> _state{ 0 };
-			std::atomic<std::uint32_t> _joins{ 0 };
+			std::atomic<std::uint32_t> _materialCount{ 0 };
+			std::atomic<bool> _joinedOnce{ false };
+			tbb::concurrent_unordered_set<std::uint32_t> _materialIDs;
 			tbb::concurrent_queue<std::shared_ptr<Material>> _posted;
 			std::unordered_map<std::uint32_t, std::pair<std::shared_ptr<Material>, std::uint32_t>> _materials;
 		};

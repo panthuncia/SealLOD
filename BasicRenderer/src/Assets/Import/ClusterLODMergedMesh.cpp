@@ -1,5 +1,7 @@
 #include <BasicRenderer/Assets/Import/ClusterLODMergedMesh.h>
 
+#include <algorithm>
+#include <format>
 #include <vector>
 
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
@@ -38,6 +40,25 @@ std::string ClusterLODExternalPartMismatch(const org::clod::ClusterLODExternalPa
 	return org::clod::ClusterLODExternalPartMismatch(expected, *part.GetCLodAsset());
 }
 
+std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltData prebuiltData, std::vector<std::shared_ptr<Material>> palette, std::string* outReason)
+{
+	const auto fail = [&](std::string reason) {
+		if (outReason) *outReason = std::move(reason);
+		return nullptr;
+	};
+	if (palette.empty() || palette.size() != (std::max)(prebuiltData.materialSlotCount, 1u)) {
+		return fail(std::format("the palette has {} slots, the clusters {}", palette.size(), prebuiltData.materialSlotCount));
+	}
+	for (std::size_t slot = 0; slot < palette.size(); ++slot) {
+		if (!palette[slot]) return fail(std::format("palette slot {} has no material", slot));
+	}
+	MeshIngestBuilder builder(MeshVertexLayout::VertexSize(kMergedMeshVertexFlags), 0u, kMergedMeshVertexFlags);
+	auto mesh = builder.Build(palette.front(), std::move(prebuiltData));
+	if (!mesh) return fail("the mesh could not be built from its cache");
+	mesh->SetMaterialPalette(std::move(palette));
+	return mesh;
+}
+
 std::shared_ptr<Mesh> CreateClusterLODMergedMesh(
 	org::clod::ClusterLODPrebuiltData prebuiltData,
 	std::span<const std::shared_ptr<Mesh>> parts,
@@ -54,13 +75,7 @@ std::shared_ptr<Mesh> CreateClusterLODMergedMesh(
 	std::vector<std::shared_ptr<Material>> palette;
 	palette.reserve(prebuiltData.paletteParts.size());
 	for (const uint32_t part : prebuiltData.paletteParts) palette.push_back(parts[part]->material);
-	MeshIngestBuilder builder(MeshVertexLayout::VertexSize(kMergedMeshVertexFlags), 0u, kMergedMeshVertexFlags);
-	auto mesh = builder.Build(palette.front(), std::move(prebuiltData));
-	if (!mesh) {
-		if (outReason) *outReason = "the mesh could not be built from its cache";
-		return nullptr;
-	}
-	mesh->SetPortalParts(std::vector<std::shared_ptr<Mesh>>(parts.begin(), parts.end()));
-	mesh->SetMaterialPalette(std::move(palette));
+	auto mesh = CreateClusterLODMergedMesh(std::move(prebuiltData), std::move(palette), outReason);
+	if (mesh) mesh->SetPortalParts(std::vector<std::shared_ptr<Mesh>>(parts.begin(), parts.end()));
 	return mesh;
 }

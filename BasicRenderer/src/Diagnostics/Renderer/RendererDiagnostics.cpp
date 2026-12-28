@@ -5,6 +5,7 @@
 #include "Runtime/Resources/ResourceManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Scene/Objects/ObjectManager.h"
+#include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Runtime/Device/DeletionManager.h"
 #include "Runtime/Device/DescriptorHeapManager.h"
@@ -168,6 +169,22 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
                 { "clod_page_pinned_page_bytes", pool->GetPinnedPageBytes() },
                 { "clod_page_streaming_slab_bytes", pool->GetGeneralSlabBytes() },
             };
+        }
+        const auto parts = m_pMeshManager->GetCLodPartLoadStats();
+        const auto reads = org::clod::CLodCache::GetReadCounts();
+        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, uint64_t>>{
+                 { "clod_parts_named", parts.named },
+                 { "clod_parts_loaded", parts.loaded },
+                 { "clod_parts_failed", parts.failed },
+                 { "clod_parts_waiting", parts.waiting },
+                 { "clod_parts_table_bytes", parts.tableBytes },
+                 { "clod_reads_entries", reads.entries },
+                 { "clod_reads_merged_meshes", reads.mergedMeshes },
+                 { "clod_reads_materials", reads.materials },
+                 { "clod_reads_containers", reads.containers },
+                 { "clod_reads_container_reopens", reads.containerReopens },
+             }) {
+            snapshot.clodPageTraffic.emplace_back(name, value);
         }
         snapshot.queuedClodRequests = clodStats.queuedRequests;
         snapshot.inFlightClodGroups = clodStats.queuedOrInFlightGroups + clodStats.dispatchedOrInFlightGroups;

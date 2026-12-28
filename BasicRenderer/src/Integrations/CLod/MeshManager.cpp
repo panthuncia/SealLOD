@@ -69,6 +69,7 @@ MeshManager::MeshManager() {
 	m_store->SetDomainEventObserver([this](const org::clod::CLodStreamingDomainEvent& event) {
 		PublishGeometryResidencyDelta(event);
 	});
+	m_store->SetPartsObserver([this](std::span<const org::clod::CLodAttachedPart> parts) { OnPartsAttached(parts); });
 
 	try {
 		auto& settingsManager = SettingsManager::GetInstance();
@@ -121,6 +122,7 @@ org::clod::ICLodGeometryStorage& MeshManager::GetCLodGeometryStorage() noexcept 
 }
 
 MeshManager::~MeshManager() {
+	m_store->StopPartLoads();
 	if (m_templatePrepareScope) m_templatePrepareScope->CancelAndWait();
 	for (auto& binding : m_graphBufferBindings) {
 		if (binding.buffer) binding.buffer->SetVersionedGraphMutationCallback({});
@@ -205,11 +207,6 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		spdlog::error("MeshManager::AddMesh: mesh {} was removed after its CLod upload and can't be added again", mesh->GetGlobalID());
 		return false;
 	}
-	// A merged mesh's parts register first: its upload resolves its portals to their nodes.
-	for (std::shared_ptr<Mesh> part : mesh->GetPortalParts()) {
-		if (part && !AddMesh(part, useMeshletReorderedVertices)) return false;
-	}
-
 	mesh->SetCurrentMeshManager(this);
 
 	const MeshGeometryInfo& meshData = mesh->GetGeometryInfo();
@@ -265,10 +262,6 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	if (mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups()) registration.vertexFlags |= org::clod::kVertexTracedAtRest;
 	registration.vertexByteSize = meshData.vertexByteSize;
 	registration.numVertices = meshData.numVertices;
-	registration.portalParts.reserve(mesh->GetPortalParts().size());
-	for (const auto& part : mesh->GetPortalParts()) {
-		registration.portalParts.push_back(part ? part->GetCLodAsset().get() : nullptr);
-	}
 	if (!m_store->RegisterMesh(registration)) {
 		// The PerMesh view is what marks a mesh as registered, so a refused one gives it back.
 		RemoveMesh(mesh.get());
@@ -473,23 +466,47 @@ uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CL
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
 // the root's hierarchy has voxel pages, else the palette slots whose portal part has them. The program table builds those rows'
 // programs' voxel variants at bind (BrMaterialPrograms.h; docs/material/Materials_Cutover.md stage 5b).
-static void NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows) {
+void MeshManager::NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows) {
 	const auto& asset = request.mesh->GetCLodAsset();
 	const bool rootVoxels = asset && asset->VoxelPageCount() != 0u;
 	if (request.palette.size() <= 1u) {
 		if (rootVoxels) rows.push_back(request.mesh->GetPerMeshCBData().materialDataIndex);
 		return;
 	}
-	const auto& parts = request.mesh->GetPortalParts();
-	const auto& paletteParts = asset ? asset->PaletteParts() : std::vector<uint32_t>{};
+	if (!asset) return;
+	const auto& parts = asset->ExternalParts();
+	const auto& paletteParts = asset->PaletteParts();
 	for (size_t slot = 0; slot < request.palette.size(); ++slot) {
-		bool voxels = rootVoxels;
-		if (!voxels && slot < paletteParts.size() && paletteParts[slot] < parts.size() && parts[paletteParts[slot]]) {
-			const auto& partAsset = parts[paletteParts[slot]]->GetCLodAsset();
-			voxels = partAsset && partAsset->VoxelPageCount() != 0u;
-		}
-		if (voxels) rows.push_back(MaterialPaletteRecord(request.palette[slot]).materialDataIndex);
+		const uint32_t row = MaterialPaletteRecord(request.palette[slot]).materialDataIndex;
+		if (rootVoxels || (slot < paletteParts.size() && paletteParts[slot] < parts.size() && PartHasVoxels(parts[paletteParts[slot]], row))) rows.push_back(row);
 	}
+}
+
+static std::string PartEntryName(const org::clod::ClusterLODExternalPart& part) {
+	return std::format("{}|{}|{}|{:x}", part.sourceIdentifier, part.primPath, part.subsetName, part.buildConfigHash);
+}
+
+bool MeshManager::PartHasVoxels(const org::clod::ClusterLODExternalPart& part, uint32_t materialRow) {
+	std::lock_guard lock(m_store->AuthoringMutex());
+	if (const auto voxels = m_store->PartHasVoxels(part)) return *voxels;
+	auto& rows = m_voxelRowsByPart[PartEntryName(part)];
+	if (std::ranges::find(rows, materialRow) == rows.end()) rows.push_back(materialRow);
+	return false;
+}
+
+void MeshManager::OnPartsAttached(std::span<const org::clod::CLodAttachedPart> parts) {
+	std::vector<uint32_t> voxelRows;
+	if (!parts.empty()) {
+		std::lock_guard lock(m_store->AuthoringMutex());
+		for (const auto& part : parts) {
+			const auto rows = m_voxelRowsByPart.find(PartEntryName(part.name));
+			if (rows == m_voxelRowsByPart.end()) continue;
+			if (part.hasVoxels) voxelRows.insert(voxelRows.end(), rows->second.begin(), rows->second.end());
+			m_voxelRowsByPart.erase(rows);
+		}
+	}
+	if (!voxelRows.empty()) br::render::NoteBrMaterialVoxelGeometryRows(voxelRows);
+	if (m_partsAttachedObserver) m_partsAttachedObserver();
 }
 
 std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMeshTemplatesBulk(const std::vector<br::render::StaticMeshTemplateRequest>& requests) {
@@ -1021,6 +1038,9 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 		delta.kind = br::render::GeometryResidencyDeltaKind::Reset;
 		break;
 	case org::clod::CLodStreamingDomainEventKind::SharedMeshAdded:
+	case org::clod::CLodStreamingDomainEventKind::PartNamed:
+	case org::clod::CLodStreamingDomainEventKind::PartLoaded:
+	case org::clod::CLodStreamingDomainEventKind::PartFailed:
 		return;
 	}
 	delta.range.groupsBase = event.groupsBase;
@@ -1075,7 +1095,9 @@ std::shared_ptr<const std::vector<float>> MeshManager::SkinDisplacementBounds() 
 void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
 	const auto& asset = mesh.GetCLodAsset();
 	bool voxels = asset && asset->VoxelPageCount() != 0u;
-	for (const auto& part : mesh.GetPortalParts()) voxels = voxels || (part && part->GetCLodAsset() && part->GetCLodAsset()->VoxelPageCount() != 0u);
+	if (asset && !voxels) {
+		for (const auto& part : asset->ExternalParts()) voxels = PartHasVoxels(part, materialRow) || voxels;
+	}
 	if (voxels) br::render::NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t>(&materialRow, 1u));
 }
 

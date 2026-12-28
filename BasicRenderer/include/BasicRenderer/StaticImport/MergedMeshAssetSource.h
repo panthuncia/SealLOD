@@ -3,8 +3,8 @@
 // Merged meshes as static assets (ClusterLODMergedMesh.h).
 //
 // Wraps the host's asset source. A key the host's predicate accepts names a merged mesh: its CLod cache
-// (CLodCache::TryLoadMergedMesh) lists the parts its portals open by host address, so the mesh is ready once every one
-// of them is, through the wrapped source, and is then built from the cache with those parts and their materials.
+// (CLodCache::TryLoadMergedMesh) names the parts its portals open and the materials of its palette, so the mesh is ready without any
+// part: the wrapped source gives the materials (LoadStoredMaterial), and CLod loads the parts when a view needs them.
 // Every other key goes straight to the wrapped source.
 
 #include <functional>
@@ -17,8 +17,6 @@
 #include <vector>
 
 #include <BasicRenderer/StaticImport/StaticAssetSource.h>
-
-namespace org::clod { struct ClusterLODPrebuiltData; }
 
 namespace br::staticimport
 {
@@ -52,25 +50,20 @@ namespace br::staticimport
 		[[nodiscard]] std::size_t MaterialVariantOverrideCount(const StaticMaterialVariant& variant) const override;
 
 	private:
-		struct ResolvedPart
-		{
-			StaticMaterialVariant variant;
-			bool hasOverrides = false;
-		};
 		struct MergedMesh
 		{
-			std::shared_ptr<const org::clod::ClusterLODPrebuiltData> data; // from its cache, until it is built
-			std::vector<ResolvedPart> parts;
 			std::vector<br::import::RenderableAssetPart> renderable;
-			bool ready = false;
 			bool failed = false;
+			bool loading = false;
+			bool polledWhileLoading = false; // that poll is owed the ready callback
 		};
 		StaticAssetStatus PollMergedMesh(std::string_view assetKey);
-		void Fail(std::string_view assetKey);
+		std::shared_ptr<Mesh> LoadMergedMesh(std::string_view assetKey, std::string& outReason) const;
 
 		IStaticAssetSource* _inner;
 		KeyPredicate _isMergedMesh;
 		mutable std::mutex _mutex;
 		std::unordered_map<std::string, MergedMesh> _meshes;
+		ReadyAssetsCallback _readyCallback;
 	};
 }

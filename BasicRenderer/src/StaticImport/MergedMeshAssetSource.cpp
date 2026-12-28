@@ -1,123 +1,84 @@
 #include <BasicRenderer/StaticImport/MergedMeshAssetSource.h>
 
+#include <format>
+
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/Import/ClusterLODMergedMesh.h>
+#include <BasicRenderer/Assets/Import/NifLoader.h>
 
 namespace br::staticimport
 {
+	std::shared_ptr<Material> IStaticAssetSource::LoadStoredMaterial(std::uint64_t material, std::string_view)
+	{
+		return NifLoader::DecodeMaterial(org::clod::CLodCache::TryLoadMaterial(material), true);
+	}
+
 	MergedMeshAssetSource::MergedMeshAssetSource(IStaticAssetSource& inner, KeyPredicate isMergedMesh)
 		: _inner(&inner), _isMergedMesh(std::move(isMergedMesh))
 	{
 	}
 
-	void MergedMeshAssetSource::Fail(std::string_view assetKey)
-	{
-		std::lock_guard lock(_mutex);
-		_meshes[std::string(assetKey)].failed = true;
-	}
-
-	// A merged mesh is ready once every part it opens is (and its material variant): its parts are those assets' meshes,
-	// its palette their materials.
 	StaticAssetStatus MergedMeshAssetSource::PollMergedMesh(std::string_view assetKey)
 	{
-		std::shared_ptr<const org::clod::ClusterLODPrebuiltData> data;
-		std::vector<ResolvedPart> resolved;
+		const std::string key(assetKey);
 		{
 			std::lock_guard lock(_mutex);
-			auto& mesh = _meshes[std::string(assetKey)];
-			if (mesh.ready) return StaticAssetStatus::Ready;
-			if (mesh.failed) return StaticAssetStatus::Failed;
-			data = mesh.data;
-			resolved = mesh.parts;
-		}
-		if (!data) {
-			// Read outside the lock: every scene preparation polls merged meshes, and a cold read costs milliseconds.
-			auto cached = org::clod::CLodCache::TryLoadMergedMesh(assetKey);
-			std::vector<ResolvedPart> parts;
-			bool valid = cached.has_value() && !cached->prebuiltData.externalParts.empty();
-			if (valid) {
-				parts.reserve(cached->prebuiltData.externalParts.size());
-				for (const org::clod::ClusterLODExternalPart& part : cached->prebuiltData.externalParts) {
-					std::vector<recipe::MaterialOverride> overrides;
-					if (!recipe::DecodeMaterialOverrides(part.variant, overrides)) {
-						valid = false;
-						break;
-					}
-					const bool hasOverrides = !overrides.empty();
-					parts.push_back({ _inner->MakeMaterialVariant(part.variantHash, std::move(overrides)), hasOverrides });
+			const auto [it, added] = _meshes.try_emplace(key);
+			if (!added) {
+				// Not waited for: a task that waits may be the one that the load is stacked under.
+				if (it->second.loading) {
+					it->second.polledWhileLoading = true;
+					return StaticAssetStatus::Loading;
 				}
+				return it->second.failed ? StaticAssetStatus::Failed : StaticAssetStatus::Ready;
 			}
-			std::lock_guard lock(_mutex);
-			auto& mesh = _meshes[std::string(assetKey)];
-			if (!mesh.data) {
-				if (!valid) {
-					spdlog::warn("Merged mesh '{}': its cache is missing, stale or unreadable", assetKey);
-					mesh.failed = true;
-					return StaticAssetStatus::Failed;
-				}
-				mesh.data = std::make_shared<const org::clod::ClusterLODPrebuiltData>(std::move(cached->prebuiltData));
-				mesh.parts = std::move(parts);
-			}
-			data = mesh.data;
-			resolved = mesh.parts;
+			it->second.loading = true;
 		}
-
-		bool allReady = true;
-		std::vector<std::shared_ptr<Mesh>> partMeshes(data->externalParts.size());
-		for (std::size_t i = 0; i < data->externalParts.size(); ++i) {
-			const org::clod::ClusterLODExternalPart& part = data->externalParts[i];
-			const StaticAssetStatus status = _inner->QueueOrPollRenderableAsset(part.assetKey);
-			if (status == StaticAssetStatus::Failed || status == StaticAssetStatus::Unsupported || status == StaticAssetStatus::Invalid) {
-				spdlog::warn("Merged mesh '{}': part asset '{}' failed", assetKey, part.assetKey);
-				Fail(assetKey);
-				return StaticAssetStatus::Failed;
-			}
-			if (status == StaticAssetStatus::ReadyToPublish) {
-				(void)_inner->PublishRenderableAssetIfReady(part.assetKey);
-			}
-			if (status != StaticAssetStatus::Ready && status != StaticAssetStatus::ReadyToPublish) {
-				allReady = false;
-				continue;
-			}
-			if (resolved[i].hasOverrides && !_inner->RequestMaterialVariant(part.assetKey, resolved[i].variant)) {
-				allReady = false;
-				continue;
-			}
-			const auto* renderable = _inner->TryGetReadyParts(part.assetKey, resolved[i].variant);
-			if (!renderable) {
-				allReady = false;
-				continue;
-			}
-			if (part.partIndex >= renderable->size() || part.meshIndex >= (*renderable)[part.partIndex].meshes.size()) {
-				spdlog::warn("Merged mesh '{}': part asset '{}' no longer has part {} mesh {}", assetKey, part.assetKey, part.partIndex, part.meshIndex);
-				Fail(assetKey);
-				return StaticAssetStatus::Failed;
-			}
-			partMeshes[i] = (*renderable)[part.partIndex].meshes[part.meshIndex];
-		}
-		if (!allReady) return StaticAssetStatus::Loading;
-
+		// Read outside the lock: every scene preparation polls merged meshes, and a cold read costs milliseconds.
 		std::string reason;
-		auto built = CreateClusterLODMergedMesh(*data, partMeshes, &reason);
-		std::lock_guard lock(_mutex);
-		auto& mesh = _meshes[std::string(assetKey)];
-		if (mesh.ready) return StaticAssetStatus::Ready; // another poll built it first; its parts may be in use
-		if (!built) {
-			spdlog::warn("Merged mesh '{}': {}", assetKey, reason);
-			mesh.failed = true;
-			return StaticAssetStatus::Failed;
+		auto built = LoadMergedMesh(assetKey, reason);
+		const bool failed = !built;
+		if (failed) spdlog::warn("Merged mesh '{}': {}", assetKey, reason);
+		ReadyAssetsCallback wake;
+		{
+			std::lock_guard lock(_mutex);
+			auto& mesh = _meshes.at(key);
+			mesh.loading = false;
+			mesh.failed = failed;
+			if (!failed) {
+				br::import::RenderableAssetPart renderablePart;
+				renderablePart.meshes.push_back(std::move(built));
+				renderablePart.name = key;
+				mesh.renderable.assign(1, std::move(renderablePart));
+			}
+			if (mesh.polledWhileLoading) wake = _readyCallback;
 		}
-		br::import::RenderableAssetPart renderablePart;
-		renderablePart.meshes.push_back(std::move(built));
-		renderablePart.name = std::string(assetKey);
-		mesh.renderable.assign(1, std::move(renderablePart));
-		mesh.data.reset();
-		mesh.parts.clear();
-		mesh.ready = true;
-		return StaticAssetStatus::Ready;
+		if (wake) wake();
+		return failed ? StaticAssetStatus::Failed : StaticAssetStatus::Ready;
+	}
+
+	std::shared_ptr<Mesh> MergedMeshAssetSource::LoadMergedMesh(std::string_view assetKey, std::string& outReason) const
+	{
+		auto cached = org::clod::CLodCache::TryLoadMergedMesh(assetKey);
+		if (!cached || cached->prebuiltData.externalParts.empty()) {
+			outReason = "its cache is missing, stale or unreadable";
+			return nullptr;
+		}
+		auto& data = cached->prebuiltData;
+		std::vector<std::shared_ptr<Material>> palette;
+		palette.reserve(data.paletteParts.size());
+		for (const std::uint32_t index : data.paletteParts) {
+			const org::clod::ClusterLODExternalPart* part = index < data.externalParts.size() ? &data.externalParts[index] : nullptr;
+			palette.push_back(part && part->material != 0u ? _inner->LoadStoredMaterial(part->material, part->assetKey) : nullptr);
+			if (!palette.back()) {
+				outReason = std::format("the material of part {} ('{}') is missing", index, part ? part->assetKey : std::string{});
+				return nullptr;
+			}
+		}
+		return CreateClusterLODMergedMesh(std::move(data), std::move(palette), &outReason);
 	}
 
 	std::string MergedMeshAssetSource::CanonicalAssetKey(std::string_view assetKey) const
@@ -128,6 +89,10 @@ namespace br::staticimport
 
 	void MergedMeshAssetSource::SetReadyRenderableAssetsCallback(ReadyAssetsCallback callback)
 	{
+		{
+			std::lock_guard lock(_mutex);
+			_readyCallback = callback;
+		}
 		_inner->SetReadyRenderableAssetsCallback(std::move(callback));
 	}
 
@@ -138,7 +103,7 @@ namespace br::staticimport
 		if (_isMergedMesh(assetKey)) {
 			std::lock_guard lock(_mutex);
 			const auto it = _meshes.find(std::string(assetKey));
-			return it != _meshes.end() && it->second.ready ? &it->second.renderable : nullptr;
+			return it != _meshes.end() && !it->second.failed && !it->second.loading ? &it->second.renderable : nullptr;
 		}
 		return _inner->TryGetReadyParts(assetKey, variant);
 	}

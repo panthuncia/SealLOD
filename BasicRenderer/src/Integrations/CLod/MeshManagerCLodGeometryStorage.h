@@ -39,6 +39,8 @@ public:
 	org::clod::PagePool* GetCLodPagePool() const override { return m_owner.GetCLodPagePool(); }
 	void SetCLodStreamingUploadFunction(org::clod::PagePool::UploadFn fn) override { m_owner.SetCLodStreamingUploadFunction(std::move(fn)); }
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) override { m_owner.SetCLodStreamingWakeFunction(std::move(fn)); }
+	void RequestCLodPart(uint32_t standInGroup, uint32_t priority) override { m_owner.RequestCLodPart(standInGroup, priority); }
+	void ServiceCLodParts() override { m_owner.ServiceCLodParts(); }
 	std::shared_ptr<org::clod::ICLodResidencyPublisher> GetCLodResidencyStorages() const override { return m_owner.GetCLodResidencyStorages(); }
 
 private:
