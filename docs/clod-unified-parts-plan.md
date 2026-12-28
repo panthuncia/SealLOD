@@ -527,6 +527,7 @@ left open.
 | 2c | **Done 2026-12-27. ORG-ClusterLOD `0a27095`.** No opening: a merged cluster refines into one member by the ordinary test, and only roots are pinned. A 20 s flight reads a third of what it did (314 MiB), because the pool may grow before it evicts and has small pages. Jumps settle as before. Culling is 4% slower. The second merge level stays off. Results below |
 | 2d | **Done 2026-12-27. ORG-ClusterLOD `db06348`.** Terrain is one ordinary part, built from chunks and regrouped across their borders at every level. Distant terrain takes about half the triangles, all worlds build in 51 s, and culling is no slower. No holes. Locked borders and overlap stay as options; overlap leaks. Results below |
 | 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
+| 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
 
 #### Stage 0 results
 
@@ -987,6 +988,99 @@ Of the 37,274 parts both caches have (dependencies: pages with the parents of a 
 - Readers can use `CLodCache::PartSections` for the new sections. Portals and nodes in pages are in another order than in the tables: `PartIndex::nodeNumbers` and `portalNumbers` translate.
 - The encoder looks up other parts in the cache while it saves. A part must be saved before what refers to it.
 - Decoding a part reference's material needs the texture folders the NIF was imported with. Settled in 3b: they are part of the encoding.
+
+#### Stage 3b results
+
+**What changed.** Three steps, each built, tested and pushed by itself:
+1. *Materials in part references.* A reference names its material by a 64-bit hash of the encoded material, kept once in `cache/clod/materials/<hash>.clodmat`. The texture search folders are part of the encoding, so whoever decodes it needs nothing else.
+   171,791 slots name 13,977 materials: 63.7 MiB where copies would be 779.5 MiB. The merge stage deletes the ones that no region names.
+2. *One builder* (section 3.7). USD assemblies are built by the merge builder.
+3. *Readers.* Tools and builders read a finished part from its pages. Payloads name an entry and hold no copy of its tables.
+
+Schema 88 is unchanged. Builder revision 11 rebuilds only parts with a voxel branch of their own, NIF payloads are at version 66 and grass top levels at version 10.
+
+**Same content.** `CLodEval digest` against 3a, all 37,274 parts after a full rebuild: 6,445 merged regions, 48 terrain worlds and 30,779 of 30,781 ordinary meshes are the same in everything. The other two, `floracanisroot01` and `tundrashrub04`,
+have the same groups, errors, leaves and hierarchy; only the word that names the finer group in their voxel clusters differs, which is the defect fixed below. All parts pass `CLodEval validate`, which now also reads each part from its pages and compares the
+result with the tables, field by field.
+
+**The builder, for assemblies:**
+- A placement stays open, so it is drawn by its portal alone, when it is skinned, when its part is itself an assembly, has more than one UV set or no normals, when it is not entered at its part's top, or when the file would have too many groups.
+  An item that a merged node replaces at every distance needs no portal.
+- Library parts are copied in front of the root's groups, and the portals of parts in the same file go into the root page. There is one portal per instance; member sets for voxels and for locked borders are the merged regions' own.
+- **Voxels are traced from triangles, with 512 rays a cell.** Compared with a reference from fine triangles, averaged over blocks of pixels (error of the picture at 8, 16 and 32 pixels of LOD error):
+
+  | Traced from | 8 | 16 | 32 |
+  |---|---:|---:|---:|
+  | The old assembly builder, as it was | 10.55% | 8.13% | 6.46% |
+  | The part's triangles where it changes to voxels | 10.18% | 7.10% | 5.02% |
+  | The part's full triangles | 10.05% | 7.12% | 4.84% |
+
+  With 8 rays, the regions' setting, the error is 14.4%, and with 64 it is 10.6%. 512 rays add 0.3 s to an 11 s build. The full triangles are hardly better and cost much more to load. Merged regions keep 8 rays (SARP `docs/open-defects.md`).
+- Every item is drawn exactly once: `MergeHierarchyTests` takes a rigid, a forked, a partly skinned and a skinned assembly through 210,000 states a branch, with any pages missing. None is undrawn and none is drawn twice.
+
+**What readers use:**
+
+| | |
+|---|---|
+| `CLodCache::OpenPart(source)` | A finished part: tables as its pages have them, its pages, and their content hash. The merger, the micromap baker, terrain's merge and `CLodEval` use it |
+| `ReadPart`, `FindReadDifferences` (`CLodPartFile.h`) | The reader itself, and what it finds against the tables. `ORGCLOD_VALIDATE_SAVES=1` compares on every save |
+| `CLodCache::TryLoadReferenced(source)` | The tables that the renderer uploads, for a payload that names the entry. Nothing if the entry is gone, damaged or of another build; the payload is then a miss |
+
+- `ReadPart` takes from the metadata only names, sizes, counts, references, the palette, and per group what no page holds: depth, parent, `maxParentError`, vertex ranges, first meshlet and the diagnostic flags (simplify method, validation,
+  no stand-in, used with the next); also the ranges of each level and the parts of a library. **Stage 7 must keep these in the metadata, or drop them with their readers** (`CLodEval`, `CLodCacheTool`). `segmentBounds` are in no page, and only the digest reads them.
+- Pages do not keep the order of the segments' table, nor the border between two voxel segments of one leaf that refine into the same group. A portal into another part always enters its top.
+- A merged region's key now has the page content of each part it names, and its record the content of its own. Before, a part whose pages changed and whose triangles did not would have left regions with links to old pages.
+
+**Fixed:** voxel clusters of a forked part named the triangle version of their finer group. The encoder writes the right one, and the validator no longer allows for it.
+
+**Pinned memory (+56 MiB in 3a), split by section.** The bases of all parts, offline, MiB in the pool:
+
+| Clusters | Rounding to page sizes | Nodes | Part instances | Links | Runs | Headers | Portals | Directory | All |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,020.5 | 431.6 | 32.0 | 14.8 | 9.5 | 6.9 | 4.6 | 3.7 | 0.7 | 1,524.4 |
+
+- The hierarchy in root pages takes 72.5 MiB of that, with the rounding it causes; 62 of them are merged regions'.
+- **The planner cannot do better.** All but 3 MiB of the base is in pages with a single group, and the best cut saves 0.1 MiB. A page of its own for the hierarchy would save an estimated 10 to 30 MiB, and cost a read for each root.
+- What is left goes in stage 7 (the tables that hold the same) and stage 8 (pinned slabs). Page sizes between the powers of two would save 218 MiB of the base and 921 MiB of all pages: decide on them with stage 8's single pool.
+
+**Merged regions take 9.5% more of the pool than in 2d** (+258 MiB): 73 MiB more bytes in pages, nearly all new sections; 63 MiB because the hierarchy lifts root pages into the next size; and, by subtraction, about 122 MiB from pages that hold one level or only the base.
+
+**Preprocess.** NIF payloads, regions and all 48 worlds rebuilt, meshes kept: 261 s with a peak of 11.9 GiB; terrain took 71 s inside that run. The pack is 16,280 MiB, of which about 4 GiB are terrain meshes of the builder before (SARP `docs/open-defects.md`).
+3a's 275 s and 12,989 MiB are of a cleared cache, so neither compares directly.
+
+**Live, SaveLab** (3a: one launch; 3b: as given):
+
+| | 3a | 3b |
+|---|---:|---:|
+| Culling pass 1; pass 2 | 0.916; 0.285 ms | 0.951, 0.956; 0.257, 0.268 ms |
+| Hardware raster pass 1; materials | 0.837; 1.055 ms | 0.822, 0.815; 1.071 ms (second launch) |
+| Path tracing | 13.86 ms | 15.87, 16.19, 13.20, 16.95 ms |
+| Load, raster view | 13.6 s | 14.8 s (24.5 s in the first launch after the preprocess) |
+| Load, path traced view | | 11.3 to 12.6 s |
+| Pinned slabs | 732 MiB | 732 MiB |
+| Four jumps settle in | 0.21, 0.25, 0.48, 0.20 s | 0.21, 0.23, 0.51, 0.19 s |
+
+- Pictures of the raster view differ from 3a's as much as two launches of 3b differ from each other. The moves run has no holes and no odd tiles.
+- **Path tracing varies by 3.8 ms between launches of one build**, so one launch a side, as 2d and 3a were compared, says nothing about 0.16 ms. The slower mean here is not explained: the pages are the same as 3a's, and 3a's build was not run again beside this one.
+- Culling pass 1 is 4% above 3a's single launch, on the same pages and shaders. This was not compared in launches side by side either.
+- Grass was drawn with wind on, with impostors and with voxels from 6 cells out (`SARP_GRASS_MERGED_TO_VOXEL_CELL_DISTANCE=6`, as the default never reaches them). A second launch read the cells that the first had stored without refusing any.
+  Cells were still loading when the pictures were taken.
+
+**Assemblies, live:**
+- *Triangles only* (400 rocks): near, the picture matches the old builder's (0.1% of the pixels differ by more than 10%). At 16 pixels of error it takes 1,855 clusters instead of 3,608. The far view was looked at and is whole; there is no far picture of the old builder.
+- *A pine branch, 12 skinned placements:* 31,230 clusters near, 116 at 45 m, voxels in both views, and no violation of the residency check.
+- *The whole pine:* 46 entries, all valid, 42 with a voxel branch; the others are a single group. It draws 77,253 voxel clusters, and nothing is missing in the picture. All its placements are skinned, so all stay open and nothing merges above them.
+- **There is no picture of the pine with voxels from before.** Until this stage it was drawn without them, for two reasons older than 3b: the demo's pipeline left out `ClusterLodVoxelTechnique`, and the tree's rule in `config/asset_settings.json` was written for another path.
+  Its earlier timings are therefore void.
+- Building the pine offline takes 38.4 GiB with 4 imports at a time (`SARP_SCHEDULER_ASSET_IMPORT_CONCURRENCY=4`, 10 workers), and more than 32 GiB with the default. Whether the old builder took as much was not measured.
+
+**Not covered:** interiors, path tracing against 3a side by side, and a merged region with voxels in a real cache (SaveLab has none; the tests cover them).
+
+**For stage 4:**
+- `externalParts[i].material` is a name: `CLodCache::TryLoadMaterial`, then `NIFLoader::DecodeMaterial`. Its texture folders come with it. The payload version is part of the encoding, so raising it renames every material.
+- Compare `partIndex.referenceContent[i]` with the content hash of the part that is there before following links into it. The preprocessor now rebuilds a region when they differ; a part that the renderer imports again by itself can still differ.
+- A payload names its parts, so a host can load a part from the name alone (`TryLoadReferenced`), without the payload's meshes.
+- `runs/3b/readers.*` is the digest to compare with.
 
 ### Content
 
