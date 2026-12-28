@@ -255,7 +255,7 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
             ++hwAttributed;
         }
         // The group id is global, of whichever part a portal reached; its depth is 0 at the finest level.
-        const std::size_t globalGroup = ((words[1] >> 14u) & 0x3FFFFu) | ((words[2] & 0x3u) << 18u) | (((words[3] >> 30u) & 0x1u) << 20u);
+        const std::size_t globalGroup = org::clod::DecodePackedVisibleCluster(reinterpret_cast<const std::byte*>(words.data())).groupID;
         if (globalGroup < groupCount) {
             std::int32_t storedDepth = 0;
             std::memcpy(&storedDepth,
