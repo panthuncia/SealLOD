@@ -142,4 +142,4 @@ foreach(_name IN LISTS CLOD_EVAL_TEST_NAMES)
 endforeach()
 set_tests_properties(${_clod_eval_tests} PROPERTIES
     LABELS CLodEval
-    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_clod_eval_test_runtime}")
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_clod_eval_test_runtime};ORGCLOD_VALIDATE_SAVES=set:1")

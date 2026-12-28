@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,6 +12,8 @@
 #include <BasicRenderer/Assets/ImportSettings.h>
 #include <BasicRenderer/Assets/ImportedAsset.h>
 #include <BasicRenderer/Assets/MaterialDescription.h>
+
+class Material;
 
 namespace NifLoader {
 
@@ -99,5 +103,11 @@ bool FinalizeObjectReyesPayloadCache(
 	std::uint64_t clodAssetSettingsHash,
 	std::string* failureReason = nullptr,
 	std::string stagingContentHash = {});
+
+// A NIF material in the bytes a payload stores it in, for a merged mesh's palette (ClusterLODExternalPart::material): its owner then has the
+// material without the payload it came from. Decoding gives null for bytes of another payload version or damaged ones. textureSearchRoots:
+// those the NIF was imported with.
+std::vector<std::byte> EncodeMaterial(const Material& material);
+std::shared_ptr<Material> DecodeMaterial(std::span<const std::byte> bytes, const std::vector<std::string>& textureSearchRoots, bool loadTextures);
 
 } // namespace NifLoader

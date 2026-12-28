@@ -21,6 +21,8 @@
 #include <ORGClusterLOD/ClusterLODUtilities.h>
 #include <ORGClusterLOD/CachePaths.h>
 
+#include "../../Plugins/ClusterLOD/tests/Support/PartFileRules.h"
+
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -883,6 +885,25 @@ std::vector<uint32_t> Drawers(const org::clod::ClusterLODPrebuiltData& data, uin
 	return out;
 }
 
+// Breaks a saved part's file in every way the format forbids. rules: by rule, whether some part so far had what it takes to break it.
+void CheckPartFile(const org::clod::CLodCache::CacheData& saved, std::map<std::string, bool>& rules)
+{
+	using namespace org::clod;
+	clod_test::PartFile file{ saved.prebuiltData, saved.partIndex, {} };
+	std::ifstream container;
+	uint32_t pageCount = 0;
+	CHECK(CLodCache::OpenContainerFile(saved.prebuiltData.cacheSource, container, pageCount));
+	for (const CLodCache::PartIndexPage& page : file.index.pages) {
+		std::vector<std::byte>& bytes = file.pages.emplace_back(page.bytes);
+		container.seekg(static_cast<std::streamoff>(page.offset));
+		CHECK(container.read(reinterpret_cast<char*>(bytes.data()), page.bytes).good());
+	}
+	clod_test::PartFileRules test(std::move(file), CLodCache::CachedParts());
+	test.Run();
+	CHECK(test.failures == 0);
+	for (const auto& [rule, broken] : test.rules) rules[rule] |= broken;
+}
+
 // Merges of real parts, each item entering its part at the level its size asks for.
 void TestEntryLevels()
 {
@@ -976,6 +997,7 @@ void TestEntryLevels()
 	base.materialSlotCount = 2;
 	base.externalParts = { DescribeClusterLODExternalPart(*parts[0]), DescribeClusterLODExternalPart(*parts[1]) };
 	base.paletteParts = { 0u, 1u };
+	std::map<std::string, bool> brokenRules; // CheckPartFile
 	std::vector<std::shared_ptr<const CLodMeshAsset>> merged;
 	std::vector<std::vector<std::pair<DirectX::XMFLOAT3, float>>> mergedItems; // center and scale
 	struct EntryCase { const char* name; bool forked; float cap, fraction; size_t minCuts; };
@@ -1012,6 +1034,7 @@ void TestEntryLevels()
 		CHECK(loaded.has_value());
 		if (!loaded) continue;
 		const ClusterLODPrebuiltData data = loaded->prebuiltData;
+		CheckPartFile(*loaded, brokenRules);
 		const auto mesh = std::make_shared<const CLodMeshAsset>(std::move(loaded->prebuiltData));
 		const auto openPart = [&](uint32_t portal, uint32_t branch, float maxError) {
 			return std::make_shared<const ClusterLODMergeCut>(ExtractClusterLODMergeCut(*parts[portal], branch, maxError, {}));
@@ -1050,6 +1073,10 @@ void TestEntryLevels()
 		for (const ClusterLODMergeItem& item : field.items) placed.emplace_back(itemCenter(item), item.partToHierarchy._11);
 	}
 	CHECK(merged.size() == 5u);
+	for (const auto& [rule, broken] : brokenRules) {
+		if (!broken) std::fprintf(stderr, "no part of the test can break '%s'\n", rule.c_str());
+		CHECK(broken);
+	}
 	if (merged.size() != 5u) return;
 
 	// A merged mesh embedded in another enters at a cut too: through its nodes, its portals and theirs.
@@ -1133,6 +1160,7 @@ int main()
 	std::filesystem::remove_all(cacheRoot, ec);
 	_putenv_s("SARP_CACHE_ROOT", cacheRoot.string().c_str());
 	_putenv_s("ORGCLOD_CACHE_PACK", "0");
+	_putenv_s("ORGCLOD_VALIDATE_SAVES", "1");
 	try {
 		TestMergedMeshCache();
 		TestEmbedding();

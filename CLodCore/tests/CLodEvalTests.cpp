@@ -43,6 +43,7 @@
 #include "Core/Results.h"
 #include "Core/SourceTextures.h"
 #include "Suite.h"
+#include "../../Plugins/ClusterLOD/tests/Support/ClustersOnly.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -732,7 +733,8 @@ uint32_t CountGroupsWithFlag(const CachedMesh& mesh, uint32_t flag)
 }
 
 // Whether two builds stored the same thing: group records and every page's bytes.
-bool SameBuild(const CachedMesh& a, const CachedMesh& b)
+// clustersOnly: whatever the pages say of the groups' errors.
+bool SameBuild(const CachedMesh& a, const CachedMesh& b, bool clustersOnly = false)
 {
 	const auto& groupsA = a.Prebuilt().groups;
 	const auto& groupsB = b.Prebuilt().groups;
@@ -747,6 +749,10 @@ bool SameBuild(const CachedMesh& a, const CachedMesh& b)
 	for (uint32_t page = 0; page < a.PageCount(); ++page) {
 		const auto pageA = a.Page(page);
 		const auto pageB = b.Page(page);
+		if (clustersOnly) {
+			if (clod_test::ClustersOnly(pageA) != clod_test::ClustersOnly(pageB)) return false;
+			continue;
+		}
 		if (pageA.size() != pageB.size() || std::memcmp(pageA.data(), pageB.data(), pageA.size()) != 0) {
 			return false;
 		}
@@ -1623,7 +1629,7 @@ void TestTextureChannel(const fs::path& root)
 	};
 	CHECK(SameBuild(*plain, *off));
 	CHECK(sameNodes(*plain, *off, false));
-	CHECK(SameBuild(*plain, *on));
+	CHECK(SameBuild(*plain, *on, true));
 	CHECK(sameNodes(*plain, *on, true));
 	CHECK(SameBuild(*on, *again));
 	CHECK(sameNodes(*on, *again, false));
@@ -1647,7 +1653,7 @@ void TestTextureChannel(const fs::path& root)
 	const auto setOn = SaveAndOpen(root, withSet, texture, "/texture-channel-set-on");
 	CHECK(setPlain && setOn);
 	if (setPlain && setOn) {
-		CHECK(SameBuild(*setPlain, *setOn));
+		CHECK(SameBuild(*setPlain, *setOn, true));
 		const GroupErrorChannels sa = ReadGroupErrorChannels(setPlain->Prebuilt());
 		const GroupErrorChannels sb = ReadGroupErrorChannels(setOn->Prebuilt());
 		uint32_t setRose = 0, setFell = 0;
@@ -1879,7 +1885,7 @@ void TestTextureColor(const fs::path& root)
 		const auto& nb = b.Prebuilt().nodes;
 		return na.size() == nb.size() && std::memcmp(na.data(), nb.data(), na.size() * sizeof(org::clod::ClusterLODNode)) == 0;
 	};
-	CHECK(SameBuild(*plain, *bin) && SameBuild(*plain, *flat) && SameBuild(*plain, *sharp));
+	CHECK(SameBuild(*plain, *bin, true) && SameBuild(*plain, *flat, true) && SameBuild(*plain, *sharp, true));
 	CHECK(nodesEqual(*bin, *noMaterial));
 	CHECK(SameBuild(*sharp, *sharpAgain) && nodesEqual(*sharp, *sharpAgain));
 
@@ -2869,7 +2875,7 @@ void TestErrorChannelsOffAndWeightZero(const fs::path& root)
 	}
 	CHECK(!ReadGroupErrorChannels(off->Prebuilt()).present);
 	CHECK(ReadGroupErrorChannels(on->Prebuilt()).present);
-	CHECK(SameBuild(*off, *on));
+	CHECK(SameBuild(*off, *on, true));
 	const auto& nodesOff = off->Prebuilt().nodes;
 	const auto& nodesOn = on->Prebuilt().nodes;
 	CHECK(nodesOff.size() == nodesOn.size());

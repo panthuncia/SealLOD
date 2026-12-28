@@ -8,6 +8,8 @@
 //    file cannot fill;
 //  - a skeleton stored in the payload whose parents name no joint is refused. Loops and unequal counts have a stated fallback in
 //    Skeleton (a warning, then roots or index order), so those only must not crash.
+//  - a material encoded on its own (EncodeMaterial, for a merged mesh's palette) decodes to one that encodes to the same bytes, and damaged
+//    bytes give none or some material, never one from bytes cut short.
 // The format has no checksum, so a flipped byte that still reads as a payload is not judged here.
 // Mutation each would catch: a count used before it is compared with what is left of the file; a parent index used unchecked.
 //
@@ -17,6 +19,7 @@
 #include "rev_test_support.h"
 
 #include <BasicRenderer/Assets/Import/NifLoader.h>
+#include <BasicRenderer/Assets/Material.h>
 
 #include <nlohmann/json.hpp>
 
@@ -117,6 +120,37 @@ void PreparePayload(Context& context)
 	}
 }
 
+// ---- A material on its own ----
+
+void PrepareMaterial(Context& context)
+{
+	MaterialDescription description{};
+	description.name = "pfiles material";
+	description.diffuseColor = { 0.25f, 0.5f, 0.75f, 0.9f };
+	description.alphaCutoff = 0.375f;
+	description.textureClampMode = 2u;
+	org::materials::skyrim::ShaderInputs shader{};
+	const auto plain = Material::CreateShared(description, MaterialSourceFamily::Nif);
+	const auto skyrim = Material::CreateSkyrimShared(description, MaterialSourceFamily::Nif, &shader);
+	for (const auto& [what, material] : { std::pair("a described material", plain), std::pair("a Skyrim material", skyrim) }) {
+		if (!context.Control(material != nullptr, std::string(what) + " is made")) return;
+		const auto toBytes = [](const std::vector<std::byte>& in) { const auto* at = reinterpret_cast<const std::uint8_t*>(in.data()); return Bytes(at, at + in.size()); };
+		const Bytes valid = toBytes(NifLoader::EncodeMaterial(*material));
+		const auto again = NifLoader::DecodeMaterial(std::as_bytes(std::span(valid)), {}, false);
+		const auto kindOf = [](const Material& of) { return of.GetGraphSource() ? std::optional(of.GetGraphSource()->kind) : std::nullopt; };
+		if (!context.Control((kindOf(*material) == MaterialGraphSourceKind::Skyrim) == (material == skyrim), std::string(what) + " has the source it should")) return;
+		const auto is = [&](const std::shared_ptr<Material>& decoded) {
+			const MaterialDescription got = decoded->ToCacheDescription();
+			return got.name == description.name && got.diffuseColor.y == 0.5f && got.alphaCutoff == 0.375f && got.textureClampMode == 2u &&
+				kindOf(*decoded) == kindOf(*material);
+		};
+		if (!context.Control(again && is(again) && toBytes(NifLoader::EncodeMaterial(*again)) == valid, std::string(what) + " comes back whole")) return;
+		context.AddDamaged(what, valid, 4, [](const Bytes& bytes, const Damage& damage) -> std::string {
+			return NifLoader::DecodeMaterial(std::as_bytes(std::span(bytes)), {}, false) && damage.type == Damage::Type::Truncate ? "a material from cut bytes" : "";
+		});
+	}
+}
+
 // ---- A skeleton stored in the payload ----
 
 // The grid has no skeleton. Its mesh record ends with no joint names, no joint sources, no inverse binds (three u64 zeros) and the
@@ -186,6 +220,7 @@ int main(int argc, char** argv)
 	_putenv_s("BRNIFLY_EXE", self);
 	return Main("pfiles_nif_payload", {
 		{ "payload", PreparePayload },
+		{ "material", PrepareMaterial },
 		{ "skeleton", PrepareSkeleton },
 	}, 18.0);
 }

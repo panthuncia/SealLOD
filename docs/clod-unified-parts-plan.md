@@ -356,7 +356,7 @@ return the same output (runs, with an error above their children's), so this is 
 
 ## 4. The format
 
-Sizes are targets for stage 0 to confirm, not decisions.
+Built in stage 3a. Where it differs from what follows, [stage 3a's results](#stage-3a-results) say how and why; `format/clod_page.format.jsonc` in ORG-ClusterLOD is the layout.
 
 ### 4.1 Pages
 
@@ -524,6 +524,7 @@ left open.
 | 2b | **Done 2026-12-27. ORG-ClusterLOD `cc5e8ee`.** Terrain is built in chunks of 4 x 4 cells with a merged part above them. All worlds build in 100 s instead of 286 s, in 6.6 GiB instead of 49.8 GiB. No cracks, images match, load and pass times unchanged. Results below |
 | 2c | **Done 2026-12-27. ORG-ClusterLOD `0a27095`.** No opening: a merged cluster refines into one member by the ordinary test, and only roots are pinned. A 20 s flight reads a third of what it did (314 MiB), because the pool may grow before it evicts and has small pages. Jumps settle as before. Culling is 4% slower. The second merge level stays off. Results below |
 | 2d | **Done 2026-12-27. ORG-ClusterLOD `db06348`.** Terrain is one ordinary part, built from chunks and regrouped across their borders at every level. Distant terrain takes about half the triangles, all worlds build in 51 s, and culling is no slower. No holes. Locked borders and overlap stay as options; overlap leaks. Results below |
+| 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
 
 #### Stage 0 results
 
@@ -883,6 +884,107 @@ So distant terrain needs about half of the locked form's triangles. Little of th
 - Links stay few: 24,380 for those 11,376 groups, and at most 6 parents a group.
 - A large mesh of any host can be built this way. Voxels, skinning and several materials are not supported.
 - One pixel can show the background where a cluster drawn by the hardware meets one drawn in software. It is not terrain's fault (SARP `docs/open-defects.md`).
+
+#### Stage 3a results
+
+**What changed.** Every part is written in the format of section 4: one file of pages, each with the part header, nodes, runs and links it needs, and a part index in the metadata file. The two builders and the terrain
+write it through one encoder (`CLodPartEncoder`), which takes the builder's tables and pages. The loader still fills today's tables, and the runtime reads the same buffers as before; it ignores the new sections. Schema 88,
+builder revision 10, container 6.
+
+**Same content.** `CLodEval digest` before and after, all 37,274 parts:
+
+| | Same in everything | Same clusters, errors and leaves; a group on several pages is divided among them elsewhere | Merged, over such parts |
+|---|---:|---:|---:|
+| Ordinary meshes | 30,246 | 535 | |
+| Merged regions | 6,371 | 44 | 30 |
+| Terrain | 48 | | |
+
+- In the third column the spheres of the leaves differ, and so may the nodes above them, the depth of the tree and the part's own bounds. A merged region takes its parts' bounds and depth, hence the last column. No cluster, vertex or cluster error differs.
+- 5,126 old entries have no counterpart: terrain chunks and an earlier terrain form that nothing has used since 2d.
+
+**Valid.** `CLodEval validate <cache root>` checks every rule on every entry, across parts: all 37,274 pass, in 7 s. The builders' tests validate whatever they save (`ORGCLOD_VALIDATE_SAVES=1`), break a real merged part in 38 ways and expect the
+right complaint each time, and damage it at random 2,000 times in memory with nothing readable behind each page.
+
+**What each later stage reads:**
+
+| Stage | Reads | Where |
+|---|---|---|
+| 4 | The other part's key, build and content; its slots' materials | Metadata: `externalParts` (with `material`), `partIndex.referenceContent` |
+| 4 | Which part and node a portal opens, and what must be in first | Hierarchy pages: portals, part instances; links' targets with their part |
+| 5 | Owner, page number, stamp, vertex flags, slot count | Every page: part header (the loader writes `owner`) |
+| 5 | A cluster's kind, slot, branches, group, errors, and what it refines into | Runs and links; a cluster's link is the upper half of `kindFlagsAndBoneCount` |
+| 5 | Keys of CLAS and micromaps | Page and `contentStamp`; the run's group for micromaps |
+| 6 | Where a page is, its size, checksum, what it waits for in each branch, whether it is of the base, and pages that are only used together | `partIndex.pages`, `partIndex.dependencies` |
+| 6 | What to ask for | A link's target word is the request word; a portal's `sourceEntry` is what it keeps in use |
+| 7 | The hierarchy, its bones, voxel boundaries, portals, transforms, bone remaps | Root and hierarchy pages; a node is named by page and 64-byte block |
+| 7 | One word a page: where it is, or that it is not usable | The root page's directory, empty in the file |
+| 8 | What a released part gives back | Nothing new: the index goes with the part, and the base's flags say what a handle keeps |
+| 9 | A transform to compose at run time; portals within portals; many parts in one source | `CLOD_INSTANCE_NAME_FLAG_COMPOSED`, a portal's `depth`, 17 bits for the part in every name |
+
+**What the packing rules cost** (section 4.4), measured on the caches of 2d and of this stage. "In the pool" counts each page at its size class.
+
+Of the 37,274 parts both caches have (dependencies: pages with the parents of a page's groups, all pages of each):
+
+| | Pages | MiB | MiB in the pool | Dependencies: mean, median, 90%, 99%, most |
+|---|---:|---:|---:|---|
+| All, before | 93,384 | 8,314.8 | 10,104.9 | 0.98, 1, 2, 6, 13 |
+| All, after | 121,151 | 8,413.3 | 10,465.8 (+3.6%) | 0.94, 1, 2, 5, 10 |
+| Merged, before | 19,436 | 2,137.3 | 2,719.6 | 0.79, 1, 2, 3, 6 |
+| Merged, after | 25,282 | 2,209.9 | 2,977.2 (+9.5%) | 0.81, 1, 1, 3, 6 |
+| Tamriel's terrain, before | 3,833 | 857.5 | 958.0 | 2.82, 2, 5, 8, 13 |
+| Tamriel's terrain, after | 4,205 | 858.9 | 963.5 (+0.6%) | 2.41, 2, 4, 6, 9 |
+
+- "After" includes the new sections. 448 pages more hold only hierarchy (16 MiB). Padding is 21.5% of the bytes before and 24.4% after.
+- The index lists fewer dependencies, as the base is left out and a group's pages count once: 0.87 a page, median 0, 90% 3, 99% 7, most 14.
+- 1,211 groups are on several pages, and none shares one.
+
+- Pages hold groups of one level only, which keeps the dependencies free of cycles and a group apart from its parent. Within a level the builder's order is kept, because neighbours have the same parents; sorting by parents gained nothing. The order is cut into
+  pages by the least bytes in the pool, with 16 KiB added for each page. Without that addition the bytes are the same and there are more pages; filling pages greedily, as before, takes 8% more of the pool.
+- A group that needs several pages has them alone. They count as one page for links and dependencies, which name the first.
+
+**Differences from section 4, with reasons:**
+- **The base is one branch's.** A group that both branches share can be the coarsest of one of them only. So the base has a flag for each branch, dependencies say which branch needs them, and a group that is base in one of its branches only gets its
+  own pages. The root page is of both.
+- **A set of groups used together** (merged voxels, locked borders) is one target: a cluster has one link for the whole set, and a leaf of a set names that link too, so a traversal finds the other members.
+- **A link has up to 16 targets.** In this cache 614,791 links have one target and 4 have two. Further targets are in records of their own behind the link, so the usual link stays 32 bytes. The name of a link says how many there are and whether the voxel branch has its own.
+- **The index is in the metadata file,** which the CPU reads anyway, and the container is pages only. The CPU never looks into a hierarchy page; the validator is what proves that pages and tables agree.
+- **A part instance is 64 bytes**: transform, part, material base and bone remap. Portals are 16.
+- **Hierarchy is cut at 510 nodes a page,** so that a block has 9 bits.
+- **A page is still at most 256 KiB, with the new sections.** The builders leave room for them, which moves some clusters between the pages of a group that needs several.
+- **Terrain has no material in its part references,** because no part references terrain, and its material is the host's.
+- **Links are made for the content of the other part.** The index notes that content's hash. If the other part is built again, links into it may name wrong pages: stage 4 must compare the hash and build the root again, or go to the part's root page only.
+
+**Found on the way:**
+- `ClusterLODFirstUsedWith` took a group for the first of its set's parents' set when both sets were of the kind that is used together. Such a group counted as coarsest, and its pages were pinned, though the group before it in its set was not. Fixed: a set is
+  followed by the groups' own parent. What this changes in pinned memory was not measured apart.
+- Voxel pages of a forked part name the triangle version of their finer group (SARP `docs/open-defects.md`). The links are right.
+
+**Preprocess.** With every mesh, region and world built again: 275 s, with 14.1 GiB of memory at the peak. Stage 2d's 73 s rebuilt only regions and terrain, so the two do not compare. The pack is 12,989 MiB. Terrain alone, cold and outside MO2: 52.7 s, 10.95 GiB of memory and 4,171 MiB on disk, against 51 s, 10.9 GiB and 4,153 MiB.
+
+**Live** (SaveLab, one launch each, against 2d's):
+
+| | 2d | 3a |
+|---|---:|---:|
+| Culling pass 1; pass 2 | 0.918; 0.285 ms | 0.916; 0.285 ms |
+| Raster pass 1; materials | 0.842; 1.078 ms | 0.837; 1.055 ms |
+| Path tracing | 13.70 ms | 13.86 ms |
+| Load (2d: 11.7 to 13.9 s over its launches) | 13.1 s | 13.6 s |
+| Page memory in use after loading | 1,918 MiB | 1,554 MiB |
+| Pinned slabs | 676 MiB | 732 MiB |
+| Four jumps settle in | 0.20, 0.37, 0.53, 0.20 s | 0.21, 0.25, 0.48, 0.20 s |
+| 20 s flight: real reads; read again | 295; 208 MiB | 296; 213 MiB |
+
+- The raster view differs from 2d's as much as two launches of 2d differ from each other. The path-traced pictures show the same scene, but path tracing has no launch pair of 2d to give the noise between launches. The moves run has no holes and no odd tiles.
+- **Two things moved.** Page memory in use is 19% lower, because a page holds one level and brings in fewer groups that nobody asked for. Pinned memory is 56 MiB higher. Merged regions' root pages now hold their nodes, portals and instances,
+  about 34 MiB in the whole cache before rounding to size classes, which fits the increase but was not measured apart. The tables that hold the same go in stage 7.
+- Not covered: grass, wind and interiors, the demo's assemblies, and timing over several launches.
+
+**For stage 3b:**
+- Builders fill the tables and pages as before, and `PartEncoder` makes the file, so the merged builder needs no code for the format. New rules for groups go into `ClusterLODBuildTypes.h` (parents, base, sets), which the planner, encoder, validator and
+  runtime share.
+- Readers can use `CLodCache::PartSections` for the new sections. Portals and nodes in pages are in another order than in the tables: `PartIndex::nodeNumbers` and `portalNumbers` translate.
+- The encoder looks up other parts in the cache while it saves. A part must be saved before what refers to it.
+- Decoding a part reference's material needs the texture folders the NIF was imported with; they are not in it.
 
 ### Content
 

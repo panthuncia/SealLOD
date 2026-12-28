@@ -1,6 +1,8 @@
 #include <BasicRenderer/Assets/CachePack.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 
+#include "../../Plugins/ClusterLOD/tests/Support/TinyPart.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -94,9 +96,8 @@ int main(int argc, char** argv) {
 
     if (step.empty()) {
         std::error_code ec;
-        org::clod::CLodCache::CacheData data;
-        data.buildConfigHash = lookup.buildConfigHash;
-        Check(org::clod::CLodCache::Save(lookup.key, data), "saves a CLod entry");
+        const clod_test::TinyPart part = clod_test::MakeTinyPart({ 1u });
+        Check(org::clod::CLodCache::Save(lookup.key, lookup.buildConfigHash, part.data, { .meshPageBlobs = &part.pages }), "saves a CLod entry");
         Check(org::clod::CLodCache::IsCurrentMetadataFile(meta), "the saved entry is current");
         WriteFile(mesh, "container");
         fs::copy_file(meta, metaCopy, ec);

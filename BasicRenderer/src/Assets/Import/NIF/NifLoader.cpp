@@ -789,7 +789,8 @@ fs::path AssetManifestPath()
 // subsurface).
 // 63: which copy of the NIF the payload was made from (ImportedAssetPayload::cacheSourceVersion), after the content hash.
 // 64: MaterialDescription::textureClampMode.
-constexpr std::uint32_t kPayloadCacheVersion = 64u;
+// 65: the parts' CLod metadata names the pages of schema 88.
+constexpr std::uint32_t kPayloadCacheVersion = 65u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -1189,7 +1190,8 @@ USDLoader::InMemoryStageOptions MakeStageOptions(
 class BinaryWriter
 {
 public:
-    explicit BinaryWriter(const fs::path& path) : out(path, std::ios::binary | std::ios::trunc) {}
+    explicit BinaryWriter(const fs::path& path) : file(path, std::ios::binary | std::ios::trunc), out(file) {}
+    explicit BinaryWriter(std::ostream& stream) : out(stream) {}
     explicit operator bool() const { return static_cast<bool>(out); }
 
     template <class T>
@@ -1232,12 +1234,13 @@ public:
 	{
 		out.flush();
 		const bool good = static_cast<bool>(out);
-		out.close();
+		file.close();
 		return good;
 	}
 
 private:
-    std::ofstream out;
+    std::ofstream file;
+    std::ostream& out;
 };
 
 // A read-only view of one cache file. The file and mapping handles are closed once the view exists (the view
@@ -1383,10 +1386,15 @@ public:
         valid = true;
     }
 
+    // The bytes must outlive the reader.
+    explicit BinaryReader(std::span<const std::byte> from) :
+        bytes(reinterpret_cast<const std::uint8_t*>(from.data())), size(from.size()), valid(true) {}
+
     BinaryReader(const BinaryReader&) = delete;
     BinaryReader& operator=(const BinaryReader&) = delete;
 
     explicit operator bool() const { return valid; }
+    bool AtEnd() const { return offset == size; }
 
     template <class T>
     bool Pod(T& value)
@@ -2914,6 +2922,31 @@ std::string MeasureSourceVersion(const fs::path& path)
 }
 
 } // namespace
+
+std::vector<std::byte> EncodeMaterial(const Material& material)
+{
+    std::ostringstream stream(std::ios::binary);
+    BinaryWriter writer(stream);
+    writer.Pod(kPayloadCacheVersion);
+    WriteMaterialDescription(writer, material.ToCacheDescription());
+    WriteMaterialSource(writer, material);
+    const std::string bytes = std::move(stream).str();
+    const auto encoded = std::as_bytes(std::span(bytes));
+    return { encoded.begin(), encoded.end() };
+}
+
+std::shared_ptr<Material> DecodeMaterial(std::span<const std::byte> bytes, const std::vector<std::string>& textureSearchRoots, bool loadTextures)
+{
+    BinaryReader reader(bytes);
+    std::uint32_t version = 0;
+    MaterialDescription desc{};
+    std::optional<org::materials::skyrim::ShaderInputs> skyrimShader;
+    if (!reader.Pod(version) || version != kPayloadCacheVersion || !ReadMaterialDescription(reader, desc, textureSearchRoots, loadTextures) ||
+        !ReadMaterialSource(reader, skyrimShader, desc) || !reader.AtEnd()) {
+        return nullptr;
+    }
+    return CreatePayloadMaterial(desc, skyrimShader);
+}
 
 std::optional<USDLoader::ImportedAssetPayload> TryLoadCachedImportedAsset(std::string cacheKey, const USDLoader::ImportSettings& settings, LoadTimingStats* stats)
 {

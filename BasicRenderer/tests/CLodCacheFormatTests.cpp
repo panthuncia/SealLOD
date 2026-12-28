@@ -1,6 +1,7 @@
 // Builds a hierarchy from a procedural mesh, saves it, opens it by file and decodes every page.
 // This is the only test that runs the generator, so it also checks what the build produced.
 
+#include "../../Plugins/ClusterLOD/tests/Support/ClustersOnly.h"
 #include <BasicRenderer/Assets/CLodCacheStore.h>
 #include <BasicRenderer/Assets/CLodPageDecoder.h>
 #include <BasicRenderer/Assets/ClusterLODTextureDecode.h>
@@ -188,7 +189,7 @@ void CheckPageMutationsRefused(const std::vector<std::vector<std::byte>>& pages)
 		CHECK(refused(last + offsetof(CLodMeshletDescriptor, vertexAttributeOffset), desc.vertexAttributeOffset + 1u));
 		CHECK(refused(last + offsetof(CLodMeshletDescriptor, triangleByteOffset), desc.triangleByteOffset + 3u));
 		CHECK(refused(last + offsetof(CLodMeshletDescriptor, triangleCountAndRefinedGroup), desc.triangleCountAndRefinedGroup + 2u));
-		CHECK(refused(last + offsetof(CLodMeshletDescriptor, kindFlagsAndBoneCount), desc.kindFlagsAndBoneCount + (1u << 16u)));
+		CHECK(refused(last + offsetof(CLodMeshletDescriptor, kindFlagsAndBoneCount), desc.kindFlagsAndBoneCount + (1u << 5u)));
 		if (header.attributeSetCount != 0u) {
 			CHECK(refused(header.attributeBitstreamDirectoryOffset, load(page, header.attributeBitstreamDirectoryOffset, 0u) + 4u));
 			CHECK(refused(header.attributeDescriptorOffset + offsetof(CLodMeshletAttributeDescriptor, bitOffset), 0x7FFFFFFFu));
@@ -275,7 +276,7 @@ void TestPrioritizeEdgesRoundTrip(const fs::path& root, const SourceMesh& source
 	const auto pages = ReadAllPages(opened);
 	CHECK(pages.size() == artifacts.cacheBuildData.meshPageBlobs.size());
 	for (size_t index = 0; index < pages.size() && index < artifacts.cacheBuildData.meshPageBlobs.size(); ++index) {
-		CHECK(pages[index] == artifacts.cacheBuildData.meshPageBlobs[index]);
+		CHECK(clod_test::ClustersOnly(pages[index]) == clod_test::ClustersOnly(artifacts.cacheBuildData.meshPageBlobs[index]));
 	}
 
 	// The named streams account for every byte of a page, which the memory metrics rely on.
@@ -1000,7 +1001,7 @@ void TestClusterHostWord(const fs::path& root)
 		const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(metadataPath);
 		CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok && opened.foundSchemaVersion == org::clod::CLodCache::kSchemaVersion);
 		const auto pages = ReadAllPages(opened);
-		CHECK(pages == saved.artifacts->cacheBuildData.meshPageBlobs);
+		CHECK(std::ranges::equal(pages, saved.artifacts->cacheBuildData.meshPageBlobs, {}, clod_test::ClustersOnly, clod_test::ClustersOnly));
 		for (const auto& blob : pages) {
 			org::clod::CLodCache::TrianglePage page;
 			if (!org::clod::CLodCache::TrianglePage::Parse(blob, page)) {
@@ -1155,7 +1156,7 @@ void TestPagePackingLimits()
 	CHECK(throws([] { (void)CLodPackTriangleCountAndRefinedGroup(1u, 65535); }));
 	CHECK(throws([] { (void)CLodPackTriangleCountAndRefinedGroup(65536u, 0); }));
 	CHECK(throws([] { (void)CLodPackVertexCount(256u); }));
-	CHECK(throws([] { (void)CLodPackClusterCullMetadata(0u, 0u, 65536u); }));
+	CHECK(throws([] { (void)CLodPackClusterCullMetadata(0u, 0u, 2048u, 0u); }));
 }
 
 // Opacity micromap sidecars: what's written reads back, and a file for another material, another container, or with an
