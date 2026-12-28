@@ -1207,7 +1207,7 @@ void TestEntryLevels()
 	for (uint32_t i = 0; i < 2u; ++i) {
 		const CLodMeshAsset& mesh = *merged[members[i]];
 		std::string reason;
-		CHECK(LoadClusterLODMergeEmbeddedMesh(mesh.GetPrebuiltData(), embedded[i], &reason));
+		CHECK(LoadClusterLODMergeEmbeddedMesh(mesh.CacheSource(), embedded[i], &reason));
 		const ClusterLODMergePartInfo info = DescribeClusterLODMergePart(mesh, false);
 		CHECK(info.valid);
 		ClusterLODMergeItem& item = items[i];

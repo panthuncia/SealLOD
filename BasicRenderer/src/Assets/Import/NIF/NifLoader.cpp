@@ -790,7 +790,7 @@ fs::path AssetManifestPath()
 // 63: which copy of the NIF the payload was made from (ImportedAssetPayload::cacheSourceVersion), after the content hash.
 // 64: MaterialDescription::textureClampMode.
 // 65: the parts' CLod metadata names the pages of schema 88.
-constexpr std::uint32_t kPayloadCacheVersion = 65u;
+constexpr std::uint32_t kPayloadCacheVersion = 66u;
 
 enum class CachedSkeletonStorage : std::uint8_t
 {
@@ -2297,42 +2297,17 @@ bool ReadObjectReyesAtlasBakeData(
     return true;
 }
 
-void WritePrebuilt(BinaryWriter& writer, const org::clod::ClusterLODPrebuiltData& data)
+// A mesh's CLod part, by name: its geometry and hierarchy are in the CLod cache. And its skeleton, which the entry does not know.
+void WritePartReference(BinaryWriter& writer, const org::clod::ClusterLODCacheSource& source, const SkeletonArtifactReference& skeleton)
 {
-    writer.PodVector(data.groups);
-    writer.PodVector(data.segments);
-    writer.PodVector(data.segmentBounds);
-    writer.Pod(data.objectBoundingSphere);
-    writer.PodVector(data.groupChunks);
-    writer.PodVector(data.groupDiskLocators);
-    writer.PodVector(data.pageDiskLocators);
-    writer.PodVector(data.groupPageReferences);
-    writer.PodVector(data.groupPageReferenceOffsets);
-    writer.Pod(data.trianglePageCount);
-    writer.Pod(data.voxelPageBase);
-    writer.Pod(data.voxelPageCount);
-    writer.String(data.cacheSource.sourceIdentifier);
-    writer.String(data.cacheSource.primPath);
-    writer.String(data.cacheSource.subsetName);
-    writer.Pod(data.cacheSource.buildConfigHash);
-    writer.WString(data.cacheSource.containerFileName);
-    writer.PodVector(data.nodes);
-    writer.PodVector(data.nodeSkinningInfos);
-    writer.PodVector(data.nodeBoneIndices);
-    writer.Pod(data.nodeBoneLimit);
-    writer.PodVector(data.lodNodeRanges);
-    writer.PodVector(data.lodLevelRoots);
-    writer.PodVector(data.assemblyTransforms);
-    writer.PodVector(data.assemblyInstances);
-    writer.PodVector(data.assemblyBoneRemaps);
-    writer.PodVector(data.assemblyBoneRemapIndices);
-    writer.Pod(data.assemblySkeletonArtifact.id.digest);
-    writer.Pod(data.assemblySkeletonArtifact.schemaVersion);
-    writer.Pod(data.assemblySkeletonArtifact.jointCount);
-    writer.PodVector(data.partRecords);
-    writer.Pod(data.rootPartIndex);
-    writer.Pod(data.maxDepth);
-    writer.Pod(data.maxTraversalDepth);
+    writer.String(source.sourceIdentifier);
+    writer.String(source.primPath);
+    writer.String(source.subsetName);
+    writer.Pod(source.buildConfigHash);
+    writer.WString(source.containerFileName);
+    writer.Pod(skeleton.id.digest);
+    writer.Pod(skeleton.schemaVersion);
+    writer.Pod(skeleton.jointCount);
 }
 
 void WriteObjectReyesAtlasCacheIdentity(
@@ -2372,42 +2347,16 @@ bool ReadObjectReyesAtlasCacheIdentity(
 	return true;
 }
 
-bool ReadPrebuilt(BinaryReader& reader, org::clod::ClusterLODPrebuiltData& data)
+bool ReadPartReference(BinaryReader& reader, org::clod::ClusterLODCacheSource& source, SkeletonArtifactReference& skeleton)
 {
-    return reader.PodVector(data.groups) &&
-        reader.PodVector(data.segments) &&
-        reader.PodVector(data.segmentBounds) &&
-        reader.Pod(data.objectBoundingSphere) &&
-        reader.PodVector(data.groupChunks) &&
-        reader.PodVector(data.groupDiskLocators) &&
-        reader.PodVector(data.pageDiskLocators) &&
-        reader.PodVector(data.groupPageReferences) &&
-        reader.PodVector(data.groupPageReferenceOffsets) &&
-        reader.Pod(data.trianglePageCount) &&
-        reader.Pod(data.voxelPageBase) &&
-        reader.Pod(data.voxelPageCount) &&
-        reader.String(data.cacheSource.sourceIdentifier) &&
-        reader.String(data.cacheSource.primPath) &&
-        reader.String(data.cacheSource.subsetName) &&
-        reader.Pod(data.cacheSource.buildConfigHash) &&
-        reader.WString(data.cacheSource.containerFileName) &&
-        reader.PodVector(data.nodes) &&
-        reader.PodVector(data.nodeSkinningInfos) &&
-        reader.PodVector(data.nodeBoneIndices) &&
-        reader.Pod(data.nodeBoneLimit) &&
-        reader.PodVector(data.lodNodeRanges) &&
-        reader.PodVector(data.lodLevelRoots) &&
-        reader.PodVector(data.assemblyTransforms) &&
-        reader.PodVector(data.assemblyInstances) &&
-        reader.PodVector(data.assemblyBoneRemaps) &&
-        reader.PodVector(data.assemblyBoneRemapIndices) &&
-        reader.Pod(data.assemblySkeletonArtifact.id.digest) &&
-        reader.Pod(data.assemblySkeletonArtifact.schemaVersion) &&
-        reader.Pod(data.assemblySkeletonArtifact.jointCount) &&
-        reader.PodVector(data.partRecords) &&
-        reader.Pod(data.rootPartIndex) &&
-        reader.Pod(data.maxDepth) &&
-        reader.Pod(data.maxTraversalDepth);
+    return reader.String(source.sourceIdentifier) &&
+        reader.String(source.primPath) &&
+        reader.String(source.subsetName) &&
+        reader.Pod(source.buildConfigHash) &&
+        reader.WString(source.containerFileName) &&
+        reader.Pod(skeleton.id.digest) &&
+        reader.Pod(skeleton.schemaVersion) &&
+        reader.Pod(skeleton.jointCount);
 }
 
 bool PrebuiltContainsObjectReyesAtlasUvSet(
@@ -2553,12 +2502,13 @@ bool WritePayloadCache(
         }
         WriteMaterialDescription(writer, mesh->material->ToCacheDescription());
         WriteMaterialSource(writer, *mesh->material);
-        org::clod::ClusterLODPrebuiltData prebuiltData = mesh->GetClusterLODPrebuiltData();
-        if (prebuiltData.assemblySkeletonArtifact.Empty() && mesh->HasBaseSkin() &&
+        const org::clod::ClusterLODCacheSource& partSource = mesh->GetCLodCacheSource();
+        SkeletonArtifactReference skeletonReference = mesh->GetClusterLODPrebuiltData().assemblySkeletonArtifact;
+        if (skeletonReference.Empty() && mesh->HasBaseSkin() &&
             mesh->GetBaseSkin()->HasWindSimulationGroups()) {
             std::string artifactError;
             if (auto artifact = SaveWindSkeletonArtifact(*mesh->GetBaseSkin(), &artifactError)) {
-                prebuiltData.assemblySkeletonArtifact = *artifact;
+                skeletonReference = *artifact;
                 spdlog::info(
                     "NIF TREE metadata cache linked BRSKEL: game='{}' artifact={} joints={}.",
                     normalizedCacheKey,
@@ -2573,9 +2523,9 @@ bool WritePayloadCache(
             }
         }
         {
-            ZoneScopedN("NifLoader::WritePayloadCache::Mesh::WritePrebuilt");
+            ZoneScopedN("NifLoader::WritePayloadCache::Mesh::WritePartReference");
             writer.Pod(materialHash);
-            WritePrebuilt(writer, prebuiltData);
+            WritePartReference(writer, partSource, skeletonReference);
             WriteObjectReyesAtlasBakeData(writer, mesh->GetObjectReyesAtlasBakeData());
         }
         const auto& meshCB = mesh->GetGeometryInfo();
@@ -2592,7 +2542,7 @@ bool WritePayloadCache(
             for (const auto& matrix : inverseBinds) {
                 WriteMatrix(writer, matrix);
             }
-            const CachedSkeletonStorage skeletonStorage = !prebuiltData.assemblySkeletonArtifact.Empty()
+            const CachedSkeletonStorage skeletonStorage = !skeletonReference.Empty()
                 ? CachedSkeletonStorage::SharedArtifact
                 : (mesh->HasBaseSkin() ? CachedSkeletonStorage::Inline : CachedSkeletonStorage::None);
             writer.Pod(skeletonStorage);
@@ -2710,35 +2660,43 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
         BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh");
         MaterialDescription desc{};
         std::optional<org::materials::skyrim::ShaderInputs> skyrimShader;
-        org::clod::ClusterLODPrebuiltData prebuilt{};
+        org::clod::ClusterLODCacheSource partSource;
+        SkeletonArtifactReference skeletonArtifact;
         std::shared_ptr<const Mesh::ObjectReyesAtlasBakeData> atlasBakeData;
         std::uint64_t materialHash = 0;
         {
-            BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::ReadMaterialAndPrebuilt");
+            BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::ReadMaterialAndPart");
             if (!ReadMaterialDescription(reader, desc, textureSearchRoots, loadMaterialTextures) ||
                 !ReadMaterialSource(reader, skyrimShader, desc) ||
                 !reader.Pod(materialHash) ||
-                !ReadPrebuilt(reader, prebuilt) ||
+                !ReadPartReference(reader, partSource, skeletonArtifact) ||
                 !ReadObjectReyesAtlasBakeData(reader, atlasBakeData, textureSearchRoots, loadMaterialTextures)) {
                 return std::nullopt;
             }
         }
         const std::uint64_t expectedBuildConfigHash =
-            org::clod::CLodCache::ComputeBuildConfigHash(prebuilt.cacheSource.sourceIdentifier);
-        if (prebuilt.cacheSource.buildConfigHash != expectedBuildConfigHash) {
+            org::clod::CLodCache::ComputeBuildConfigHash(partSource.sourceIdentifier);
+        if (partSource.buildConfigHash != expectedBuildConfigHash) {
             spdlog::info(
                 "nif_asset_payload_cache: stale CLod build config for '{}' mesh={} cached=0x{:016X} expected=0x{:016X}",
                 normalizedCacheKey,
                 meshIndex,
-                prebuilt.cacheSource.buildConfigHash,
+                partSource.buildConfigHash,
                 expectedBuildConfigHash);
             return std::nullopt;
         }
-        // The payload has its own copy of the entry's metadata, so only this makes the import below build the entry again.
-        if (org::clod::CLodCache::IsMarkedDamaged(prebuilt.cacheSource)) {
-            spdlog::info("nif_asset_payload_cache: the CLod cache entry of '{}' mesh={} has a damaged page", normalizedCacheKey, meshIndex);
+        // Nothing for an entry that is gone, that another builder wrote or that has a damaged page: importing the asset again builds it.
+        std::optional<org::clod::ClusterLODPrebuiltData> part;
+        {
+            BT_ZONE_SCOPE("NifLoader::TryLoadPayloadCache::Mesh::LoadPart");
+            part = org::clod::CLodCache::TryLoadReferenced(partSource);
+        }
+        if (!part) {
+            spdlog::info("nif_asset_payload_cache: the CLod cache has no usable entry for '{}' mesh={}", normalizedCacheKey, meshIndex);
             return std::nullopt;
         }
+        org::clod::ClusterLODPrebuiltData& prebuilt = *part;
+        prebuilt.assemblySkeletonArtifact = skeletonArtifact;
 		if (desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 			const std::string uvIdentityMarker =
 				"#object_reyes_atlas_uv=" + std::to_string(desc.heightMap.uvSetIndex);
@@ -2763,7 +2721,6 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
             return std::nullopt;
         }
         ZoneText(desc.name.data(), desc.name.size());
-        const SkeletonArtifactReference skeletonArtifact = prebuilt.assemblySkeletonArtifact;
         std::uint32_t vertexFlags = 0;
         std::uint32_t vertexByteSize = 0;
         std::uint32_t skinningVertexByteSize = 0;
