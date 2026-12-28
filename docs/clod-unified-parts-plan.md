@@ -1234,6 +1234,15 @@ decodes it, `PagePool::GetPageAddress` makes it.
 a DirectStorage read to video memory, by an upload of that one word when the load is completed). A page map entry names a page only after that, so nobody
 reads a page without its owner. The build writes the content stamp. The random streaming test's model of the GPU accepts a page only with the right owner.
 
+**The comparison.** `ORGCLOD_SOURCE_GROUP_VALIDATION=1` compiles a check into the raster bucket histogram, which sees every visible cluster of every
+variant and phase, voxels and shadows too. It compares the page's owner, run, group, kind, joints, material slot and address with the group, segment,
+page map and part tables (`clodSourceGroupValidation.hlsli`), and logs the first disagreements and running totals. Normal kernels have none of it. Before
+any reader changed: 0 of 268 million clusters disagreed in Skyrim through jumps, a flight and rest, and 0 of 260 thousand for the voxel branch in the demo.
+
+- **Deviation: the visible cluster names its page and its place in the page, not its run.** The descriptor (voxel record) names the run, and nearly no
+  reader wants it. The 21 bits left over still carry the global group, for this comparison alone.
+- **It goes with the tables it reads** (stages 6 and 7), and the group bits with it.
+
 **Readers after culling: the checklist.** What each reads of today's tables, and what it reads instead.
 
 | Reader | Today | Instead |
