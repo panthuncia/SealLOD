@@ -108,8 +108,6 @@ public:
 	void SetCLodActiveBranches(uint32_t branches) noexcept { m_store->SetCLodActiveBranches(branches); }
 	uint32_t GetCLodActiveBranches() const noexcept { return m_store->GetCLodActiveBranches(); }
 	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const { return m_store->GetCLodStreamingDebugStats(); }
-	// False when the group isn't resident right now. Takes no lock that publication holds.
-	bool GetCLodRayTracingGroup(uint32_t groupGlobalIndex, org::clod::CLodRayTracingGroupLookup& out) const { return m_store->GetCLodRayTracingGroup(groupGlobalIndex, out); }
 	void ProcessCLodDiskStreamingIO() { m_store->ProcessCLodDiskStreamingIO(); }
 	// Drains groups that completed disk streaming since the last call.
 	void DrainCompletedCLodDiskStreamingGroups(std::vector<org::clod::CLodDiskStreamingCompletion>& outCompletions) { m_store->DrainCompletedCLodDiskStreamingGroups(outCompletions); }

@@ -93,7 +93,10 @@ public:
 	static uint32_t Uav(uint32_t buffer) { return 2u * buffer + 1u; }
 
 	// Structured buffer `index` of `words` zeroed words.
+	// strideWords 0: raw views.
 	void MakeWords(uint32_t index, uint32_t words, uint32_t strideWords = 1u) {
+		const bool raw = strideWords == 0u;
+		if (raw) strideWords = 1u;
 		Require(index < kMaxBuffers, "too many buffers");
 		m_buffers[index] = MakeBuffer(m_device, D3D12_HEAP_TYPE_DEFAULT, size_t{ words } * 4u, D3D12_RESOURCE_STATE_COMMON,
 			D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -105,13 +108,17 @@ public:
 		srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
 		srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 		srv.Buffer.NumElements = words / strideWords;
-		srv.Buffer.StructureByteStride = strideWords * 4u;
+		srv.Buffer.StructureByteStride = raw ? 0u : strideWords * 4u;
+		srv.Buffer.Flags = raw ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
+		srv.Format = raw ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_UNKNOWN;
 		m_device->CreateShaderResourceView(m_buffers[index].Get(), &srv, slot);
 		slot.ptr += step;
 		D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
 		uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
 		uav.Buffer.NumElements = words / strideWords;
-		uav.Buffer.StructureByteStride = strideWords * 4u;
+		uav.Buffer.StructureByteStride = raw ? 0u : strideWords * 4u;
+		uav.Buffer.Flags = raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+		uav.Format = raw ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_UNKNOWN;
 		m_device->CreateUnorderedAccessView(m_buffers[index].Get(), nullptr, &uav, slot);
 	}
 

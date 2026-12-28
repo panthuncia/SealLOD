@@ -491,9 +491,9 @@ remap that raster, shading and ray tracing also look up by transform.
 
 ### 5.4 Ray tracing
 
-- CLAS entries are keyed by **page and run**, and validated by the page's content stamp. The placement signature goes.
+- CLAS entries are keyed by **page and the group's number in the part** (its runs there), and validated by the page's content stamp. The placement signature goes.
 - A direct table over every possible run would take about 126 MiB. Use a small hash of entries, rebuilt each frame as the BLAS cache does.
-- Micromaps are keyed by part identity, group and material, so they survive a page moving.
+- Micromaps are keyed by part, group, content stamp and material, so they survive a page moving.
 - Hit shading finds everything in the page header and the portal's transform. Pages must stay until the frames that trace them are
   done, as now.
 - Voxel geometry cannot be traced. A link carries a flag saying whether every part it leads to has
@@ -1223,8 +1223,9 @@ decodes it, `PagePool::GetPageAddress` makes it.
 - **Growth.** A new buffer is made when no buffer has room for a slab. Nothing moves, nothing waits: no page names the new buffer until its
   slab is in the pool, and its descriptor was reserved at the start.
 - **Buffer sizes: 256, 512, 1024, 1024 MiB,** not 4 of 1 GiB. What a buffer has left over is video memory nobody else can use. With 1 GiB
-  after the first, the saved view had 2304 MiB of buffers for 1420 to 1555 MiB of slabs; now 1792. If the driver's budget has less room than
-  a buffer needs, the buffer is halved, down to 128 MiB. `ORGCLOD_PAGE_POOL_MIB` above the default asks for 1 GiB buffers.
+  after the first, the saved view had 2304 MiB of buffers for 1420 to 1555 MiB of slabs; now 1792. A buffer is
+  halved only when there is no memory for it. It used to be halved when the driver's budget had less room, which happened for a moment
+  during one of 18 loads: the four buffers came to 1024 MiB in all, and streaming was stuck for the session. `ORGCLOD_PAGE_POOL_MIB` above the default asks for 1 GiB buffers.
 - **Consequence for the cap.** Streaming and pinned slabs share 2816 MiB. With 732 MiB pinned, streaming stops at 2084 MiB, not 2304.
 - **A trap for every reader:** a pool buffer has more bits than 32 bits can count. The UV readers added the page's offset up in bits, which
   wrapped past 512 MiB and gave wrong UVs in pages there. They now take the byte base apart from the bit offset.
@@ -1243,7 +1244,7 @@ any reader changed: 0 of 268 million clusters disagreed in Skyrim through jumps,
   reader wants it. The 21 bits left over still carry the global group, for this comparison alone.
 - **It goes with the tables it reads** (stages 6 and 7), and the group bits with it.
 
-**The readers (step 3, done except ray tracing).** A cluster's page header gives its part's flags, joints, material slots and vertex layout. Its
+**The readers (step 3, done).** A cluster's page header gives its part's flags, joints, material slots and vertex layout. Its
 descriptor names the run, and the run the group.
 
 - **What the page cannot say is one row per placement of a part under a root,** `CLod::AssemblyPlacements`: where its material slots begin in the
@@ -1252,7 +1253,7 @@ descriptor names the run, and the run the group.
   skinned in raster. Both now skin it. No content here has such a root, so this is not tested.
 - **The audit** (`CLodPartAccessAudit`) fails if a shader after culling looks a cluster up through its group. Its exceptions are named in the script.
 
-**Readers after culling: the checklist.** What each read of the tables, and what it reads instead. The rows for ray tracing are open.
+**Readers after culling: the checklist.** What each read of the tables, and what it reads instead.
 
 | Reader | Before | Instead |
 |---|---|---|
@@ -1263,9 +1264,24 @@ descriptor names the run, and the run the group.
 | Shadows (`virtualShadowBlockExpansion`, shadow raster) | group and metadata for the material slot | page header |
 | Wind skin cache (`dynamicWindSkinCache`) | group | page header |
 | Dicing in the work graph (`workGraphCulling`) | group | page header |
-| Ray tracing: CLAS cache, groups, scene build, micromaps | group rows, page map, segments, metadata | page address and content stamp; part, run group and material for micromaps |
+| Ray tracing: CLAS cache, groups, scene build, micromaps | group rows, page map, segments, metadata | page address, group within the part and content stamp; part, group, content stamp and material for micromaps |
 | Ray hits (`clodFetchPathHit`, `rayTracedVisibility`; hosts' `pathTrace`, `rayTracedReflections`, `rayTracedSubsurface`) | group and metadata | page header |
 | C++ passes that declare those tables only for the readers above | 17 files | their declarations go with the last reader in each |
+
+**Ray tracing (step 4, done).** The CLAS cache finds a cluster's CLAS by its page's address and its group's number in the part, and uses it only while
+the page has the content stamp it was built from. `docs/clod_raytracing.md` (SARP) describes the passes.
+
+- **Deviation: the key is not the page's run but the run's group in that page.** A run is split by material slot too, so in Skyrim it has 2.5 clusters on
+  average, and a group 26. Keyed by runs, 65,037 of them used up the 65,536 chunks of 32 CLAS IDs, and the cache never settled (40,646 clusters
+  without CLAS every frame). A group's runs are next to each other in a page, and a CLAS doesn't care about the material slot.
+- **A table of the frame's runs replaces the rows by global group.** 256k rows of 32 bytes, made anew each frame, last frame's kept. It does not grow with
+  the scene. Which of two runs gets a row both want is up to timing, so their build order can swap.
+- **Micromaps are named by part number, group, content stamp and material.** They survive a page that moves. A part that takes a freed number
+  gets nothing of the other's, as the stamp differs.
+- **Hits** read the page and the cluster's place in it from the CLAS info, then the page header and the placement. The info has the stamp only in the comparison.
+- **The comparison** covers the CLAS as well: whether the page of each listed cluster's CLAS still has the stamp it was built from, and is the listed page.
+
+**Wind caches** need no stamp: the bounds are per frame, and the skin cache is cleared for every pass.
 
 ### Content
 

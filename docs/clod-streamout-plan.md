@@ -64,12 +64,12 @@ several bytes in all.
 
 | Memory | Size | Given back today? |
 |---|---|---|
-| General slabs | 16 MiB each, at most 2.25 GiB (`ORGCLOD_PAGE_POOL_MIB` changes it); one per page size, 4 to 256 KiB, at the start | Pages: yes, by eviction. Slabs: never; a drained slab can only change page size (`ConvertGeneralSlab`) |
+| General slabs | 16 MiB each, at most 2.25 GiB (`ORGCLOD_PAGE_POOL_MIB` changes it), regions of at most 4 pool buffers that hold 2816 MiB with the pinned slabs; one per page size, 4 to 256 KiB, at the start | Pages: yes, by eviction. Slabs: never; a drained slab can only change page size (`ConvertGeneralSlab`) |
 | Pinned slabs | 4 MiB each, one page size per slab, **no cap** | Pages: only when no active template or instance uses the mesh. Slabs: never |
 | Page table | one entry per page | Never shrinks |
 
-A slab's descriptor index is stored in page-map entries, visible clusters and CLAS hit information. Ray tracing keeps a table of
-slab addresses and assumes "slabs are only ever added" (RT `CLodRayTracingSystem.cpp:896`).
+A page's 20-bit address (pool buffer and offset) is stored in page-map entries, visible clusters and CLAS hit information. The pool's
+buffers are only ever added.
 
 ### 2.3 CPU state
 
@@ -85,10 +85,10 @@ slab addresses and assumes "slabs are only ever added" (RT `CLodRayTracingSystem
 
 | Memory | Keyed by | On a mesh that leaves |
 |---|---|---|
-| CLAS group state, 16 B per group index (32 MiB at the limit) | group index | Entry stays until pool pressure evicts it |
-| CLAS pages (about 1.9 GiB in that run, with the transient arenas) | group, plus a signature of the group's page placements | Same |
+| Table of the frame's runs, two of 8 MiB | page address and the group's number in its part | Made anew every frame |
+| CLAS pages (about 1.9 GiB in that run, with the transient arenas) | page address and the group's number in its part, with the page's content stamp | Entry stays until pool pressure evicts it |
 | BLAS cache, 256 MiB | selected clusters, plus CLAS addresses and build frame | Ages out; refuses entries whose CLAS changed |
-| Opacity micromaps: GPU table, `m_ommKnown`, `m_ommRetries`, open files | group index plus material identity | Kept; `m_ommKnown` also remembers "this group has none" permanently |
+| Opacity micromaps: GPU table, `m_ommKnown`, `m_ommRetries`, open files | part number, group, content stamp and material identity | Kept; `m_ommKnown` also remembers "this group has none" permanently |
 
 These pools have a fixed size and recycle themselves, so they do not leak. **Their risk is reuse of a group index**; see section 6.
 
@@ -232,18 +232,15 @@ condition it waits for. On shutdown or `FullReset` all retirements complete at o
 |---|---|---|
 | Group index | late feedback | step 5's readback wait, and the retiring check |
 | Group index | disk completion, looked up by index | step 5; **also** put the asset id in the request and compare it in `PrepareCompletedResult` |
-| Group index | CLAS group state | see below |
 | Group index | micromap entries and `m_ommKnown` | explicit release for the range (new `ForgetGroups(first, count)`) |
 | Groups base | page keys from `MakeCLodMeshPageKey(groupsBase, page)` | purged in step 6; assert that none remains |
 | Page-map slot | voxel clusters in frames in flight | step 7's frame wait |
 | Template row | draw records in frames in flight, `BrMeshStreams` map | wait for frames, erase the host entry; today `ReleaseTemplateRow` frees at once |
 | Metadata row | page-map owner fields, RT per-mesh arrays | page map cleared in step 4; RT arrays are rebuilt each frame |
 
-**The CLAS case is a real fault once ranges are reused.** A cached CLAS is accepted when the group's page placements (slab and
-offset) match. If a new mesh gets the same group index and its pages land in the same places, the old geometry is accepted as
-current. The owner is not part of the test. Mix the low bits of the mesh identity from the metadata row into the signature. That
-covers it without clearing GPU state, and the old entries then age out. BLAS entries follow, because their validity covers CLAS
-addresses and build frames.
+**The CLAS case is closed** (stage 5 of the unified parts plan). A cached CLAS is accepted only while the page at its address has the content
+stamp it was built from, so a reused group index or page place cannot bring back other geometry. Micromaps have the stamp in their name too.
+BLAS entries follow, because their validity covers CLAS addresses and build frames.
 
 **Generations.** The asset id serves on the CPU. On the GPU no generation field is needed in clusters or requests, because step 5
 and step 7 wait out every reader. In debug builds, keep a per-group 8-bit generation in the streaming arrays and check it on every

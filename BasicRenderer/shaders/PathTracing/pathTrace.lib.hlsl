@@ -1486,15 +1486,17 @@ void PathTraceWatchProgramHit(PathTracePayload payload, PathBsdfContext context,
         // How the hit found its material, in the fields CLodPixelPick reports for raster (CLOD_RT_WATCH_PICKED_HIT).
         const uint draw = CLodVisibleClusterInstanceID(g_clodRtPackedCluster);
         const uint transformIndex = g_clodRtHitTransformIndex;
-        const uint group = CLodVisibleClusterGroupID(g_clodRtPackedCluster);
         const uint meshlet = CLodVisibleClusterLocalMeshletIndex(g_clodRtPackedCluster);
         const ClodMeshTemplate meshTemplate = ClodLoadMeshTemplateForDraw(draw);
         const uint slab = CLodVisibleClusterPageSlabDescriptorIndex(g_clodRtPackedCluster);
         const uint pageOffset = CLodVisibleClusterPageSlabByteOffset(g_clodRtPackedCluster);
-        const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, LoadPageHeader(slab, pageOffset).descriptorOffset, meshlet);
-        const uint partSlots = CLodLoadPartPageHeader(slab, pageOffset).materialSlotCount > 1u ? 1u : 0u;
-        PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, 0u, DispatchRaysIndex().xy, ids, hit.materialRow, uint3(draw, transformIndex, group),
-            uint3(meshlet, CLodAssemblyMaterialBase(transformIndex), descriptorWord | (partSlots << 31u)),
+        const uint descriptorOffset = LoadPageHeader(slab, pageOffset).descriptorOffset;
+        const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, descriptorOffset, meshlet);
+        const CLodPartPageHeader part = CLodLoadPartPageHeader(slab, pageOffset);
+        const uint partSlots = part.materialSlotCount > 1u ? 1u : 0u;
+        const uint group = CLodLoadPageRun(slab, pageOffset, part.runsOffset, LoadMeshletDescriptor(slab, pageOffset, descriptorOffset, meshlet).run).group;
+        PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, 0u, DispatchRaysIndex().xy, ids, hit.materialRow, uint3(draw, transformIndex, part.owner),
+            uint3(meshlet | (group << CLOD_RT_WATCH_PICKED_GROUP_SHIFT), CLodAssemblyMaterialBase(transformIndex), descriptorWord | (partSlots << 31u)),
             uint3(hit.materialSlot, meshTemplate.materialSlotBase, meshTemplate.materialSlotCount));
         // Then the material data rows of the draw's first palette entries, for comparing with raster's record.
         uint palette[14];
@@ -1529,7 +1531,7 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
             const CLodRtClasInfo info = clasInfo[ClusterID()];
             PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, 0u, DispatchRaysIndex().xy,
                 uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), hit.materialRow,
-                uint3(CLodPageDescriptorIndex(info.pageAddress), CLodPageByteOffset(info.pageAddress) >> CLOD_PAGE_ADDRESS_OFFSET_SHIFT, info.localMeshlet), uint3(info.groupLocalIndex, asuint(t), 0u), asuint(position));
+                uint3(CLodPageDescriptorIndex(info.pageAddress), CLodPageByteOffset(info.pageAddress) >> CLOD_PAGE_ADDRESS_OFFSET_SHIFT, info.localMeshlet), uint3(info.flags, asuint(t), 0u), asuint(position));
         }
         return;
     }

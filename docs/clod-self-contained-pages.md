@@ -93,7 +93,7 @@ Neither study considered moving the hierarchy into pages.
 | Material slot per cluster, voxel clusters, vertices | shading, raster | no | in pages | already there |
 | Material palettes, template rows, displacement rows | shading, culling | yes | host rows | **global**: they name host materials, and differ between users of one mesh |
 | Group residency bits, touched bits | traversal | yes | a bit per group | per page: a non-zero directory entry, and a touched bit per pool page |
-| CLAS group state, 16 B; micromap table | ray tracing | yes | fixed at limits | **global**, rekeyed by page |
+| CLAS run table (keyed by page since stage 5 of the unified parts plan); micromap table | ray tracing | yes | fixed at limits | **global**, rekeyed by page |
 | Draw transforms, skinning slots, bone matrices | all | yes | instance data | **global**: not mesh data |
 
 **Smallest global footprint per mesh: about 64 B** (estimate): root page id and generation, coarse-cut sphere and its two errors,

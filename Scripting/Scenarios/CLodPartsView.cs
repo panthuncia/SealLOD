@@ -2,6 +2,7 @@
 //   BasicRenderer.exe --script scenarios/CLodPartsView.cs
 // CLOD_VIEW_MODEL is the model file (a sphere by default). CLOD_VIEW_SIDE=n (1) places n x n copies, CLOD_VIEW_SPACING=m (10) metres apart.
 // CLOD_VIEW_CAMERA=ex,ey,ez,tx,ty,tz is the eye and the target (default: over the near edge, looking across the field).
+// CLOD_VIEW_PATH_TRACED=1 path traces it.
 
 [Scenario("clod-parts-view", TimeoutSeconds = 0, Description = "A still field of copies of one model.")]
 public sealed class CLodPartsView : Scenario
@@ -14,6 +15,7 @@ public sealed class CLodPartsView : Scenario
         var model = Text("CLOD_VIEW_MODEL") ?? "assets/sphere.glb";
         int side = int.Parse(Text("CLOD_VIEW_SIDE") ?? "1");
         double spacing = Number(Text("CLOD_VIEW_SPACING") ?? "10");
+        ctx.Settings["enablePathTracing"] = Text("CLOD_VIEW_PATH_TRACED") == "1";
         ctx.Scene.DirectionalLight(direction: (-0.4, -1.0, -0.3), intensity: 6f);
 
         double half = (side - 1) * spacing / 2;
