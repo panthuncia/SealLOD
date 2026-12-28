@@ -1529,7 +1529,7 @@ void PATH_TRACE_PROGRAM_EXPORT(inout PathTracePayload payload, BuiltInTriangleIn
             const CLodRtClasInfo info = clasInfo[ClusterID()];
             PathWatchRecord(CLOD_RT_WATCH_RESOLVE_FAILED, payload.bounce, 0u, DispatchRaysIndex().xy,
                 uint4(InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex()), hit.materialRow,
-                uint3(info.slabDescriptor, info.pageOffsetUnits, info.localMeshlet), uint3(info.groupLocalIndex, asuint(t), 0u), asuint(position));
+                uint3(CLodPageDescriptorIndex(info.pageAddress), CLodPageByteOffset(info.pageAddress) >> CLOD_PAGE_ADDRESS_OFFSET_SHIFT, info.localMeshlet), uint3(info.groupLocalIndex, asuint(t), 0u), asuint(position));
         }
         return;
     }

@@ -43,7 +43,6 @@ namespace br::render {
 	X(org::clod::res::LinkTargets, Builtin::CLod::LinkTargets) \
 	X(org::clod::res::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemaps) \
 	X(org::clod::res::AssemblyBoneRemapIndices, Builtin::CLod::AssemblyBoneRemapIndices) \
-	X(org::clod::res::PageTable, Builtin::CLod::PageTable) \
 	X(org::clod::res::LevelInfos, std::string_view{ "Builtin::CLod::LevelInfos" }) \
 	X(org::clod::res::StreamingLoadCounter, Builtin::CLod::StreamingLoadCounter) \
 	X(org::clod::res::StreamingLoadRequestKeys, Builtin::CLod::StreamingLoadRequestKeys) \

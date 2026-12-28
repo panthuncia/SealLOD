@@ -40,15 +40,15 @@ namespace {
 			Set(c.a, i == 0 ? 0.0 : i == 1 ? 3.4028235e38 : i == 2 ? 1.0 : rng.Log(1e-6, 1e6));
 			cases.push_back(c);
 		}
-		const std::array<uint32_t, 7> limits = { 1u << 10, 1u << 22, 1u << 14, 1u << 21, 1u << 20, 1u << 14, 22u };
+		const std::array<uint32_t, 6> limits = { 1u << 10, 1u << 22, 1u << 14, 1u << 21, 1u << 20, 22u };
 		for (uint32_t i = 0; i < 8192 * report.scale; ++i) {
-			std::array<float, 7> v;
-			for (size_t k = 0; k < 7; ++k) {
+			std::array<float, 6> v;
+			for (size_t k = 0; k < 6; ++k) {
 				v[k] = float(rng.Below(4) == 0 ? limits[k] - 1 : rng.Below(limits[k])); // Below 2^24: exact as floats.
 			}
 			Case c = Op(5);
 			Set(c.a, v[0], v[1], v[2], v[3]);
-			Set(c.b, v[4], v[5], v[6]);
+			Set(c.b, v[4], v[5]);
 			cases.push_back(c);
 		}
 		ClodKernel().Echo(report);
@@ -73,14 +73,14 @@ namespace {
 			}
 		}
 		for (size_t i = keys; i < cases.size(); ++i) {
-			const float want[7] = { cases[i].a[0], cases[i].a[1], cases[i].a[2], cases[i].a[3], cases[i].b[0], cases[i].b[1], cases[i].b[2] };
-			for (int k = 0; k < 7; ++k) {
-				if (results[i].U(k) != uint32_t(want[k])) {
-					report.Bug("cluster-record", "field %d: expected %u, got %u", k, uint32_t(want[k]), results[i].U(k));
+			// The view, the draw, the cluster in its page, the group, the page's address with its buffer and 4 KiB step, the clip.
+			const uint32_t page = uint32_t(cases[i].b[0]);
+			const uint32_t want[8] = { uint32_t(cases[i].a[0]), uint32_t(cases[i].a[1]), uint32_t(cases[i].a[2]), uint32_t(cases[i].a[3]), page, page >> 18,
+				page & 0x3FFFF, uint32_t(cases[i].b[1]) }; // A voxel cluster's mark is bit 31 of the last.
+			for (int k = 0; k < 8; ++k) {
+				if (results[i].U(k) != want[k]) {
+					report.Bug("cluster-record", "field %d: expected %u, got %u", k, want[k], results[i].U(k));
 				}
-			}
-			if (results[i].U(7) != 0) {
-				report.Bug("cluster-record", "case %zu is marked as a voxel cluster", i);
 			}
 		}
 	}

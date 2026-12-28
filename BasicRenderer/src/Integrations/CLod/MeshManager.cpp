@@ -112,7 +112,6 @@ MeshManager::MeshManager() {
 	addStoreResource(org::clod::res::GroupPageMap);
 	addStoreResource(org::clod::res::AssemblyMaterialBases);
 	addStoreResource(org::clod::res::LinkTargets);
-	addStoreResource(org::clod::res::PageTable);
 	// Slab buffers are registered dynamically as they're allocated.
 	// The PagePoolSlabBase descriptor is resolved per-pass from the first slab.
 }

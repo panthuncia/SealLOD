@@ -11,8 +11,10 @@ if(WIN32)
         "${_regression_vsm6_stage}/ORGModuleServices/Modules/orgDispatch.hlsli" COPYONLY)
     configure_file("${_regression_vsm6_br}/Plugins/VirtualShadows/shaders/vsmClipmap.hlsli"
         "${_regression_vsm6_stage}/VsmShaders/vsmClipmap.hlsli" COPYONLY)
-    configure_file("${_regression_vsm6_shaders}/include/visibleClusterPacking.hlsli"
-        "${_regression_vsm6_stage}/CLodShaders/include/visibleClusterPacking.hlsli" COPYONLY)
+    foreach(_header IN ITEMS visibleClusterPacking clodPageAddress clodSceneTypes)
+        configure_file("${_regression_vsm6_shaders}/include/${_header}.hlsli"
+        "${_regression_vsm6_stage}/CLodShaders/include/${_header}.hlsli" COPYONLY)
+    endforeach()
 
     function(_regression_vsm6_test name source)
         set(_target "Regression_vsm6_${name}")

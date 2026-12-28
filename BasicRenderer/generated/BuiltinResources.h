@@ -23,7 +23,6 @@ struct Builtin {
     inline static constexpr std::string_view Nodes = "Builtin::CLod::Nodes";
     inline static constexpr std::string_view Offsets = "Builtin::CLod::Offsets";
     inline static constexpr std::string_view PagePoolSlabBase = "Builtin::CLod::PagePoolSlabBase";
-    inline static constexpr std::string_view PageTable = "Builtin::CLod::PageTable";
     inline static constexpr std::string_view Segments = "Builtin::CLod::Segments";
     inline static constexpr std::string_view StreamingActiveGroupsBits = "Builtin::CLod::StreamingActiveGroupsBits";
     inline static constexpr std::string_view StreamingEvictionExemptBits = "Builtin::CLod::StreamingEvictionExemptBits";

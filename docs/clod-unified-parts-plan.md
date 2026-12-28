@@ -529,6 +529,7 @@ left open.
 | 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
 | 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading is about 1 s faster than before the stage, after a follow-up; pass times are the same. Results below |
+| 5 | **In progress.** Page addresses and the large pool buffers are in. Results below |
 
 #### Stage 0 results
 
@@ -1209,6 +1210,40 @@ the terrain again, because the stage changed files that the builder fingerprint 
   is 56% larger, and for a moment after a jump mountains and ruins show large flat pieces that one level does not show.
 - **Before it can be the default:** `SarpStaticExtension::CollectGroupHold` keeps a group with a height atlas variant by one cell only, so the tiles of a root's other cells are not registered (from reading the code). A root that reaches
   out of the radius probably draws objects where LOD blocks are drawn too; not looked at.
+
+#### Stage 5 results
+
+**In progress (2026-12-28).** Stage 5 makes everything after culling find a cluster by page and run.
+
+**The pool (step 1, done).** At most 4 buffers with descriptors next to each other; today's slabs are regions in them. A page's address is
+20 bits: 2 of buffer, 18 of offset in 4 KiB steps. The first 64 KiB of buffer 0 stay empty, so 0 is "no page". `clodPageAddress.hlsli`
+decodes it, `PagePool::GetPageAddress` makes it.
+
+- **Pinned pages** use the same buffers and the same address. Their 4 MiB slabs are placed after or between the streaming slabs, and go in stage 8.
+- **Growth.** A new buffer is made when no buffer has room for a slab. Nothing moves, nothing waits: no page names the new buffer until its
+  slab is in the pool, and its descriptor was reserved at the start.
+- **Buffer sizes: 256, 512, 1024, 1024 MiB,** not 4 of 1 GiB. What a buffer has left over is video memory nobody else can use. With 1 GiB
+  after the first, the saved view had 2304 MiB of buffers for 1420 to 1555 MiB of slabs; now 1792. If the driver's budget has less room than
+  a buffer needs, the buffer is halved, down to 128 MiB. `ORGCLOD_PAGE_POOL_MIB` above the default asks for 1 GiB buffers.
+- **Consequence for the cap.** Streaming and pinned slabs share 2816 MiB. With 732 MiB pinned, streaming stops at 2084 MiB, not 2304.
+- **A trap for every reader:** a pool buffer has more bits than 32 bits can count. The UV readers added the page's offset up in bits, which
+  wrapped past 512 MiB and gave wrong UVs in pages there. They now take the byte base apart from the bit offset.
+- The GPU page table was read by nobody and is gone.
+
+**Readers after culling: the checklist.** What each reads of today's tables, and what it reads instead.
+
+| Reader | Today | Instead |
+|---|---|---|
+| Hardware and software raster (`clodRasterCluster`, `clodResolveMeshlet`, `clodDrawMesh`) | group and mesh metadata for the material slot and skinning | material slot and flags of the page header and descriptor |
+| Voxel raster (`voxelSoftwareRaster`) | segment, page map (in the build of its work list); metadata for the bone remap | page address; bone remap by placement |
+| Material resolve (`clodFetch`, `clodFetchVoxel`, `clodMaterialPalette`; hosts' `materials_program_pixel`, `canonicalSurfaceDebug`) | group's part for slots, metadata for the bone remap and geometry group | page header, placement |
+| Reyes (`reyesClassify`, `reyesSeedPatches`, `reyesSplit`, `reyesBuildRasterWork`, `reyesPatchRaster`, `reyesPatchVirtualShadowRaster`) | metadata through the material slot | page header |
+| Shadows (`virtualShadowBlockExpansion`, shadow raster) | group and metadata for the material slot | page header |
+| Wind skin cache (`dynamicWindSkinCache`) | group | page header |
+| Dicing in the work graph (`workGraphCulling`) | group | page header |
+| Ray tracing: CLAS cache, groups, scene build, micromaps | group rows, page map, segments, metadata | page address and content stamp; part, run group and material for micromaps |
+| Ray hits (`clodFetchPathHit`, `rayTracedVisibility`; hosts' `pathTrace`, `rayTracedReflections`, `rayTracedSubsurface`) | group and metadata | page header |
+| C++ passes that declare those tables only for the readers above | 17 files | their declarations go with the last reader in each |
 
 ### Content
 
