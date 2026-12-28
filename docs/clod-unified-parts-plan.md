@@ -513,6 +513,7 @@ left open.
 | 1 | **Done 2026-12-27. ORG-ClusterLOD `d1388d7`.** Glossary, one accessor header, one C++ view, a GPU group struct, culling headers. Compiled shaders read the same buffers the same number of times; images, counters and pass times unchanged. Results below |
 | 2 | **Done 2026-12-27. ORG-ClusterLOD `bc86c52`.** Merged nodes and assemblies are ordinary groups, with one rule for hiding, drawing and entering. Roots no longer pin their parts. Settled images match. Settling after a jump reads about twice as much and takes about 0.15 s longer. Results below |
 | 2b | **Done 2026-12-27. ORG-ClusterLOD `cc5e8ee`.** Terrain is built in chunks of 4 x 4 cells with a merged part above them. All worlds build in 100 s instead of 286 s, in 6.6 GiB instead of 49.8 GiB. No cracks, images match, load and pass times unchanged. Results below |
+| 2c | **Done 2026-12-27. ORG-ClusterLOD `0a27095`.** No opening: a merged cluster refines into one member by the ordinary test, and only roots are pinned. A 20 s flight reads a third of what it did (314 MiB), because the pool may grow before it evicts and has small pages. Jumps settle as before. Culling is 4% slower. The second merge level stays off. Results below |
 
 #### Stage 0 results
 
@@ -741,6 +742,69 @@ means stage 2's 2.9% there is within what single launches show.
   grid for all parts, anchored at zero with a power-of-two step, and not relative to each part's bounds.
 - Border vertices are the cost that is left: the merged part keeps about 746,000 for Tamriel, against about 360,000 if nodes grouped neighbours by shared border.
 - Overlap was judged offline only. Live runs covered Tamriel; other worlds were only built. Grass, wind, runtime virtual textures and interiors had no runs of their own.
+
+#### Stage 2c results
+
+**What changed.**
+- **No opening.** A merge node's clusters are built per member set, normally one child node or one part. A cluster hides when the group it refines into is wanted and
+  resident, or, for a part behind a portal, when the part's groups at the entry level are. The portal tests the same groups, so both agree bit for bit. Everything missing is
+  asked for by an ordinary page request.
+- **Deleted:** opening of merged groups and the queue for top portals, page-less groups that hold clusters and portals, dependencies between parts in streaming, eviction because
+  another part's page went, parked waits, and the map with one parent for each group. Streaming is 280 lines shorter.
+- **All parents.** A group can have several coarser groups. Streaming waited for one of them; it now waits for all and keeps them all. Only large meshes have such groups: 2 of 41,643
+  in ordinary meshes, none in merged regions, 4,293 of 30,881 in terrain. On a grid of 448 x 448 quads the old rule left 2,309 open edges over 60 cuts, the new one none. It costs no
+  reads and no time.
+- **Pool.** Pages of 4 and 8 KiB, slabs of 16 MiB, and the pool grows to its limit before it evicts. New counters tell what was read again after eviction.
+
+**Traffic.** 71% of what the flight read were pages evicted a second or more after their last use, while the pool still had room to grow. So reads while moving did come back down, and
+the price is memory: the streaming pool grows to 2.1 GiB inside its unchanged limit of 2.25 GiB.
+
+| Skyrim, raster, full moves run | 2b | 2c |
+|---|---:|---:|
+| Load | 13.2 s | 13.4 s |
+| Pinned slabs; pinned pages in use | 676 MiB | 680; 666 MiB |
+| Four jumps settle in | 0.25, 0.52, 0.39, 0.16 s | 0.20, 0.27, 0.50, 0.15 s |
+| Four jumps read (old counter) | 157, 326, 281, 37 MiB | 72, 188, 148, 39 MiB |
+| 20 s flight (old counter; real reads; of which read again) | 951 MiB; not counted | 597; 314; 214 MiB |
+
+The quick run starts with a cold pool, so its first jump reads 847 MiB and takes 1.2 s, the same in the step 2 build. Compare quick runs with quick runs only.
+
+**A full pool thrashes.** Held to 896 MiB, the flight reads 2,451 MiB, 2,225 of them again; before links by member it was 2,076 and 1,861. Pages read for the first time are always about 220 MiB; what is read again
+falls steadily with the size of the pool: 2,225, 1,015, 652 and 7 MiB at 896, 1,280, 1,664 and 2,304 MiB. A view at rest fits even in the smallest (every jump settles in 0.2 to 1.5 s), and eviction takes
+only pages unused for at least 16 ticks. So what one moment wants does fit, and what a turn of the camera wants does not. 64% of the smallest pool's repeats come within 10 s of the
+eviction, so a policy that looks further ahead might save some; that was not tried, as stage 6 rewrites eviction. Why it is 18% more than before was not isolated.
+
+**Culling** (three launches a side, same evening): pass 1 0.952 against 0.906 ms, pass 2 0.287 against 0.283. That is 4% over both, or 0.05 ms, and more than the 2% asked for; launches of one side
+spread by 6%. The extra time is in leaf traversal: 6% more leaves and a test for each link. Joined leaves hold at most eight segments, a cluster tests its target without noting its use, and the level of
+detail is tested once for each leaf; without these pass 1 was about 14% slower. Raster and material times are unchanged. Merged clusters: 869,498 before, 904,758 after (+4%).
+
+**Pictures.** At the saved view no pixel is newly open. All 11 poses at rest match 2b, and nothing is missing just after a jump. The Soul Cairn, the first world other than Tamriel to run with terrain chunks,
+has no holes, still or moving, and its shadows look right. The path traced view matches 2b. The USD trees (voxel branch, virtual
+shadow maps) differ from stage 2 by no more than two launches do, at the same pass times.
+
+**Second merge level** (`SARP_MERGE_SECOND_LEVEL=8`: 821 roots instead of 6,498 top nodes) stays **off**:
+
+| | One level | Two levels |
+|---|---:|---:|
+| Pinned slabs | 680 MiB | **220 MiB** |
+| Load, quick runs | 12.5 to 13.5 s | 10.9 to 12.2 s |
+| Flight, quick run: reads with the usual pool; with the same memory in all | 226 MiB | 725; 249 MiB |
+| First jump, cold | 1.2 to 1.3 s | 1.9 s |
+| Culling, both passes | 1.24 ms | 1.34 ms |
+| Path tracing | 13.7 to 16.9 ms | 12.9 to 13.1 ms |
+| Tiles that differ from one level 0.7 s after a jump; at rest | | 5.7%; 0% |
+
+- **It leaves objects out at ordinary radii.** A root of eight regions is placed with its first region's cell. By the cell positions in Tamriel, about 26 of the 104 cells within radius 5 would have no merged objects, because
+  their root's cell is outside, and 81 of 1,159 within radius 20. Only radius 100, which the measurements use, hides this.
+- **Its stand-in is shown.** For most of a second after a jump, nearby rocks and ruins are a few large shards. One root's base has to stand for eight cells.
+- To make it the default: load a root when any of its cells is near (as the adaptive regions' own recipes do), and pin or read ahead one level below the base. The 460 MiB are worth that work, and stage 9 needs
+  the same.
+
+**For the next stages:**
+- Pinned memory did not fall. Portal parts had left it in stage 2 already, and what is left are the bases of 6,498 merged top nodes, terrain, trees and LOD blocks. The pool's limit does not count pinned slabs, so
+  memory freed there has to be added to `ORGCLOD_PAGE_POOL_MIB`.
+- Member sets with several targets stay for locked terrain borders and voxels, and are tested (`MergeHierarchyTests`, `pclod_streaming_random`).
+- `ORGCLOD_STREAMING_VALIDATE=1` checks every parent. It found that the first version of the all-parents change evicted coarser groups without their finer ones.
 
 ### Content
 
