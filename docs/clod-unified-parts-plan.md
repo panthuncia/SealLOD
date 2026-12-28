@@ -404,8 +404,12 @@ absent part costs a record and a small CPU entry, and no more.
 
 ### 4.4 Packing rules
 
-1. Groups share a page only if they have **the same parents**. Splitting today's pages this way takes the pool allocation from 10,017 to
-   10,084 MiB (+0.7%). The split was estimated by cluster count.
+1. Groups with different parents may share a page. The page then lists **the parents of all its groups**, and is usable only when all of those are
+   (accepted 2026-12-27). The first version of this rule, one set of parents a page, costs 0.7% of the pool on the cache of 2026-12-16, but does not fit
+   terrain regrouped across chunks: Tamriel's 11,376 groups have 9,147 sets. Prefer groups with the same parents, so the lists stay short.
+   **The dependencies between pages must not form a cycle.** Groups never do, but two pages that each hold a parent of the other's groups would wait
+   for each other for ever, and a page must not hold both a group and its parent unless they load as one (the base). Packing only groups of one depth
+   together is one way to guarantee it. The validator checks for cycles.
 2. A group that needs several pages does not share them. They become usable together, and links test the first. 1,990 of 5,805 such
    groups share today; the cost of this rule is not measured.
 3. The base uses the runtime's definition of coarsest, and is packed for the root page. A portal also lists the pages of its entry
@@ -875,7 +879,7 @@ So distant terrain needs about half of the locked form's triangles. Little of th
 
 **For the next stages:**
 - **Packing rule 1 (section 4.4) does not fit terrain.** 79% of its groups have several parents, and Tamriel's 11,376 groups have 9,147 different sets of parents. Today 3,740 of its 3,833 pages hold groups with different parents.
-  With one set a page there would be at least 9,147 pages of about 95 KiB on average. Stage 3 should let a page list the parents of all its groups, or accept the small pages, and measure it.
+  With one set a page there would be at least 9,147 pages of about 95 KiB on average. So a page lists the parents of all its groups (accepted; section 4.4). Stage 3 measures what that adds to reads.
 - Links stay few: 24,380 for those 11,376 groups, and at most 6 parents a group.
 - A large mesh of any host can be built this way. Voxels, skinning and several materials are not supported.
 - One pixel can show the background where a cluster drawn by the hardware meets one drawn in software. It is not terrain's fault (SARP `docs/open-defects.md`).
@@ -1027,6 +1031,15 @@ Stages 2 and 4 are useful without the rest. Stages 5 to 7 are one effort and sho
 | 11 | One builder for merges and USD assemblies? | **Yes**, in stage 3 |
 | 12 | Where does the memory freed from pinned bases go? | **To the page pool** |
 | 13 | Coarser off-screen regions in reflections and rays? | **Accepted** |
+
+Accepted later on 2026-12-27, after stages 2c and 2d:
+
+| # | Question | Answer |
+|---|---|---|
+| 14 | Regrouped terrain as the default instead of overlap? | **Yes.** Overlap and locked borders stay as options |
+| 15 | Culling 4% slower (0.05 ms) for merges that never open? | **Fine for now** |
+| 16 | The second merge level | **Waits for stage 4** |
+| 17 | Pages that list the parents of all their groups, instead of one set of parents a page | **Yes** (section 4.4) |
 
 ### Left for later: very large parts among small ones
 
