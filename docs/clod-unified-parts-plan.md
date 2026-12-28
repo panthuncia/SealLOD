@@ -528,7 +528,7 @@ left open.
 | 2d | **Done 2026-12-27. ORG-ClusterLOD `db06348`.** Terrain is one ordinary part, built from chunks and regrouped across their borders at every level. Distant terrain takes about half the triangles, all worlds build in 51 s, and culling is no slower. No holes. Locked borders and overlap stay as options; overlap leaks. Results below |
 | 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
-| 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading takes about 1.5 s longer; pass times are the same. Results below |
+| 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading is about 1 s faster than before the stage, after a follow-up; pass times are the same. Results below |
 
 #### Stage 0 results
 
@@ -1089,7 +1089,7 @@ result with the tables, field by field.
 **What changed.** Registering a root reads its own entry and nothing of the parts it names. The geometry store (ORG-ClusterLOD, `CLodGeometryStoreParts.cpp`) loads those itself:
 - *Asking.* A part that is not loaded has a **stand-in group**: no clusters, never resident. The portals' link groups name it, so the shared rule keeps those portals shut, and a view that asks for the group asks for the part. No shader and no request format changed.
   Until the part is there, the portal also has the stack depth `CLOD_PORTAL_PART_NOT_LOADED`, which no traversal follows.
-- *Reading.* At most 8 parts at a time, by name (`TryLoadReferenced`), in blocking tasks.
+- *Reading.* At most 64 parts at a time (8 until the follow-up below), by name (`TryLoadReferenced`), in blocking tasks.
 - *Registering and attaching* is a streaming task: at most 4 ms a turn, and at most 1 ms at a time under the authoring lock. All parts registered since a root's last turn are attached to it at once. Nothing of it runs on the render thread.
 - *Portals without a stand-in* ask for their part as soon as the root is registered, at the highest priority.
 - *Wrong parts.* `partIndex.referenceContent[i]` is compared with the content of the part that is there before any link is followed. A part that is missing, damaged, of another build or of other content is refused, with one line in the log, and is not tried again. Its stand-in stays.
@@ -1133,7 +1133,7 @@ result with the tables, field by field.
 | Frames over 20 ms in the moves run | 7, longest 36.6 ms | 3, longest 27.3 ms |
 | Interior (Dragonsreach): load; visible | 7.8 s; 2,057 | 8.0 s; 2,057 |
 
-- **The load is about 1.5 s slower, not faster** (12%). The geometry is there after about 9.6 s; the rest is textures, which start the wait for a stable picture over again. That the parts' later arrival makes the textures later is inferred, not shown.
+- These load times are from before the follow-up below, which made the load faster than before the stage.
 - Path tracing has two speeds, so compare the fast launches: 13.69 before, 13.34 and 13.94 ms now. It is no slower.
 - **A root opens no other part's file.** `clod_reads_*` in the sampling report counts entries, merged meshes, materials and loose containers. 5,740 entries are the roots and the parts that views asked for. In the interior no part is named and none is read.
 - About half the parts are needed at rest anyway, since the view opens them. The gain is in what a root costs before it is looked at, which is what the second merge level needs.
@@ -1152,7 +1152,32 @@ Nothing is released yet (stage 8), so these only grow. The bases of loaded parts
 
 **Tests.** `clod_parts_by_name` loads roots and parts and evicts in 30 random orders, and takes a missing, a changed and a damaged part, each in a process of its own: 6 parts load, 1 is refused, its portal stays shut and the other 8 open.
 `pclod_streaming_random lateparts` lets parts arrive late or fail in 100 random runs of the streaming system. The full ctest run passes, 742 of 742;
-the run before it had three failures that did not come back (SARP `docs/open-defects.md`).
+the run before it had three failures, two of them explained below.
+
+**Follow-up: the slower load (2026-12-28).** Load is the time from the first log line to 3 s after the last CLod activity. Late textures do not start that wait over: the check counts none as pending. So the first
+explanation, that parts made the textures later, was wrong.
+
+- *Cause.* Placements are published when the last material variant is accepted, and that waits for the texture image table. The table was ready at 3.2 s, but waited 2.2 s for its turn (1.75 s before the stage). In the same
+  one-at-a-time queue, every accepted batch of material uses ran a whole material commit, 1.6 to 1.9 ms each, with up to 377 batches waiting (213 before). The stage made an older cost larger.
+- *Fix 1.* A batch asks for a commit instead of running one, and one commit takes in all batches accepted before it (`MaterialManager::ReserveMaterialUsage`). In the runs with timelines, all placements were published after 7.1 to 8.4 s, against 8.5 to 9.5 s before the stage and 10.0 to 10.9 s with it.
+- *Fix 2.* What a portal needs of a part is worked out once per part, not once per root.
+- *Fix 3.* 64 reads at a time. Parts arrive in larger bursts, so a root gets more of them at once: about 53,000 link groups written during a load, against 141,000 with 8 (same build, 4 launches each). Load 11.4 against 12.4 s, means of the same launches.
+
+| Same session, first launch after a change of host left out | Before the stage | Now |
+|---|---:|---:|
+| Load, raster view | 12.31, 12.99, 12.48, 12.49 s | 11.31, 11.20, 11.65, 11.59 s |
+| Load, path traced view | 12.51, 12.47, 14.14 s | 10.88, 11.10, 10.72 s |
+| Visible clusters | 66,471 | 66,471 |
+
+Moves in Tamriel, same session, stage 4 without and with these fixes: 11 and 11 frames over 20 ms after the load, longest 31.2 and 26.8 ms; during the load 17 and 16, longest 54.6 and 44.9 ms. No holes, no error of the check, and the pictures match.
+The count varies between runs of the same code (3 to 36), so compare it only within a session.
+
+**The tests that failed once.** The four `clod_parts_by_name` tests start together and named their folder only by the clock. ctest starts them so close together (median 18 us apart) that two can read the same 100 ns tick. They then share a folder, where each
+spoils or deletes what the other uses. Shown: in 25 side-by-side starts two rounds had three folders for four tests. Exactly two tests failed in each, with the full run's message. The name has the process id now, in `matrt_Runtime` (two tests, same fault) and
+`rev_test_support.h` too. In 40 more starts the same tick was read five times and all 160 tests passed. `AsyncStateGraphTests` cannot have this cause, as it is one test with a folder prefix of its own. It is not explained and stays in SARP `docs/open-defects.md`.
+
+**The deployed cache.** The manifest of model payloads that was rebuilt by hand after the `--side pre` accident is now one that the preprocessor wrote: the same 8,728 lines in another order. The first full preprocess after the stage built the 6,445 merged regions and
+the terrain again, because the stage changed files that the builder fingerprint covers; the next one reused all. Three launches after that wrote nothing to the cache: 11.88, 11.42 and 10.79 s, 66,471 visible.
 
 **Not covered:** merged regions with voxels (SaveLab has none), a flight in the path traced view, and other interiors.
 

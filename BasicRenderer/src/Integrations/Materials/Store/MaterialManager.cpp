@@ -1759,7 +1759,9 @@ MaterialManager::ReserveMaterialUsage(
 					for (const auto& [materialID, source] : admittedSources) m_ingestedMaterialSourcesByID[materialID] = source;
 				});
 			}
-			(void)CommitGpuVisibleSnapshot(true);
+			// Not here: a commit costs far more than this admission, and a load accepts about a thousand of them one after another on this
+			// domain, which the texture image table's acceptance waits on too. One commit takes in all that were accepted before it runs.
+			ScheduleGpuVisibleSnapshotCommit(true);
 			return true;
 		});
 }

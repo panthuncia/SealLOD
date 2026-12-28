@@ -19,6 +19,8 @@
 #include <system_error>
 #include <vector>
 
+#include <process.h>
+
 namespace rev {
 namespace fs = std::filesystem;
 inline constexpr int kPass = 0, kBug = 1, kBroken = 2;
@@ -34,7 +36,8 @@ template<class Test>
 int Main(const char* name, Test&& test)
 {
 	const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-	const fs::path root = fs::temp_directory_path() / (std::string(name) + "_" + std::to_string(stamp));
+	// The process id: tests that start side by side can read the same tick.
+	const fs::path root = fs::temp_directory_path() / (std::string(name) + "_" + std::to_string(_getpid()) + "_" + std::to_string(stamp));
 	std::error_code ec;
 	fs::create_directories(root, ec);
 	_putenv_s("SARP_CACHE_ROOT", (root / "cache").string().c_str()); // before anything resolves the cache root
