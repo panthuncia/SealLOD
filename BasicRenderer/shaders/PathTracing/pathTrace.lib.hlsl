@@ -574,7 +574,7 @@ uint PathTraceProgramGroup(uint instanceID, uint instanceIndex, uint clasSlot, o
     const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, LoadPageHeader(slab, pageOffset).descriptorOffset,
         CLodVisibleClusterLocalMeshletIndex(packed));
     const ClodMeshTemplate meshTemplate = ClodLoadMeshTemplateForDraw(drawRecord);
-    const uint palette = CLodPaletteIndexFromDescriptor(meshTemplate, CLodVisibleClusterGroupID(packed), transformIndex, descriptorWord);
+    const uint palette = CLodPaletteIndexFromDescriptor(meshTemplate, transformIndex, descriptorWord);
     const uint row = ClodHostMaterialDataIndex(CLodResolveMaterialSlot(meshTemplate, palette));
 
     const BrMaterialRowRecord record = BrLoadMaterialRowRecord(row);
@@ -1492,7 +1492,7 @@ void PathTraceWatchProgramHit(PathTracePayload payload, PathBsdfContext context,
         const uint slab = CLodVisibleClusterPageSlabDescriptorIndex(g_clodRtPackedCluster);
         const uint pageOffset = CLodVisibleClusterPageSlabByteOffset(g_clodRtPackedCluster);
         const uint descriptorWord = CLodLoadMeshletMaterialSlot(slab, pageOffset, LoadPageHeader(slab, pageOffset).descriptorOffset, meshlet);
-        const uint partSlots = CLodGroupPartHasMaterialSlots(group) ? 1u : 0u;
+        const uint partSlots = CLodLoadPartPageHeader(slab, pageOffset).materialSlotCount > 1u ? 1u : 0u;
         PathWatchRecord(CLOD_RT_WATCH_PICKED_HIT, 0u, 0u, DispatchRaysIndex().xy, ids, hit.materialRow, uint3(draw, transformIndex, group),
             uint3(meshlet, CLodAssemblyMaterialBase(transformIndex), descriptorWord | (partSlots << 31u)),
             uint3(hit.materialSlot, meshTemplate.materialSlotBase, meshTemplate.materialSlotCount));

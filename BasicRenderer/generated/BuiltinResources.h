@@ -10,9 +10,8 @@ struct Builtin {
   inline static constexpr std::string_view Backbuffer = "Builtin::Backbuffer";
   struct CLod {
     inline static constexpr std::string_view AssemblyBoneRemapIndices = "Builtin::CLod::AssemblyBoneRemapIndices";
-    inline static constexpr std::string_view AssemblyBoneRemaps = "Builtin::CLod::AssemblyBoneRemaps";
     inline static constexpr std::string_view AssemblyInstances = "Builtin::CLod::AssemblyInstances";
-    inline static constexpr std::string_view AssemblyMaterialBases = "Builtin::CLod::AssemblyMaterialBases";
+    inline static constexpr std::string_view AssemblyPlacements = "Builtin::CLod::AssemblyPlacements";
     inline static constexpr std::string_view AssemblyTransforms = "Builtin::CLod::AssemblyTransforms";
     inline static constexpr std::string_view GroupPageMap = "Builtin::CLod::GroupPageMap";
     inline static constexpr std::string_view Groups = "Builtin::CLod::Groups";

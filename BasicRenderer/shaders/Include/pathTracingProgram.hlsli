@@ -57,7 +57,7 @@ bool PathTraceEvaluateProgram(uint instanceID, uint instanceIndex, uint clasSlot
     }
     input.instanceRow = instance - 1u;
     input.geo.pixel = DispatchRaysIndex().xy;
-    input.geo.instanceTransformIndex = ClodHostLoadDrawRecord(input.geo.md.objAndMesh.x).instanceTransformIndex; // ClodFetchStableSceneId
+    input.geo.instanceTransformIndex = ClodHostLoadDrawRecord(input.geo.md.drawcallAndMeshlet.x).instanceTransformIndex; // ClodFetchStableSceneId
     input.geo.linearDepth = RayTCurrent();
     ClodFetchPathHitSurface(input.geo, barycentrics, rayDirection, coneWidth, true);
     hit.geometricNormalWS = input.geo.geometricNormalWS;

@@ -108,10 +108,10 @@ namespace br::render {
 			org::clod::DeclareCLodRayTracing(builder);
 			if (slabs) builder.ShaderResource(ResourceGroupResolver(slabs));
 			builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
-			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases,
+			builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyPlacements,
 				Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
-				Builtin::PerObjectBuffer, Builtin::CLod::MeshMetadata, Builtin::CLod::Groups,
-				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
+				Builtin::PerObjectBuffer,
+				Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemapIndices,
 				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
 		};
 		// The hit test's variant (org::clod::CLodHostRayHitDefines: the material program table's coverage dispatch, OP6.3c). What it reads

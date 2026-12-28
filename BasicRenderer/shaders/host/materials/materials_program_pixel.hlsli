@@ -106,9 +106,9 @@ bool MaterialsProgramFetch(uint64_t visibility, uint2 pixel, ClodCamera cam, out
     geo.packedVisibleCluster = hit.packedCluster;
     geo.triangleIndex = hit.primitive;
     geo.meshletIndex = md.drawcallAndMeshlet.y;
-    geo.geometryGroupIndex = CLodVisibleClusterGroupID(hit.packedCluster);
+    geo.pageAddress = CLodVisibleClusterPage(hit.packedCluster);
     geo.drawRecordIndex = hit.drawRecord;
-    geo.instanceTransformIndex = ClodHostLoadDrawRecord(md.objAndMesh.x).instanceTransformIndex; // ClodFetchStableSceneId
+    geo.instanceTransformIndex = ClodHostLoadDrawRecord(md.drawcallAndMeshlet.x).instanceTransformIndex; // ClodFetchStableSceneId
     geo.assemblyTransformIndex = hit.transformIndex;
     geo.linearDepth = hit.t;
     geo.materialSlot = md.materialSlot;

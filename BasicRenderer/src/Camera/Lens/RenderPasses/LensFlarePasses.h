@@ -76,10 +76,10 @@ public:
             org::clod::DeclareCLodRayTracing(builder);
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
-            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
+            builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::CLod::AssemblyPlacements, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
                 Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
-                Builtin::CLod::MeshMetadata, Builtin::CLod::Groups, Builtin::CLod::AssemblyTransforms,
-                Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::SkinningInstanceInfo,
+                Builtin::CLod::AssemblyTransforms,
+                Builtin::CLod::AssemblyBoneRemapIndices, Builtin::SkeletonResources::SkinningInstanceInfo,
                 Builtin::Material::TextureStreamingMetadataBuffer);
         }
         else {

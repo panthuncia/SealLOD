@@ -1243,9 +1243,18 @@ any reader changed: 0 of 268 million clusters disagreed in Skyrim through jumps,
   reader wants it. The 21 bits left over still carry the global group, for this comparison alone.
 - **It goes with the tables it reads** (stages 6 and 7), and the group bits with it.
 
-**Readers after culling: the checklist.** What each reads of today's tables, and what it reads instead.
+**The readers (step 3, done except ray tracing).** A cluster's page header gives its part's flags, joints, material slots and vertex layout. Its
+descriptor names the run, and the run the group.
 
-| Reader | Today | Instead |
+- **What the page cannot say is one row per placement of a part under a root,** `CLod::AssemblyPlacements`: where its material slots begin in the
+  root's palette, and its bone remap. It replaces two tables and two metadata fields.
+- **Skinning is the page's own question.** Reyes and the wind cache asked the drawn root's flags. A skinned part under a root without joints was rigid there and
+  skinned in raster. Both now skin it. No content here has such a root, so this is not tested.
+- **The audit** (`CLodPartAccessAudit`) fails if a shader after culling looks a cluster up through its group. Its exceptions are named in the script.
+
+**Readers after culling: the checklist.** What each read of the tables, and what it reads instead. The rows for ray tracing are open.
+
+| Reader | Before | Instead |
 |---|---|---|
 | Hardware and software raster (`clodRasterCluster`, `clodResolveMeshlet`, `clodDrawMesh`) | group and mesh metadata for the material slot and skinning | material slot and flags of the page header and descriptor |
 | Voxel raster (`voxelSoftwareRaster`) | segment, page map (in the build of its work list); metadata for the bone remap | page address; bone remap by placement |

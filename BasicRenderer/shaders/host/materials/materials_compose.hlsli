@@ -44,10 +44,10 @@ bool MaterialsHostComposeObject(uint2 pixel, out uint2 stableSceneId, out float 
         return false;
     }
     linearDepth = UnpackVisKeyDepth(visibility);
-    // The fetch's draw record (ClodFetchVisKey: the meshlet's objAndMesh.x) and its instance transform's stable scene id, as
+    // The fetch's draw record (ClodFetchVisKey: the meshlet's drawcallAndMeshlet.x) and its instance transform's stable scene id, as
     // MaterialsHostStableSceneId reads it.
     const MeshletResolveData md = LoadMeshletResolveData(clusterIndex);
-    const ClodInstanceTransform transform = ClodHostLoadInstanceTransform(ClodHostLoadDrawRecord(md.objAndMesh.x).instanceTransformIndex);
+    const ClodInstanceTransform transform = ClodHostLoadInstanceTransform(ClodHostLoadDrawRecord(md.drawcallAndMeshlet.x).instanceTransformIndex);
     stableSceneId = uint2(transform.stableSceneIdLo, transform.stableSceneIdHi);
     return true;
 }

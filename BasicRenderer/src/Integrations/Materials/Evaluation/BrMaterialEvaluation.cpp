@@ -117,7 +117,7 @@ namespace br::render {
             HostBindings bindings;
             DeclareClusterConstants(builder, views, bindings);
             builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer,
-                Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::PerMaterialDataBuffer);
+                Builtin::PerMeshBuffer, Builtin::CLod::AssemblyPlacements, Builtin::PerMaterialDataBuffer);
             // A material bound to a compiled program is listed under the program's bin (BrMaterialPrograms.h: the row records).
             builder.ShaderResource(program_res::RowRecords);
             builder.ConstantBuffer(Builtin::PerFrameBuffer);
@@ -133,11 +133,10 @@ namespace br::render {
             if (clodSlabs) builder.ShaderResource(ResourceGroupResolver(clodSlabs));
             builder.ConstantBuffer(kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
             builder.ShaderResource(Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
-                Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyMaterialBases, Builtin::CameraBuffer,
+                Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyPlacements, Builtin::CameraBuffer,
                 Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
                 Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
-                Builtin::CLod::Groups, Builtin::CLod::GroupPageMap, Builtin::CLod::MeshMetadata,
-                Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemaps, Builtin::CLod::AssemblyBoneRemapIndices,
+                Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemapIndices,
                 Builtin::SkeletonResources::InverseSkinMatrices);
             // Compiled programs: the program host interface (BrProgramHostInterface.h: the row records, the program tables and
             // the footprint feedback, which texture streaming's requests come from; materials seen in reflections ask for their

@@ -143,7 +143,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	if (const auto geometry = published->geometry.selectedState.Get<br::render::PublishedGeometryBufferState>()) {
 		// Catalog variants from MeshManager's geometry buffer definitions.
 		constexpr std::uint64_t kPerMeshVariant = 1u, kMeshTemplateVariant = 2u, kMeshMetadataVariant = 5u,
-			kGroupsVariant = 7u, kAssemblyMaterialBasesVariant = 17u;
+			kGroupsVariant = 7u;
 		for (std::size_t index = 0; index < geometry->buffers.size() && index < geometry->versions.size(); ++index) {
 			if (!geometry->versions[index]) {
 				continue;
@@ -154,7 +154,6 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 			case kMeshTemplateVariant: pending->frame.meshTemplates = image(); break;
 			case kMeshMetadataVariant: pending->frame.meshMetadata = image(); break;
 			case kGroupsVariant: pending->frame.groups = image(); break;
-			case kAssemblyMaterialBasesVariant: pending->frame.assemblyMaterialBases = image(); break;
 			default: break;
 			}
 		}

@@ -317,7 +317,6 @@ public:
         std::shared_ptr<const std::vector<std::byte>> perMeshes;      // PerMeshCB material records (palette rows among them)
         std::shared_ptr<const std::vector<std::byte>> meshTemplates;  // PerMeshInstanceCB rows (CLod's mesh templates)
         std::shared_ptr<const std::vector<std::byte>> groups;         // ClusterLODGroup rows (GPU copy: partIndex)
-        std::shared_ptr<const std::vector<std::byte>> assemblyMaterialBases; // uint per assembly transform
         std::vector<std::byte> visibleClusterSideBand;  // uint2 per visible cluster: assembly transform, palette index
         std::vector<std::byte> reyesDiceQueue;          // CLodReyesDiceQueueEntry rows, for patch keys
         std::uint32_t reyesPatchIndexBase = 0xFFFFFFFFu; // key clusters at or above this are dice-queue entries

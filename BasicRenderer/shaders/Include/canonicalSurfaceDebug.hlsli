@@ -29,17 +29,11 @@ bool CLodAssemblyPartDebugColor(uint visClusterIndex, out float3 debugColor)
 
     ByteAddressBuffer visibleClusterBuffer = ResourceDescriptorHeap[VISBUF_VISIBLE_CLUSTERS_BUFFER_DESCRIPTOR_INDEX];
     const uint4 packedCluster = CLodLoadVisibleClusterPacked(visibleClusterBuffer, visClusterIndex);
-    const uint groupIndex = CLodVisibleClusterGroupID(packedCluster);
-    const CLodGpuGroup group = CLodLoadClusterGroup(groupIndex);
 
     if (assemblyTransformIndex != CLOD_ASSEMBLY_TRANSFORM_SENTINEL)
     {
         // Traversal went through a portal: this is a part instance.
         debugColor = max(HashToColor(assemblyTransformIndex + 17u), 0.18f.xxx);
-    }
-    else if ((group.flags & CLOD_GROUP_FLAG_HAS_PORTALS) != 0u)
-    {
-        debugColor = float3(0.82f, 0.18f, 1.0f);
     }
     else
     {
@@ -111,7 +105,7 @@ void BrTerrainWriteSurfaceDebugPixel(uint2 pixel, uint outputType, ClodGeometryS
             payload = PackDebugUint(geo.meshletIndex);
             break;
         case OUTPUT_GEOMETRY_GROUP:
-            payload = PackDebugUint(geo.geometryGroupIndex);
+            payload = PackDebugUint(CLodClusterGroupName(geo.pageAddress, geo.meshletIndex));
             break;
         case OUTPUT_CLOD_ASSEMBLY_VOXEL_INHERITANCE:
         {
