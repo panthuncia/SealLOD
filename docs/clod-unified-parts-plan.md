@@ -528,7 +528,7 @@ left open.
 | 2d | **Done 2026-12-27. ORG-ClusterLOD `db06348`.** Terrain is one ordinary part, built from chunks and regrouped across their borders at every level. Distant terrain takes about half the triangles, all worlds build in 51 s, and culling is no slower. No holes. Locked borders and overlap stay as options; overlap leaks. Results below |
 | 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
-| 4 | **Items 1 to 5 done 2026-12-28. ORG-ClusterLOD `f0e0c72`. The second merge level is next.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading takes about 1.5 s longer; pass times are the same. Results below |
+| 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading takes about 1.5 s longer; pass times are the same. Results below |
 
 #### Stage 0 results
 
@@ -1161,6 +1161,30 @@ the run before it had three failures that did not come back (SARP `docs/open-def
   refused the pack's payloads too. That was undone, and the script now refuses that side unless told otherwise. For a before side, deploy the host of the commit before.
 - The first launch after another host rebuilds the terrain material cache, and may settle with an empty scene.
 
+**The second merge level** (`SARP_MERGE_SECOND_LEVEL=8`, SaveLab). It needed three changes and no new format:
+
+- A root is in the recipe of every cell it covers, and stays while any of them is loaded.
+- When embedded meshes share a part, the part's material name comes from whichever copy has it. Before, 217 of 642 roots were refused and their rocks were missing. The check for holes did not see that, because it only finds pixels that
+  one can see through; the comparison with one level did.
+- CLod reads the embedded meshes' coarsest groups once after the root is registered (`earlyRanges`). They are not pinned.
+
+| | One level | Two levels |
+|---|---:|---:|
+| Load at radius 100, same session, without the first launch | 12.8, 13.6, 14.5 s | 14.6, 12.9, 14.0 s |
+| Culling pass 1; pass 2 | 0.949 to 0.970; 0.287 to 0.296 ms | 1.014 to 1.056; 0.331 to 0.349 ms |
+| Visible clusters at rest | 66,471 | 66,471 |
+| Radius 100: pinned slabs; streaming slabs | 732; 1,808 MiB | 264; 2,112 to 2,208 MiB |
+| Radius 5 after the flight: pinned slabs; streaming slabs | 264; 832 MiB | 176; 928 MiB |
+| Live data in the pack; merged pages in it | 15.9; 10.0 GiB | 24.7; 18.7 GiB |
+| Different tiles at rest and in flight: Tamriel radius 100, radius 5, Soul Cairn | | at most 0.16% each (limit 0.2%) |
+| Different tiles just after a jump, worst: the same three | | 1.60%, 1.21%, 0.69% |
+
+- **Nothing is missing** at rest or moving, near the edge of the loaded region too, in Tamriel or the Soul Cairn.
+- **It stays off.** The pinned memory falls by 468 MiB at radius 100, but streaming memory takes 300 to 400 MiB of that back, and at radius 5 the total is the same. Culling takes about 8% and 17% longer, loading is no faster, the pack
+  is 56% larger, and for a moment after a jump mountains and ruins show large flat pieces that one level does not show.
+- **Before it can be the default:** `SarpStaticExtension::CollectGroupHold` keeps a group with a height atlas variant by one cell only, so the tiles of a root's other cells are not registered (from reading the code). A root that reaches
+  out of the radius probably draws objects where LOD blocks are drawn too; not looked at.
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -1315,7 +1339,7 @@ Accepted later on 2026-12-27, after stages 2c and 2d:
 |---|---|---|
 | 14 | Regrouped terrain as the default instead of overlap? | **Yes.** Overlap and locked borders stay as options |
 | 15 | Culling 4% slower (0.05 ms) for merges that never open? | **Fine for now** |
-| 16 | The second merge level | **Waits for stage 4** |
+| 16 | The second merge level | **Off by default** (stage 4, measured). It draws the same at rest, but shows coarse pieces just after a jump, culls slower and saves little memory in total |
 | 17 | Pages that list the parents of all their groups, instead of one set of parents a page | **Yes** (section 4.4) |
 
 ### Left for later: very large parts among small ones

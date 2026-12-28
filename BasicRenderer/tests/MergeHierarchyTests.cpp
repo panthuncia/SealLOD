@@ -698,6 +698,10 @@ void TestEmbedding()
 	std::vector<org::clod::ClusterLODMergeEmbeddedMesh> embedded(2);
 	embedded[0] = { m1.prebuiltData, m1.cacheBuildData.meshPageBlobs };
 	embedded[1] = { m2.prebuiltData, m2.cacheBuildData.meshPageBlobs };
+	// A mesh names a material only at the part that its palette slot names: the root must find it whichever copy has it.
+	org::clod::ClusterLODExternalPart shared[2] = { TestPart(0), TestPart(1) };
+	embedded[0].data.externalParts[1].material = shared[1].material = 0xBu;
+	embedded[1].data.externalParts[0].material = shared[0].material = 0xAu;
 	const auto voxelGroups = [](const org::clod::ClusterLODPrebuiltData& d) {
 		return std::count_if(d.groups.begin(), d.groups.end(), [](const org::clod::ClusterLODGroup& g) { return (g.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_VOXEL) != 0u; });
 	};
@@ -741,7 +745,7 @@ void TestEmbedding()
 	CHECK(stats.embeddedItems == 2u);
 	CHECK(stats.embeddedGroups == m1.prebuiltData.groups.size() + m2.prebuiltData.groups.size());
 	// Part 0 is shared by the leaf and both embedded meshes: one row each.
-	CHECK(data.externalParts.size() == 2u && data.externalParts[0] == TestPart(0) && data.externalParts[1] == TestPart(1));
+	CHECK(data.externalParts.size() == 2u && data.externalParts[0] == shared[0] && data.externalParts[1] == shared[1]);
 	// The leaf's palette, then each embedded mesh's, whole.
 	CHECK(data.materialSlotCount == 7u);
 	CHECK((data.paletteParts == std::vector<uint32_t>{ 0u, 0u, 1u, 1u, 0u, 1u, 1u }));
