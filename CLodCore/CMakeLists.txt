@@ -99,6 +99,7 @@ set(CLOD_EVAL_TEST_NAMES
     TestVoxelHierarchy
     TestVoxelFork
     TestLeafGeometryHash
+    TestPartDigest
     TestValidationFlags
     TestReplacementVerticesOffAndDeterminism
     TestReplacementVerticesOnPlane

@@ -38,6 +38,7 @@
 #include "Core/Appearance.h"
 #include "Core/Image.h"
 #include "Transition.h"
+#include "Core/PartDigest.h"
 #include "Core/PartsCensus.h"
 #include "Core/Results.h"
 #include "Core/SourceTextures.h"
@@ -572,6 +573,63 @@ void TestLeafGeometryHash(const fs::path& root)
 	const auto other = open(SaveBuild(root, moved, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, "/hash-moved"));
 	CHECK(triangles->LeafGeometryHash() == voxels->LeafGeometryHash());
 	CHECK(triangles->LeafGeometryHash() != other->LeafGeometryHash());
+}
+
+// The digest that compares caches of two formats tells of the smallest change: one group's error, and one vertex of one cluster.
+void TestPartDigest(const fs::path& root)
+{
+	const SourceMesh source = MakeSheet(96u, 0.0f);
+	org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
+		source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, {}, VertexFlags::VERTEX_NORMALS, StagesOffSettings());
+	const auto digest = [&](const std::string& primPath) -> PartDigest {
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		for (const fs::path& path : FindCacheMetadata(root)) {
+			std::string error;
+			const auto mesh = CachedMesh::Open(path, error);
+			if (!mesh || mesh->Prebuilt().cacheSource.primPath != primPath) continue;
+			const std::optional<PartDigest> found = DigestPart(*mesh, error);
+			CHECK(found.has_value());
+			return found.value_or(PartDigest{});
+		}
+		CHECK(false);
+		return {};
+	};
+	const auto differing = [](const PartDigest& a, const PartDigest& b, uint64_t GroupDigest::* member) {
+		CHECK(a.groups.size() == b.groups.size());
+		size_t count = 0;
+		for (size_t g = 0; g < std::min(a.groups.size(), b.groups.size()); ++g) count += a.groups[g].*member != b.groups[g].*member;
+		return count;
+	};
+	const PartDigest before = digest("/digest-before");
+	const PartDigest same = digest("/digest-same");
+	CHECK(before.groups.size() > 2u);
+	CHECK(before.Groups() == same.Groups() && before.Clusters() == same.Clusters() && before.hierarchy == same.hierarchy && before.part == same.part);
+
+	org::clod::ClusterLODPrebuiltData& data = artifacts.prebuiltData;
+	const auto group = std::ranges::find_if(data.groups, [](const org::clod::ClusterLODGroup& g) { return g.bounds.error > 0.0f && g.bounds.error < 1.0e10f; });
+	CHECK(group != data.groups.end());
+	if (group == data.groups.end()) return;
+	const float error = group->bounds.error;
+	const float moved = std::nextafter(error, std::numeric_limits<float>::max());
+	group->bounds.error = moved;
+	for (org::clod::ClusterLODNode& node : data.nodes) {
+		if (node.range.kind == org::clod::CLOD_NODE_SEGMENT_LEAF && node.range.ownerGroupId == static_cast<uint32_t>(group - data.groups.begin())) {
+			node.traversalMetric.maxQuadricError = moved;
+		}
+	}
+	const PartDigest errorChanged = digest("/digest-error");
+	CHECK(differing(before, errorChanged, &GroupDigest::record) == 1u);
+	CHECK(differing(before, errorChanged, &GroupDigest::clusters) == 0u);
+	CHECK(before.hierarchy != errorChanged.hierarchy);
+
+	std::vector<std::byte>& page = artifacts.cacheBuildData.meshPageBlobs.front();
+	org::clod::CLodPageHeader header{};
+	std::memcpy(&header, page.data(), sizeof(header));
+	page[header.positionArrayOffset] ^= std::byte{ 1 };
+	const PartDigest vertexChanged = digest("/digest-vertex");
+	CHECK(differing(errorChanged, vertexChanged, &GroupDigest::record) == 0u);
+	CHECK(differing(errorChanged, vertexChanged, &GroupDigest::clusters) == 1u);
+	CHECK(errorChanged.hierarchy == vertexChanged.hierarchy);
 }
 
 // A source in any vertex layout, built with any builder settings.
@@ -3279,6 +3337,7 @@ const NamedTest kTests[] = {
 	{ "TestVoxelHierarchy", [](const fs::path& root) { TestVoxelHierarchy(root); }, true },
 	{ "TestVoxelFork", [](const fs::path& root) { TestVoxelFork(root); }, true },
 	{ "TestLeafGeometryHash", [](const fs::path& root) { TestLeafGeometryHash(root); }, true },
+	{ "TestPartDigest", [](const fs::path& root) { TestPartDigest(root); }, true },
 	{ "TestValidationFlags", [](const fs::path& root) { TestValidationFlags(root); }, true },
 	{ "TestReplacementVerticesOffAndDeterminism", [](const fs::path& root) { TestReplacementVerticesOffAndDeterminism(root); }, true },
 	{ "TestReplacementVerticesOnPlane", [](const fs::path& root) { TestReplacementVerticesOnPlane(root); }, true },
