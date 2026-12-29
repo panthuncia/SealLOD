@@ -32,6 +32,7 @@ internal sealed class FakeHost : IHostApi
     public readonly Dictionary<string, (int Type, object Value)> Settings = new()
     {
         ["enableBloom"] = (SettingTypes.Bool, false),
+        ["enablePathTracing"] = (SettingTypes.Bool, false),
         ["exposure"] = (SettingTypes.Float, 1.0f),
         ["maxShadowCascades"] = (SettingTypes.UInt32, 4u),
     };
