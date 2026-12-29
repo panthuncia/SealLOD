@@ -529,7 +529,7 @@ left open.
 | 3a | **Done 2026-12-28. ORG-ClusterLOD `7140d4b`.** Every part is written in the new format and read back into today's tables. All 37,274 parts have the same clusters and errors as before and pass the validator. Pages take 3.6% more of the pool, 19% less page memory is in use, 56 MiB more is pinned; images and pass times are unchanged. Results below |
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
 | 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading is about 1 s faster than before the stage, after a follow-up; pass times are the same. Results below |
-| 5 | **In progress.** Page addresses and the large pool buffers are in. Results below |
+| 5 | **Done (2026-12-29).** Everything after culling finds a cluster by its page. Results below |
 
 #### Stage 0 results
 
@@ -1213,7 +1213,7 @@ the terrain again, because the stage changed files that the builder fingerprint 
 
 #### Stage 5 results
 
-**In progress (2026-12-28).** Stage 5 makes everything after culling find a cluster by page and run.
+**Done (2026-12-29).** Stage 5 makes everything after culling find a cluster by page and run.
 
 **The pool (step 1, done).** At most 4 buffers with descriptors next to each other; today's slabs are regions in them. A page's address is
 20 bits: 2 of buffer, 18 of offset in 4 KiB steps. The first 64 KiB of buffer 0 stay empty, so 0 is "no page". `clodPageAddress.hlsli`
@@ -1282,6 +1282,70 @@ the page has the content stamp it was built from. `docs/clod_raytracing.md` (SAR
 - **The comparison** covers the CLAS as well: whether the page of each listed cluster's CLAS still has the stamp it was built from, and is the listed page.
 
 **Wind caches** need no stamp: the bounds are per frame, and the skin cache is cleared for every pass.
+
+**Found on the way.**
+
+- **Loading got slower, and is not any more.** The CPU finds a part's pages by part number (`m_clodPartIndex`), in an index made for global groups. It copies the
+  4096 entries around a number to change one. Group ranges are sparse, part numbers dense: every registration copied up to 4096 owners. The first
+  timed jump took 1.80 to 1.92 s instead of 1.28 to 1.57 s. With 8 numbers a chunk it takes 1.28 s.
+- **Step 4 disabled all micromaps when it was pushed** (`32d8dda`): the CLAS build read the content stamp in place of the material identity. Pictures stay right without
+  micromaps, only slower, so no comparison saw it. `clod_parts_runs.py` now reports the counts of clusters with and without. Fixed in `fd24d0a`.
+- **Two C++ decoders of page map entries** (pixel picks, cluster telemetry) still read the old address after step 1. Fixed in SARP `5af7c5f`.
+
+**Checks.**
+
+| Check | Result |
+|---|---|
+| Comparison, Skyrim raster, all moves | 537 million clusters, 0 disagree |
+| Comparison, Skyrim path traced, rest and moves | 741 and 880 million clusters and CLAS, 0 disagree |
+| Comparison, demo: voxel branch, skinned with Reyes, animated shadows | 0 disagree |
+| Does the comparison see faults? | Yes. With a fault put in: 44 of 556 voxel clusters, and 62 million disagreements in ray tracing |
+| Skyrim raster, old and new | 66,471 visible clusters both. Normals differ in 12% of pixels by rounding: 0.06% are off by more than 0.002, and 0.05% between two captures of one side |
+| Moves, raster | No holes, nothing missing, no streaming violations |
+| Work graph kernels | Compile |
+| Moves, path traced, final code | No holes, no violations, 940 million clusters and CLAS compared, 0 disagree |
+| Path traced picture, old and new | Light in 16 pixel blocks differs by 3.3%, two captures of one side by 3.2%; mean 0.05% apart. Not a converged reference: one sample a frame |
+| Demo voxel view | 214,500 visible clusters both, picture within noise |
+| ctest | 744 pass. One failed first: the scripts' fake host lacked a setting that `CLodPartsView.cs` sets since step 4 |
+
+**Tests** by case. A page place taken by another part, moved content, two runs of a group, the last run of a page: `clodrt_run_identity`. Place reuse while
+earlier frames' work names it, portals, forked parts: `pclod_streaming_random` (a model of the GPU) and `MergeHierarchyTests` (builder). Pool growth:
+`clodrt_grow`. UVs far into a buffer: `clodpages_high_offset_uv`. Skinned parts and Reyes: only the demo scenarios.
+
+**Numbers.** 2560x1600, milliseconds unless noted. Skyrim raster passes: means of 5 alternating pairs. The rest: one launch a side, in one session, with the final code
+
+| | Before | After |
+|---|---|---|
+| Skyrim: culling, first and second phase | 0.955, 0.297 | 0.893, 0.290 |
+| Skyrim: hardware, software raster | 0.835, 0.740 | 0.817, 0.683 |
+| Skyrim: materials | 1.061 | 1.019 |
+| Skyrim: path tracing (two speeds a launch, 1 ms apart or more) | 14.0 | 12.9 |
+| Demo voxels: culling, both phases | 1.867, 0.226 | 1.638, 0.225 |
+| Demo voxels: hardware, software, voxel raster | 1.459, 1.028, 14.82 | 1.221, 0.947, 14.57 |
+| Demo voxels: shadow culling and raster | 2.169, 0.100 | 2.156, 0.088 |
+| Submission thread a frame | 8.8 | 6.9 |
+| Load, raster and path traced, first launch after a swap | 14.8 s, 10.8 s | 15.2 s, 11.2 s |
+| Timed jumps | 1.28 to 1.57, 0.30, 0.65, 0.20 s | 1.28, 0.29, 0.65, 0.21 s |
+| Ray tracing memory in all; CLAS of it | 2600, 631 MiB | 2574, 639 MiB |
+| Pool buffers at the saved view (slabs in them) | 1420 to 1555 MiB | 1792 MiB (the same slabs) |
+
+The 0.4 s of load may be left from this stage or chance: one launch a side does not tell. The renderer's own figure for video memory in use swings by several hundred MiB
+between launches of one build, so the pool's row is the one to go by.
+
+#### For stage 6
+
+- **A page's address** names its place: `PagePool::GetPageAddress`, `clodPageAddress.hlsli`. 20 bits, 0 is no page. It says nothing about what is there.
+- **The owner word** says whose page it is, in the same upload as the page. The page map names the page only after that. Keep this order: every reader relies on it.
+- **The content stamp** says which content. A place used again by the same part needs it. The CLAS cache and the micromaps compare it.
+- **There is no page state yet.** Whether a page may be read is still in the page map and the non-resident bits. Nothing after culling reads them.
+- **What still writes the old tables:** `CLodGeometryStore` groups, segments, mesh metadata and page map; `CLodDiskStreaming` and
+  `CLodStreamingCompletions` page map entries; `CLodStreamingBeginFramePass` the non-resident bits.
+- **What still reads them:** traversal and culling (the files are in `CLodPartAccessAudit.cmake`); the comparison; and on the CPU `GetCLodRayTracingRun`, which finds a
+  micromap's source through segments and the page map. It needs a way from part, group and page to the page's file location.
+- **What goes later.** `clodRayTracingGroups`, the comparison and the 21 group bits of a visible cluster: stage 7. The comparison is the only test that sees both ways, so
+  keep it until the last table is gone. `rayTracedVisibility` keeps its one read of the draw's part record.
+- **An index by part number must have small chunks** (`CLodGroupRangeIndex`, see above).
+- **Resource lists cost.** The large buffers took the submission thread from about 8.8 to 6.9 ms a frame. A list of many buffers per pass would bring it back.
 
 ### Content
 
