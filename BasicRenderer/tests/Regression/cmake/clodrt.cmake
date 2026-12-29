@@ -55,6 +55,20 @@ add_test(NAME Regression_clodrt_run_identity COMMAND Regression_clodrt_run_ident
 set_tests_properties(Regression_clodrt_run_identity PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
 list(APPEND _clodrt_cases Regression_clodrt_run_identity)
 
+# The CLAS cache's pages while slabs of its memory come and go. Same harness.
+add_executable(Regression_clodrt_slab_pages "${_clodrt_tests}/clodrt_slab_pages_gpu_test.cpp")
+target_link_libraries(Regression_clodrt_slab_pages PRIVATE ORGModuleServices::ORGModuleServices Microsoft::DirectX-Headers d3d12 dxgi)
+target_include_directories(Regression_clodrt_slab_pages PRIVATE "${_clodrt_br}/BasicRenderer/tests" "${_clodrt_br}/BasicRenderer/tests/Regression"
+    "${_clodrt_br}/BasicRenderer/include" "${_clodrt_clod}/include")
+target_compile_features(Regression_clodrt_slab_pages PRIVATE cxx_std_23)
+target_compile_definitions(Regression_clodrt_slab_pages PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "CLOD_RT_CONSTANTS=\"${_clodrt_clod}/include/ORGClusterLOD/RootConstants/clodRayTracingSetupRootConstants.h\""
+    "CLOD_RT_CACHE_INCLUDE=\"${_clodrt_clod}/shaders/include/clodRayTracingCache.hlsli\""
+    "CLOD_RT_SCENE_BUILD=\"${_clodrt_clod}/shaders/rayTracingSceneBuild.hlsl\"")
+add_test(NAME Regression_clodrt_slab_pages COMMAND Regression_clodrt_slab_pages)
+set_tests_properties(Regression_clodrt_slab_pages PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
+list(APPEND _clodrt_cases Regression_clodrt_slab_pages)
+
 # UVs of pages past 512 MiB of a pool buffer. Same harness.
 add_executable(Regression_clodpages_high_offset_uv "${_clodrt_tests}/clodpages_high_offset_uv_gpu_test.cpp")
 target_link_libraries(Regression_clodpages_high_offset_uv PRIVATE ORGModuleServices::ORGModuleServices Microsoft::DirectX-Headers d3d12 dxgi)
@@ -77,5 +91,5 @@ if(BASICRENDERER_TEST_RUNTIME_DIR)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
 endif()
 # The renderer's DLLs.
-set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F5 Regression_clodrt_F3 Regression_clodrt_run_identity PROPERTIES
+set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F5 Regression_clodrt_F3 Regression_clodrt_run_identity Regression_clodrt_slab_pages PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_OUTPUT_ROOT}")

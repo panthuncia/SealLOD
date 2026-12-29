@@ -407,6 +407,8 @@ basicrenderer_resolve_dependencies("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURREN
 # case-insensitive filesystem.
 add_subdirectory("Scripting" "${CMAKE_CURRENT_BINARY_DIR}/_scripting")
 add_subdirectory ("BasicRenderer")
+# ORGModuleServices' own tests are off here (above), but for those of the video memory classes, which need no device.
+add_subdirectory("ORGModuleServices/tests/Memory" "${CMAKE_CURRENT_BINARY_DIR}/ORGModuleServicesMemoryTests")
 # The modules build their tests, tools and samples only when a host asks. BasicRenderer runs them all.
 foreach(_br_module_switch
         ORGCLUSTERLOD_BUILD_TESTS ORGCLUSTERLOD_BUILD_TOOLS ORGVSM_BUILD_TESTS ORGTRANSPARENCY_BUILD_TESTS ORGCORTAO_BUILD_TESTS
