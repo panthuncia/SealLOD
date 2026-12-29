@@ -24,7 +24,7 @@ The rows are records of single resources. The device holds 100 to 700 more: shar
 making one smaller only helps if it is part of the peak. The table below marks them "shared".
 
 **Changed since.** Material textures have a block pool of their own, shared blocks are 16 MiB and empty ones go after 10 s. The device then held 7272, 8287, 6673 and 8033 in the four columns' order, 400 to 710 less than runs of the
-build before on the same day. Details and what forms the peak of the working buffers: section 11 of [gpu-memory-on-demand.md](gpu-memory-on-demand.md).
+build before on the same day. After that the CLAS cache, the BLAS cache and the micromaps took memory by slab: 7,561 raster and 6,943 path traced after the moves (section 12). Details and what forms the peak of the working buffers: section 11 of [gpu-memory-on-demand.md](gpu-memory-on-demand.md).
 
 ## By resource
 
@@ -41,13 +41,13 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | Reyes, alpha | logs 512, had no memory in this run | not made | none | the same setting; asks for 1379 | fixed per graph |
 | Voxel raster work, opaque | 224, shared | not made | 107 of 1 million records | `ClusterLodVoxelTechnique::workRecordCapacity` | fixed per graph |
 | Virtual shadow maps | not made | not made | not measured: this scene's shadows are traced | | |
-| CLAS pages and transient arenas | 1913 | 1935 | cache: 675 at the saved view, 998 raster and 1182 path traced, of 1867 | a sixth of the memory budget, 768 to 2048; `ORGCLOD_RT_CLAS_POOL_MB` | fixed; keeps what fits |
+| CLAS pages and transient arenas | 1913 | 1935 | cache: 675 at the saved view, 998 raster and 1182 path traced, of 1867 | limit: a sixth of the memory budget, 768 to 2048; `ORGCLOD_RT_CLAS_POOL_MB` | **now grows and shrinks**, 224 to 1360 in the moves; idle for 60 s goes |
 | CLAS build arena and scratch | 92, shared | 146, shared | none in this table's runs: builds were 0 at rest | 16,384 clusters a frame | fixed |
 | CLAS and cache tables | 110 | 110 | 28 thousand of 131 thousand entries | constants in `CLodRayTracingLimits` | fixed |
-| BLAS cache | 256 | 251 | 20 raster, 49 path traced | `ORGCLOD_RT_BLAS_CACHE_MB`, split evenly between 17 size classes | fixed |
+| BLAS cache | 256 | 251 | 20 raster, 49 path traced | limit: `ORGCLOD_RT_BLAS_CACHE_MB` | **now grows and shrinks**, 14 to 91 |
 | BLAS data and scratch | 97, and 82 shared | 140, and 160 shared | 164 thousand raster and 240 thousand path traced, of 1 million clusters | `maxClusterReferences` | fixed |
 | TLAS and scratch | 87, and 72 shared | 87, and 72 shared | 134 thousand and 217 thousand of 524 thousand instances | `maxInstances` | fixed |
-| Micromaps | 5 | 197, and 64 shared | 12 of the array pool, from an earlier run | 128 of arrays, 131 thousand index units | fixed |
+| Micromaps | 5 | 197, and 64 shared | 12 of the array pool, from an earlier run | limit: 128 of arrays, 131 thousand index units | **now grows and shrinks**, 36 path traced |
 | Draw table and other ray tracing | 76 | 76 | none | constants | fixed |
 | Geometry tables (groups, nodes, segments, templates) | 95 to 170 | about 130 | full, as published. Old versions stay until frames that read them are done | content | grow with the scene |
 | Readback and staging (host memory) | 200 to 265 | 220 to 320 | none | frames in flight times fixed sizes; staging by need | staging grows and shrinks |

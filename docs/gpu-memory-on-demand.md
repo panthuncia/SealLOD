@@ -147,6 +147,8 @@ BasicRenderer/SARP   makes MemoryShares, sets limits, stores last session's size
 
 ### Sketches
 
+These are the proposal. `SlabBuffer` and `SlabDrain` were built a little differently, with two more classes: see section 12.
+
 ```cpp
 // OpenRenderGraph: Resources/Buffers/SlabBuffer.h
 enum class SlabUse : uint8_t { Buffer, AccelerationStructure };   // never share a heap between the two
@@ -221,9 +223,9 @@ There is no resize call, no copy and no generic allocator inside a slab: each cl
 
 | Client | Uses | Says itself | Loses |
 |---|---|---|---|
-| CLAS cache | `SlabBuffer` (acceleration structure, 16 MiB), `SlabDrain` | which clusters are old; the shader hands out its 8 KiB pages from open slabs only | the pool made at a sixth of the budget |
-| BLAS cache | the same, 4 MiB slabs; a class takes a slab, or a run of them, when it needs one | class of a BLAS | the even split over 17 classes |
-| Page pool | 3 or 4 `SlabBuffer`s of up to 1 GiB with adjacent descriptors, `SlabDrain` | page classes, idle rule | `AddBuffer`, `PlaceSlab`, the four buffer sizes, the rebalance drain |
+| CLAS cache (built) | `SlabPool` (acceleration structure, 16 MiB) | which clusters are old; the shader hands out its 8 KiB pages from open slabs only | the pool made at a sixth of the budget |
+| BLAS cache (built) | the same, 1 MiB slabs; a class takes a slab, or a run of them, when it needs one | class of a BLAS | the even split over 17 classes |
+| Page pool | 3 or 4 `SlabPool`s of up to 1 GiB with adjacent descriptors | page classes, idle rule | `AddBuffer`, `PlaceSlab`, the four buffer sizes, the rebalance drain |
 | Reyes queues, culling queues | a `MeasuredCapacity` each | overflow answer | `ProportionalBudgetAllocator`, resize calls in the passes |
 | Shadow raster lists | `MeasuredCapacity`, `RedoLater` | nothing new: the completion flag exists | resize calls in three passes |
 | Material bins and records; wind, CLod and scene tables | `VersionedBuffer` / `ElasticCapacity` | wanted size | growth-only rules, the five state machines |
@@ -377,7 +379,7 @@ A slab with more than a quarter in use is not drained, except when memory is sho
 
 | Client | Idle rule | Entries in use | Needs |
 |---|---|---|---|
-| CLAS cache | unused for 600 frames, or less when memory is short. Today entries leave only when space runs out, so "used" is all that was ever seen | built again elsewhere, within the frame's budget of 16,384 builds; the old one serves until then | a close bit and a live count per slab, read back. The aging pass exists (`rayTracingSceneBuild.hlsl:380-390`) |
+| CLAS cache | built: unused for 60 s, a quarter of that when memory is short (section 12). Proposed: unused for 600 frames, or less when memory is short. Today entries leave only when space runs out, so "used" is all that was ever seen | built again elsewhere, within the frame's budget of 16,384 builds; the old one serves until then | a close bit and a live count per slab, read back. The aging pass exists (`rayTracingSceneBuild.hlsl:380-390`) |
 | BLAS cache | the same | dropped; built for the frame, as when the cache is full | the same |
 | Micromaps | when their CLAS goes | go with it | nothing |
 | Page pool | see below | copied to another slab, one directory entry switched | stages 6 and 7 of the parts plan |
@@ -660,6 +662,84 @@ The search covered CLod's streaming and geometry storage, not its ray tracing.
 - About 210 to 270 MiB of room remain in the shared blocks. Leave them out when judging a slab's savings: compare the device's figure.
 - `BlockTrim` calls the target "over" at 92 % of the budget. `SetPendingFrees` is not fed yet.
 - When timing a buffer against another, make a second one of the same kind as control (question 4).
+
+## 12. Part B results
+
+`SlabBuffer` (OpenRenderGraph), `SlabDrain`, `SlabPool` and `SlabRanges` (ORGModuleServices, [memory-budget.md](../ORGModuleServices/docs/memory-budget.md)) hold the CLAS cache, the BLAS
+cache and the micromaps (steps 4 and 5). Skyrim, the saved view and the moves script, one launch a side.
+
+### Memory
+
+| MiB | Before | Raster | Path traced |
+|---|---|---|---|
+| CLAS cache and transient arenas, mapped | 1,935 always | 224 at the start, 1,136 at most, down to 912 | 256 at the start, 1,360 at most, down to 1,184 |
+| BLAS cache, mapped | 249 to 256 | 14 to 38 | 50 to 91 |
+| Micromap arrays and indices | 5 / 197 | none | 36 |
+| Device, last figure of the run | 8,286 / 8,033 | **7,561** | **6,943** |
+
+The design hoped for up to 870 and 685 from the CLAS cache and 235 and 350 from the rest. The device's figure fell by 725 and 1,090. What raster misses is mostly idle time: at the end 845 of its 1,088 MiB were unused,
+but for less than 60 s.
+
+**It shrinks.** With the 600 frames of the proposal (9 to 16 s) the CLAS cache fell from 1,216 to 688 path traced, and from 976 to 400 to 512 in raster, while the camera was away. With 60 s it falls that much later, since the moves
+script seldom stays away for so long. The device's memory goes with it at once.
+
+### Why 60 seconds and not 600 frames
+
+With 600 frames, each return to a place left 10 s before built its CLAS again, through the budget of 16,384 clusters a frame. Clusters without CLAS over the run:
+
+| | Before | 600 frames | 60 s |
+|---|---|---|---|
+| Path traced | 317,774 (253,000 to 318,000 in two launches) | 407,231 | 375,144 |
+| Raster | 125,150 (106,000 to 125,000 in three) | 484,121 | 136,550 |
+
+With 60 s nearly all of it is the first load, before anything was evicted: 344,750 path traced against 299,445 before at about the same point, for which the build budget is the limit on both sides. Free pages never ran out (5,143 at least) and nothing was refused. That
+the load differs by launch is a guess: one launch a side cannot show it. After evictions, one frame missed 1,402 clusters (path traced) and one 758 (raster), which the before side would not have. `ORGCLOD_RT_IDLE_SECONDS` changes the time.
+
+### Time
+
+Medians in ms a frame, before and after: raster 0.93 and 1.03 for the whole scene build, path traced 2.11 and 2.08. The cache's own passes cost 0.03 more (0.03 to 0.06). The raster passes are equal. `PathTracePass` took 15.1 before and 13.0 and 16.5 in
+two launches after; launches since stage 2 lie between 13.7 and 17.4, so nothing can be said below that. The host logs 9 and 11 slow frames in raster, 5 and 5 path traced. On the CPU, `SlabDrain` takes 1.1 us a frame for 256 slabs, the same with ten times the entries.
+
+A check that was switched off by a root constant cost 0.25 ms in Place, path traced: the dispatch covers the whole list's capacity, and the 64-bit division in a branch never taken slowed every thread (0.32 with it, 0.07 without, in the demo). It is a compile variant now.
+**Do not put optional checks behind a constant in passes that run over a capacity.**
+
+### Who keeps an address
+
+| Keeper | Why it is safe |
+|---|---|
+| CLAS addresses by ID | read only through entries of this frame's rows; an entry in a closed slab goes, or is built elsewhere, before the slab can be empty |
+| Move arguments, BLAS address array | written and read within the frame |
+| BLASes built for the frame | their ring is as long as the frames in flight |
+| Kept BLASes | found only by a hash of their CLAS addresses and build frames, and let go after 8 frames |
+| TLAS | rebuilt each frame. The partitioned one, off by default, disables the slots that are not listed |
+| Micromaps | inside the CLAS built with them, which are evicted first, and in the table the GPU reads |
+
+A page is handed out again only after the protected frames. A slab goes when counts the GPU made after it knew of the closing show nothing for the protected frames, and then `SlabBuffer::Release` waits for every queue.
+`ORGCLOD_RT_SLAB_VALIDATE=1` checks each address on the GPU, and `=2` also closes and opens slabs without pause: 30,945 runs were built elsewhere in the demo, and no address pointed at missing memory.
+
+### Where it departs from the proposal
+
+- **`SlabPool` and `SlabRanges`** are new. The first joins buffer and drain, since all clients need the same loop. The second places ranges of any size from the CPU, for the micromaps.
+- **`SlabBuffer` has no `spareSlabs` and no `mayTake`.** The drain's room ahead does the first. `MemoryShares` (step 8) will need the second.
+- **Size classes are groups in `SlabDrain`**, so that a slab can change class by going and coming back.
+- **No free lists are kept.** Each frame the GPU lists free pages and blocks from marks, in open slabs only. So nothing has to be taken out of a list when a slab closes.
+- **The table echoes a tick.** The CPU's slab table reaches the GPU a frame late, and counts say which table they were made with.
+- **BLAS slabs are 1 MiB**, not 4: 17 classes with one part-filled slab each would hold 68. Blocks larger than a slab take a run of them.
+- **Slabs with less than half in use may drain** (CLAS), not a quarter. Micromap slabs only go when empty, because nothing can move them.
+- **About 176 MiB of CLAS slabs are kept ahead** of use: what the build budget can fill while more is on its way.
+- **A micromap array larger than its slab** (4 MiB) is not loaded, and the any-hit shader tests alpha. None was in the runs.
+
+### What part C must know
+
+- One `SlabPool` for each buffer of up to 1 GiB, `SlabUse::Buffer`, slabs of 16 MiB for general pages and 4 for pinned ones. `Resource()` keeps its address and descriptor for life: make descriptors once.
+- One group for each page class. A page larger than a slab takes a run (`slabsPerRun`). `AddBuffer`, `PlaceSlab`, the four buffer sizes and the rebalance drain can go.
+- Give out nothing before a slab is open, and count what lives in it where pages are given and taken, never by a walk.
+- `reopens` can be true: the pool's own retirement keeps pages from being handed out while they are read.
+- A slab takes 1 to 25 ms to arrive, and up to 474 at a loading peak. Ask ahead, and let a read wait for its slab.
+- DirectStorage must have passed too before `Release`. The debug layer reports id 1047 for the page pool's `Buffer2` today, a DirectStorage write beside a copy queue's.
+- It also reports id 1047 twice when the micromap arrays are mapped while the compute queue writes other tiles of the buffer. The layer seems to look at the whole resource (a guess): nobody uses the tiles being mapped. Part C will see it more often.
+- The debug layer stays off in the host unless `BASICRENDERER_NVPERF_ALLOW_D3D12_DEBUG_LAYER=1` is set beside `BASICRENDERER_VULKAN_VALIDATION=1`.
+- **Compare path traced pictures only between launches with the same foliage**: far crowns are thin in some launches, before and after this part (`docs/open-defects.md` of SARP).
 
 ## Not known
 
