@@ -739,7 +739,7 @@ A page is handed out again only after the protected frames. A slab goes when cou
 - DirectStorage must have passed too before `Release`. The debug layer reports id 1047 for the page pool's `Buffer2` today, a DirectStorage write beside a copy queue's.
 - It also reports id 1047 twice when the micromap arrays are mapped while the compute queue writes other tiles of the buffer. The layer seems to look at the whole resource (a guess): nobody uses the tiles being mapped. Part C will see it more often.
 - The debug layer stays off in the host unless `BASICRENDERER_NVPERF_ALLOW_D3D12_DEBUG_LAYER=1` is set beside `BASICRENDERER_VULKAN_VALIDATION=1`.
-- **Compare path traced pictures only between launches with the same foliage**: far crowns are thin in some launches, before and after this part (`docs/open-defects.md` of SARP).
+- **Path traced pictures from 27 to 29 December can have bare far trees, tree by tree**: a cached run could miss its micromaps for good. It was not this part, and it is fixed (`docs/open-defects.md` of SARP). Compare such old pictures only where the same trees are full.
 
 ## Not known
 
