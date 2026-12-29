@@ -1301,7 +1301,7 @@ the page has the content stamp it was built from. `docs/clod_raytracing.md` (SAR
 | Comparison, demo: voxel branch, skinned with Reyes, animated shadows | 0 disagree |
 | Does the comparison see faults? | Yes. With a fault put in: 44 of 556 voxel clusters, and 62 million disagreements in ray tracing |
 | Skyrim raster, old and new | 66,471 visible clusters both. Normals differ in 12% of pixels by rounding: 0.06% are off by more than 0.002, and 0.05% between two captures of one side |
-| Moves, raster | No holes, nothing missing, no streaming violations |
+| Moves, raster | No holes, nothing missing, no streaming violations. The run first cited here had blurred textures, which its checks did not see: see "Texture memory" below. This row is from a full run on the final code (`verify_moves`), with all fine detail within 0.3% of stage 4 |
 | Work graph kernels | Compile |
 | Moves, path traced, final code | No holes, no violations, 940 million clusters and CLAS compared, 0 disagree |
 | Path traced picture, old and new | Light in 16 pixel blocks differs by 3.3%, two captures of one side by 3.2%; mean 0.05% apart. Not a converged reference: one sample a frame |
@@ -1328,9 +1328,20 @@ earlier frames' work names it, portals, forked parts: `pclod_streaming_random` (
 | Timed jumps | 1.28 to 1.57, 0.30, 0.65, 0.20 s | 1.28, 0.29, 0.65, 0.21 s |
 | Ray tracing memory in all; CLAS of it | 2600, 631 MiB | 2574, 639 MiB |
 | Pool buffers at the saved view (slabs in them) | 1420 to 1555 MiB | 1792 MiB (the same slabs) |
+| Pool buffers after the raster moves (slabs in them) | 2596 MiB | 2816 MiB (2532) |
 
 The 0.4 s of load may be left from this stage or chance: one launch a side does not tell. The renderer's own figure for video memory in use swings by several hundred MiB
 between launches of one build, so the pool's row is the one to go by.
+
+**Texture memory.** The full raster moves run of 2026-12-28 lost up to 12% of the fine detail in every pose after the first jump. Video memory had run out: everything but the
+texture windows filled 92% of the budget, so all demand was pulled back, to free less than 1 MiB of 23. Three things came together:
+
+- The pool's 4th buffer (1 GiB) is made during the moves, for slabs that need about 740 MiB of it.
+- That run had about 700 MiB more in shared heaps than others. The validation options add no resources; the heaps were left over, probably from loading.
+- Other programs on the desktop change the budget by several hundred MiB from run to run.
+
+Texture windows now always get 2% of the budget (`texture-streaming.md`), and `clod_parts_moves.py` fails a run whose textures were pulled back, and a comparison that lost detail.
+The memory itself is not back at stage 4's level. [clod-memory.md](clod-memory.md) has the account, by resource; how CLod sizes its buffers is to be decided anew.
 
 #### For stage 6
 

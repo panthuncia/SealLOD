@@ -1,0 +1,119 @@
+# CLod video memory
+
+What CLod's buffers take, what of it was used, and what decides their sizes. Measured 2026-12-29 in Skyrim (SaveLab, radius 100, 2560x1600,
+merged) with one launch a view: the saved view after loading, then four jumps and a 20 s flight (`scripts/clod_parts_moves.py run --quick`). MiB everywhere.
+
+To measure again: `SARP_MEMORY_INTROSPECTION_LOG=700` logs every resource, `CLod page pool use` (always in the log) the pool by page size, `CLod RT: instances`
+the ray tracing caches, and `live memory` what the device holds.
+
+## In all
+
+| | Raster, saved view | Raster, after the moves | Path traced, saved view | Path traced, after the moves |
+|---|---|---|---|---|
+| Device-local memory | 7697 | 8721 | 7192 | 8256 |
+| CLod page pool | 1792 | 2816 | 1792 | 2816 |
+| CLod ray tracing (CLAS, BLAS, TLAS, micromaps, tables) | 2542 | 2542 | 2795 | 2795 |
+| Shared memory of the frame's working buffers | 871 | 871 | 505 | 505 |
+| CLod geometry tables | about 95 to 170 | about 95 to 170 | about 130 | about 130 |
+| Terrain | 332 | 332 | 332 | 332 |
+| The rest: surfaces, histories, scene tables, textures, environment | about 1300 | about 1300 | about 800 | about 800 |
+
+The rows are records of single resources. The device holds 100 to 700 more: shared heaps with room in them, and resources without a record.
+
+**Working buffers share memory.** Buffers that live only within a frame are placed over each other. In raster they are 3058 MiB by name and take 871, so
+making one smaller only helps if it is part of the peak. The table below marks them "shared".
+
+## By resource
+
+Peaks are the largest value logged over the run, about every 5 s. "None" means that no counter in the log tells.
+
+| Resource | Raster | Path traced | Peak in use | Decided by | Can it change? |
+|---|---|---|---|---|---|
+| Page pool | 1792, then 2816 | same | see below | buffers of 256, 512, 1024, 1024; cap of 2304 for streaming, `ORGCLOD_PAGE_POOL_MIB` | grows, never shrinks |
+| Visible clusters and their sorted copies, opaque | 550, shared | not made | 67 thousand of 4 million clusters (99,791 by software raster) | setting `clodVisibleClusterCapacity` | fixed per graph |
+| Visible clusters, ray tracing | 96, shared | 96, shared | 527 thousand (raster) of 4.2 million listed | `CLodRayTracingLimits::maxClustersInBvh` | fixed |
+| Traversal and cluster queues | 791, shared | 272, shared | raster: 375 thousand clusters and 142 thousand leaves of 4 million | the same two capacities, once per phase and view | fixed per graph |
+| Occlusion replay | 120, shared | 60, shared | 33 thousand of 0.5 million nodes, 104 thousand of 1.3 million clusters (`CLodCommon.h`) | constants | fixed |
+| Reyes, opaque | 611, shared | not made | replay queues 0. For the rest none in the log; the debug panel has a capture | setting `clodReyesResourceBudgetBytes`, 512 a variant; asks for 2636 | fixed per graph |
+| Reyes, alpha | logs 512, had no memory in this run | not made | none | the same setting; asks for 1379 | fixed per graph |
+| Voxel raster work, opaque | 224, shared | not made | 107 of 1 million records | `ClusterLodVoxelTechnique::workRecordCapacity` | fixed per graph |
+| Virtual shadow maps | not made | not made | not measured: this scene's shadows are traced | | |
+| CLAS pages and transient arenas | 1913 | 1935 | cache: 675 at the saved view, 998 raster and 1182 path traced, of 1867 | a sixth of the memory budget, 768 to 2048; `ORGCLOD_RT_CLAS_POOL_MB` | fixed; keeps what fits |
+| CLAS build arena and scratch | 92, shared | 146, shared | none in this table's runs: builds were 0 at rest | 16,384 clusters a frame | fixed |
+| CLAS and cache tables | 110 | 110 | 28 thousand of 131 thousand entries | constants in `CLodRayTracingLimits` | fixed |
+| BLAS cache | 256 | 251 | 20 raster, 49 path traced | `ORGCLOD_RT_BLAS_CACHE_MB`, split evenly between 17 size classes | fixed |
+| BLAS data and scratch | 97, and 82 shared | 140, and 160 shared | 164 thousand raster and 240 thousand path traced, of 1 million clusters | `maxClusterReferences` | fixed |
+| TLAS and scratch | 87, and 72 shared | 87, and 72 shared | 134 thousand and 217 thousand of 524 thousand instances | `maxInstances` | fixed |
+| Micromaps | 5 | 197, and 64 shared | 12 of the array pool, from an earlier run | 128 of arrays, 131 thousand index units | fixed |
+| Draw table and other ray tracing | 76 | 76 | none | constants | fixed |
+| Geometry tables (groups, nodes, segments, templates) | 95 to 170 | about 130 | full, as published. Old versions stay until frames that read them are done | content | grow with the scene |
+| Readback and staging (host memory) | 200 to 265 | 220 to 320 | none | frames in flight times fixed sizes; staging by need | staging grows and shrinks |
+
+## The page pool by page size
+
+"Used" pages were touched in the last 60 streaming ticks (about a second), "idle" ones not. Nothing gives a slab back: an idle page is
+only evicted when its class needs room. After the moves the camera is back where it started, so the used pages are nearly the same.
+
+Raster, saved view:
+
+| Page size | Streaming slabs | Used | Idle | Free | Pinned slabs | Used of them |
+|---|---|---|---|---|---|---|
+| 4 KiB | 16 | 2 | 2 | 12 | 4 | 3 |
+| 8 KiB | 16 | 5 | 1 | 10 | 4 | 2 |
+| 16 KiB | 16 | 8 | 2 | 6 | 8 | 6 |
+| 32 KiB | 32 | 20 | 6 | 6 | 36 | 36 |
+| 64 KiB | 64 | 43 | 10 | 11 | 132 | 131 |
+| 128 KiB | 128 | 108 | 19 | 1 | 308 | 305 |
+| 256 KiB | 384 | 292 | 86 | 7 | 232 | 229 |
+| All | 656 | 479 | 125 | 52 | 724 | 711 |
+
+Raster, after the moves:
+
+| Page size | Streaming slabs | Used | Idle | Free | Pinned slabs | Used of them |
+|---|---|---|---|---|---|---|
+| 4 KiB | 16 | 2 | 5 | 9 | 4 | 3 |
+| 8 KiB | 16 | 5 | 9 | 2 | 4 | 2 |
+| 16 KiB | 32 | 8 | 15 | 9 | 8 | 6 |
+| 32 KiB | 64 | 20 | 42 | 2 | 36 | 36 |
+| 64 KiB | 192 | 43 | 123 | 26 | 132 | 131 |
+| 128 KiB | 432 | 108 | 305 | 19 | 308 | 305 |
+| 256 KiB | 1120 | 292 | 758 | 70 | 232 | 229 |
+| All | 1872 | 479 | 1256 | 137 | 724 | 711 |
+
+Path traced, saved view, while the last pages arrived:
+
+| Page size | Streaming slabs | Used | Idle | Free | Pinned slabs | Used of them |
+|---|---|---|---|---|---|---|
+| 4 KiB | 16 | 4 | 1 | 11 | 4 | 3 |
+| 8 KiB | 16 | 8 | 1 | 7 | 4 | 3 |
+| 16 KiB | 16 | 14 | 1 | 1 | 8 | 6 |
+| 32 KiB | 48 | 39 | 4 | 4 | 40 | 36 |
+| 64 KiB | 112 | 96 | 11 | 5 | 136 | 133 |
+| 128 KiB | 288 | 255 | 27 | 6 | 308 | 307 |
+| 256 KiB | 672 | 570 | 102 | 0 | 232 | 230 |
+| All | 1168 | 987 | 147 | 34 | 732 | 718 |
+
+Path traced, after the moves:
+
+| Page size | Streaming slabs | Used | Idle | Free | Pinned slabs | Used of them |
+|---|---|---|---|---|---|---|
+| 4 KiB | 16 | 4 | 2 | 10 | 4 | 3 |
+| 8 KiB | 16 | 9 | 5 | 3 | 4 | 3 |
+| 16 KiB | 32 | 14 | 9 | 9 | 8 | 6 |
+| 32 KiB | 112 | 41 | 23 | 48 | 40 | 36 |
+| 64 KiB | 224 | 99 | 72 | 53 | 136 | 133 |
+| 128 KiB | 448 | 270 | 165 | 13 | 308 | 307 |
+| 256 KiB | 1184 | 706 | 425 | 53 | 232 | 230 |
+| All | 2032 | 1143 | 701 | 188 | 732 | 718 |
+
+- **After the moves two thirds of the streaming slabs hold idle pages in raster,** a third when path tracing.
+- **Rounding inside pages:** 1023 MiB of content were read into 1379 MiB of pages, so 26% of a page is empty on average.
+- **The buffers' own rest** (2816 less the slabs) was 220 in raster and 52 when path tracing; at the saved view about 410 in raster.
+
+## What the numbers of single runs hide
+
+- **Shared heaps stay.** Small resources sit in 64 MiB heaps, and runs of one build had 25 to 28 of them. A run with the validation options had 33 and
+  another 36, though the options add no resources. Both had logged a large peak of texture windows while loading (511 and 835, others about 33), which fits heaps that were
+  not given back. That is likely, not shown.
+- **Telemetry copies.** When a script asks for telemetry, up to 9 copies of the 61 MiB visible cluster buffer exist for a moment. They are left out above.
+- **Texture windows** need little here: 22 to 90 MiB after loading.
