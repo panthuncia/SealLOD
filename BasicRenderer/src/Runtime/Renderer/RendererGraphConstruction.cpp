@@ -390,6 +390,8 @@ void Renderer::DropFramePlacement(std::string_view why, bool refused) {
 }
 
 void Renderer::FollowVideoMemory() {
+    m_blockTrim.AtFrameEnd();  // Looks once a second.
+    if (m_totalFramesRendered % 1200 == 0) org::services::memory::BlockTrim::LogCensus("every 1200 frames");
     if (m_totalFramesRendered % 30 != 0) return;
     rhi::VideoMemoryInfo local{};
     if (rhi::Failed(DeviceManager::GetInstance().GetDevice().QueryVideoMemoryInfo(0, rhi::MemorySegmentGroup::Local, local)) || !local.budgetBytes) return;

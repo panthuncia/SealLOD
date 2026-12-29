@@ -1292,6 +1292,7 @@ std::shared_ptr<TextureDirectStorageReloadJobHandle> BeginUploadConditionedCache
 			std::shared_ptr<org::PixelBuffer> uploadedImage;
 			{
 				ZoneScopedN("TextureAsset::BeginUploadConditionedCacheFilePathDirectToVRAMAsync::CreatePixelBuffer");
+				desc.memoryGroup = org::MemoryGroup::EngineTextures;  // As TextureFactory::CreateMaterialResidentPixelBuffer.
 				uploadedImage = org::PixelBuffer::CreateShared(desc);
 			}
 			if (!uploadedImage) {

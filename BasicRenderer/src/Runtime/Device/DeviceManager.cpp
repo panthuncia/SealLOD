@@ -12,6 +12,7 @@
 
 #include "Runtime/Settings/SettingsManager.h"
 #include <BasicRenderer/Diagnostics/NvPerfIntegration.h>
+#include <OpenRenderGraph/DeviceMemory.h>
 
 namespace br {
 
@@ -125,6 +126,8 @@ DeviceManager& DeviceManager::GetInstance() {
 }
 
 void DeviceManager::Initialize() {
+    // Loading makes many versions of small buffers at once. In 64 MiB blocks a few kept ones held most of that peak.
+    org::memory::SetSharedBlockBytes(16ull << 20);
     auto& settingsManager = SettingsManager::GetInstance();
     auto numFramesInFlight = settingsManager.getSettingGetter<uint8_t>("numFramesInFlight")();
     bool enableStreamline = !IsStreamlineDisabledByEnvironment();

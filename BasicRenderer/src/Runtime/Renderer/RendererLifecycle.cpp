@@ -409,6 +409,9 @@ void Renderer::Initialize(
     br::pipeline::PipelineRecipe recipe) {
     // CLod's host services: the application's module host if it set one (SetCLodModuleHost), BasicRenderer's own otherwise.
     br::render::EnsureBrCLodHostServices();
+    // Texture streaming fits its windows to the same share of the budget. Under it, a loading peak's blocks go once they stay empty.
+    m_memoryTarget.SetPercent(org::services::memory::BudgetTarget::kHighestPercent);
+    m_blockTrim.SetReleaseIdleAfter(std::chrono::seconds(10));
     // The material compiler's reference tables (its fit checks) are cached under the cache root, beside the shaders, not in
     // %TEMP% (SlabReference.h). Read per build, so a root the host sets later still applies.
     org::materials::slab::SetReferenceTableCacheProvider([] { return GetCacheRootPath() / L"slab_reference_tables"; });

@@ -1074,6 +1074,7 @@ std::shared_ptr<org::PixelBuffer> TextureFactory::CreateMaterialResidentPixelBuf
 	desc.hasNonShaderVisibleUAV = false;
 	desc.initialLayout = rhi::ResourceLayout::Common;
 	desc.contentLifetime = rhi::ContentLifetime::Persistent;
+	desc.memoryGroup = org::MemoryGroup::EngineTextures;  // Comes and goes with the streaming; no move can copy it.
 	auto image = org::PixelBuffer::CreateShared(desc);
 	org::memory::SetResourceUsageHint(*image, "Material textures");
 	if (!debugName.empty()) image->SetName(std::string(debugName));

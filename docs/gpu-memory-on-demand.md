@@ -569,10 +569,101 @@ order of slabs or the contents. The cause is not known; a guess is where in vide
 **What part B can rely on:** `ResourceAllocationFeatureInfo::reservedBuffers` says whether the device can do it. `Device::CreateReservedBuffer` makes the buffer, `Queue::UpdateBufferTiles` maps or unmaps one run of
 64 KiB tiles from one heap. An unmap goes to the queue only after the fences of every queue that may still read the slab. Vulkan reports `false`, and both calls return `Unsupported`.
 
+### The peak of the working memory (step 2)
+
+The frame placement logs it for each new layout: `Frame placement N peak of buffers: ...` names the step, the bytes and every member from 1 MiB on. The sums are the blocks' sizes exactly, so packing leaves no gaps.
+
+| | Raster | Path traced |
+|---|---|---|
+| Peak of buffers | **747.62** | **430.00** |
+| At | second culling pass, opaque (`CLodOpaque::HierarchicalCullingPass2`) | first culling pass (`CLodRayTracing::HierarchicalCullingPass1`) |
+| Traversal and cluster queues | 260 (cluster frontier 76, four node and leaf frontiers of 46) | 272 (80, four of 48) |
+| Visible clusters and their transform indices | 92 | 96 |
+| Occlusion replay | 60 | 60 |
+| Reyes: dice, split and dice replay, outputs, owned | 222 | none |
+| Voxel raster work, rigid and skinned of the second phase | 112 | none |
+| Used group bits | 2 | 2 |
+
+So step 6 must shrink Reyes, voxel work and the queues **together**. One alone gives back its own size only, until the next step of the frame becomes the peak.
+
+**Wanted clusters.** The telemetry has a counter for every cluster that asked for a place in the visible list (`visible_wanted`, gauge `BasicRenderer.CLod.Readback.VisibleClustersWanted`). In raster it is 166 thousand: 67 thousand by hardware raster, the rest
+by software raster. `visible_writes` has always counted hardware raster only. Nothing was dropped. What is wanted beyond the capacity is wanted less capacity. It counts only while telemetry is on, so step 6 needs one that always
+runs. It does not cover the ray tracing list, and was 0 in the path traced view.
+
+### Shared heaps (step 3)
+
+`ORG_BLOCK_REPORT` showed the cause, which was not the one assumed. Texture windows and versions of small buffers lay in the same 64 MiB blocks. After loading, 24 blocks of 1,432 MiB held 682, and each of the thin ones was kept by a few
+textures of 64 KiB, which no move can copy (they are externally immutable), or by a few published buffers of 0.5 to 8 MiB.
+
+What was done:
+
+1. Material textures go to ORG's `EngineTextures` pool (blocks of 32 MiB), which existed for this.
+2. The shared blocks are 16 MiB (`org::memory::SetSharedBlockBytes`). The allocator gives anything over half a block memory of its own, so the rule "16 MiB and more" became "8 MiB and more" without a flag per buffer.
+3. `BudgetTarget` (92 %, what texture streaming fits its windows to) and `BlockTrim` run. New: `SetReleaseIdleAfter`. Blocks that stay empty for 10 s go even when memory is plentiful. It looks once a second and costs nothing per resource.
+4. The room is logged every 1,200 frames (`[VRAM] allocator blocks`).
+
+MiB, one launch a side:
+
+| | Raster, saved view | Raster, after the moves | Path traced, saved view | Path traced, after the moves |
+|---|---|---|---|---|
+| Device-local memory | 7,673 to **7,272** | 8,737 to **8,287** (1) | 7,384 to **6,673** | 8,651 to **8,033** |
+| Heaps, with the working memory's | 2,303 to 1,477 | 2,303 to 1,461 | 2,050 to 1,095 | 2,050 to 1,143 |
+| Number of heaps | 27 to 39 | 27 to 37 | 28 to 35 | 28 to 37 |
+| Room in shared blocks | 802 to 265 | 750 to 253 | 895 to 231 | 822 to 212 |
+
+(1) The last line of the before run said 9,185, with 25 buffers alive for a moment. 8,737 is what it held for the minute before. The after run's own last line is used.
+
+**The number of heaps is above the 25 to 28 asked for, because they are smaller.** Their size fell by 830 to 950 MiB, which is what the limit was for. Part of that is large buffers that moved to memory of their own; the device's figure has both.
+
+**The mover was not started.** This departs from the plan. It moves resources of class `ReadOnly` only, and nothing in BasicRenderer, the plugins or SARP sets a class, so all are `Written`: the report says 0 blocks would go today. It would
+have listed every allocation four times a second for nothing. If every written buffer could move, 220 MiB would go in raster and 148 when path tracing. To get there, someone must seal published buffers and make their readers follow a
+move. These keep an index or address outside the graph:
+
+| Who | Keeps |
+|---|---|
+| `VersionedGpuBufferArtifacts.cpp` | the SRV index of every published buffer |
+| `IndirectStateArtifacts.cpp` | SRV indices of visibility generations and the active draw list |
+| `ProceduralWindExtension.cpp` | SRV and UAV indices in its type and frame data |
+| `CLodRayTracingSystem.cpp` | addresses, SRV and UAV of its own buffers (instance rows, CLAS and BLAS storage) |
+| `RtShaderTable.cpp` | the address of the shader table |
+| `GraphHostBackings.cpp` (ORGModuleServices) | the address of backings that ask for one |
+| Materials, terrain, environment, wind field | SRV indices of textures |
+
+Found by searching for the calls, so indices passed on from there are not listed. **Recommendation:** leave the mover off. A published buffer is replaced at its next change anyway. If the 150 to 220 MiB are wanted, publishing it again without a change is simpler and
+safer than moving it. Blocks of 8 MiB are the cheaper step before that (not tried).
+
+**Checks.** Pictures match, no holes, lost detail at most 0.1 %, texture pull-back 0. Culling and raster passes and the path tracer are within their spread (path tracer 15.36 to 15.15 ms). Loading from the open scene took 8.3 s against 8.2. Submissions over 20 ms
+after loading: 10 to 8 in raster, 0 to 2 when path tracing. There the same 36 slow submissions occur on both sides, with a median of 10.9 ms before and 11.7 after (10.4 in a third run with the same memory code), so that is probably noise.
+
+### Loops over all pages or groups
+
+Measured in the full moves runs with timers that are not in the code. All run in the streaming service's tick on a worker, not on the frame's thread.
+
+| Loop | Visits | How often | Mean cost, raster / path traced |
+|---|---|---|---|
+| `ProtectReferencedPages::UsedGroups` | every visible group and its ancestors (2.8 / 5.7 thousand groups) | **every tick, also when nothing changed** | **1.33 / 2.02 ms**, longest 9 |
+| `RecentlyUsedOwnedGroups` | groups used lately (6 / 12 thousand) | every tick | 0.06 / 0.11 ms |
+| Rebuild of the used group bits | groups in the readback | every second tick | 0.06 / 0.12 ms |
+| `ReconcileStaleDiskIoRequests` | the state of **all** 262 thousand groups | one tick in four: while requests are open and the reader is idle | 0.08 / 0.09 ms |
+| `LogPagePoolUse` | all 28 thousand pages | every 300 ticks; now only with `ORGCLOD_PAGE_POOL_USE=1` | 0.28 / 0.07 ms |
+| `RequestSlabRebalance` | all pages | at most every 8 ticks when the pool is at its cap | never ran in these runs; the same walk as above |
+| `RebuildStreamingDomainFromSnapshot`, `ApplyActiveBranches` | all groups | at the start, and when the view mode changes | not measured |
+
+The first one is the surprise: it follows what is visible, not what changed, and costs more than all others together. A culling without frustum makes it larger. Part C should take it along with the counters per slab.
+The search covered CLod's streaming and geometry storage, not its ray tracing.
+
+### What part B must know
+
+- Make a slab's heap and map it on a worker, through the copy queue. Free the heap to save anything.
+- `EngineTextures` and 16 MiB blocks are in place, so no pool that moves out leaves a 64 MiB heap behind. Slab heaps must not come from the shared blocks.
+- A buffer over 8 MiB is committed now. The CLAS and BLAS caches were already.
+- About 210 to 270 MiB of room remain in the shared blocks. Leave them out when judging a slab's savings: compare the device's figure.
+- `BlockTrim` calls the target "over" at 92 % of the budget. `SetPendingFrees` is not fed yet.
+- When timing a buffer against another, make a second one of the same kind as control (question 4).
+
 ## Not known
 
-- What sets the raster peak of 748 (step 2).
 - How much of the CLAS cache a moving view needs. The logs show no evictions, so its peaks are totals of what was seen. The real need is lower.
 - Memory of the shadow atlas in use, and the Reyes queues' real use: no log had them.
-- Whether the 237 and the up to 700 MiB of heap room have the causes named here. Both are inferred. Step 3 will show it.
+- Why some allocations of 512 MiB read slower than others (section 11).
 - All memory figures are from one launch a view, in one place in Skyrim.

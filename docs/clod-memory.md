@@ -3,7 +3,7 @@
 What CLod's buffers take, what of it was used, and what decides their sizes. Measured 2026-12-29 in Skyrim (SaveLab, radius 100, 2560x1600,
 merged) with one launch a view: the saved view after loading, then four jumps and a 20 s flight (`scripts/clod_parts_moves.py run --quick`). MiB everywhere.
 
-To measure again: `SARP_MEMORY_INTROSPECTION_LOG=700` logs every resource, `CLod page pool use` (always in the log) the pool by page size, `CLod RT: instances`
+To measure again: `SARP_MEMORY_INTROSPECTION_LOG=700` logs every resource, `CLod page pool use` (with `ORGCLOD_PAGE_POOL_USE=1`) the pool by page size, `CLod RT: instances`
 the ray tracing caches, and `live memory` what the device holds.
 
 ## In all
@@ -22,6 +22,9 @@ The rows are records of single resources. The device holds 100 to 700 more: shar
 
 **Working buffers share memory.** Buffers that live only within a frame are placed over each other. In raster they are 3058 MiB by name and take 871, so
 making one smaller only helps if it is part of the peak. The table below marks them "shared".
+
+**Changed since.** Material textures have a block pool of their own, shared blocks are 16 MiB and empty ones go after 10 s. The device then held 7272, 8287, 6673 and 8033 in the four columns' order, 400 to 710 less than runs of the
+build before on the same day. Details and what forms the peak of the working buffers: section 11 of [gpu-memory-on-demand.md](gpu-memory-on-demand.md).
 
 ## By resource
 
@@ -112,8 +115,7 @@ Path traced, after the moves:
 
 ## What the numbers of single runs hide
 
-- **Shared heaps stay.** Small resources sit in 64 MiB heaps, and runs of one build had 25 to 28 of them. A run with the validation options had 33 and
-  another 36, though the options add no resources. Both had logged a large peak of texture windows while loading (511 and 835, others about 33), which fits heaps that were
-  not given back. That is likely, not shown.
+- **Shared heaps stayed** until step 3 of the memory plan. Small resources sat in 64 MiB heaps, 25 to 36 of them in runs of one build. The block report shows why: single textures of 64 KiB and small published buffers each kept a whole block
+  after loading. 750 to 900 MiB were room; now it is 210 to 270.
 - **Telemetry copies.** When a script asks for telemetry, up to 9 copies of the 61 MiB visible cluster buffer exist for a moment. They are left out above.
 - **Texture windows** need little here: 22 to 90 MiB after loading.
