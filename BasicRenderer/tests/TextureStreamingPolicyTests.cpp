@@ -97,6 +97,22 @@ namespace {
 		Expect(small(pullback.held, pullback.visible) <= 600u, "never steps back past the allowance");
 	}
 
+	void AllowanceCases() {
+		constexpr std::uint64_t kMiB = 1ull << 20u;
+		Expect(ts::Allowance(10000u * kMiB, 8000u * kMiB) / kMiB == 1200u, "the target less the rest");
+		// The rest fills the budget: windows that take little are left alone, those that take much still give way.
+		for (const std::uint64_t other : { 9200u * kMiB, 10000u * kMiB, 20000u * kMiB }) {
+			const std::uint64_t allowance = ts::Allowance(10000u * kMiB, other);
+			Expect(allowance / kMiB >= 199u && allowance / kMiB <= 200u, "a full budget leaves the minimum");
+			ts::Pullback pullback{};
+			for (int tick = 0; tick < 40; ++tick) ts::StepPullback(pullback, allowance, 16.0f, Scene{ 14u * kMiB, 8u * kMiB });
+			Expect(pullback.held == 0.0f && pullback.visible == 0.0f, "small windows are not blurred to free almost nothing");
+			const Scene large{ 800u * kMiB, 300u * kMiB };
+			for (int tick = 0; tick < 80; ++tick) ts::StepPullback(pullback, allowance, 16.0f, large);
+			Expect(large(pullback.held, pullback.visible) <= allowance, "large windows still fit the minimum");
+		}
+	}
+
 	void BytesCases() {
 		Expect(ts::AlignTextureBytes(1u) == 4096u, "small textures take 4 KiB");
 		Expect(ts::AlignTextureBytes(65536u) == 65536u, "64 KiB is one small allocation");
@@ -109,6 +125,7 @@ int main() {
 		FootprintCases();
 		DecideCases();
 		PullbackCases();
+		AllowanceCases();
 		BytesCases();
 	}
 	catch (const std::exception& error) {

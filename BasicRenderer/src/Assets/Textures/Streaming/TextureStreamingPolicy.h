@@ -51,11 +51,21 @@ namespace br::texturestreaming {
 
 	// The budget's controller. Everything that is not a streamed window comes off the budget first; what is left is the allowance.
 	inline constexpr float kBudgetTarget = 0.92f;       // windows are fitted to this share of the budget, leaving room for the frame's other growth
+	// The windows get at least this share of the budget, whatever else fills it. Without it, a full GPU blurred every texture to
+	// free almost nothing: what is on screen often takes a few dozen MiB.
+	inline constexpr float kMinimumAllowance = 0.02f;
 	inline constexpr float kPullbackStep = 0.25f;       // in mips: a texture crosses a whole mip at its own point, so small steps change the total smoothly
 	inline constexpr std::uint32_t kPullbackSteps = 4u; // steps a tick while over the allowance (a mip a tick)
 	inline constexpr float kMaxPullback = 16.0f;        // more than any texture's chain: everything at its coarsest
 	inline constexpr float kRelaxMargin = 0.95f;        // a step back must fit this share of the allowance, or it would be taken again at once
 	inline constexpr std::uint32_t kRelaxTicks = 20u;   // and fit for this long (5 s) before the first step back
+
+	/** @brief What the windows may take of a_budget when everything else takes a_other bytes. */
+	inline std::uint64_t Allowance(std::uint64_t budget, std::uint64_t other) {
+		const auto share = [&](float of) { return static_cast<std::uint64_t>(static_cast<double>(budget) * of); };
+		const std::uint64_t target = share(kBudgetTarget);
+		return (std::max)(target > other ? target - other : 0u, share(kMinimumAllowance));
+	}
 
 	/** @brief How far demand is pulled back, in mips. Added to the footprint, so coarser. */
 	struct Pullback {

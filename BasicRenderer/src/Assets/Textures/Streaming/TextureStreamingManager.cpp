@@ -863,8 +863,7 @@ bool TextureStreamingManager::MeasureTextureStreamingAllowance(uint64_t resident
 
 	const uint64_t configured = uint64_t{ SettingUint(MaterialTextureStreamingBudgetMBSettingName) } << 20u;
 	const uint64_t budget = configured != 0u ? configured : local.budgetBytes;
-	const auto target = static_cast<uint64_t>(static_cast<double>(budget) * br::texturestreaming::kBudgetTarget);
-	allowance = target > m_nonWindowBytes ? target - m_nonWindowBytes : 0u;
+	allowance = br::texturestreaming::Allowance(budget, m_nonWindowBytes);
 
 	m_budgetStats.measured = true;
 	m_budgetStats.driverBudgetBytes = local.budgetBytes;

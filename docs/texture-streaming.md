@@ -70,7 +70,9 @@ The demo sampler, `WaitUntilStable` and SARP's readiness all read it. From a pro
 
 ## The budget
 
-The windows fit an **allowance**: 92% of the budget, less everything that is not a window. The budget is
+The windows fit an **allowance**: 92% of the budget, less everything that is not a window, and at least 2% of it
+(`Allowance`). The minimum keeps a full GPU from blurring every texture to free almost nothing: once a scene has loaded, its
+windows often take a few dozen MiB. The budget is
 `materialTextureStreamingBudgetMB`, or the OS's local-memory budget for the process when that is 0
 (`QueryVideoMemoryInfo`). What is not a window is the process's local usage less the windows' bytes, smoothed: a rise
 counts within a second, a fall takes tens, because a replaced window stays allocated until its last frame retires.
@@ -80,7 +82,7 @@ computed window sizes, with no VRAM reading involved, so it does not wind up whi
 
 1.  Over the allowance, it adds up to a mip per tick to **held** demand (textures not reported in the last second).
 2.  Once held demand is at its coarsest, it does the same to what is **on screen**, up to
-    `materialTextureStreamingVisibleOffset` mips (default 16: the budget holds whatever it costs).
+    `materialTextureStreamingVisibleOffset` mips (default 16: the budget holds whatever it costs, save for the minimum above).
 3.  Under the allowance, after 5 s, it steps back a quarter mip per tick while the step would fit 95% of the allowance.
 
 ## Failed loads
