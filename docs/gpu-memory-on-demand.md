@@ -1,6 +1,6 @@
 # GPU memory on demand
 
-A design, 2026-12-29. The owner accepted it the same day, with the order and the two rules under [Owner's decisions](#owners-decisions). Nothing here is built yet. It answers one question: how do our large GPU buffers take video memory only when they need it and give it
+A design, 2026-12-29. The owner accepted it the same day, with the order and the two rules under [Owner's decisions](#owners-decisions). What is built, with results, is in [section 11](#11-part-a-results). It answers one question: how do our large GPU buffers take video memory only when they need it and give it
 back, with one system and not one copy of the code per buffer?
 
 ## Summary
@@ -543,6 +543,31 @@ buffers, or step 7 waits until after stage 6, the patch is a fair stopgap for Sk
 | 6 | Page classes in half steps, with a rebuild of the cache? | **Yes, together with stage 8**, so that caches are rebuilt once |
 | 7 | Replace the five resizing buffer classes, though it saves little memory? | **Yes, one at a time.** Otherwise the new system is a sixth copy |
 | 8 | Remember sizes between sessions in a small file? | **Yes**, as a hint only |
+
+## 11. Part A results
+
+### The GPU test (step 1)
+
+2026-12-29. NVIDIA RTX 5070 Laptop, driver 621.14, D3D12 only. Each time is from **one launch**. The checks ran with the debug layer, which stayed silent; the times without it. The program is
+`BasicRHID3D12ReservedBufferSmoke` in BasicRHI (`tiles`, `read`, `dstorage`, `clusters` run in ctest; `timing` and `readtiming` by hand).
+
+| Question | Result | Decides |
+|---|---|---|
+| 1. Tier, NULL tiles | Tier 4. Unmapped tiles read zero, by copies and by shaders, and drop writes | Reserved buffers can be used |
+| 2. Cost of mapping | The call: 0.04 ms for a slab (median, longest 0.39), 0.10 to 0.19 for 4, 0.32 to 0.59 for 16 (longest 1.7). From the call to a signalled fence on the copy or compute queue: 0.2, 0.45 and 1.4 ms. The slab's size (4 or 16 MiB) and 100 slabs mapped before change nothing. Frames on the graphics queue: longest 4.8 ms without mapping, 4.7 to 5.2 with it. **Making the heap costs more than mapping it:** 0.36 ms for 4 MiB (longest 0.57), 0.6 for 16 MiB (longest 1.1); freeing it 0.2 to 0.3 | The median is under the limit of 0.2 ms, the longest is not, and the heap is over it in any case. **So heap and mapping go to a worker**, a slab at a time. Frames on other queues did not stall by 1 ms, so mapping is allowed at any time |
+| 3. Queues | Direct, compute and copy can all map and unmap. On the direct queue the mapping waits behind the frames (7 to 9 ms) | The copy queue |
+| 4. Reading speed | Reserved and placed are within 2 %: random, 1 KiB blocks and linear, with heaps of 4, 16, 64 and 512 MiB, in order or shuffled. See the note below | Go |
+| 5. Acceleration structures | CLAS and BLAS built, moved to another slab, old slab unmapped, mapped again, rebuilt: the image is the same each time. Tracing 0.804 ms against 0.814 in buffers of their own | The CLAS and BLAS caches can use reserved buffers |
+| 6. DirectStorage | 64 pages arrive intact, one of them across a slab border | The page pool can be loaded into directly |
+| 7. Giving memory back | 2 GiB of reserved buffer hold 0 MiB. 16 heaps of 16 MiB hold 256 MiB from the moment they are made, mapped or not. Unmapping gives back nothing, freeing the heap all of it at once (1.6 ms for the 16) | **An unmapped slab saves nothing until its heap is freed.** `SetPendingFrees` need only cover the fence wait, not a delay in the driver |
+| 8. Tools | Skipped. PIX is installed, but replaying a capture is one more risk of a GPU reset on this machine and decides nothing | Not known |
+
+**Note on question 4.** In the first measurement a buffer with a heap for each slab read 71 % slower in linear reads. That was not the slabs: single allocations of 512 MiB do this, placed ones too. A second placed
+buffer with the same contents was 37 to 42 % slower than the first. The slow ones lose 60 to 70 % in linear and block reads and about 2 % in random ones. It follows the allocation, not its backing, the
+order of slabs or the contents. The cause is not known; a guess is where in video memory the allocation lies. A timing of one buffer against another therefore needs a second allocation of the same kind as control.
+
+**What part B can rely on:** `ResourceAllocationFeatureInfo::reservedBuffers` says whether the device can do it. `Device::CreateReservedBuffer` makes the buffer, `Queue::UpdateBufferTiles` maps or unmaps one run of
+64 KiB tiles from one heap. An unmap goes to the queue only after the fences of every queue that may still read the slab. Vulkan reports `false`, and both calls return `Unsupported`.
 
 ## Not known
 
