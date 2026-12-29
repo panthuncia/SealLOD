@@ -741,6 +741,66 @@ A page is handed out again only after the protected frames. A slab goes when cou
 - The debug layer stays off in the host unless `BASICRENDERER_NVPERF_ALLOW_D3D12_DEBUG_LAYER=1` is set beside `BASICRENDERER_VULKAN_VALIDATION=1`.
 - **Path traced pictures from 27 to 29 December can have bare far trees, tree by tree**: a cached run could miss its micromaps for good. It was not this part, and it is fixed (`docs/open-defects.md` of SARP). Compare such old pictures only where the same trees are full.
 
+## 13. Part C results
+
+The page pool takes its memory from `SlabPool`s. An earlier build of this part lost the device once (SARP `docs/open-defects.md`, first entry). **The cause is not known.**
+After it, two shader bounds were added and a page's reuse delay was corrected (below); the three Skyrim runs and two demo runs since then, all with DRED on, were clean.
+That is too few to show that the hang is gone.
+
+### Measured in Skyrim, one launch each, MiB
+
+| | Raster before | Raster | Path traced before | Path traced | Raster, limit 768 |
+|---|---:|---:|---:|---:|---:|
+| Device-local after the moves | 7,561 | 6,828 | 6,950 | 6,643 | 6,079 |
+| Streaming slabs after the flight | 1,792 | 1,728 | 1,968 | 1,808 | 768 |
+| Pinned slabs | 724 | 728 | 732 | 736 | 732 |
+| Evicted / read / read again in the flight | 363 / 289 / 210 | 176 / 150 / 77 | 224 / 181 / 102 | 123 / 104 / 31 | 1,597 / 1,226 / 1,138 |
+| Load, s | 11 to 14 | 17.5 | 11 to 14 | 13.6 | 11.3 |
+
+- No holes, no residency violations, no lost texture detail, comparisons with the runs before pass. With a limit of 768 slabs change class all the time and the pictures hold.
+- After the moves the pool still maps about 1,750 for streaming, of which about 1,300 (raster) and 1,580 (path traced) are idle. Only step 10 can give those back; that is most of the
+  gap to the design's estimate.
+- Two launches of the build before these fixes loaded in 33 s, the first launch after this deploy in 17.5, the next two in 13.6 and 11.3. The extra time was in creating the device and DirectStorage,
+  before the pool exists. Its cause is not known.
+- Culling, pass 1, raster: 0.97 ms (0.94 to 1.00) against 0.87 before, one launch each with DRED on in the new one only. Not settled; check it when timing without DRED.
+- A tick and a choice of slab cost 1.78 us with 14,731 pages and 1.74 us with 235,711.
+
+### Corrected on the way, all older than this part
+
+- **A page's reuse delay started at eviction.** If the upload of the not-resident bit was late, frames that still read the page could run while it was written again. The delay now starts when that upload
+  has completed (`IsPhysicalPageRetired`). By reading; it was not seen to happen.
+- **`CLodRefinedGroupUsable` walked link targets until one was marked last,** without a bound: zeroed data hung the GPU without a page fault. It now stops at `CLOD_LINK_MAX_TARGETS`.
+- **`CLodLoadNodeSegment` could make a cluster count of 4 billion** from two records that disagree. It is now limited.
+
+### How it works
+
+- The streaming limit is split into pools of at most 1 GiB, pinned pages have one of their own (4 MiB slabs). A group is a page class. Nothing is mapped at the start.
+- **Room asked for**: what groups missed since the last tick, what was taken in the last 128 ms, and 1 MiB for a class in use. Streaming asks ahead only while
+  the oldest page of the class is not stale.
+- **A slab changes class** through `SlabDrain::Vacate`: counters pick the donor, and only the pages of that slab are visited.
+- **Cold pages are counted by change**, but the change is noticed in the walk over protected pages that already runs. That walk visits visible pages, not all.
+- Pinned groups that find no memory wait and are tried again.
+- Up to 16 mapping jobs share one fence wait.
+- Only empty slabs go back, after 600 ticks. Each page class in use holds at least one slab of 16 MiB.
+
+### Who keeps a page address
+
+| User | Why its slab cannot leave |
+|---|---|
+| Culling, raster, Reyes, shadow maps, skinning, path tracer, through the page map | a page is free only once the upload that marks its group not resident has passed its fence, and then the readback ring plus two ticks have gone by; the slab counts it until then, and is unmapped after every queue |
+| Page map entries of groups that are not resident | may name old addresses; the not-resident bit keeps shaders from them. `ORGCLOD_PAGE_SLAB_VALIDATE=1` checks the committed ones when a slab goes |
+| CLAS and micromap builds | read pages of the frame's resident groups, as above |
+| Uploads on the copy queue | a slab stores its last upload batch and is live until that has arrived |
+| DirectStorage | writes only pages that are taken, and a taken page is not given back while its read is in flight |
+
+By reading, not by a test on the GPU. `ORGCLOD_PAGE_SLAB_VALIDATE=2` also empties one slab after another; the demo ran with it, raster and path traced, with the
+final code: 105 and 64 slabs left, no entry pointed into one. The debug layer's id 1047 ends the camera script after seconds, so most of it ran with the camera still.
+
+### Id 1047
+
+The debug layer reports it for the pool between the queue that maps tiles and the one that uploads. It looks at the whole resource (a guess). The tiles being mapped are used by
+nobody until the mapping fence has passed, and uploads and DirectStorage write only pages that are taken, each with one writer. By that reading it is a false alarm. It is not silenced.
+
 ## Not known
 
 - How much of the CLAS cache a moving view needs. The logs show no evictions, so its peaks are totals of what was seen. The real need is lower.

@@ -1377,6 +1377,10 @@ The memory itself is not back at stage 4's level. [clod-memory.md](clod-memory.m
 | 8 | Handles, release, one pool | M | Medium |
 | 9 | Portals within portals; assets split into parts | L | Medium |
 
+**Beside the stages** (owner, 2026-12-29): the page pool, CLAS, BLAS and micromaps take memory on demand since parts A to C of [gpu-memory-on-demand.md](gpu-memory-on-demand.md); its later steps follow stage 6.
+**A study of combined raster and ray tracing culling** goes around stage 7: before it, measure why one walk for both saves so little against two, since stage 7 rewrites traversal and its node record; after it, make
+the combined phase clearly cheaper than both run separately.
+
 **Stage 0. Measure and decide.**
 - Time node traversal reading from a raw slab buffer, and cluster culling with links in place of group reads, on Zorah and a Skyrim view.
   Several launches per variant.

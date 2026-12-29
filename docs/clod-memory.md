@@ -24,7 +24,7 @@ The rows are records of single resources. The device holds 100 to 700 more: shar
 making one smaller only helps if it is part of the peak. The table below marks them "shared".
 
 **Changed since.** Material textures have a block pool of their own, shared blocks are 16 MiB and empty ones go after 10 s. The device then held 7272, 8287, 6673 and 8033 in the four columns' order, 400 to 710 less than runs of the
-build before on the same day. After that the CLAS cache, the BLAS cache and the micromaps took memory by slab: 7,561 raster and 6,943 path traced after the moves (section 12). Details and what forms the peak of the working buffers: section 11 of [gpu-memory-on-demand.md](gpu-memory-on-demand.md).
+build before on the same day. After that the CLAS cache, the BLAS cache and the micromaps took memory by slab: 7,561 raster and 6,943 path traced after the moves (section 12). Then the page pool did: 6,828 and 6,643 (section 13). Details and what forms the peak of the working buffers: section 11 of [gpu-memory-on-demand.md](gpu-memory-on-demand.md).
 
 ## By resource
 
@@ -32,7 +32,7 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 
 | Resource | Raster | Path traced | Peak in use | Decided by | Can it change? |
 |---|---|---|---|---|---|
-| Page pool | 1792, then 2816 | same | see below | buffers of 256, 512, 1024, 1024; cap of 2304 for streaming, `ORGCLOD_PAGE_POOL_MIB` | grows, never shrinks |
+| Page pool | 1792, then 2816 | same | see below | limit of 2304 for streaming, `ORGCLOD_PAGE_POOL_MIB` | **now by slab**: 1,404 at the saved raster view, about 2,500 after the moves; empty slabs go, idle pages stay |
 | Visible clusters and their sorted copies, opaque | 550, shared | not made | 67 thousand of 4 million clusters (99,791 by software raster) | setting `clodVisibleClusterCapacity` | fixed per graph |
 | Visible clusters, ray tracing | 96, shared | 96, shared | 527 thousand (raster) of 4.2 million listed | `CLodRayTracingLimits::maxClustersInBvh` | fixed |
 | Traversal and cluster queues | 791, shared | 272, shared | raster: 375 thousand clusters and 142 thousand leaves of 4 million | the same two capacities, once per phase and view | fixed per graph |
@@ -54,8 +54,8 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 
 ## The page pool by page size
 
-"Used" pages were touched in the last 60 streaming ticks (about a second), "idle" ones not. Nothing gives a slab back: an idle page is
-only evicted when its class needs room. After the moves the camera is back where it started, so the used pages are nearly the same.
+"Used" pages were touched in the last 60 streaming ticks (about a second), "idle" ones not. An idle page is only evicted when its class
+needs room; since part C a slab goes back once it is empty (these tables are older). After the moves the camera is back where it started, so the used pages are nearly the same.
 
 Raster, saved view:
 
