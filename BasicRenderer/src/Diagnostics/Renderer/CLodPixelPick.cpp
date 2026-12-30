@@ -69,7 +69,7 @@ namespace br::diagnostics {
 			tables.visibleClusterSideBand = Bytes(frame.visibleClusterSideBand);
 			tables.reyesDiceQueue = Bytes(frame.reyesDiceQueue);
 			tables.reyesPatchIndexBase = frame.reyesPatchIndexBase;
-			tables.groups = Bytes(frame.groups);
+			tables.places = frame.clusterPlaces.get();
 			tables.meshMetadata = Bytes(frame.meshMetadata);
 			tables.meshTemplates = Bytes(frame.meshTemplates);
 			tables.materialRecords = Bytes(frame.perMeshes);
@@ -153,7 +153,8 @@ namespace br::diagnostics {
 			key.triangle = key.keyTriangle = hit->primitive;
 			key.drawRecord = hit->drawRecord;
 			key.localMeshlet = hit->localMeshlet;
-			key.globalGroup = hit->globalGroup;
+			key.place.part = hit->part;
+			key.place.group = hit->partGroup;
 			// Ray hits have no side band: their palette index is the slot past the draw's palette base (CLodResolveMaterialSlot).
 			key.hasSideBand = true;
 			key.assemblyTransform = hit->assemblyTransform;
@@ -172,7 +173,7 @@ namespace br::diagnostics {
 		pick.voxel = key.voxel;
 		pick.drawRecord = key.drawRecord;
 		pick.localMeshlet = key.localMeshlet;
-		pick.globalGroup = key.globalGroup;
+		pick.partGroup = key.place.group;
 		pick.hasSideBand = key.hasSideBand;
 		pick.assemblyTransform = key.assemblyTransform;
 		pick.sideBandPaletteIndex = key.sideBandPaletteIndex;
@@ -200,7 +201,7 @@ namespace br::diagnostics {
 			pick.perMeshMaterialDataIndex = perMesh.materialDataIndex;
 		}
 
-		const org::clod::CLodClusterMeshDescription meshes = org::clod::DescribeCLodClusterMeshes(draw.meshTemplateIndex, pick.globalGroup, tables);
+		const org::clod::CLodClusterMeshDescription meshes = org::clod::DescribeCLodClusterMeshes(draw.meshTemplateIndex, key.place.part, tables);
 		pick.drawMetadata = meshes.drawMetadata;
 		pick.drawMeshIdentity = meshes.drawMeshIdentity;
 		pick.drawMaterialSlotCount = meshes.drawMaterialSlotCount;
@@ -278,7 +279,7 @@ namespace br::diagnostics {
 		}
 		if (pick.pathTracedHit) {
 			out << std::format("path traced hit: draw {} meshlet {} group {} triangle {} transform {} palette index {} -> slot {} materialData {}\n",
-				Index(pick.drawRecord), pick.localMeshlet, Index(pick.globalGroup), pick.triangle, Index(pick.assemblyTransform),
+				Index(pick.drawRecord), pick.localMeshlet, Index(pick.partGroup), pick.triangle, Index(pick.assemblyTransform),
 				Index(pick.sideBandPaletteIndex), Index(pick.pathTracedMaterialSlot), Index(pick.pathTracedMaterialDataIndex));
 		}
 		else {
@@ -286,7 +287,7 @@ namespace br::diagnostics {
 				pick.reyesPatch ? std::format(" (Reyes patch {} -> cluster {}, dice material {}, dice flags 0x{:x})", pick.reyesPatchIndex,
 					pick.visibleCluster, Index(pick.reyesDiceMaterialIndex), pick.reyesDiceFlags) : std::string());
 			out << std::format("cluster {}: draw {} meshlet {} group {} voxel={} sideBand=({}, {})\n", Index(pick.visibleCluster), Index(pick.drawRecord),
-				pick.localMeshlet, Index(pick.globalGroup), pick.voxel ? 1 : 0, Index(pick.assemblyTransform), Index(pick.sideBandPaletteIndex));
+				pick.localMeshlet, Index(pick.partGroup), pick.voxel ? 1 : 0, Index(pick.assemblyTransform), Index(pick.sideBandPaletteIndex));
 		}
 		out << std::format("draw: template {} transform {} perMesh {} perMeshMaterial {} palette base={} count={}\n",
 			Index(pick.meshTemplate), Index(pick.instanceTransform), Index(pick.perMesh), Index(pick.perMeshMaterialDataIndex),

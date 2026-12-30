@@ -115,7 +115,7 @@ public:
 	float MinHandOver() const { return m_minHandOver; }
 	float MaxHandOver() const { return m_maxHandOver; }
 
-	std::optional<CubeInfo> FindCube(int32_t mesh, uint32_t group, uint32_t pageIndex, uint32_t pageCluster, uint32_t cube) const;
+	std::optional<CubeInfo> FindCube(int32_t mesh, uint32_t group, uint32_t groupPage, uint32_t pageCluster, uint32_t cube) const;
 
 private:
 	void Load(std::vector<std::filesystem::path> paths);

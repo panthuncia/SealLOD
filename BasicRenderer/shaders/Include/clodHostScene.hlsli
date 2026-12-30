@@ -92,11 +92,4 @@ ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTe
     return assemblyBounds;
 }
 
-// The mesh identity the draw record was created for (validation builds only).
-uint2 ClodHostDrawMeshIdentity(uint drawRecordIndex)
-{
-    const InstanceDrawRecordBuffer record = LoadInstanceDrawRecord(drawRecordIndex);
-    return uint2(record.expectedMeshIdentityLo, record.expectedMeshIdentityHi);
-}
-
 #endif // CLOD_HOST_SCENE_HLSLI

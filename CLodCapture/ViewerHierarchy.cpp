@@ -354,7 +354,7 @@ namespace clodcapture {
 		return exact != m_byIdentity.end() ? exact->second : -1;
 	}
 
-	std::optional<CubeInfo> HierarchyIndex::FindCube(int32_t mesh, uint32_t group, uint32_t pageIndex, uint32_t pageCluster, uint32_t cube) const
+	std::optional<CubeInfo> HierarchyIndex::FindCube(int32_t mesh, uint32_t group, uint32_t groupPage, uint32_t pageCluster, uint32_t cube) const
 	{
 		if (mesh < 0 || static_cast<size_t>(mesh) >= m_meshes.size()) {
 			return std::nullopt;
@@ -368,7 +368,7 @@ namespace clodcapture {
 		const org::clod::ClusterLODGroup& record = partView.Groups()[group];
 		for (uint32_t segmentIndex = record.firstSegment; segmentIndex < record.firstSegment + record.segmentCount; ++segmentIndex) {
 			const org::clod::ClusterLODGroupSegment& segment = partView.Segments()[segmentIndex];
-			if (segment.pageIndex != pageIndex || pageCluster < segment.firstMeshletInPage || pageCluster >= segment.firstMeshletInPage + segment.meshletCount) {
+			if (segment.pageIndex != record.pageMapBase + groupPage || pageCluster < segment.firstMeshletInPage || pageCluster >= segment.firstMeshletInPage + segment.meshletCount) {
 				continue;
 			}
 			uint32_t meshPage = 0;

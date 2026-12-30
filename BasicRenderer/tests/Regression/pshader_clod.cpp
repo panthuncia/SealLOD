@@ -73,9 +73,9 @@ namespace {
 			}
 		}
 		for (size_t i = keys; i < cases.size(); ++i) {
-			// The view, the draw, the cluster in its page, the group, the page's address with its buffer and 4 KiB step, the clip.
+			// The view, the draw, the cluster in its page, nothing above it, the page's address with its buffer and 4 KiB step, the clip.
 			const uint32_t page = uint32_t(cases[i].b[0]);
-			const uint32_t want[8] = { uint32_t(cases[i].a[0]), uint32_t(cases[i].a[1]), uint32_t(cases[i].a[2]), uint32_t(cases[i].a[3]), page, page >> 18,
+			const uint32_t want[8] = { uint32_t(cases[i].a[0]), uint32_t(cases[i].a[1]), uint32_t(cases[i].a[2]), 0u, page, page >> 18,
 				page & 0x3FFFF, uint32_t(cases[i].b[1]) }; // A voxel cluster's mark is bit 31 of the last.
 			for (int k = 0; k < 8; ++k) {
 				if (results[i].U(k) != want[k]) {

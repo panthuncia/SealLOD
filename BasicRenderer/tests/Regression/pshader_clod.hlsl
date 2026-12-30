@@ -111,9 +111,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 	}
 	case 5u:
 	{
-		const uint4 cluster = CLodPackVisibleCluster(uint(k.a.x), uint(k.a.y), uint(k.a.z), uint(k.a.w), uint(k.b.x), uint(k.b.y));
+		const uint4 cluster = CLodPackVisibleCluster(uint(k.a.x), uint(k.a.y), uint(k.a.z), uint(k.b.x), uint(k.b.y));
 		r.a = uint4(CLodVisibleClusterViewID(cluster), CLodVisibleClusterInstanceID(cluster), CLodVisibleClusterLocalMeshletIndex(cluster),
-			CLodVisibleClusterGroupID(cluster));
+			cluster.z >> CLOD_PACKED_VISIBLE_CLUSTER_MESHLET_BITS);
 		r.b = uint4(CLodVisibleClusterPage(cluster), CLodPageBufferIndex(cluster.y), CLodPageByteOffset(cluster.y) >> 12u,
 			CLodVisibleClusterShadowClipmapIndex(cluster) | (CLodVisibleClusterIsVoxel(cluster) ? 1u << 31u : 0u));
 		break;

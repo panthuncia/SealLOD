@@ -39,6 +39,7 @@ struct InspectFrame {
 	ViewStamp stamp;
 	std::vector<PixelInfo> pixels;
 	std::vector<std::byte> clusters;
+	std::shared_ptr<const org::clod::CLodClusterPlaces> clusterPlaces;
 	uint32_t hitPixels = 0, voxelPixels = 0, unknownPixels = 0;
 
 	float VoxelFraction() const { return hitPixels != 0u ? static_cast<float>(voxelPixels) / static_cast<float>(hitPixels) : 0.0f; }
@@ -53,7 +54,7 @@ inline float PixelCut(const PixelInfo& pixel, const ViewStamp& stamp)
 
 // Fields of the packed visible cluster a voxel pixel needs to find its cube.
 struct VisibleClusterFields {
-	uint32_t instance = 0, localMeshlet = 0, group = 0, voxelPage = 0;
+	uint32_t instance = 0, localMeshlet = 0, page = 0;
 	bool voxel = false;
 };
 VisibleClusterFields DecodeVisibleCluster(const std::array<uint32_t, 4>& words);

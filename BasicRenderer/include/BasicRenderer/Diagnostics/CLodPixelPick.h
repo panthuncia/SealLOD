@@ -43,7 +43,7 @@ namespace br::diagnostics {
 		bool voxel = false;
 		std::uint32_t drawRecord = kCLodPickInvalid;
 		std::uint32_t localMeshlet = 0;
-		std::uint32_t globalGroup = kCLodPickInvalid;
+		std::uint32_t partGroup = kCLodPickInvalid;  // in the part, partMetadata
 		std::uint32_t assemblyTransform = kCLodPickInvalid;  // side band .x; invalid when not reached through a portal
 		std::uint32_t sideBandPaletteIndex = kCLodPickInvalid;  // side band .y
 		bool hasSideBand = false;

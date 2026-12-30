@@ -24,6 +24,7 @@
 #include "Runtime/Settings/SettingsManager.h"
 #include "OpenRenderGraph/OpenRenderGraph.h"
 #include <ORGClusterLOD/Runtime/CLodDiagnostics.h>
+#include "Integrations/CLod/MeshManager.h"
 #include <ORGClusterLOD/Runtime/CLodTelemetry.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
@@ -168,7 +169,7 @@ struct VisibleClusterTables {
     const std::vector<std::byte>& drawRecords;
     const std::vector<std::byte>& meshTemplates;
     const std::vector<std::byte>& meshMetadata;
-    const std::vector<std::byte>& groups;
+    const org::clod::CLodClusterPlaces& places;
 };
 
 // Attributes phase-1 visible clusters to meshes. Hardware records fill the buffer
@@ -186,7 +187,6 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
     const std::size_t drawRecordCount = tables.drawRecords.size() / sizeof(InstanceDrawRecordCB);
     const std::size_t meshTemplateCount = tables.meshTemplates.size() / sizeof(PerMeshInstanceCB);
     const std::size_t metadataCount = tables.meshMetadata.size() / sizeof(org::clod::CLodMeshMetadata);
-    const std::size_t groupCount = tables.groups.size() / sizeof(org::clod::CLodGpuGroup);
 
     struct MeshRow {
         std::uint32_t metadataIndex = 0;
@@ -254,18 +254,15 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
             ++row.hw;
             ++hwAttributed;
         }
-        // The group id is global, of whichever part a portal reached; its depth is 0 at the finest level.
-        const std::size_t globalGroup = org::clod::DecodePackedVisibleCluster(reinterpret_cast<const std::byte*>(words.data())).groupID;
-        if (globalGroup < groupCount) {
-            std::uint16_t depth = 0;
-            std::memcpy(&depth,
-                tables.groups.data() + globalGroup * sizeof(org::clod::CLodGpuGroup) + offsetof(org::clod::CLodGpuGroup, depth),
-                sizeof(depth));
-            row.depthSum += depth;
+        // Of whichever part a portal reached; the depth is 0 at the finest level.
+        const auto cluster = org::clod::DecodePackedVisibleCluster(reinterpret_cast<const std::byte*>(words.data()));
+        const auto place = tables.places.Find(cluster.pageAddress, cluster.localMeshletIndex);
+        if (place.group != org::clod::kCLodDiagnosticInvalid) {
+            row.depthSum += place.depth;
             ++row.depthSamples;
-            if (depth == 0u) ++row.atDepth0;
-            row.depthMin = (std::min<std::uint32_t>)(row.depthMin, depth);
-            row.depthMax = (std::max<std::uint32_t>)(row.depthMax, depth);
+            if (place.depth == 0u) ++row.atDepth0;
+            row.depthMin = (std::min<std::uint32_t>)(row.depthMin, place.depth);
+            row.depthMax = (std::max<std::uint32_t>)(row.depthMax, place.depth);
         }
     };
     for (std::uint32_t i = 0; i < hwCount; ++i) visit(i, false);
@@ -384,7 +381,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         std::shared_ptr<const std::vector<std::byte>> drawRecords;
         std::shared_ptr<const br::render::PublishedGpuBufferVersion> meshTemplatesVersion;
         std::shared_ptr<const br::render::PublishedGpuBufferVersion> meshMetadataVersion;
-        std::shared_ptr<const br::render::PublishedGpuBufferVersion> groupsVersion;
+        std::shared_ptr<const org::clod::CLodClusterPlaces> clusterPlaces;
         std::uint32_t capacity = 0;
         bool attributed = false;
         std::unordered_set<std::uint32_t> allowed;
@@ -399,13 +396,12 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                 attributed = true;
                 const auto meshTemplates = meshTemplatesVersion ? meshTemplatesVersion->MaterializeCpuImage() : nullptr;
                 const auto meshMetadata = meshMetadataVersion ? meshMetadataVersion->MaterializeCpuImage() : nullptr;
-                const auto groups = groupsVersion ? groupsVersion->MaterializeCpuImage() : nullptr;
-                if (meshTemplates && meshMetadata && groups) {
+                if (meshTemplates && meshMetadata && clusterPlaces) {
                     LogVisibleClusterAttribution(frame, *indices, *count, *swCount, capacity,
-                        VisibleClusterTables{*drawRecords, *meshTemplates, *meshMetadata, *groups});
+                        VisibleClusterTables{*drawRecords, *meshTemplates, *meshMetadata, *clusterPlaces});
                 } else {
-                    spdlog::warn("SARP CLOD cluster attribution: frame={} geometry CPU images unavailable (templates={} metadata={} groups={}).",
-                        frame, meshTemplates != nullptr, meshMetadata != nullptr, groups != nullptr);
+                    spdlog::warn("SARP CLOD cluster attribution: frame={} geometry CPU images unavailable (templates={} metadata={} pages={}).",
+                        frame, meshTemplates != nullptr, meshMetadata != nullptr, clusterPlaces != nullptr);
                 }
             }
             if (reported || !count || !indices) return;
@@ -433,6 +429,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
     };
     auto visibleTransformAudit = std::make_shared<VisibleRecordAudit>();
     visibleTransformAudit->capacity = visibleClusterCapacity;
+    if (m_pMeshManager) visibleTransformAudit->clusterPlaces = m_pMeshManager->GetCLodGeometryStore().ClusterPlaces();
     if (const auto published = m_context.publishedRendererState) {
         visibleTransformAudit->drawRecordsRevision = published->drawRecords.revision;
         visibleTransformAudit->indirectRevision = published->indirectWorkloads.revision;
@@ -446,12 +443,11 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         visibleTransformAudit->drawRecords = drawBytes;
         if (const auto geometry = published->geometry.selectedState.Get<br::render::PublishedGeometryBufferState>()) {
             // Catalog variants from MeshManager's geometry buffer definitions.
-            constexpr std::uint64_t kMeshTemplatesVariant = 2u, kMeshMetadataVariant = 5u, kGroupsVariant = 7u;
+            constexpr std::uint64_t kMeshTemplatesVariant = 2u, kMeshMetadataVariant = 5u;
             for (std::size_t i = 0; i < geometry->buffers.size() && i < geometry->versions.size(); ++i) {
                 const auto variant = geometry->buffers[i].catalogVariant;
                 if (variant == kMeshTemplatesVariant) visibleTransformAudit->meshTemplatesVersion = geometry->versions[i];
                 else if (variant == kMeshMetadataVariant) visibleTransformAudit->meshMetadataVersion = geometry->versions[i];
-                else if (variant == kGroupsVariant) visibleTransformAudit->groupsVersion = geometry->versions[i];
             }
         }
         const auto generationBytes = generationVersion ? generationVersion->MaterializeCpuImage() : nullptr;

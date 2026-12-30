@@ -1,4 +1,6 @@
 #include <BasicRenderer/Renderer.h>
+#include <ORGClusterLOD/Runtime/CLodDiagnostics.h>
+#include "Integrations/CLod/MeshManager.h"
 #include "OpenRenderGraph/Runtime.h"
 
 #include <algorithm>
@@ -127,12 +129,14 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	pending->frame.pathTraced = pathTraced;
 	if (pathTraced && m_clodRayTracingSystem) {
 		for (const auto& hit : m_clodRayTracingSystem->GetPickedHits()) {
-			pending->frame.pathTracedHits.push_back({ hit.x, hit.y, hit.drawRecord, hit.assemblyTransform, hit.globalGroup, hit.localMeshlet,
+			pending->frame.pathTracedHits.push_back({ hit.x, hit.y, hit.drawRecord, hit.assemblyTransform, hit.part, hit.partGroup, hit.localMeshlet,
 				hit.primitive, hit.materialSlot, hit.paletteBase, hit.hostWord }); // hostWord: the material row pathTrace.lib.hlsl records
 		}
 	}
 	pending->frame.reyesPatchIndexBase = org::clod::CLodReyesPatchVisibilityIndexBase(m_materialEvaluationInputs.visibleClusterCapacity);
 	pending->done = std::move(done);
+
+	if (m_pMeshManager) pending->frame.clusterPlaces = m_pMeshManager->GetCLodGeometryStore().ClusterPlaces();
 
 	const auto published = m_context.publishedRendererState;
 	if (const auto objects = published->drawRecords.payload.Get<br::render::PublishedObjectBufferState>()) {
@@ -142,8 +146,7 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 	}
 	if (const auto geometry = published->geometry.selectedState.Get<br::render::PublishedGeometryBufferState>()) {
 		// Catalog variants from MeshManager's geometry buffer definitions.
-		constexpr std::uint64_t kPerMeshVariant = 1u, kMeshTemplateVariant = 2u, kMeshMetadataVariant = 5u,
-			kGroupsVariant = 7u;
+		constexpr std::uint64_t kPerMeshVariant = 1u, kMeshTemplateVariant = 2u, kMeshMetadataVariant = 5u;
 		for (std::size_t index = 0; index < geometry->buffers.size() && index < geometry->versions.size(); ++index) {
 			if (!geometry->versions[index]) {
 				continue;
@@ -153,7 +156,6 @@ std::shared_ptr<Renderer::CLodInspectionRequest> Renderer::StartCLodInspectionFr
 			case kPerMeshVariant: pending->frame.perMeshes = image(); break;
 			case kMeshTemplateVariant: pending->frame.meshTemplates = image(); break;
 			case kMeshMetadataVariant: pending->frame.meshMetadata = image(); break;
-			case kGroupsVariant: pending->frame.groups = image(); break;
 			default: break;
 			}
 		}

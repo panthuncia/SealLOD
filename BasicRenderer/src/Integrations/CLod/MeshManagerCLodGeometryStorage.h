@@ -15,7 +15,7 @@ public:
 	void QueueCLodPageReads(std::vector<org::clod::CLodPageReadRequest> requests, std::vector<bool>& accepted) override { m_owner.QueueCLodPageReads(std::move(requests), accepted); }
 	void DrainCompletedCLodPageReads(std::vector<org::clod::CLodPageReadCompletion>& value) override { m_owner.DrainCompletedCLodPageReads(value); }
 	void SetCLodRootPageAddress(uint32_t part, uint32_t address) override { m_owner.SetCLodRootPageAddress(part, address); }
-	void WriteCLodPageMap(uint32_t part, uint32_t entry, std::span<const uint32_t> addresses) override { m_owner.WriteCLodPageMap(part, entry, addresses); }
+	void SetCLodPageAddresses(uint32_t part, uint32_t entry, std::span<const uint32_t> addresses) override { m_owner.SetCLodPageAddresses(part, entry, addresses); }
 	bool IsCLodGpuDirectReadEnabled() const override { return m_owner.IsCLodStreamingDirectStorageEnabled(); }
 	std::pair<std::size_t, std::size_t> GetPendingCLodGpuReadCounts() const override { return m_owner.GetPendingCLodDirectStorageCounts(); }
 	bool LaunchPendingCLodGpuReads(org::modules::FileReadFencePoint after) override { return m_owner.LaunchPendingCLodDirectStorageUploads(after.timeline, after.value); }

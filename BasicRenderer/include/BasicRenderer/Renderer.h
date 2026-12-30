@@ -110,7 +110,7 @@ class VersionedBufferRuntime;
 class RenderGraphIOService;
 }
 namespace br::telemetry { enum class CpuTaskDomain : uint8_t; }
-namespace org::clod { class CLodStreamingSystem; }
+namespace org::clod { class CLodClusterPlaces; class CLodStreamingSystem; }
 class ObjectManager;
 class LightManager;
 class Environment;
@@ -318,7 +318,7 @@ public:
         // Filled when available; a pick (Diagnostics/CLodPixelPick.h) uses them to reach a pixel's mesh and material.
         std::shared_ptr<const std::vector<std::byte>> perMeshes;      // PerMeshCB material records (palette rows among them)
         std::shared_ptr<const std::vector<std::byte>> meshTemplates;  // PerMeshInstanceCB rows (CLod's mesh templates)
-        std::shared_ptr<const std::vector<std::byte>> groups;         // ClusterLODGroup rows (GPU copy: partIndex)
+        std::shared_ptr<const org::clod::CLodClusterPlaces> clusterPlaces; // the part and group of a visible cluster, by its page
         std::vector<std::byte> visibleClusterSideBand;  // uint2 per visible cluster: assembly transform, palette index
         std::vector<std::byte> reyesDiceQueue;          // CLodReyesDiceQueueEntry rows, for patch keys
         std::uint32_t reyesPatchIndexBase = 0xFFFFFFFFu; // key clusters at or above this are dice-queue entries
@@ -333,7 +333,7 @@ public:
         // stand in for visibility keys there. The watch reads back a frame or two behind the surfaces.
         struct PathTracedHit {
             uint32_t x = 0, y = 0;
-            uint32_t drawRecord = 0, assemblyTransform = 0, globalGroup = 0, localMeshlet = 0, primitive = 0;
+            uint32_t drawRecord = 0, assemblyTransform = 0, part = 0, partGroup = 0, localMeshlet = 0, primitive = 0;
             uint32_t materialSlot = 0, paletteBase = 0, materialDataIndex = 0;
         };
         std::vector<PathTracedHit> pathTracedHits;

@@ -47,7 +47,7 @@ namespace br::render {
 	X(org::clod::res::StreamingLoadCounter, Builtin::CLod::StreamingLoadCounter) \
 	X(org::clod::res::StreamingLoadRequestKeys, Builtin::CLod::StreamingLoadRequestKeys) \
 	X(org::clod::res::StreamingLoadRequests, Builtin::CLod::StreamingLoadRequests) \
-	X(org::clod::res::StreamingTouchedGroupsBits, Builtin::CLod::StreamingTouchedGroupsBits) \
+	X(org::clod::res::StreamingUsedPageBits, Builtin::CLod::StreamingUsedPageBits) \
 	X(org::clod::res::StreamingNonResidentBits, Builtin::CLod::StreamingNonResidentBits) \
 	X(org::clod::res::StreamingRuntimeState, Builtin::CLod::StreamingRuntimeState) \
 	X(org::vsm::res::ClipmapInfo, Builtin::Shadows::VsmClipmapInfo) \

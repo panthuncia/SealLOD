@@ -791,7 +791,7 @@ void CLodDebugPanel::TryFinalizeCLodCaptureStats(CLodWorkGraphCaptureState& capt
         const org::clod::VisibleCluster& cluster = captureState.capturePendingClusters[i];
         viewHistogram[cluster.viewID]++;
         instanceHistogram[cluster.instanceID]++;
-        const uint64_t key = (static_cast<uint64_t>(cluster.instanceID) << 32ull) | (static_cast<uint64_t>(cluster.groupID) << 16ull) | static_cast<uint64_t>(cluster.localMeshletIndex);
+        const uint64_t key = (static_cast<uint64_t>(cluster.instanceID) << 32ull) | ((static_cast<uint64_t>(cluster.pageAddress) << 14ull) ^ cluster.localMeshletIndex);
         uniqueMeshlets.insert(key);
     }
 

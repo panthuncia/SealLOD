@@ -110,7 +110,7 @@ public:
 	void QueueCLodPageReads(std::vector<org::clod::CLodPageReadRequest> requests, std::vector<bool>& accepted) { m_store->QueueCLodPageReads(std::move(requests), accepted); }
 	void DrainCompletedCLodPageReads(std::vector<org::clod::CLodPageReadCompletion>& outCompletions) { m_store->DrainCompletedCLodPageReads(outCompletions); }
 	void SetCLodRootPageAddress(uint32_t part, uint32_t address) { m_store->SetCLodRootPageAddress(part, address); }
-	void WriteCLodPageMap(uint32_t part, uint32_t entry, std::span<const uint32_t> addresses) { m_store->WriteCLodPageMap(part, entry, addresses); }
+	void SetCLodPageAddresses(uint32_t part, uint32_t entry, std::span<const uint32_t> addresses) { m_store->SetCLodPageAddresses(part, entry, addresses); }
 	bool IsCLodStreamingDirectStorageEnabled() const { return m_store->IsCLodStreamingDirectStorageEnabled(); }
 	bool HasPendingCLodDirectStorageLaunches() const { return m_store->HasPendingCLodDirectStorageLaunches(); }
 	bool HasPendingCLodDirectStorageUploads() const { return m_store->HasPendingCLodDirectStorageUploads(); }

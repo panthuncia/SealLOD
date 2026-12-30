@@ -390,7 +390,8 @@ namespace clodcapture {
 			std::array<uint32_t, 4> words{};
 			std::memcpy(words.data(), frame->clusters.data() + static_cast<size_t>(pixel->cluster) * 16u, sizeof(words));
 			const VisibleClusterFields fields = DecodeVisibleCluster(words);
-			m_selectedCube = m_hierarchy.FindCube(pixel->mesh, pixel->group, fields.voxelPage, fields.localMeshlet, pixel->primitive);
+			const auto place = frame->clusterPlaces ? frame->clusterPlaces->Find(fields.page, fields.localMeshlet) : org::clod::CLodClusterPlace{};
+			if (place.group == pixel->group) m_selectedCube = m_hierarchy.FindCube(pixel->mesh, pixel->group, place.groupPage, fields.localMeshlet, pixel->primitive);
 		}
 		m_status = std::format("Selected pixel {}, {}.", x, y);
 	}

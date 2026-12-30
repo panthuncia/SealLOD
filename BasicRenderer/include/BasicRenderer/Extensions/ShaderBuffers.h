@@ -207,8 +207,8 @@ struct InstanceDrawRecordCB {
     // Authoritative expanded skeleton type for assembled draws. Keeping this on the draw record lets ordinary skinning
     // resolve transient wind slots without introducing a placement-buffer dependency in every raster pass.
     uint32_t skinningTypeSlot = 0xFFFFFFFFu;
-    // Authored with the placement/group transaction, independently of the mesh template and CLod metadata tables selected
-    // later by the GPU. CLod's mesh identity validation (CLOD_MESH_IDENTITY_VALIDATION) reads it (ClodHostDrawMeshIdentity).
+    // Authored with the placement/group transaction, independently of the mesh template and CLod part record that the GPU selects
+    // later. No shader reads it.
     uint32_t expectedMeshIdentityLo = 0u;
     uint32_t expectedMeshIdentityHi = 0u;
 };

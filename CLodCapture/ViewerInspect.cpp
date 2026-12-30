@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
 
 #include <BasicRenderer/Diagnostics/CLodTelemetry.h>
+#include <ORGClusterLOD/Runtime/CLodGpuTypes.h>
 #include <BasicRenderer/Extensions/ShaderBuffers.h>
 
 namespace clodcapture {
@@ -52,11 +54,10 @@ namespace clodcapture {
 	VisibleClusterFields DecodeVisibleCluster(const std::array<uint32_t, 4>& words)
 	{
 		VisibleClusterFields fields;
-		fields.instance = words[0] >> 8u;
-		fields.localMeshlet = words[1] & 0x3FFFu;
-		// Global group index, 21 bits (visibleClusterPacking.hlsli, CLodVisibleClusterGroupID).
-		fields.group = ((words[1] >> 14u) & 0x3FFFFu) | ((words[2] & 0x3u) << 18u) | (((words[3] >> 30u) & 0x1u) << 20u);
-		fields.voxelPage = (words[2] >> 2u) & 0xFFFFFu;
+		const org::clod::VisibleCluster cluster = org::clod::DecodePackedVisibleCluster(reinterpret_cast<const std::byte*>(words.data()));
+		fields.instance = cluster.instanceID;
+		fields.localMeshlet = cluster.localMeshletIndex;
+		fields.page = cluster.pageAddress;
 		fields.voxel = (words[3] & 0x80000000u) != 0u;
 		return fields;
 	}
@@ -70,18 +71,13 @@ namespace clodcapture {
 		frame->stamp = stamp;
 		frame->pixels.resize(input.visibility.size());
 		frame->clusters = std::move(input.visibleClusters);
+		frame->clusterPlaces = input.clusterPlaces;
 
 		const size_t clusterCount = frame->clusters.size() / (sizeof(uint32_t) * 4u);
 		const size_t metadataCount = input.meshMetadata->size() / sizeof(org::clod::CLodMeshMetadata);
 
-		// Group indices are global, and a cluster drawn through a portal belongs to the part, not to the draw's mesh. So
-		// the mesh is the registered one whose group range holds the group: ranges sorted by base, each as long as the
-		// cache says.
-		struct GroupRange {
-			uint32_t base = 0;
-			int32_t mesh = -1;
-		};
-		std::vector<GroupRange> ranges;
+		// A cluster drawn through a portal belongs to the part, not to the draw's mesh: its page says which, and the part's row the mesh.
+		std::vector<int32_t> meshOfPart(metadataCount, -1);
 		if (hierarchy.Ready()) {
 			std::scoped_lock lock(org::clod::g_clodMeshSources.mutex);
 			for (size_t row = 0; row < metadataCount; ++row) {
@@ -92,21 +88,18 @@ namespace clodcapture {
 				if (known == org::clod::g_clodMeshSources.meshes.end()) {
 					continue;
 				}
-				const int32_t mesh = hierarchy.Find(known->second.cacheSourceIdentifier, known->second.cachePrimPath, known->second.cacheSubsetName);
-				if (mesh >= 0) {
-					ranges.push_back({ metadata.groupsBase, mesh });
-				}
+				meshOfPart[row] = hierarchy.Find(known->second.cacheSourceIdentifier, known->second.cachePrimPath, known->second.cacheSubsetName);
 			}
 		}
-		std::ranges::sort(ranges, {}, &GroupRange::base);
-		const auto resolveGroup = [&](uint32_t globalGroup, uint32_t& outLocal) -> int32_t {
-			const auto after = std::ranges::upper_bound(ranges, globalGroup, {}, &GroupRange::base);
-			if (after == ranges.begin()) {
-				return -1;
+		std::vector<std::optional<org::clod::CLodClusterPlace>> places(clusterCount);
+		const auto resolveGroup = [&](size_t cluster, const VisibleClusterFields& fields, uint32_t& outLocal) -> int32_t {
+			auto& place = places[cluster];
+			if (!place) {
+				place = input.clusterPlaces ? input.clusterPlaces->Find(fields.page, fields.localMeshlet) : org::clod::CLodClusterPlace{};
 			}
-			const GroupRange& range = *std::prev(after);
-			outLocal = globalGroup - range.base;
-			return outLocal < hierarchy.Meshes()[range.mesh].groups.size() ? range.mesh : -1;
+			const int32_t mesh = place->part < meshOfPart.size() ? meshOfPart[place->part] : -1;
+			outLocal = place->group;
+			return mesh >= 0 && outLocal < hierarchy.Meshes()[mesh].groups.size() ? mesh : -1;
 		};
 
 		for (size_t index = 0; index < input.visibility.size(); ++index) {
@@ -133,7 +126,7 @@ namespace clodcapture {
 				++frame->voxelPixels;
 			}
 			uint32_t localGroup = 0;
-			const int32_t mesh = resolveGroup(fields.group, localGroup);
+			const int32_t mesh = resolveGroup(pixel.cluster, fields, localGroup);
 			pixel.group = localGroup;
 			pixel.mesh = static_cast<int16_t>(mesh);
 			if (mesh < 0) {
