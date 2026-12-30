@@ -1803,7 +1803,7 @@ down; a part forgotten although a portal part names it; a base told of before it
 - *`openingRoots` ignored when forgetting.* A root opens parts only by name, and the name counts in `namedParts` for as long as the root is there. So the second count is never the
   only one that holds a part (by reading): it is a second guard.
 
-Without faults no case failed: 600 with the step for the base, 800 before it. A case ends with a fresh pool, but no case fills the pool (256 MiB is its smallest limit); full pools are
+Without faults no case failed: 600 with the step for the base, 800 before it. Under ASan 150 more ran clean (a Clang tree with `-fsanitize=address`, without annotations of the standard containers). A case ends with a fresh pool, but no case fills the pool (256 MiB is its smallest limit); full pools are
 tested on the streamer alone (`pclod_streaming`). `all` builds, the audits pass, and of the 681 tests without the label GPU all pass that this stage can reach. Those that do not:
 eight that `all` does not build, `MaterialsCompileTool`, `LensCoreTests` (this tree was checked out with CRLF, which changes the hash of the lens file), and four tests of material shaders that ran on the software device for too long.
 `Regression_clodrt_F3` fails without this stage too (`docs/open-defects.md` of SARP).
