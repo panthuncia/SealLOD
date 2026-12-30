@@ -136,8 +136,18 @@ a GPU.** The savings in this document are those of the study's experiments on th
   branches is read for each; anything else once.
 - **Occluded nodes and objects** go to phase 2 themselves, whether or not rays go on below them.
 - **Shortcut.** Every covered instance may take it, as in the separate ray view, not only one that raster is done with. Raster then goes on alone.
-- **Pages.** Only raster asks. Before, the walk for both also asked for what rays wanted, at any distance behind voxels. This may be the study's 1.5%
-  more ray clusters: a guess from reading the code.
+- **Pages.** Only raster asks (`CLodWalkAsks`). Before, the walk for both also asked for what rays wanted, at any distance behind voxels. This may
+  be the study's 1.5% more ray clusters: a guess from reading the code. What is in counts as used for either (`CLodWalkKeeps`), so what is off
+  screen does not go after 60 s, and a turn of the camera reads nothing again.
+  - Rays mark what their own view marks where it streams: the page of each leaf that they want, the pages that have to be in together with it, a
+    portal's page and what its link needs. Coarser pages, the hierarchy above and a part's base need no mark: the CPU holds what a used page waits
+    for, and the base of a part that is drawn. Instances that take the shortcut have the pages of the one that is walked.
+  - The marks have to be made in the walk: `clodUsedPages.hlsl` only reports the bits that culling set, and never sees a cluster list.
+  - A used page is never evicted. So rays' marks stop for 10 s whenever a load finds no page in a full pool with nothing cold in it
+    (`CLodPageStreamer::IsShortOfPages`), and while the host is short of memory (`MemoryShares::Short`). Pages of rays alone are idle then: they go
+    after what was idle before, and never before raster's go, which stay in use. Rays do not ask for them again.
+  - The setting `clodRaysKeepPages` (on) switches the marks while running. What they cost and hold is **not measured yet**.
+  - A page that rays keep stays though another that it is only used together with is missing: nobody asks for that one until raster does.
 - **Phase 2** compiles as plain raster. A level is two dispatches (its arguments and its nodes); the leaves and clusters of all levels are culled
   once, after the last. The number of levels is still that of the deepest hierarchy: an object that is occluded as a whole is replayed from its
   root, so nothing shorter is safe without reading counts back.
@@ -147,7 +157,7 @@ a GPU.** The savings in this document are those of the study's experiments on th
 - **Not built:** split cluster kernels, and what the study says to drop.
 
 `Regression_clodwalk_agree` runs the shaders, turned into C++, over random hierarchies: one walk has to give the lists, replays, page requests and page
-marks of two, ask raster's camera as often, and read no more nodes. `Regression_clodwalk_faults` puts faults into the shaders, which have to be
+marks of two (rays' marks against a view of theirs that streams), ask raster's camera as often, and read no more nodes. `Regression_clodwalk_faults` puts faults into the shaders, which have to be
 noticed. Neither knows how fast a GPU is, how waves of many lanes behave, or what the rest of the cluster kernel does with a decision.
 
 To measure, in SARP: `python scripts/clod_culling_compare.py <folder>`. One launch profiles both sides, still and moving, then compares counts and

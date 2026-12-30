@@ -47,7 +47,7 @@ constexpr const char* CLodVirtualShadowTelemetryDebugSettingName = "clodVirtualS
 // scripts/clod_culling_compare.py reads this line. Silent unless the kernels were compiled with CLOD_CULLING_LIST_COUNTERS.
 void LogCLodCullingLists(const char* view, uint64_t frame, const org::clod::CLodWorkGraphTelemetryCounters& decoded)
 {
-    constexpr const char* names[] = { "raster", "raster_hash", "voxels", "voxels_hash", "rays", "rays_hash", "nodes", "levels" };
+    constexpr const char* names[] = { "raster", "raster_hash", "voxels", "voxels_hash", "rays", "rays_hash", "nodes", "levels", "kept" };
     constexpr std::size_t perPhase = std::size(names);
     constexpr auto base = static_cast<std::size_t>(org::clod::CLodWorkGraphCounterIndex::CullingLists);
     static_assert(static_cast<std::size_t>(org::clod::CLodWorkGraphCounterIndex::CullingListsLast) + 1u == base + 2u * perPhase);
