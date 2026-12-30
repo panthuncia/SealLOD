@@ -1613,6 +1613,19 @@ transforms (`RemoveObjectsBulkOptions::deferBufferRangeRetirement`). A template 
   never run. The packets that are queued again, the grass hold and the stale host group were only read. Nothing measured says that the default is
   unchanged either; new with it off are the counting, a log line, shared pointers to assets, the grass hold, and the last two fixes above.
 
+**Review** (2026-12-30), without a GPU. What differs with the option off, besides the list above, all by reading:
+
+- A registration that CLod refuses (also `pendingResources`, when the template table must grow during the load) gives back its palette rows, wind type and
+  palette displacement row. Before, only its raster buckets. The retry takes them again. This released and destroyed wind skeletons on the
+  publication lane while the render thread used them; fixed with a lock in `SkeletonManager` (`Regression_life_3_SkeletonManagerThreads`).
+- `ImportedAssetLibrary::TryPublish` answers Loading for an entry that is gone, where it threw. The recipe's variant binding cache keeps the last binding, not the
+  first. A group that was scheduled again in another packet is no longer cleared by the old packet's result.
+- The coordinator wakes once more, 10 s after something became unused. `variantStates` keeps an entry for every variant ever seen.
+
+Left as they are: `ReleaseMaterialPaletteRows` can not tell row 0 from no row if an allocation ever failed; `StaticImportStreamingPump.cpp` uses
+`sceneIngestionServices.meshes` without the null check that the coordinator has; `AcquireSkinningInstance` uses an allocation without a check when the fixed
+palettes are full (older than this stage).
+
 **Live checks to do**, SaveLab, the normal scene script
 
 1. Option off, before and after: `GetBenchmarkSnapshot` counts equal, load time and frame time within noise. The log may say
