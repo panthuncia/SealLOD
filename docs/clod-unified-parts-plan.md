@@ -1918,19 +1918,23 @@ that other imports have, and the voxels of alpha tested Skyrim meshes are built 
 both before routes are measured. *Done when* the black shrubs near the reference view have their leaves' color, and distant plants keep their coverage.
 
 **9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. From reading the code; nothing
-here is built yet.
+here is built yet but the two fixes.
 
 *Today.* A mesh goes into the draw lists of its phases on the CPU (`ForEachMeshDrawWorkload`), and each phase walks the hierarchy and emits every cluster.
 The cluster's material is known where it is emitted (`clodClusterCull.hlsli`, `clusterPaletteIndex`) but only picks a raster bucket. So blended materials
 need an assembly of their own (9A).
 
-*First, two fixes that do not wait for routes* (found by reading, to be reproduced first):
-1. `MergeHierarchyStage` does not look at blending, and a merged mesh's phases come from its first palette slot (`StaticImportStreamingPump`). A blended part
-   among opaque ones would be drawn opaque, or the whole region blended. Until routes exist, a model with a blended material does not merge, and the
-   summary counts it as a reason of its own. An import whose palette mixes both is an error, not a silent choice.
-2. The transparent variant culls after the last depth pyramid, so against this frame's depth, but the shaders test last frame's bounds and camera there, as phase 1
-   of the opaque variant must. No replay corrects it. It has to test this frame's bounds, in both culling backends. The variant's place in the graph decides:
-   where it runs before the pyramid (path tracing, ray traced primary visibility) the pyramid is not this frame's.
+*First, two fixes that did not wait for routes* (done 2026-12-30):
+1. **Blended parts do not merge with others.** `MergeHierarchyStage` did not look at blending, and a merged mesh's phases come from its first palette slot
+   (`StaticImportStreamingPump`). A blended part among opaque ones would be drawn opaque, or the whole region blended. Until routes exist, a model with a
+   blended material does not merge, and the summary counts it as a reason of its own. A palette that mixes both is an error (`CreateClusterLODMergedMesh`).
+   *Today's Skyrim content does not run into it:* none of about 230,000 static meshes in the recipes has a blended technique. Shapes that ask for blending
+   without an alpha test (at least 850 uses: glow windows, Blackreach crystals and mushrooms, candle lamps, ash dunes, shop signs) are drawn **opaque**, because the NIF
+   import leaves their alpha policy open. The fix counts once they are blended.
+2. **The transparent variant tests this frame's bounds and camera.** It culls after the last depth pyramid, so against this frame's depth, but the shaders tested the last
+   frame's bounds there, as phase 1 of the opaque variant must, and no replay corrected it. Reproduced in the demo: a blended panel behind a gap lost a quarter of its
+   pixels in alternate frames while the camera turned. With the fix it loses none, by compute and by work graphs. The pass says whether its depth is this frame's (`CLOD_WG_FLAG_DEPTH_IS_CURRENT`), and
+   its place in the graph decides: where it runs before the pyramid (path tracing, ray traced primary visibility) the depth is the last frame's.
 
 *Then routes.*
 1. The host gives each material slot a route, in its table by slot as the raster bucket is. It says what the material *does*, and culling follows from it:
@@ -2036,7 +2040,7 @@ asks for its part at once and holds back its root until the part's base is in.
   rigid, forked and skinned parts), and `clod_parts_by_name` streams skinned parts: 960 random cases with lost parts and moving views, no failure.
 - A second scene with the same parts adds only its two assemblies. A lost or a cut part file is built again. An import that was stopped between
   the two parts goes on and gives the same files. An import of a complete cache changes no file.
-- For the pine, the census expects 3,088.0 MiB of models to be all that is left of 6,175 MiB. That is an estimate: it was not imported.
+- The pine was imported with 9A, [below](#stage-9a-results-1).
 
 ### Stage 9A results
 
@@ -2080,8 +2084,7 @@ half and a few skinned parts would pay for that.
 | 30,5,20 | 121,104 + 255,376; 2,944 + 4,720; 352 + 495 | 376,480; 7,664; 719 |
 | 400,20,50 | 24,048 + 255,376; 256 + 4,704; 96 + 448 | 279,424; 4,960; 448 |
 
-Portals are 16 instead of 32 at every eye. The files have the same size. The pine is expected to be 1 assembly with 1,667
-placements instead of 23 with 3,324, by the census. It was not imported.
+Portals are 16 instead of 32 at every eye. The files have the same size.
 
 **On the GPU (2026-12-30), old build against new.** The test branch, raster with shadows, no wind; milliseconds near / middle / far, one launch each:
 
@@ -2095,7 +2098,23 @@ placements instead of 23 with 3,324, by the census. It was not imported.
 | Shadow culling | 0.254 / 0.226 / 0.202 | 0.275 / 0.226 / 0.215 |
 | Roots walked; visible clusters | 32; 109,264 / 330 / 32 | 16; the same |
 
-- So half the placements saves about nothing here: the differences are as large as those between launches. Path tracing costs the same (8.77 ms).
+**The pine** (one tree, imported once: 70 s, 41.8 GB of memory at four imports at a time). Its files take 2,611 MiB instead of about 5.4 GiB, and it is one assembly
+with 23 materials instead of 23 assemblies. The same table, near / middle / far:
+
+| | 23 assemblies | One assembly |
+|---|---|---|
+| Culling, phase 1 | 0.332 / 0.333 / 0.294 | 0.349 / 0.364 / 0.330 |
+| Culling, phase 2 | 0.145 / 0.138 / 0.141 | 0.169 / 0.149 / 0.170 |
+| Hardware raster | 0.159 / 0.003 / 0.003 | 0.159 / 0.003 / 0.003 |
+| Software raster | 0.217 / 0.057 / 0.056 | 0.223 / 0.060 / 0.059 |
+| Voxels | 1.463 / 0.349 / 0.174 | 1.451 / 0.347 / 0.173 |
+| Shadow culling | 0.356 / 0.293 / 0.319 | 0.378 / 0.344 / 0.312 |
+| Shadow raster, hardware and software | 0.057 / 0.052 / 0.052 | 0.053 / 0.052 / 0.063 |
+| Roots walked; visible clusters | 3,284 to 3,322; 12,644 / 3,341 / 3,324 | 1,666; 12,958 / 3,341 / 3,324 |
+
+- Half the roots save no culling time, for the branch or for the pine. The pine's culling even reads 0.02 to 0.06 ms higher; with one launch each, that may be noise.
+- What rigid parts beside skinned ones cost in the dynamic shadow layer is not measured: every part of the branch and of the pine is skinned.
+- For the branch, the differences are as large as those between launches. Path tracing costs the same (8.77 ms).
 - Pictures at three distances, still, after far jumps, in wind and path traced show the same branch. Mean difference in raster 0.49, 0.13 and 0.01 of 255.
 - A second launch from the cache, and a launch after one part's file was taken away, are complete. The lost part is built again, byte for byte the same.
 - Dropped for 15 s and made again, the branch and a dynamic object with a palette (three materials, voxels, displacement) come back complete.
