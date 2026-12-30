@@ -1459,7 +1459,7 @@ happens only when the view mode changes what branches are drawn, on a full reset
 | 9 | Portals within portals; assets split into parts | L | Medium |
 
 **Beside the stages** (owner, 2026-12-29): the page pool, CLAS, BLAS and micromaps take memory on demand since parts A to C of [gpu-memory-on-demand.md](gpu-memory-on-demand.md). Since part D, after stage 6, idle pages go after 60 s and one place decides who gives memory back first.
-**A study of combined raster and ray tracing culling** goes around stage 7: before it, measure why one walk for both saves so little against two, since stage 7 rewrites traversal and its node record; after it, make
+**A study of combined raster and ray tracing culling** (part 1 done 2026-12-29: [clod-combined-culling.md](clod-combined-culling.md)) goes around stage 7: before it, measure why one walk for both saves so little against two, since stage 7 rewrites traversal and its node record; after it, make
 the combined phase clearly cheaper than both run separately.
 
 **Stage 0. Measure and decide.**
@@ -1543,6 +1543,8 @@ the combined phase clearly cheaper than both run separately.
 - *Done when* the random load and evict test and the shadow dependency tests pass.
 
 **Stage 7. Traversal over pages; delete the tables.**
+- Provide what [clod-combined-culling.md](clod-combined-culling.md) asks for ("What stage 7 must provide"): "raster is done" and "rays are done" in the
+  traversal record, in place of "replay source" and "request only"; a stored "CLAS can be built" bit in leaves, portals and runs (links have `allTriangles`).
 - Compute path first, then the work graph, which only has to keep compiling and drawing correctly.
 - Both paths can be built at once for comparison, within this stage only.
 - Delete `g_clodRequestOnly`, since a part that is not in has no hierarchy to walk. Check that settling does not get slower.
