@@ -428,21 +428,59 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 // A palette row is a material record: palettes take consecutive rows of the mesh record table.
 static_assert(sizeof(org::clod::CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
 
-// Palette rows are immutable and keyed by content, so every root with the same materials shares one range. Like
-// static templates themselves, they live as long as the manager. One more record follows the palette's: the material row
+// Palette rows are immutable and keyed by content, so every root with the same materials shares one range, which lives as long
+// as one of their templates is registered. One more record follows the palette's: the material row
 // the root's displacement bound is read from (clodDrawMesh.hlsli, CLodTemplateDisplacementMaterial). No cluster draws with it.
 uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& entries, uint32_t displacementRow) {
 	std::vector<org::clod::CLodMaterialPaletteEntry> palette = entries;
 	palette.push_back(MakeMaterialPaletteEntry({ displacementRow, MaterialPaletteRecord(entries.front()).rasterBucketIndex }));
 	std::string key(reinterpret_cast<const char*>(palette.data()), palette.size() * sizeof(org::clod::CLodMaterialPaletteEntry));
 	std::lock_guard lock(m_materialPaletteMutex);
-	if (const auto it = m_materialPaletteRows.find(key); it != m_materialPaletteRows.end()) return it->second;
+	if (const auto it = m_materialPaletteRows.find(key); it != m_materialPaletteRows.end()) {
+		++it->second.templates;
+		return it->second.base;
+	}
 	auto view = m_perMeshBuffers->AddData(palette.data(), palette.size() * sizeof(PerMeshCB), sizeof(PerMeshCB));
 	const uint32_t base = view ? static_cast<uint32_t>(view->GetOffset() / sizeof(PerMeshCB)) : 0u;
 	if (view) NoteMaterialRecord(base + static_cast<uint32_t>(entries.size()), displacementRow);
-	m_materialPaletteViews.push_back(std::move(view));
-	m_materialPaletteRows.emplace(std::move(key), base);
+	if (view) m_materialPaletteByBase.insert_or_assign(base, key);
+	m_materialPaletteRows.emplace(std::move(key), MaterialPaletteRows{ .view = std::move(view), .base = base, .templates = 1u });
 	return base;
+}
+
+void MeshManager::ReleaseMaterialPaletteRows(uint32_t base) {
+	std::lock_guard lock(m_materialPaletteMutex);
+	const auto key = m_materialPaletteByBase.find(base);
+	if (key == m_materialPaletteByBase.end()) return;
+	const auto rows = m_materialPaletteRows.find(key->second);
+	if (--rows->second.templates != 0u) return;
+	m_perMeshBuffers->Deallocate(rows->second.view.get());
+	m_materialPaletteRows.erase(rows);
+	m_materialPaletteByBase.erase(key);
+}
+
+void MeshManager::ReleaseTemplateResources(const StaticTemplateResources& resources) {
+	if (resources.paletteBase != UINT32_MAX) ReleaseMaterialPaletteRows(resources.paletteBase);
+	const auto type = m_windTypeSkeletons.find(resources.windType);
+	if (type == m_windTypeSkeletons.end() || --type->second.templates != 0u) return;
+	m_skeletonManager->ReleaseSkinningInstance(type->second.skeleton.get());
+	m_windTypeSkeletons.erase(type);
+}
+
+void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) {
+	std::lock_guard publicationLock(m_store->AuthoringMutex());
+	for (const uint32_t meshTemplateIndex : meshTemplateIndices) {
+		const auto resources = m_staticTemplateResources.find(meshTemplateIndex);
+		if (resources == m_staticTemplateResources.end()) continue;
+		{
+			std::lock_guard displacementLock(m_templateDisplacementMutex);
+			m_templateDisplacement.RemoveTemplate(meshTemplateIndex);
+		}
+		br::render::RemoveBrMeshStreams(meshTemplateIndex);
+		ReleaseTemplateResources(resources->second);
+		m_staticTemplateResources.erase(resources);
+	}
+	spdlog::info("MeshManager: released {} static templates, {} are left; CLod keeps their rows.", meshTemplateIndices.size(), m_staticTemplateResources.size());
 }
 
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
@@ -503,6 +541,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 
 	std::vector<org::clod::CLodStaticTemplateDesc> descs;
 	std::vector<size_t> validRequestIndices;
+	std::vector<StaticTemplateResources> resources; // like descs
 	std::vector<uint32_t> voxelRows;
 	descs.reserve(requests.size());
 	validRequestIndices.reserve(requests.size());
@@ -515,6 +554,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 				continue;
 			}
 
+			auto& taken = resources.emplace_back();
 			PerMeshInstanceCB row{};
 			row.boundingSphere = request.mesh->GetGeometryInfo().boundingSphere;
 			row.skinningInstanceSlot = 0xFFFFFFFFu;
@@ -532,19 +572,22 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 				request.mesh->GetBaseSkin()->HasWindSimulationGroups()) {
 				const auto& base = request.mesh->GetBaseSkin();
 				auto [it, inserted] = m_windTypeSkeletons.try_emplace(base.get());
-				if (inserted || !it->second) {
-					it->second = base->CopySkeleton();
-					m_skeletonManager->AcquireSkinningInstance(it->second);
+				if (inserted) {
+					it->second.base = base;
+					it->second.skeleton = base->CopySkeleton();
+					m_skeletonManager->AcquireSkinningInstance(it->second.skeleton);
 				}
-				row.skinningInstanceSlot = it->second->GetSkinningInstanceSlot();
+				++it->second.templates;
+				taken.windType = base.get();
+				row.skinningInstanceSlot = it->second.skeleton->GetSkinningInstanceSlot();
 				row.deformedBoundsScale = (std::max)(
 					row.deformedBoundsScale,
-					it->second->GetCurrentAnimationConservativeBoundsScale());
+					it->second.skeleton->GetCurrentAnimationConservativeBoundsScale());
 				if (inserted) {
 					spdlog::info(
 						"MeshManager: registered static procedural-wind template type slot={} bones={} vertexFlags=0x{:X} skinned={}.",
 						row.skinningInstanceSlot,
-						it->second->GetBoneCount(),
+						it->second.skeleton->GetBoneCount(),
 						request.mesh->GetGeometryInfo().vertexFlags,
 						(request.mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u);
 				}
@@ -552,6 +595,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			if (request.palette.size() > 1u) {
 				row.materialSlotBase = AcquireMaterialPaletteRows(request.palette, request.paletteDisplacementRow);
 				row.materialSlotCount = static_cast<uint32_t>(request.palette.size());
+				taken.paletteBase = row.materialSlotBase;
 			} else {
 				row.materialSlotBase = static_cast<uint32_t>(request.mesh->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
 			}
@@ -583,9 +627,12 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 		auto& registration = registrations[requestIndex];
 		registration.pendingResources = created[rowIndex].pendingResources;
 		if (!created[rowIndex].valid) {
+			ReleaseTemplateResources(resources[rowIndex]);
 			continue;
 		}
 		registration.meshTemplateIndex = created[rowIndex].meshTemplateIndex;
+		registration.root = std::make_shared<br::render::RootRecord>(registration.meshTemplateIndex, m_returnedTemplateRoots);
+		m_staticTemplateResources.insert_or_assign(registration.meshTemplateIndex, resources[rowIndex]);
 		{
 			// From here on the row follows its material, which may have changed since the row was built.
 			PerMeshInstanceCB row = descs[rowIndex].row;

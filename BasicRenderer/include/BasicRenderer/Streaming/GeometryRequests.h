@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
+#include <BasicRenderer/Streaming/RootHandle.h>
 
 class Mesh;
 class Material;
@@ -28,6 +29,8 @@ struct StaticMeshTemplateRegistration {
 	float skinnedBoundsScale = 1.0f;
 	bool valid = false;
 	bool pendingResources = false;
+	std::shared_ptr<RootRecord> root;
 };
+
 
 } // namespace br::render

@@ -449,6 +449,7 @@ namespace br::staticimport
 			view.ready.sceneObject.directWorkloadKeys =
 				source.ready.sceneObject.directWorkloadKeys;
 			view.ready.recipeVariantBinding = source.ready.recipeVariantBinding;
+			view.ready.rootUses = source.ready.rootUses;
 			view.prepareUs = source.prepareUs;
 			return view;
 		}
@@ -566,6 +567,7 @@ namespace br::staticimport
 			std::uint64_t groupID,
 			const PendingStaticGroup& group,
 			const StaticTemplateRefMap& templateRefs,
+			const std::shared_ptr<br::render::RootRecord>& assetRoot,
 			DirectStaticReadyGroup& outReady,
 			DirectStaticPendingReason* outPendingReason = nullptr)
 		{
@@ -573,7 +575,7 @@ namespace br::staticimport
 				return DirectStaticBuildResult::EmptyOrUnsupported;
 			}
 
-			const auto* parts = _staticAssets.TryGetReadyParts(group.ModelPath(), group.MaterialVariant());
+			const auto parts = _staticAssets.TryGetReadyParts(group.ModelPath(), group.MaterialVariant());
 			if (!parts || parts->empty()) {
 				if (outPendingReason) {
 					*outPendingReason = DirectStaticPendingReason::AssetNotReady;
@@ -589,6 +591,8 @@ namespace br::staticimport
 			outReady.sceneObject.partNames.reserve(parts->size());
 			outReady.sceneObject.partSkinnedShapeIndices.reserve(parts->size());
 			outReady.buildInfos.reserve(parts->size());
+			auto rootUses = std::make_shared<StaticRootUses>();
+			(void)rootUses->Acquire(assetRoot);
 
 			auto classifiedParts = ClassifyDirectStaticGroupFromReadyParts(
 				groupID,
@@ -600,12 +604,12 @@ namespace br::staticimport
 				bool missingTemplate = false;
 				for (auto& meshTemplate : buildInfo.meshTemplates) {
 					const auto key = MakeDirectStaticTemplateKey(*meshTemplate.mesh, *meshTemplate.material);
-					auto templateIt = templateRefs.find(key);
-					if (templateIt == templateRefs.end()) {
+					const auto* found = AcquireStaticTemplate(templateRefs, key, *rootUses);
+					if (!found) {
 						missingTemplate = true;
 						continue;
 					}
-					meshTemplate = *templateIt->second;
+					meshTemplate = *found;
 				}
 				if (missingTemplate) {
 					if (outPendingReason) {
@@ -622,6 +626,7 @@ namespace br::staticimport
 				outReady.sceneObject.partSkinnedShapeIndices.push_back(classified.skinnedShapeIndex);
 				outReady.buildInfos.push_back(std::move(buildInfo));
 			}
+			outReady.rootUses = std::move(rootUses);
 
 			return outReady.buildInfos.empty()
 				? DirectStaticBuildResult::EmptyOrUnsupported
@@ -632,6 +637,7 @@ namespace br::staticimport
 			std::uint64_t groupID,
 			const PendingStaticGroup& group,
 			const StaticTemplateRefMap& templateRefs,
+			const std::shared_ptr<br::render::RootRecord>& assetRoot,
 			DirectStaticReadyGroup& outReady,
 			br::render::PreparedStaticGroupsBulkPlan& outPlan,
 			DirectStaticPendingReason* outPendingReason = nullptr)
@@ -645,25 +651,31 @@ namespace br::staticimport
 				sceneVariant = group.recipeSceneBinding->variants[group.recipeVariantIndex];
 			}
 			std::shared_ptr<const StaticRecipeVariantBinding> variantBinding;
+			std::shared_ptr<const StaticRootUses> rootUses;
+			// A binding whose roots were let go is as good as none.
+			const auto tryUse = [&](std::shared_ptr<const StaticRecipeVariantBinding> candidate) {
+				if (!candidate || !(rootUses = candidate->roots.Acquire())) return false;
+				variantBinding = std::move(candidate);
+				return true;
+			};
+			const auto tryUseCached = [&] {
+				std::shared_lock lock(_importState.staticRecipeVariantBindingMutex);
+				const auto found = _importState.staticRecipeVariantBindings.find(variantLookupKey);
+				return found != _importState.staticRecipeVariantBindings.end() && tryUse(found->second.Load());
+			};
+			bool sceneVariantReady = false;
 			std::unique_lock<std::mutex> sceneVariantLock;
 			if (sceneVariant) {
-				if (sceneVariant->readyBinding.load(std::memory_order_acquire)) {
-					variantBinding = sceneVariant->binding;
-				} else {
+				sceneVariantReady = tryUse(sceneVariant->binding.Load());
+				if (!sceneVariantReady) {
 					{
 						BT_ZONE_SCOPE("SARP::LiveSceneBridge::BindRecipe::WaitVariantBinding");
 						sceneVariantLock = std::unique_lock{ sceneVariant->bindingMutex };
 					}
-					if (sceneVariant->readyBinding.load(std::memory_order_relaxed)) variantBinding = sceneVariant->binding;
+					sceneVariantReady = tryUse(sceneVariant->binding.Load());
 				}
 			}
-			{
-				if (!variantBinding) {
-					std::shared_lock lock(_importState.staticRecipeVariantBindingMutex);
-					if (const auto found = _importState.staticRecipeVariantBindings.find(variantLookupKey);
-						found != _importState.staticRecipeVariantBindings.end()) variantBinding = found->second;
-				}
-			}
+			if (!variantBinding) (void)tryUseCached();
 			std::unique_lock<std::mutex> variantBuildLock;
 			if (!variantBinding) {
 				const auto stripe = StaticRecipeVariantKeyHash{}(variantLookupKey) %
@@ -671,18 +683,18 @@ namespace br::staticimport
 				variantBuildLock = std::unique_lock{ _importState.staticRecipeVariantBuildMutexes[stripe] };
 				// Another group with the same variant may have completed while this
 				// worker waited for its keyed build slot.
-				std::shared_lock lock(_importState.staticRecipeVariantBindingMutex);
-				if (const auto found = _importState.staticRecipeVariantBindings.find(variantLookupKey);
-					found != _importState.staticRecipeVariantBindings.end()) variantBinding = found->second;
+				(void)tryUseCached();
 			}
 			if (!variantBinding) {
 				BT_ZONE_SCOPE("SARP::LiveSceneBridge::BindRecipe::BuildVariantBinding");
-				const auto* parts = _staticAssets.TryGetReadyParts(group.ModelPath(), group.MaterialVariant());
+				const auto parts = _staticAssets.TryGetReadyParts(group.ModelPath(), group.MaterialVariant());
 				if (!parts) {
 					if (outPendingReason) *outPendingReason = DirectStaticPendingReason::AssetNotReady;
 					return DirectStaticBuildResult::PendingAsset;
 				}
 				auto candidate = std::make_shared<StaticRecipeVariantBinding>();
+				auto candidateUses = std::make_shared<StaticRootUses>();
+				(void)candidateUses->Acquire(assetRoot);
 				const auto meshCount = std::transform_reduce(parts->begin(), parts->end(), std::size_t{ 0 }, std::plus{},
 					[](const auto& part) { return part.meshes.size(); });
 				candidate->templatesByOrdinal.reserve(meshCount);
@@ -708,13 +720,13 @@ namespace br::staticimport
 						if (!mesh || (mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups())) continue;
 						auto material = mesh->material ? mesh->material : Material::GetDefaultMaterial();
 						if (!material) continue;
-						const auto found = templateRefs.find(MakeDirectStaticTemplateKey(*mesh, *material));
-						if (found == templateRefs.end()) {
+						const auto* found = AcquireStaticTemplate(templateRefs, MakeDirectStaticTemplateKey(*mesh, *material), *candidateUses);
+						if (!found) {
 							if (outPendingReason) *outPendingReason = DirectStaticPendingReason::TemplateNotReady;
 							return DirectStaticBuildResult::PendingAsset;
 						}
 						const auto ordinal = (static_cast<std::uint64_t>(partIndex) << 32u) | meshIndex;
-						const auto templateIt = candidate->templatesByOrdinal.emplace(ordinal, *found->second).first;
+						const auto templateIt = candidate->templatesByOrdinal.emplace(ordinal, *found).first;
 						const auto& resolved = templateIt->second;
 						auto& prepared = candidate->preparedTemplatesByPart[partIndex].emplace_back();
 						prepared.meshTemplateIndex = resolved.meshTemplateIndex;
@@ -727,8 +739,8 @@ namespace br::staticimport
 						prepared.skinnedBoundsScale = resolved.skinnedBoundsScale;
 						prepared.mappedWorkloadKeys = resolved.workloadKeys;
 						candidate->templateOrdinalsByPart[partIndex].push_back(ordinal);
-						shaderBuild.meshTemplates.push_back(*found->second);
-						candidate->workloadKeys.insert(candidate->workloadKeys.end(), found->second->workloadKeys.begin(), found->second->workloadKeys.end());
+						shaderBuild.meshTemplates.push_back(*found);
+						candidate->workloadKeys.insert(candidate->workloadKeys.end(), found->workloadKeys.begin(), found->workloadKeys.end());
 					}
 					if (!shaderBuild.meshTemplates.empty()) candidate->shaderBuildInfos.push_back(std::move(shaderBuild));
 				}
@@ -768,15 +780,18 @@ namespace br::staticimport
 						}
 					}
 				}
+				candidate->roots.Assign(candidateUses);
+				rootUses = std::move(candidateUses);
+				variantBinding = std::move(candidate);
 				{
 					std::lock_guard lock(_importState.staticRecipeVariantBindingMutex);
-					variantBinding = _importState.staticRecipeVariantBindings.try_emplace(
-						StaticRecipeVariantKey{ std::string{ group.ModelPath() }, group.materialVariant.hash }, candidate).first->second;
+					_importState.staticRecipeVariantBindings.try_emplace(
+						StaticRecipeVariantKey{ std::string{ group.ModelPath() }, group.materialVariant.hash }).first->second.Store(
+						variantBinding, !_staticImportSettings.letGoOfUnusedRoots);
 				}
 			}
-			if (sceneVariant && !sceneVariant->readyBinding.load(std::memory_order_relaxed)) {
-				sceneVariant->binding = variantBinding;
-				sceneVariant->readyBinding.store(variantBinding.get(), std::memory_order_release);
+			if (sceneVariant && !sceneVariantReady) {
+				sceneVariant->binding.Store(variantBinding, !_staticImportSettings.letGoOfUnusedRoots);
 			}
 			if (sceneVariantLock.owns_lock()) sceneVariantLock.unlock();
 
@@ -785,6 +800,7 @@ namespace br::staticimport
 			outReady.sceneObject.instanceCount = group.placementCount;
 			outReady.sceneObject.directStatic = true;
 			outReady.recipeVariantBinding = variantBinding;
+			outReady.rootUses = std::move(rootUses);
 			outPlan.groups.reserve(outPlan.groups.size() +
 				(hasMappedParts ? group.mappedPreparedParts.count : group.recipePreparedParts.size()));
 			auto bindPart = [&](std::uint64_t sourceGroupID, std::uint64_t stableGroupID, std::uint64_t allocationScopeID, std::uint32_t rowStride,
@@ -865,9 +881,10 @@ namespace br::staticimport
 		void CollectMissingDirectStaticTemplateRequestsFromReadyParts(
 			const PendingStaticGroup& group,
 			const StaticTemplateRefMap& templateRefs,
-			std::vector<StaticTemplateRequest>& outRequests) const
+			std::vector<StaticTemplateRequest>& outRequests,
+			StaticRootUses& outFound) const
 		{
-			const auto* parts = _staticAssets.TryGetReadyParts(group.ModelPath(), group.MaterialVariant());
+			const auto parts = _staticAssets.TryGetReadyParts(group.ModelPath(), group.MaterialVariant());
 			if (!parts || parts->empty()) {
 				return;
 			}
@@ -892,7 +909,7 @@ namespace br::staticimport
 						continue;
 					}
 					const auto key = MakeDirectStaticTemplateKey(*mesh, *material);
-					if (templateRefs.contains(key) || !queuedKeys.insert(key).second) {
+					if (!queuedKeys.insert(key).second || AcquireStaticTemplate(templateRefs, key, outFound)) {
 						continue;
 					}
 					const auto& cacheSource = mesh->GetCLodCacheSource();
@@ -935,15 +952,21 @@ namespace br::staticimport
 			}
 			if (context.stopRequested && context.stopRequested())
 				return br::render::ArtifactBuildResult::Cancelled();
+			// Without a pending group the version was released: loading for it would bring back what is let go of.
+			const auto released = [&] { return _staticImportSettings.letGoOfUnusedRoots && input->hold->IsClosed(); };
+			if (released()) return br::render::ArtifactBuildResult::Cancelled();
 
 			const auto templateRefs = std::atomic_load_explicit(
 				std::addressof(_importState.staticTemplateGraphSnapshot), std::memory_order_acquire);
 			StaticImportGroupPrepareJob job;
 			job.generation = input->generation;
-			job.inputs.push_back({ .groupID = input->gateID, .record = input->representative });
+			job.inputs.push_back({ .groupID = input->gateID, .record = input->representative, .assetRoot = input->assetRoot });
 			job.templateRefs = templateRefs;
 			auto prepared = PrepareStaticImportGroupJob(std::move(job));
+			if (released()) return br::render::ArtifactBuildResult::Cancelled();
 			if (!prepared.blockedGroups.empty()) {
+				// A shader dependency blocks after every template was found; the binding is kept by the next build.
+				if (auto& found = prepared.blockedGroups.front().foundRoots) input->hold->Keep(std::move(found));
 				auto dependencies = std::move(prepared.blockedGroups.front().dependencies);
 				const auto failedTemplates = std::atomic_load_explicit(
 					std::addressof(_importState.staticTemplateGraphFailedSnapshot),
@@ -991,6 +1014,7 @@ namespace br::staticimport
 			if (prepared.ready.empty()) {
 				return br::render::ArtifactBuildResult::Failure("static variant produced no ready group");
 			}
+			input->hold->Keep(prepared.ready.front().ready.rootUses, prepared.ready.front().ready.recipeVariantBinding);
 			// Every StaticGroup packet requires its variant exactly, so this is the
 			// graph edge that keeps placements invisible until each texture their
 			// templates sample is bound to a real image (a coverage-preserving one for
@@ -1313,6 +1337,7 @@ namespace br::staticimport
 					return br::render::ArtifactBuildResult::Failure(
 						"conflicting static template source fingerprint");
 				}
+				if (context.revision < completion.revision) return br::render::ArtifactBuildResult::Cancelled();
 				completion.sourceFingerprint = input->sourceFingerprint;
 				if (completion.status == StaticTemplateExternalCompletion::Status::Ready) {
 					auto published = std::make_shared<PublishedStaticTemplateArtifact>();
@@ -1661,14 +1686,16 @@ namespace br::staticimport
 			_workBus.staticImportGroupArtifactReleaseJobs.Drain(keys, 4096);
 			std::vector<std::shared_ptr<StaticGroupLifecycleRecord>> retiredRecords;
 			_workBus.staticImportLifecycleReleaseJobs.Drain(retiredRecords, 4096);
-			if (keys.empty() && retiredRecords.empty()) return false;
+			std::vector<std::shared_ptr<const void>> releasedAssets;
+			_workBus.staticReleasedAssets.Drain(releasedAssets, 256);
+			if (keys.empty() && retiredRecords.empty() && releasedAssets.empty()) return false;
 			BT_ZONE_SCOPE(
 				"SARP::LiveSceneBridge::StaticImportServiceWorker::ReleaseGroupArtifacts");
 			if (!keys.empty()) if (auto* requests = _shared.hasSceneIngestionServices
 				? _shared.sceneIngestionServices.execution.stateRequests : nullptr)
 				requests->ReleaseBatch(keys);
-			// retiredRecords intentionally destructs here on a cleanup worker.
-			if (!_workBus.staticImportGroupArtifactReleaseJobs.Empty() ||
+			// retiredRecords and releasedAssets intentionally destruct here on a cleanup worker.
+			if (!_workBus.staticImportGroupArtifactReleaseJobs.Empty() || !_workBus.staticReleasedAssets.Empty() ||
 				!_workBus.staticImportLifecycleReleaseJobs.Empty())
 				_shared.staticImportWorkScheduler.Signal(
 					StaticImportWorkSource::GroupArtifactRelease);
@@ -1776,7 +1803,8 @@ namespace br::staticimport
 					const auto& group = input.Group();
 					auto blockGroup = [&result, &input, &rejectGroup](
 						std::vector<StaticImportDependencyRequest> dependencies,
-						std::shared_ptr<const StaticGroupPreparationCheckpoint> checkpoint) {
+						std::shared_ptr<const StaticGroupPreparationCheckpoint> checkpoint,
+						std::shared_ptr<const StaticRootUses> foundRoots = {}) {
 						if (dependencies.empty()) {
 							rejectGroup("dependency discovery produced no requests");
 							return;
@@ -1784,7 +1812,8 @@ namespace br::staticimport
 						result.blockedGroups.push_back(StaticImportBlockedGroup{
 							.groupID = input.groupID,
 							.dependencies = std::move(dependencies),
-							.checkpoint = std::move(checkpoint)
+							.checkpoint = std::move(checkpoint),
+							.foundRoots = std::move(foundRoots)
 						});
 					};
 					const auto checkpointStage = input.checkpoint
@@ -1799,8 +1828,9 @@ namespace br::staticimport
 					if (checkpointStage == StaticGroupPreparationCheckpoint::Stage::DiscoverDependencies &&
 						!group.recipePreparedAuthoritative) {
 						std::vector<StaticTemplateRequest> missingTemplateRequests;
+						auto foundRoots = std::make_shared<StaticRootUses>();
 						CollectMissingDirectStaticTemplateRequestsFromReadyParts(
-							group, templateRefs, missingTemplateRequests);
+							group, templateRefs, missingTemplateRequests, *foundRoots);
 						if (!missingTemplateRequests.empty()) {
 							std::vector<StaticImportDependencyRequest> dependencies;
 							dependencies.reserve(missingTemplateRequests.size());
@@ -1810,7 +1840,7 @@ namespace br::staticimport
 							}
 							auto checkpoint = std::make_shared<StaticGroupPreparationCheckpoint>();
 							checkpoint->stage = StaticGroupPreparationCheckpoint::Stage::BuildFinal;
-							blockGroup(std::move(dependencies), std::move(checkpoint));
+							blockGroup(std::move(dependencies), std::move(checkpoint), std::move(foundRoots));
 							continue;
 						}
 					}
@@ -1820,16 +1850,16 @@ namespace br::staticimport
 					const auto recipePlanFirstGroup = recipeObjectPlan.groups.size();
 					const auto buildResult = hasPreparedRecipe
 						? BindDirectStaticGroupFromRecipe(
-							input.groupID, group, templateRefs, ready, recipeObjectPlan, std::addressof(pendingReason))
+							input.groupID, group, templateRefs, input.assetRoot, ready, recipeObjectPlan, std::addressof(pendingReason))
 						: BuildDirectStaticGroupFromReadyAssets(
-							input.groupID, group, templateRefs, ready, std::addressof(pendingReason));
+							input.groupID, group, templateRefs, input.assetRoot, ready, std::addressof(pendingReason));
 					if (buildResult == DirectStaticBuildResult::Ready) {
 						auto shaderDependencies = CollectDirectStaticShaderVariantDependencies(ready);
 						if (!shaderDependencies.empty()) {
 							if (hasPreparedRecipe) recipeObjectPlan.groups.resize(recipePlanFirstGroup);
 							auto checkpoint = std::make_shared<StaticGroupPreparationCheckpoint>();
 							checkpoint->stage = StaticGroupPreparationCheckpoint::Stage::BuildFinal;
-							blockGroup(std::move(shaderDependencies), std::move(checkpoint));
+							blockGroup(std::move(shaderDependencies), std::move(checkpoint), std::move(ready.rootUses));
 							continue;
 						}
 						PreparedDirectStaticImport preparedImport;
@@ -1881,7 +1911,8 @@ namespace br::staticimport
 
 					if (pendingReason == DirectStaticPendingReason::TemplateNotReady) {
 						std::vector<StaticTemplateRequest> missingTemplateRequests;
-						CollectMissingDirectStaticTemplateRequestsFromReadyParts(group, templateRefs, missingTemplateRequests);
+						auto foundRoots = std::make_shared<StaticRootUses>();
+						CollectMissingDirectStaticTemplateRequestsFromReadyParts(group, templateRefs, missingTemplateRequests, *foundRoots);
 						std::vector<StaticImportDependencyRequest> dependencies;
 						dependencies.reserve(missingTemplateRequests.size());
 						for (auto& request : missingTemplateRequests) {
@@ -1889,7 +1920,7 @@ namespace br::staticimport
 						}
 						auto checkpoint = std::make_shared<StaticGroupPreparationCheckpoint>();
 						checkpoint->stage = StaticGroupPreparationCheckpoint::Stage::BuildFinal;
-						blockGroup(std::move(dependencies), std::move(checkpoint));
+						blockGroup(std::move(dependencies), std::move(checkpoint), std::move(foundRoots));
 					} else if (!group.MaterialVariant().overrides) {
 						const auto status = _staticAssets.QueueOrPollRenderableAsset(group.ModelPath());
 						if (status == br::staticimport::StaticAssetStatus::Failed ||
@@ -2018,26 +2049,6 @@ namespace br::staticimport
 				BT_ZONE_VALUE(static_cast<int64_t>(cleanup.size()));
 				BT_PLOT("SARP.StaticDirect.MaterializedDecisionCleanup", static_cast<int64_t>(cleanup.size()));
 				cleanup.clear();
-			}
-			return true;
-		}
-
-		bool ProcessStaticImportRemovalCleanupForWorker()
-		{
-			std::vector<br::render::StaticObjectRemovalPayload> removalPayloads;
-			{
-				std::lock_guard lock(_importState.staticImportServiceMutex);
-				if (_importState.staticImportRemovalPayloadCleanupBacklog.empty()) {
-					return false;
-				}
-				removalPayloads.swap(_importState.staticImportRemovalPayloadCleanupBacklog);
-			}
-
-			{
-				BT_ZONE_SCOPE("SARP::LiveSceneBridge::StaticImportServiceWorker::RemovalCleanup");
-				BT_ZONE_VALUE(static_cast<int64_t>(removalPayloads.size()));
-				BT_PLOT("SARP.StaticDirect.RemovalPayloadCleanup", static_cast<int64_t>(removalPayloads.size()));
-				removalPayloads.clear();
 			}
 			return true;
 		}
@@ -2313,6 +2324,8 @@ namespace br::staticimport
 						ownership->workloadKeys = prepared.ready.sceneObject.directWorkloadKeys;
 						ownership->recipeVariantBinding = prepared.ready.recipeVariantBinding;
 						ownership->extensionHolds = prepared.extensionHolds;
+						// A host group's roots go with the payload the host gets (StaticObjectRemovalPayload::rootUses).
+						if (prepared.residencyClass == StaticImportResidencyClass::Placed) ownership->rootUses.store(prepared.ready.rootUses);
 						ownership->removalPayload =
 							std::make_shared<const br::render::StaticObjectRemovalPayload>(
 								std::move(removal));
@@ -2368,7 +2381,7 @@ namespace br::staticimport
 				auto& source = job.recipe->groups[job.nextGroupIndex];
 				const auto variant = _staticAssets.MakeMaterialVariant(source.materialOverrideHash,
 					std::vector<br::staticimport::recipe::MaterialOverride>(source.materialOverrides));
-				const auto* parts = _staticAssets.TryGetReadyParts(source.modelPath, variant);
+				const auto parts = _staticAssets.TryGetReadyParts(source.modelPath, variant);
 				if (!parts) {
 					if (const auto unsupported = _staticAssets.KnownUnsupportedStaticImportReason(source.modelPath)) {
 						spdlog::warn("SARP runtime recipe skips unsupported model='{}' placements={} reason={}",
@@ -2487,6 +2500,9 @@ namespace br::staticimport
 				return true;
 			}
 
+			for (auto& payload : payloads) {
+				if (payload.rootUses) pending.payloadRootUses.push_back(std::move(payload.rootUses));
+			}
 			try {
 				auto* objectManager = _shared.sceneIngestionServices.objects;
 				br::render::RemoveObjectsBulkOptions options;
@@ -2539,6 +2555,7 @@ namespace br::staticimport
 				completion.unpublished = std::move(batch.unpublished);
 				for (const auto& ownership : batch.ownerships) {
 					if (!ownership || !ownership->CompleteRetirement()) continue;
+					ownership->rootUses.store(nullptr, std::memory_order_release);
 					if (ownership->residencyClass == StaticImportResidencyClass::Placed) {
 						for (std::size_t extensionIndex = 0; extensionIndex < _staticExtensions.size(); ++extensionIndex) {
 							_staticExtensions[extensionIndex]->OnGroupRetired(ownership->groupID,
@@ -2571,6 +2588,7 @@ namespace br::staticimport
 				// Waiting here is bounded by the current acceptance cut and preserves the
 				// level-triggered ticket; timer polling created an unbounded control queue.
 				std::lock_guard publicationLock(_importState.staticImportPublicationWorkerMutex);
+				_pump.ReleaseTemplates();
 				const auto before = _workBus.staticImportTemplateRequestOutput.Size();
 				_importState.staticTemplatePublicationNeedsBackoff.store(false, std::memory_order_release);
 				_pump.DrainTemplateRequests(StaticStreamBudget{});
@@ -2592,8 +2610,6 @@ namespace br::staticimport
 				return ProcessStaticRetirementCommitForWorker();
 			case StaticImportWorkSource::MaterializedDecisionCleanup:
 				return ProcessStaticImportMaterializedDecisionCleanupForWorker();
-			case StaticImportWorkSource::RemovalCleanup:
-				return ProcessStaticImportRemovalCleanupForWorker();
 			case StaticImportWorkSource::GroupArtifactRelease:
 				return ProcessStaticImportGroupArtifactReleaseForWorker();
 			case StaticImportWorkSource::GroupAssembly:
@@ -2842,8 +2858,7 @@ namespace br::staticimport
 								std::shared_lock bindingLock(_importState.staticRecipeVariantBindingMutex);
 								if (const auto cached = _importState.staticRecipeVariantBindings.find(lookupKey);
 									cached != _importState.staticRecipeVariantBindings.end()) {
-									slot->binding = cached->second;
-									slot->readyBinding.store(slot->binding.get(), std::memory_order_relaxed);
+									if (const auto binding = cached->second.Load()) slot->binding.Store(binding, !_staticImportSettings.letGoOfUnusedRoots);
 								}
 							}
 							group.recipeVariantIndex = static_cast<std::uint32_t>(sceneBinding->variants.size());
@@ -2857,7 +2872,7 @@ namespace br::staticimport
 					// shared base-asset request exactly once when the slot first appears,
 					// giving callback-driven publication a head start over group admission.
 					if (group.recipeVariantSlot &&
-						!group.recipeVariantSlot->readyBinding.load(std::memory_order_acquire) &&
+						!group.recipeVariantSlot->binding.Load() &&
 						!group.recipeVariantSlot->assetPrimeRequested.exchange(true, std::memory_order_acq_rel)) {
 						(void)_staticAssets.QueueOrPollRenderableAsset(group.mappedModelPath);
 					}

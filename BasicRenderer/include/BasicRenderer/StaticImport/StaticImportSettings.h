@@ -75,6 +75,11 @@ namespace br::staticimport
 		std::uint32_t maxMaterializedValidationDrainPerPass = 8;
 		std::uint32_t maxMaterializedDecisionDrainPerFrame = 1024;
 
+		// Roots (a template with its CLod base, a loaded asset) that no group has used for unusedRootGraceMs. By default they
+		// are only counted: CLod cannot release a root yet, so letting go of a mesh and importing it again adds a second one.
+		bool letGoOfUnusedRoots = false;
+		std::uint32_t unusedRootGraceMs = 10'000;
+
 		// Publication cuts.
 		std::uint32_t maxPublicationCutGroups = 8192;
 		std::uint32_t maxPublicationCutBytes = 64u * 1024u * 1024u;

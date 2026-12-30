@@ -30,7 +30,9 @@ public:
 
 	std::string CanonicalAssetKey(std::string_view assetKey) const override;
 	void SetReadyRenderableAssetsCallback(ReadyAssetsCallback callback) override { m_inner.SetReadyRenderableAssetsCallback(std::move(callback)); }
-	const std::vector<br::import::RenderableAssetPart>* TryGetReadyParts(std::string_view assetKey, const br::staticimport::StaticMaterialVariant& variant) const override;
+	br::staticimport::StaticAssetParts TryGetReadyParts(std::string_view assetKey, const br::staticimport::StaticMaterialVariant& variant) const override;
+	bool ReleaseAsset(std::string_view assetKey, const br::staticimport::StaticMaterialVariant& variant,
+		std::vector<std::shared_ptr<const void>>& released) override;
 	br::staticimport::StaticAssetStatus QueueOrPollRenderableAsset(std::string_view assetKey) override;
 	br::staticimport::StaticAssetStatus PublishRenderableAssetIfReady(std::string_view assetKey) override;
 	std::size_t PublishReadyRenderableAssets(std::size_t maxCount) override { return m_inner.PublishReadyRenderableAssets(maxCount); }

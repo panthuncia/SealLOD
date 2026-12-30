@@ -125,13 +125,20 @@ std::string CacheRootSource::CanonicalAssetKey(std::string_view assetKey) const
 	return assetKey.starts_with(kPrefix) ? std::string(assetKey) : m_inner.CanonicalAssetKey(assetKey);
 }
 
-const std::vector<br::import::RenderableAssetPart>* CacheRootSource::TryGetReadyParts(std::string_view assetKey, const br::staticimport::StaticMaterialVariant& variant) const
+br::staticimport::StaticAssetParts CacheRootSource::TryGetReadyParts(std::string_view assetKey, const br::staticimport::StaticMaterialVariant& variant) const
 {
 	if (!assetKey.starts_with(kPrefix)) {
 		return m_inner.TryGetReadyParts(assetKey, variant);
 	}
+	// This source keeps its roots for good, so the parts need no owner of their own.
 	const Root* root = Find(assetKey);
-	return root ? &root->parts : nullptr;
+	return root ? br::staticimport::StaticAssetParts(std::shared_ptr<const void>{}, &root->parts) : nullptr;
+}
+
+bool CacheRootSource::ReleaseAsset(std::string_view assetKey, const br::staticimport::StaticMaterialVariant& variant,
+	std::vector<std::shared_ptr<const void>>& released)
+{
+	return assetKey.starts_with(kPrefix) || m_inner.ReleaseAsset(assetKey, variant, released);
 }
 
 StaticAssetStatus CacheRootSource::QueueOrPollRenderableAsset(std::string_view assetKey)

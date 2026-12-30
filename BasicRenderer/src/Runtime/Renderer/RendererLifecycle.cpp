@@ -1035,7 +1035,7 @@ void Renderer::Initialize(
         m_pTextureFactory.get(), m_pTerrainManager.get(), m_pMaterialManager.get());
 	m_staticWorkloadRequestService.Configure(m_pIndirectCommandBufferManager.get());
 	m_staticObjectRequestService.Configure(m_pObjectManager.get());
-	m_staticGeometryRequestService.Configure(m_pMeshManager.get());
+	m_staticGeometryRequestService.Configure(m_pMeshManager.get(), m_sceneRetirements);
     m_staticMaterialRequestService.Configure(m_pMaterialManager.get());
     m_sceneSourceStateStore.Configure(
         RendererECSManager::GetInstance().GetWorld(),

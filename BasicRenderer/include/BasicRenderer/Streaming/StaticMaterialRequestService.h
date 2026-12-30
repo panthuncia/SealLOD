@@ -27,6 +27,7 @@ public:
     void ReleaseRasterBucket(MaterialRasterFlags flags) const;
     // The material row that publishes the largest displacement of these rows, each times its scale (MaterialManager).
     unsigned int AcquirePaletteDisplacementRow(const std::vector<std::pair<std::uint32_t, float>>& rowScales) const;
+    void ReleasePaletteDisplacementRow(unsigned int row) const;
 private:
     MaterialManager* m_materials = nullptr;
 };

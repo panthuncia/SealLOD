@@ -136,9 +136,10 @@ namespace br::staticimport
 		StaticHostKeyBlockResult BlockHostKey(
 			br::staticimport::IStaticImportExtension& owner,
 			std::uint64_t hostKey,
-			std::vector<StaticImportDependencyRequest> dependencies) override
+			std::vector<StaticImportDependencyRequest> dependencies,
+			std::shared_ptr<StaticVariantHold> hold) override
 		{
-			return _coordinator->BlockHostKey(owner, hostKey, std::move(dependencies));
+			return _coordinator->BlockHostKey(owner, hostKey, std::move(dependencies), std::move(hold));
 		}
 
 		void UnblockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey) override

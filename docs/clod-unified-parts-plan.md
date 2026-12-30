@@ -533,6 +533,7 @@ left open.
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
+| 8a | **Host side built (2026-12-30), not run live.** Root handles, their holders, and the letting go, off by default. CLod does not release roots yet. Results below |
 
 #### Stage 0 results
 
@@ -1571,6 +1572,127 @@ What stays global: templates, a row for each part (`CLodMeshMetadata`, now 64 by
 - `lodLevelRoots`, `CLodMeshAsset::RootNodeIndex()`, `LodNodeRanges()`, `CoarsestLodRootNodeIndex()` and `ClusterLODAssemblyInstanceSpec::rootNode`: `Mesh.h` and the USD importer name them, and those files are in the converter fingerprints.
   Rename or remove them together with the next change that rebuilds payloads anyway.
 - `CLodForceTraversalDepthRoot*`, and the positions of the telemetry counters. The counters `rasterMeshShaderSourceGroupMismatch`, `WG_COUNTER_VOXEL_OBJECT_*` and `VOXEL_ROOT_*` are not counted by anything now.
+
+#### Stage 8a results
+
+The host's side of root handles, built without a GPU beside stage 7. SARP's `docs/static_streaming.md`, "Who Keeps a Mesh", describes how it works;
+this section has the inventory, the choices and what CLod must offer. Dropping is off by default (`StaticImportSettings::letGoOfUnusedRoots`).
+
+**Who held what, before**
+
+| Held | Added by | Dropped now |
+|---|---|---|
+| `templateRefs` entry (mesh, material) | `DrainTemplateRefs` | When the root is let go |
+| Template artifact, its completion, source and version | `EnqueueRequest`, the template build | The same |
+| Raster buckets, material usages, palette displacement row | `DrainTemplateRequests` | `ReleaseTemplates`, after the frames (below) |
+| Palette rows (`m_materialPaletteRows`), shared by content | `AddStaticMeshTemplatesBulk` | Counted per template; with the last one |
+| `m_windTypeSkeletons`, its skinning instance | The same | Counted per template; with the last one |
+| Template's displacement bound, `BrMeshStreams` entry | The same | `ReleaseStaticMeshTemplates` |
+| Cached variant binding (meshes, materials) | The variant build | Held weakly; its groups hold it |
+| Variant artifact | `ScheduleGroups` | When none of the variant's groups is pending |
+| `ImportedAssetLibrary::_entries`, `MergedMeshAssetSource::_meshes`, `AssetBridge` records | The asset's load | `ReleaseAsset`, after the grace period |
+| CLod template row, mesh activation, `AddActiveMeshlets` | `AddStaticMeshTemplatesBulk` | **Not yet: needs CLod, below** |
+| `AssetBridge`'s material, texture and override payload caches | Material and texture loads | **Never.** Not part of this stage: they are shared across assets and need counts of their own |
+| The mesh's own mesh record row (`Mesh::GetPerMeshBufferView`), which a template with one material names | `MeshManager::AddMesh` | **Not yet: needs CLod, below.** It is never given back, so never too early |
+| Skinned assets in `ImportedAssetLibrary` | The asset's load | Never: `SkinnedPartsCallback` promises them for the library's life |
+| `m_voxelRowsByPart` | Palettes whose part is not attached yet | When the part attaches, as before. An entry may name a material row that was freed since; stage 8 should drop it with the root |
+
+Sections 2.5 and 2.6 of the stream-out plan were right except that dynamic objects and grass hold templates or parts too.
+
+**When a row may be used again**
+
+The grace period is not a wait for frames. When a root loses its last user, its objects have left the draw set's authoring state
+(`ProcessStaticRetirementCommitForWorker` drops the handles after the removal is published), but frames in flight, and frames begun with an older
+publication, still draw them. All of the template's rows therefore wait in the renderer's `SceneRetirementQueue`, the mechanism that dynamic objects
+use: `LetGoOfTemplate` gives it the template (`StaticGeometryRequestService::RetireAfterFrames`), `Renderer::ReleaseRetiredSceneResources` lets it go
+when the published draw set covers the removal and the retirement clock has passed `SupersededSafeAt`, and only then `ReleaseTemplates` runs.
+
+| Row | Given back by | Used again | Named by | Wait |
+|---|---|---|---|---|
+| Raster bucket | `MaterialManager::ReleaseRasterBucket` (`MaterialManager.cpp:3339`) | At once with the last count | Mesh and palette records | The queue |
+| Material usage, slot | `DecrementMaterialUsageCount`, `ReleaseRetiredMaterialSlot` (`MaterialManager.cpp:2337`) | After its retirement on the acceptance domain, not after frames | Mesh and palette records | The queue |
+| Palette displacement row | `ReleasePaletteDisplacementRow` | As a material slot | The palette's last record | The queue |
+| Palette rows | `MeshManager::ReleaseMaterialPaletteRows` | At once (`DynamicBuffer::Deallocate`) | The CLod template row | The queue |
+| Wind skeleton, its skinning instance | `SkeletonManager::ReleaseSkinningInstance` | At once | The CLod template row | The queue |
+| Template displacement bound, `BrMeshStreams` entry | `ReleaseStaticMeshTemplates` | Never today: keyed by the CLod row, which is kept | The program table | The queue, for when CLod reuses rows |
+
+These owners waited correctly already and are unchanged: a dynamic object's material use and override row
+(`SceneRenderableResidencyService::HoldMaterialUse`), a pose's skinning instance (`PoseInstanceRegistrationService.cpp:22`), and the draw records and
+transforms (`RemoveObjectsBulkOptions::deferBufferRangeRetirement`). A template whose registration failed gives its rows back at once: nothing drew it.
+
+**Choices**
+
+- **Two kinds of root**: a template, whose record `MeshManager` makes, and an asset variant, whose record the coordinator makes. An asset is dropped 10 s
+  after its last group, and so are its templates, because one asset gives several templates and materials decide which.
+- **A count, not an adapter over the activation.** A handle counts in its `RootRecord`. The activation in `MeshManager` stays one per registered template,
+  because CLod can not take it back yet. That is the one place to connect.
+- **The coordinator drains the queues.** It alone changes `templateRefs`, so a returning group and the letting go can not cross.
+- **Higher artifact revisions** after a release, because the state graph may answer the same revision with the archived payload.
+- **What a template took is kept with it** (`StaticMeshTemplateRef::materialUse`). The raster flags used to be computed again at the release, and a
+  material's flags may have changed by then.
+- **The render thread only hands over.** The rows are given back on the template publication lane, which takes the CLod authoring lock anyway.
+
+**Found by reading the letting go again and by the test** (2026-12-30), all fixed; each only with the option on, except the last two
+
+- A refused asset with a grace period of 0 was tried again without end. It now waits at least a second (`UnusedRoots::NoteRefused`).
+- A packet that required a released variant version failed and took its other groups with it. They are queued again.
+- A template that was registered twice under one key gave nothing back for the first registration.
+- A template build of an earlier request could take the source and the admission of the next one.
+- A variant build that outlived its groups could replace the suspension of the next build, or load the asset again.
+- A voxel grass cell held none of its templates between two attempts: with a short grace period it might never have been complete.
+- `SceneRetirementQueue::TakeReady` got the draw set's sequence before it took the new releases. A release that came in between, right after its
+  object's removal, was stamped with a sequence that the published draw set may have covered already, and could run while frames still drew the
+  object. Found by the model of frames. Dynamic objects and pose instances, whose handles drop on any thread, had this too, with any setting.
+- A host group (object LOD) that went stale before its publication left its objects in the draw set for good, with any setting; its roots went at once. It is
+  now retired like one that went stale just after.
+
+**What the host needs from CLod**
+
+1. Per registered template row: take a root handle at registration (as `ActivateMesh` does now) and release it from any thread or under the authoring lock.
+   `MeshManager::ReleaseStaticMeshTemplates` calls it. The release unpins the base and frees the row once the frames and readbacks that could name it are done.
+2. The release undoes `AddActiveMeshlets`. The host knows the count (`Mesh::GetCLodMeshletCount`), so CLod should keep it with the row.
+3. Whether the base of a new root is resident. Registration can then stay `pendingResources` until it is, and the existing retry makes the admission wait.
+4. A mesh can be forgotten: after the release of its last row nothing in CLod holds the `Mesh` or its asset, and registering the same mesh again works like
+   the first time.
+5. Row numbers may be used again only when no frame in flight names them. The host calls the release after the frames, and drops its own rows by
+   template row number in the same call.
+6. Forgetting a mesh (4) is also when the host can give back the mesh's own record row (`MeshManager::RemoveMesh`): `AddMesh` refuses a mesh whose
+   CLod asset is still registered, so the row can not go before that.
+
+**Checked**
+
+- `Regression_life_2_StaticRootsAreLetGo`: six threads admit, retire, return and shut down at random against a plain count of users, with a grace
+  period of 200 us and of 0. Beside them a model of the renderer: a published draw set, three frames in flight, hitches, stretches without a
+  publication, and rows that are used again at once when they come back through the real `SceneRetirementQueue`. No row may change hands while a frame
+  names it. Deliberate breaks of the four headers are each noticed: nine of the counting, and rows given back at once, without the frames, without
+  the publication, with the sequence read too early, and a refused root without a wait.
+- `Regression_rev_3_released_asset_is_loaded_again`: `ImportedAssetLibrary` keeps an asset that is held or loading, forgets it otherwise, and loads it again.
+- **Not checked:** the coordinator, `MeshManager` and `AssetBridge` letting go for real. They need a device or game data, so the option has compiled but
+  never run. The packets that are queued again, the grass hold and the stale host group were only read. Nothing measured says that the default is
+  unchanged either; new with it off are the counting, a log line, shared pointers to assets, the grass hold, and the last two fixes above.
+
+**Review** (2026-12-30), without a GPU. What differs with the option off, besides the list above, all by reading:
+
+- A registration that CLod refuses (also `pendingResources`, when the template table must grow during the load) gives back its palette rows, wind type and
+  palette displacement row. Before, only its raster buckets. The retry takes them again. This released and destroyed wind skeletons on the
+  publication lane while the render thread used them; fixed with a lock in `SkeletonManager` (`Regression_life_3_SkeletonManagerThreads`).
+- `ImportedAssetLibrary::TryPublish` answers Loading for an entry that is gone, where it threw. The recipe's variant binding cache keeps the last binding, not the
+  first. A group that was scheduled again in another packet is no longer cleared by the old packet's result.
+- The coordinator wakes once more, 10 s after something became unused. `variantStates` keeps an entry for every variant ever seen.
+
+Left as they are: `ReleaseMaterialPaletteRows` can not tell row 0 from no row if an allocation ever failed; `StaticImportStreamingPump.cpp` uses
+`sceneIngestionServices.meshes` without the null check that the coordinator has; `AcquireSkinningInstance` uses an allocation without a check when the fixed
+palettes are full (older than this stage).
+
+**Live checks to do**, SaveLab, the normal scene script
+
+1. Option off, before and after: `GetBenchmarkSnapshot` counts equal, load time and frame time within noise. The log may say
+   "templates and ... assets were unused", never "they are let go".
+2. Option off, fly away 10 cells and back: the unused counts follow the cells that left.
+3. `SARP_STATIC_STREAM_LET_GO_OF_UNUSED_MESHES=1` and `SARP_STATIC_STREAM_UNUSED_MESH_GRACE_MS=2000`, the same flight, twice: the log says "MeshManager: released", nothing is
+   missing on return, the final image equals the one without the option, no group stays pending, memory does not grow from the second return on but for CLod's rows.
+4. The same with grass on, and with validation on, for rows that are freed too early.
+5. The same with a grace period of 0: slower on return, nothing else different, and no material that flickers or belongs to another object.
 
 ### Content
 

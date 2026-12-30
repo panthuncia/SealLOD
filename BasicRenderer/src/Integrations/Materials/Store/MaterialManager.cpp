@@ -2580,14 +2580,33 @@ unsigned int MaterialManager::AcquirePaletteDisplacementRow(const std::vector<st
 	unsigned int slot = 0;
 	{
 		RegistryLock registryLock(m_registryMutex);
-		const auto [found, added] = m_paletteDisplacementRows.try_emplace(rows, 0u);
-		if (!added) return found->second;
-		slot = found->second = AllocateMaterialSlotLocked();
+		const auto [found, added] = m_paletteDisplacementRows.try_emplace(rows);
+		++found->second.uses;
+		if (!added) return found->second.slot;
+		slot = found->second.slot = AllocateMaterialSlotLocked();
+		m_paletteDisplacementRowKeys.emplace(slot, rows);
 	}
 	PostMaterialMutation([this, slot, rows = std::move(rows)]() mutable {
 		if (m_programTable) m_programTable->SetPaletteDisplacementRow(slot, std::move(rows));
 	});
 	return slot;
+}
+
+void MaterialManager::ReleasePaletteDisplacementRow(unsigned int row) {
+	{
+		RegistryLock registryLock(m_registryMutex);
+		// A material's own row, which its usage count keeps.
+		const auto key = m_paletteDisplacementRowKeys.find(row);
+		if (key == m_paletteDisplacementRowKeys.end()) return;
+		const auto found = m_paletteDisplacementRows.find(key->second);
+		if (--found->second.uses != 0u) return;
+		m_paletteDisplacementRows.erase(found);
+		m_paletteDisplacementRowKeys.erase(key);
+	}
+	PostMaterialMutation([this, row] {
+		if (m_programTable) m_programTable->RemovePaletteDisplacementRow(row);
+		ReleaseRetiredMaterialSlot(row);
+	});
 }
 
 void MaterialManager::JournalMaterialRow(unsigned int materialSlot) {

@@ -44,6 +44,12 @@ namespace br::staticimport
 
 		BoundedMpscQueue<StaticTemplateRequest> staticImportTemplateRequestOutput{ 0 };
 		BoundedMpscQueue<StaticTemplateRefsPublished> staticImportTemplateRefsPublished{ 0 };
+		// Templates that were let go of and that no frame draws with any more; the template publication lane gives back what
+		// they hold. The renderer's retirement queue fills it (StaticGeometryRequestService::RetireAfterFrames), and may
+		// outlive this bus.
+		const std::shared_ptr<BoundedMpscQueue<StaticTemplateRef>> staticTemplateReleases = std::make_shared<BoundedMpscQueue<StaticTemplateRef>>(0);
+		// What only waits to be destroyed, off the coordinator.
+		BoundedMpscQueue<std::shared_ptr<const void>> staticReleasedAssets{ 0 };
 		BoundedMpscQueue<StaticGroupRemoval> staticImportRemovalOutput{ 0 };
 		BoundedMpscQueue<StaticRetirementOwnershipRequest>
 			staticRetirementOwnershipRequests{ 0 };

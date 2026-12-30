@@ -18,7 +18,6 @@ namespace br::staticimport
 		RetirementApply,
 		RetirementCommit,
 		MaterializedDecisionCleanup,
-		RemovalCleanup,
 		GroupArtifactRelease,
 		GroupAssembly,
 		TransactionMaterialize,
@@ -72,7 +71,6 @@ namespace br::staticimport
 			SetMaxParallelism(StaticImportWorkSource::RetirementApply, 1);
 			SetMaxParallelism(StaticImportWorkSource::RetirementCommit, 1);
 			SetMaxParallelism(StaticImportWorkSource::MaterializedDecisionCleanup, 1);
-			SetMaxParallelism(StaticImportWorkSource::RemovalCleanup, 1);
 			SetMaxParallelism(StaticImportWorkSource::GroupArtifactRelease, 1);
 			SetMaxParallelism(StaticImportWorkSource::SpeculativeAssetPublish, 1);
 		}
@@ -355,7 +353,6 @@ namespace br::staticimport
 			StaticImportWorkSource::HostPrepare,
 			StaticImportWorkSource::RecipeCompile,
 			StaticImportWorkSource::MaterializedDecisionCleanup,
-			StaticImportWorkSource::RemovalCleanup,
 			StaticImportWorkSource::GroupArtifactRelease,
 			StaticImportWorkSource::SpeculativeAssetPublish
 		};

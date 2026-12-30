@@ -24,6 +24,7 @@ namespace br::render {
 	// Records a mesh template row (MeshManager, when a row is registered; a reused row replaces the old one): its mesh's set
 	// names in set order, the material rows it draws and the mesh's id (Mesh::GetGlobalID) for the report.
 	void SetBrMeshStreams(uint32_t meshTemplateIndex, std::span<const std::string> setNames, std::span<const uint32_t> materialRows, uint64_t meshId);
+	void RemoveBrMeshStreams(uint32_t meshTemplateIndex);
 	// Records the streams a material row's bound program reads (GeneratedProgram::streams; empty when it reads none).
 	void SetBrMaterialRowStreams(uint32_t materialRow, std::span<const std::string> streams);
 	// The table's revision: it advances when the words would change.
