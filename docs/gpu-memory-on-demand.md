@@ -413,7 +413,7 @@ part and page, and not by address. Since stage 6 they are found so, but a CLAS s
 | Number | From | Why |
 |---|---|---|
 | Limits | settings, scaled by the video memory budget | a promise to the user, not content |
-| Page classes | preprocessing, one set for all content, in the format | pages are cut for them; addresses step by 4 KiB, so any multiple works |
+| Page classes | code, one set for all content (`CLodPageClasses.h`) | pages are cut for powers of two, but any class that holds a page will do; addresses step by 4 KiB, so any multiple works |
 | Slab size per class | rule in code: 16 MiB, and 4 MiB for classes up to 32 KiB | the small classes use 2 to 41 MiB each, and waste most of a 16 MiB slab |
 | Starting capacities of working buffers | last session's peaks | they depend on view, resolution and settings, which preprocessing does not know |
 | Slabs opened at the start | last session's use at rest, at most half the limit | avoids growing one by one while loading |
@@ -438,7 +438,8 @@ The column "small parts" leaves out 139 files that differ from the CSV, among th
 | those, and 80, 112, 160, 224 | 16 | 8.3 % | 11.9 % | about 235 |
 | every 4 KiB | 64 | 2.2 % | 4.5 % | about 310 |
 
-Each class also leaves a part-filled slab, on average half of one: about 25 for the five more classes. **Recommended: half steps**, about 150 net, when stage 8 changes the format anyway.
+Each class also leaves a part-filled slab, on average half of one: about 25 for the five more classes. **Recommended: half steps**, about 150 net. Corrected 2026-12-30: that needs
+neither a new format nor a rebuild. The sixteen-class rows would need no rebuild either. Streaming pages gain only with smaller slabs, see [the study](clod-stage-9-study.md).
 
 ## 8. Tests and statistics
 
@@ -497,10 +498,13 @@ Savings are estimates from the measured use, "raster / path traced", after the m
 | **After stage 6** | | | | | |
 | 10 | **Done** (section 14). Idle rule for pages, slabs drained | rereads in the moves run against age | up to 1,256 / 701 at age 1 s; part of that at 60 s | S | low |
 | **After stage 7** | | | | | |
-| 11 | Moving pages out of thin slabs | random moves under a fixed camera: same image | part of the free 137 / 188 | M | medium |
+| 11 | **Dropped for now** (2026-12-30). Moving pages out of thin slabs | random moves under a fixed camera: same image | at most 80 / 64 at rest | M | medium |
 | **With stage 8** | | | | | |
-| 12 | Page classes in half steps; no pinned pool | the preprocessor's own figure | about 150 | S | no format change: the pool rounds, not the file. See [the study](clod-stage-9-study.md) |
+| 12a | **Built, not measured live** (2026-12-30). Page classes in half steps | the pack's own pages through the pool: `pclod_streaming_random pack` | about 90, pinned pages | S | low: no format change, the pool rounds, not the file |
+| 12b | **Dropped for now** (2026-12-30). No pinned pool | | about 11 | M | kept pages would have to move |
 | Later | Shadow atlas as a reserved texture | | the unused part of 512 | M | |
+
+Steps 11 and 12b: the numbers and the reasons are in [the study of stage 9](clod-stage-9-study.md), section 3.
 
 The savings of steps 4 and 5 are limit minus peak. With a spare slab and part-filled slabs, expect 10 to 15 % less than that. Steps 4 to 7 together are about 1.8 GiB raster and
 1.3 GiB path traced. Step 3 is not in that sum, because it differs from run to run.
@@ -531,7 +535,7 @@ buffers, or step 7 waits until after stage 6, the patch is a fair stopgap for Sk
 |---|---|---|
 | Reserve the maximum, map by slab, unmap empty slabs | the same, but the idle rule matters more than unmapping | few slabs are ever empty |
 | Working buffers from measured peaks | the same, but only for buffers with a safe overflow answer, through a graph build | a late measure plus dropped geometry is a hole; the graph already shares and resizes this memory |
-| Preprocessing or last session gives starting sizes | preprocessing gives page classes only, last session the rest | content does not know the view |
+| Preprocessing or last session gives starting sizes | code gives page classes, last session the rest | content does not know the view |
 | Defragment by moving pages | evict idle pages first, move only what is in use; rebuild CLAS | cheaper, and most of what fills slabs is idle |
 | A new reusable system | mostly existing parts, four new ones | they exist, have tests and are not used |
 
@@ -544,7 +548,7 @@ buffers, or step 7 waits until after stage 6, the patch is a fair stopgap for Sk
 | 3 | When memory is short, who loses first? | The order in section 5: empty, idle, unseen, then textures and geometry together |
 | 4 | Keep today's sizes as limits? | **Yes.** Page pool 2,304 for streaming, CLAS a sixth of the budget, 4 million clusters |
 | 5 | May Vulkan hold the full limit for now? | **Yes**, until that backend is worked on |
-| 6 | Page classes in half steps, with a rebuild of the cache? | **Yes, together with stage 8**, so that caches are rebuilt once |
+| 6 | Page classes in half steps, with a rebuild of the cache? | **Yes.** It needs no rebuild (2026-12-30) |
 | 7 | Replace the five resizing buffer classes, though it saves little memory? | **Yes, one at a time.** Otherwise the new system is a sixth copy |
 | 8 | Remember sizes between sessions in a small file? | **Yes**, as a hint only |
 
@@ -779,6 +783,8 @@ That is too few to show that the hang is gone.
 ### How it works
 
 - The streaming limit is split into pools of at most 1 GiB, pinned pages have one of their own (4 MiB slabs). A group is a page class. Nothing is mapped at the start.
+- **At the limit a class asks for the one slab that another gave up**, and for no more, whatever it wants. Until 2026-12-30 a class that missed more than a slab of bytes in every tick kept
+  its turn, and no other class got a slab (`pclod_streaming_random fullpool`).
 - **Room asked for**: what groups missed since the last tick, what was taken in the last 128 ms, and 1 MiB for a class in use. Streaming asks ahead only while
   the oldest page of the class is not stale.
 - **A slab changes class** through `SlabDrain::Vacate`: counters pick the donor, and only the pages of that slab are visited.
@@ -854,7 +860,7 @@ Nothing went by itself before part D, so without the rule the device stays where
 | 256 KiB | 368 | 302 | 23 | 44 | 368 | 345 | 0 | 23 |
 | All | 672 | 495 | 27 | 150 | 688 | 565 | 0 | 123 |
 
-What is free there is room in slabs that still hold a used page. Moving pages (step 11) is what could give it back.
+What is free there is room in slabs that still hold a used page. Moving pages (step 11) could give back at most 80 and 64 of it: with every slab full, 592 and 624 would still be needed.
 
 ### How idle pages leave
 

@@ -115,6 +115,21 @@ Path traced, after the moves:
 - **Rounding inside pages:** 1023 MiB of content were read into 1379 MiB of pages, so 26% of a page is empty on average.
 - **The buffers' own rest** (2816 less the slabs) was 220 in raster and 52 when path tracing; at the saved view about 410 in raster.
 
+### Page classes since 2026-12-30
+
+The tables above are from before. A page takes the smallest class that holds it, and the classes are now half steps: 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192 and 256 KiB, once in
+`CLodPageClasses.h`. The files don't change, since a stored page has its own size. **Pinned pages use all twelve.**
+
+The pinned pages of the whole Skyrim cache, put through the real pool in a test (`pclod_streaming_random pack`), MiB:
+
+| | Pages | Slabs of 4 |
+|---|---|---|
+| Powers of two | 1,536.1 | 1,560 |
+| Half steps | 1,322.1 | 1,372 |
+
+At the saved view 717 are in use, so about 90 less is expected there. **Not measured in the game yet.** `ORGCLOD_PAGE_CLASSES=0` brings the old classes back for that comparison.
+A class is found in a table by the page's size, so more classes cost no search.
+
 ## What meshes that nobody uses take
 
 With SARP's `SARP_STATIC_STREAM_LET_GO_OF_UNUSED_MESHES=1` (off by default) a mesh gives everything back once its last template went: its pages, base included, its rows and its

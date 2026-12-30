@@ -161,6 +161,7 @@ In this order. Steps 1 and 2 are independent of stage 9 and of any cache.
   `CLodStreamingSystem.cpp` (loops and the log), `clod-memory.md`.
 - Tests without a GPU: `pclod_streaming_random` and `clodrt_streaming_tests` with the new classes. New: a page of each size gets the smallest class that holds it, and the last page of a
   192 KiB slab ends inside the slab. Page offsets are multiples of 4 KiB, as addresses need.
+- **Built 2026-12-30**, without the live launch. The pack's base pages take 1,322.1 MiB in slabs of 1,372; before, 1,536.1 in 1,560.
 - *Done when* they pass, and the pool filled with the pack's base pages takes 1,322 MiB plus part-filled slabs. Then one live launch: base about 90 MiB smaller, same image.
 
 **Step 2. Small slabs and half steps for streaming pages** (S to M, a few hours).
