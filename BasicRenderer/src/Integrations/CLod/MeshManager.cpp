@@ -187,12 +187,12 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		return true;
 	}
 	const std::shared_ptr<org::clod::CLodMeshAsset>& asset = mesh->GetCLodAsset();
-	// A CLod mesh is uploaded once: the upload releases the CPU hierarchy it is built from, so another would publish its
-	// groups empty, and leak the first's buffer ranges and global indices.
 	if (m_store->IsMeshRegistered(asset.get())) {
-		spdlog::error("MeshManager::AddMesh: mesh {} was removed after its CLod upload and can't be added again", mesh->GetGlobalID());
+		spdlog::error("MeshManager::AddMesh: mesh {} was removed without being forgotten and can't be added again", mesh->GetGlobalID());
 		return false;
 	}
+	// The registration of a mesh that was forgotten has released its hierarchy.
+	asset->EnsureApplied();
 	mesh->SetCurrentMeshManager(this);
 
 	const MeshGeometryInfo& meshData = mesh->GetGeometryInfo();
@@ -469,9 +469,11 @@ void MeshManager::ReleaseTemplateResources(const StaticTemplateResources& resour
 
 void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) {
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
+	std::unordered_map<uint64_t, std::weak_ptr<Mesh>> meshes; // by asset
 	for (const uint32_t meshTemplateIndex : meshTemplateIndices) {
 		const auto resources = m_staticTemplateResources.find(meshTemplateIndex);
 		if (resources == m_staticTemplateResources.end()) continue;
+		meshes.try_emplace(resources->second.asset, resources->second.mesh);
 		{
 			std::lock_guard displacementLock(m_templateDisplacementMutex);
 			m_templateDisplacement.RemoveTemplate(meshTemplateIndex);
@@ -481,7 +483,15 @@ void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTe
 		m_staticTemplateResources.erase(resources);
 	}
 	m_store->ReleaseStaticTemplates(meshTemplateIndices);
-	spdlog::info("MeshManager: released {} static templates, {} are left.", meshTemplateIndices.size(), m_staticTemplateResources.size());
+	size_t forgotten = 0;
+	for (const auto& [asset, mesh] : meshes) {
+		if (!m_store->ForgetMesh(asset)) continue;
+		++forgotten;
+		RemoveMesh(mesh.lock().get());
+	}
+	const org::clod::CLodGeometryStore::Counts counts = m_store->GetCounts();
+	spdlog::info("MeshManager: released {} static templates, {} are left. Forgot {} meshes; {} parts are registered, {} named, {} of {} part numbers in use.",
+		meshTemplateIndices.size(), m_staticTemplateResources.size(), forgotten, counts.registered, counts.named, counts.numbersInUse, counts.numbers);
 }
 
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
@@ -556,6 +566,8 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			}
 
 			auto& taken = resources.emplace_back();
+			taken.mesh = request.mesh;
+			taken.asset = request.mesh->GetCLodAsset()->Id();
 			PerMeshInstanceCB row{};
 			row.boundingSphere = request.mesh->GetGeometryInfo().boundingSphere;
 			row.skinningInstanceSlot = 0xFFFFFFFFu;
@@ -1030,6 +1042,7 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 	case org::clod::CLodStreamingDomainEventKind::PartNamed:
 	case org::clod::CLodStreamingDomainEventKind::PartLoaded:
 	case org::clod::CLodStreamingDomainEventKind::PartFailed:
+	case org::clod::CLodStreamingDomainEventKind::PartForgotten:
 		return;
 	}
 	delta.part = { event.streamed.part, event.maxTraversalDepth };
