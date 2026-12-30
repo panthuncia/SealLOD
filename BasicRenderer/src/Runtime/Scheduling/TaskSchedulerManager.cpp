@@ -17,6 +17,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <oneapi/tbb/global_control.h>
@@ -1168,10 +1169,23 @@ bool TaskSchedulerManager::SubmitBlockingIo(const TaskScope& scope, TaskDomain d
 
 void TaskSchedulerManager::ParallelForImpl(std::string_view, std::size_t count, std::function<void(std::size_t)>&& body) {
     if (count == 0) return;
-    const auto parallel = [&] { oneapi::tbb::parallel_for(std::size_t{ 0 }, count, [&](std::size_t i) { body(i); }); };
+    // The bodies count as tasks: a loop inside one starts where it is. Entering the arena again would end the isolation it may run under.
+    const auto parallel = [&] {
+        oneapi::tbb::parallel_for(std::size_t{ 0 }, count, [&](std::size_t i) {
+            struct InTask {
+                bool prior = std::exchange(g_inSchedulerTask, true);
+                ~InTask() { g_inSchedulerTask = prior; }
+            } inTask;
+            body(i);
+        });
+    };
     if (!m_runtimeState || count == 1) for (std::size_t i = 0; i < count; ++i) body(i);
     else if (g_inSchedulerTask) parallel();
     else m_runtimeState->frameArena->execute(parallel);
+}
+
+void TaskSchedulerManager::RunIsolated(const std::function<void()>& work) {
+    oneapi::tbb::this_task_arena::isolate([&] { work(); });
 }
 
 void TaskSchedulerManager::RunTaskGroup(std::string_view, const std::function<void(const SpawnFunction&)>& start) {

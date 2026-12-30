@@ -20,10 +20,7 @@ struct MeshPreprocessResult {
 	MeshIngestBuilder ingest;
 	org::clod::CLodCacheLoader::MeshCacheIdentity cacheIdentity;
 	std::string sourcePrimPath;
-	std::string materialPath;
-	MaterialDescription cachedMaterial;
 	std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
-	std::shared_ptr<const org::clod::ClusterLODPrebuildArtifacts> transientArtifacts;
 	br::import::RenderablePrototypeGeometry prototypeGeometry;
 	bool forceDoubleSidedPreview = false;
 	bool geometricDisplacementOptIn = false;
@@ -46,6 +43,9 @@ struct MeshPreprocessResult {
 	std::vector<std::string> objectAtlasSourceMaterialNames;
 	std::vector<MaterialDescription> objectAtlasSourceMaterials;
 	std::shared_ptr<const Mesh::ObjectReyesAtlasBakeData> objectAtlasSharedBakeData;
+
+	// Whether an assembly can name the mesh as a part: its entry is in the cache.
+	[[nodiscard]] bool HasPartEntry() const { return prebuiltData && prebuiltData->cacheSource.contentHash != 0u; }
 
 	MeshPreprocessResult(
 		MeshIngestBuilder&& ingestData,

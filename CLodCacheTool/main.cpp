@@ -1386,7 +1386,7 @@ static bool ProcessFile(const fs::path& path) {
             });
             if (complete) {
                 spdlog::info(
-                    "[USD] Skipping object override with valid material assembly cache: source='{}' buckets={}",
+                    "[USD] Skipping object override with valid material assembly cache: source='{}' assemblies={}",
                     sourceIdentifier,
                     manifest->size());
                 return true;
@@ -1508,9 +1508,6 @@ static bool ProcessFile(const fs::path& path) {
             spdlog::info("  NIF/USD source geometry: triangles={} (scene instances included)", sourceTriangles);
             WriteUsdAssemblyReport(canonical, "NIF/USD source", stage);
             USDGeometryExtractor::ExtractOptions extractOptions{};
-            extractOptions.retainClusterLODArtifacts = true;
-            extractOptions.skipCachedClusterLODMeshBuilds = false;
-            extractOptions.buildWholeAssetAssemblyCaches = true;
             extractOptions.importSkinningAsRigidBindPose = true;
             USDGeometryExtractor::StageExtractionResult result;
             {

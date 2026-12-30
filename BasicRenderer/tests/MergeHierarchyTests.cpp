@@ -24,6 +24,7 @@
 #include "../../Plugins/ClusterLOD/tests/Support/PartFileRules.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -33,10 +34,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <limits>
@@ -873,10 +876,10 @@ void TestEmbedding()
 }
 
 // A closed, bumpy unit ball of several levels.
-org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork)
+org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork, bool skinned = false)
 {
 	namespace VertexLayout = org::clod::VertexLayout;
-	constexpr uint32_t flags = org::clod::kVertexNormals | org::clod::kVertexTexcoords | org::clod::kVertexColors;
+	const uint32_t flags = (skinned ? org::clod::kVertexSkinned : 0u) | org::clod::kVertexNormals | org::clod::kVertexTexcoords | org::clod::kVertexColors;
 	const uint32_t stride = VertexLayout::VertexSize(flags);
 	const org::clod::ClusterLODMergeGeometry ball = MakeBlob(subdivisions, 0.0f, 0);
 	std::vector<std::byte> vertices(ball.positions.size() * stride);
@@ -893,7 +896,23 @@ org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bu
 	}
 	org::clod::ClusterLODBuilderSettings settings;
 	settings.voxelFork = fork;
-	return org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, nullptr, 0u, ball.indices, {}, flags, settings);
+	// Skinning vertex: position, normal, joints (2 x uint4), weights (2 x float4). The halves follow a bone each and share the middle.
+	constexpr uint32_t kSkinStride = 88u;
+	std::vector<std::byte> skinning(skinned ? ball.positions.size() * kSkinStride : 0u);
+	for (size_t v = 0; skinned && v < ball.positions.size(); ++v) {
+		const std::array<uint32_t, 8> joints{ 0u, 1u };
+		const float second = std::clamp(0.5f + 2.0f * ball.positions[v].x, 0.0f, 1.0f);
+		const std::array<float, 8> weights{ 1.0f - second, second };
+		std::byte* const at = skinning.data() + v * kSkinStride;
+		std::memcpy(at, vertices.data() + v * stride + VertexLayout::PositionOffset, 12u);
+		std::memcpy(at + 12u, vertices.data() + v * stride + VertexLayout::NormalOffset, 12u);
+		std::memcpy(at + 24u, joints.data(), sizeof(joints));
+		std::memcpy(at + 56u, weights.data(), sizeof(weights));
+	}
+	org::clod::ClusterLODPrebuildArtifacts built =
+		org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, skinned ? &skinning : nullptr, skinned ? kSkinStride : 0u, ball.indices, {}, flags, settings);
+	built.prebuiltData.vertexFlags = flags; // as a mesh's ingest does
+	return built;
 }
 
 // The same as a part's cache entry.
@@ -907,7 +926,17 @@ std::shared_ptr<const org::clod::CLodMeshAsset> BuildPart(const std::string& nam
 	return std::make_shared<const org::clod::CLodMeshAsset>(std::move(loaded));
 }
 
-// Placements of parts that are in the file itself (a USD assembly): each drawn once in each branch, whatever is in, those that cannot merge
+// The name of a part whose entry this writes.
+org::clod::ClusterLODExternalPart SavedPart(const std::string& path, const org::clod::ClusterLODPrebuildArtifacts& built)
+{
+	using namespace org::clod;
+	ClusterLODPrebuiltData saved;
+	CHECK(CLodCacheLoader::SavePrebuiltLocked({ "merge_test.named_part", path, "", false }, built.prebuiltData, built.cacheBuildData.AsPayload(), &saved));
+	const ClusterLODCacheSource& source = saved.cacheSource;
+	return { .sourceIdentifier = source.sourceIdentifier, .primPath = source.primPath, .subsetName = source.subsetName, .buildConfigHash = source.buildConfigHash };
+}
+
+// Placements of parts that an assembly names (a USD assembly): each drawn once in each branch, whatever is in, those that cannot merge
 // by a portal that is open at every distance.
 void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
 {
@@ -916,7 +945,7 @@ void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
 	const ClusterLODPrebuildArtifacts ball = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off);
 	const ClusterLODPrebuildArtifacts other = BuildBall(48, 0.1f, forked ? ClusterLODVoxelForkMode::Forced : ClusterLODVoxelForkMode::Off);
 	CHECK(forked == (other.prebuiltData.voxelPageCount != 0u));
-	const std::array parts{ &ball, &other };
+	const std::array parts{ SavedPart(std::format("/{} 0", name), ball), SavedPart(std::format("/{} 1", name), other) };
 	std::vector<ClusterLODAssemblyInstanceSpec> instances(100u);
 	uint32_t keptOpen = 0;
 	for (uint32_t i = 0; i < instances.size(); ++i) {
@@ -935,7 +964,7 @@ void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
 	std::fprintf(stdout, "  nodes=%u levels=%u top portals=%u folded=%u groups=%zu portals=%zu\n", stats.nodes, stats.levels, stats.topPortals, stats.foldedItems, data.groups.size(),
 		data.assemblyInstances.size());
 	CHECK((stats.nodes != 0u) == (keptOpen != instances.size()));
-	CHECK(data.externalParts.empty());
+	CHECK(data.externalParts.size() == parts.size());
 	const auto position = [](const ClusterLODAssemblyTransform& t) { return std::pair(t.row0.w, t.row2.w); };
 	for (uint32_t branch = 1u; branch <= (forked ? 2u : 1u); ++branch) {
 		const MergedView view(data, forked ? branch : CLOD_BRANCH_ALL);
@@ -946,7 +975,8 @@ void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
 		uint32_t open = 0;
 		for (const auto& [group, instance] : view.portals) {
 			const ClusterLODAssemblyInstance& portal = data.assemblyInstances[instance];
-			CHECK((portal.flags & CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) == 0u && portal.targetNode < data.nodes.size());
+			CHECK((portal.flags & CLOD_ASSEMBLY_INSTANCE_FLAG_PART_PORTAL) != 0u && portal.stackDepth < parts.size());
+			CHECK(portal.targetNode < (portal.stackDepth == 0u ? ball : other).prebuiltData.nodes.size());
 			const auto at = position(data.assemblyTransforms[portal.transformIndex]);
 			CHECK(++placed[at] == 1u);
 			const auto spec = std::ranges::find_if(instances, [&](const ClusterLODAssemblyInstanceSpec& s) { return position(s.transform) == at; });
@@ -969,6 +999,152 @@ void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
 	// What is saved passes the validator (ORGCLOD_VALIDATE_SAVES).
 	CLodCacheLoader::MeshCacheIdentity identity{ std::string("merge_test.assembly ") + name, "/assembly", "", false };
 	CHECK(CLodCacheLoader::SavePrebuilt(identity, data, built.cacheBuildData.AsPayload()));
+}
+
+// The triangles of a cut, in no order, with `slot` added to their material slots.
+std::vector<std::array<float, 10>> SortedTriangles(const org::clod::ClusterLODMergeCut& cut, uint32_t slot)
+{
+	CHECK(cut.valid);
+	std::vector<std::array<float, 10>> out;
+	const org::clod::ClusterLODMergeGeometry& g = cut.geometry;
+	for (size_t i = 0; i + 2u < g.indices.size(); i += 3u) {
+		std::array<float, 10>& triangle = out.emplace_back();
+		for (int k = 0; k < 3; ++k) std::memcpy(&triangle[k * 3], &g.positions[g.indices[i + k]], sizeof(DirectX::XMFLOAT3));
+		triangle[9] = static_cast<float>(slot + (g.triangleSlots.empty() ? 0u : g.triangleSlots[i / 3u]));
+	}
+	std::ranges::sort(out);
+	return out;
+}
+
+// Meshes that are joined into one with a material slot each: every cut draws what the same cuts of the meshes draw.
+void TestJoinedMesh(const char* name, bool skinned)
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case joined mesh, %s\n", name);
+	const ClusterLODPrebuildArtifacts little = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, skinned), forked = BuildBall(48, 0.1f, ClusterLODVoxelForkMode::Forced, skinned),
+		large = BuildBall(64, 0.08f, ClusterLODVoxelForkMode::Off, skinned);
+	const std::array<const ClusterLODPrebuildArtifacts*, 3> meshes{ &little, &forked, &large };
+	const ClusterLODPrebuildArtifacts joined = JoinClusterLODMeshes(meshes);
+	const ClusterLODPrebuiltData& data = joined.prebuiltData;
+	CHECK(data.materialSlotCount == meshes.size() && data.voxelPageCount == forked.prebuiltData.voxelPageCount);
+	CHECK(skinned || data.voxelPageCount != 0u); // the skinned ball simplifies too well for voxels
+	CHECK(data.nodeSkinningInfos.size() == data.nodes.size());
+	CHECK(skinned == std::ranges::any_of(data.nodeSkinningInfos, [](const ClusterLODNodeSkinningInfo& info) { return info.boneCount != 0u; }));
+	CheckPagesRefineInside(joined);
+	for (const uint32_t branch : { CLOD_BRANCH_TRIANGLE, CLOD_BRANCH_VOXEL }) {
+		size_t before = SIZE_MAX;
+		for (const float error : { 0.0f, 0.01f, 0.05f, std::numeric_limits<float>::infinity() }) {
+			std::vector<std::array<float, 10>> expected;
+			for (uint32_t slot = 0; slot < meshes.size(); ++slot) {
+				const auto triangles = SortedTriangles(ExtractClusterLODMergeCut(*meshes[slot], branch, error), slot);
+				expected.insert(expected.end(), triangles.begin(), triangles.end());
+			}
+			std::ranges::sort(expected);
+			CHECK(!expected.empty() && expected.size() <= before);
+			before = expected.size();
+			CHECK(SortedTriangles(ExtractClusterLODMergeCut(joined, branch, error), 0u) == expected);
+		}
+	}
+	const CLodCacheLoader::MeshCacheIdentity identity{ std::string("merge_test.joined ") + name, "/part", "", false };
+	CHECK(CLodCacheLoader::SavePrebuilt(identity, data, joined.cacheBuildData.AsPayload()));
+	CHECK(CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
+
+	const auto refused = [](std::span<const ClusterLODPrebuildArtifacts* const> what, const char* reason) {
+		try {
+			(void)JoinClusterLODMeshes(what);
+		} catch (const std::runtime_error& e) {
+			return std::string_view(e.what()).contains(reason);
+		}
+		return false;
+	};
+	const ClusterLODPrebuildArtifacts other = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, !skinned);
+	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &other }, "skinned"));
+	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &joined }, "slots of its own"));
+	ClusterLODPrebuildArtifacts many = little;
+	many.prebuiltData.groups.resize(0x10000u, little.prebuiltData.groups[0]);
+	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &many }, "more groups"));
+}
+
+// Placements of a part with several material slots in an assembly whose host gives the palette: each has its own first slot.
+void TestAssemblyPalette()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case assembly palette\n");
+	const ClusterLODPrebuildArtifacts a = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off), b = BuildBall(24, 0.09f, ClusterLODVoxelForkMode::Off);
+	const std::array parts{ SavedPart("/palette 0", JoinClusterLODMeshes(std::array{ &a, &b })), SavedPart("/palette 1", a) };
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(40u);
+	std::map<std::pair<float, float>, uint32_t> bases;
+	for (uint32_t i = 0; i < instances.size(); ++i) {
+		instances[i].partIndex = i % 4u == 0u ? 1u : 0u;
+		instances[i].materialBase = i % 4u == 0u ? 6u : 2u * (i % 3u); // the joined part: 0-1, 2-3, 4-5
+		instances[i].transform.row0.w = 5.0f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 5.0f * static_cast<float>(i / 8u);
+		bases[{ instances[i].transform.row0.w, instances[i].transform.row2.w }] = instances[i].materialBase;
+	}
+	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.materialSlotCount = 7u;
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings);
+	CHECK(built.prebuiltData.materialSlotCount == 7u);
+	CHECK(!built.prebuiltData.assemblyInstances.empty());
+	for (const ClusterLODAssemblyInstance& portal : built.prebuiltData.assemblyInstances) {
+		const ClusterLODAssemblyTransform& at = built.prebuiltData.assemblyTransforms[portal.transformIndex];
+		CHECK(built.prebuiltData.assemblyTransformMaterialBases[portal.transformIndex] == bases.at({ at.row0.w, at.row2.w }));
+	}
+	// Above every portal, each merged triangle has the slot of the ball that it stands for.
+	const ClusterLODMergeCut top = ExtractClusterLODMergeCut(built, CLOD_BRANCH_ALL, std::numeric_limits<float>::infinity());
+	CHECK(top.valid && !top.geometry.triangleSlots.empty());
+	std::set<uint16_t> used;
+	for (size_t t = 0; t < top.geometry.triangleSlots.size(); ++t) {
+		const DirectX::XMFLOAT3& p = top.geometry.positions[top.geometry.indices[t * 3u]];
+		const uint32_t base = bases.at({ 5.0f * std::round(p.x / 5.0f), 5.0f * std::round(p.z / 5.0f) });
+		const uint16_t slot = top.geometry.triangleSlots[t];
+		CHECK(slot >= base && slot < base + (base == 6u ? 1u : 2u));
+		used.insert(slot);
+	}
+	CHECK(used.size() == 7u);
+	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.assembly_palette", "/assembly", "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	settings.materialSlotCount = 6u;
+	bool refused = false;
+	try {
+		(void)BuildClusterLODAssembly(parts, instances, settings);
+	} catch (const std::runtime_error&) {
+		refused = true;
+	}
+	CHECK(refused);
+}
+
+// The entry of an assembly can be used only while the parts that its portals open are those it was built against.
+void TestAssemblyEntry()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case assembly entry\n");
+	const ClusterLODPrebuildArtifacts rigid = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off), skinned = BuildBall(24, 0.08f, ClusterLODVoxelForkMode::Off, true);
+	const std::vector<ClusterLODExternalPart> names{ SavedPart("/rigid", rigid), SavedPart("/skinned", skinned) };
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(5u);
+	for (uint32_t i = 0; i < instances.size(); ++i) {
+		instances[i].partIndex = 1u;
+		instances[i].transform.row0.w = 3.0f * static_cast<float>(i);
+		instances[i].boneRemapIndices = { 2u * i, 2u * i + 1u };
+	}
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(names, instances);
+	const ClusterLODPrebuiltData& data = built.prebuiltData;
+	CHECK(data.nodeSkinningInfos.size() == data.nodes.size()); // a skinned draw is culled by them
+	const CLodCacheLoader::MeshCacheIdentity identity{ "merge_test.assembly_entry", "/assembly", "", false };
+	const auto save = [&] { return CLodCacheLoader::SavePrebuiltLocked(identity, data, built.cacheBuildData.AsPayload()); };
+	CHECK(save());
+	const auto read = CLodCacheLoader::TryLoadPrebuilt(identity);
+	CHECK(read.has_value() && read->externalParts.size() == 2u && read->externalParts[0].content == 0u && read->externalParts[1] == data.externalParts[1]);
+	const auto key = [&](uint32_t part) { return CLodCache::CacheKey{ names[part].sourceIdentifier, names[part].primPath, names[part].subsetName }; };
+	CHECK(CLodCache::Remove(key(0u), names[0].buildConfigHash)); // no portal opens it
+	CHECK(CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
+	CHECK(CLodCache::Remove(key(1u), names[1].buildConfigHash));
+	CHECK(!CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
+	CHECK(CLodCache::Save(key(1u), names[1].buildConfigHash, skinned.prebuiltData, skinned.cacheBuildData.AsPayload()));
+	CHECK(save());
+	CHECK(CLodCacheLoader::TryLoadPrebuilt(identity).has_value()); // the same part again
+	CHECK(CLodCache::Remove(key(1u), names[1].buildConfigHash));
+	CHECK(CLodCache::Save(key(1u), names[1].buildConfigHash, rigid.prebuiltData, rigid.cacheBuildData.AsPayload()));
+	CHECK(!CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
 }
 
 // How often a closed surface goes round a point: 1 for one closed surface, 0 for none, 2 for two, and no whole number for one with
@@ -1289,6 +1465,10 @@ int main()
 		TestAssembly("forked", true, 0u);
 		TestAssembly("some skinned", false, 7u);
 		TestAssembly("skinned", true, 1u);
+		TestAssemblyEntry();
+		TestJoinedMesh("rigid", false);
+		TestJoinedMesh("skinned", true);
+		TestAssemblyPalette();
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
 		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
 		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });

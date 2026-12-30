@@ -15,6 +15,9 @@
 #include <optional>
 #include <atomic>
 #include <array>
+#include <bit>
+#include <format>
+#include <span>
 #include <chrono>
 #include <limits>
 #include <memory>
@@ -22,6 +25,7 @@
 #include <condition_variable>
 #include <map>
 #include <thread>
+#include <functional>
 
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/imageable.h>
@@ -50,24 +54,19 @@
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include <ORGClusterLOD/CLodCache.h>
+#include <ORGClusterLOD/ClusterLODMergeHierarchy.h>
 #include <ORGClusterLOD/ClusterLODMergedMesh.h>
 #include "BasicRenderer/Assets/Geometry/VertexLayout.h"
 #include <BasicRenderer/Scene/VertexFlags.h>
 #include <BasicRenderer/Assets/DefaultCLodSettings.h>
 #include "BasicRenderer/Extensions/VirtualGeometry/ReyesTessellationTable.h"
 #include "Integrations/Materials/MaterialDescriptionGraph.h"
+#include "Assets/Cache/Sha256.h"
 
 using namespace pxr;
 
 namespace {
-
-// BRNifly's metadata on the material and the shape (textures in the NIF's slots, shader and alpha properties), applied to the
-// stored row as the uncached load applies it (USDGeometryConversion); before OP11.4a (D187) the cached row was the preview surface's.
-void ApplyCachedBrniflyMetadata(MaterialDescription& desc, const UsdShadeMaterial& material, const UsdGeomMesh& mesh)
-{
-	if (material) USDLoader::ApplyBrniflyMaterialMetadata(desc, material.GetPrim());
-	if (mesh) USDLoader::ApplyBrniflyMaterialMetadata(desc, mesh.GetPrim());
-}
 
 constexpr size_t kMaxSkinInfluences = 8u;
 constexpr const char* kSkinningPayloadAbiSuffix = "#skinning_payloads=4";
@@ -1842,6 +1841,177 @@ std::optional<UsdSkelSkinningQuery> GetSkinningQuery(
 std::uint64_t StableHashString64(const std::string& value);
 std::string Hex64(std::uint64_t value);
 
+static std::string PartPrimPath(const std::array<std::uint8_t, 32>& digest)
+{
+	std::string path = "/";
+	for (std::size_t i = 0; i < 16u; ++i) path += std::format("{:02x}", digest[i]);
+	return path;
+}
+
+// The entry of an assembly's part, by all that its build reads: the same geometry with the same settings is the same entry, whatever scene and
+// prim it came from. MeshCacheIdentity::doubleSidedVoxelSourceNormals and the build configuration are the entry's own fields.
+static org::clod::CLodCacheLoader::MeshCacheIdentity ContentIdentity(
+	const std::vector<std::byte>& vertices, std::uint32_t vertexSize, std::uint32_t vertexFlags,
+	std::span<const std::byte> skinning, std::uint32_t skinningVertexSize,
+	const std::vector<UINT32>& indices, const std::vector<MeshUvSetData>& uvSets,
+	const org::clod::ClusterLODBuilderSettings& settings, bool doubleSidedVoxelSourceNormals)
+{
+	// What is hashed, and how: raise it with any change to either.
+	constexpr std::uint64_t kPartIdentityVersion = 1u;
+	Sha256Stream hash;
+	const auto addValue = [&](std::uint64_t value) { hash.Add(std::as_bytes(std::span(&value, 1u))); };
+	const auto addArray = [&](std::span<const std::byte> bytes) {
+		addValue(bytes.size());
+		hash.Add(bytes);
+	};
+	addValue(kPartIdentityVersion);
+	addValue(vertexSize);
+	addValue(vertexFlags);
+	addArray(vertices);
+	addValue(skinningVertexSize);
+	addArray(skinning);
+	addArray(std::as_bytes(std::span(indices)));
+	addValue(uvSets.size());
+	for (const MeshUvSetData& set : uvSets) {
+		addArray(std::as_bytes(std::span(set.name)));
+		addArray(std::as_bytes(std::span(set.values)));
+		addValue(set.components);
+		addValue(std::bit_cast<std::uint32_t>(set.weight));
+	}
+	const std::string testSuffix = TestReyesAnyHeightIdentitySuffix();
+	addArray(std::as_bytes(std::span(testSuffix)));
+	const std::array<std::uint8_t, 32> digest = hash.Finish();
+
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
+	identity.sourceIdentifier = "clod-parts";
+	identity.primPath = PartPrimPath(digest);
+	identity.doubleSidedVoxelSourceNormals = doubleSidedVoxelSourceNormals;
+	identity.builderSettings = org::clod::CLodCache::BuilderSettingsCacheKey(settings, identity.sourceIdentifier);
+	return identity;
+}
+
+// The entry, if the cache has it. Otherwise buildLock holds the entry's lock on return, so that one worker builds it and the others then find it.
+static std::optional<org::clod::ClusterLODPrebuiltData> LookUpEntry(
+	const org::clod::CLodCacheLoader::MeshCacheIdentity& identity, const std::string& subsetName, std::unique_lock<std::mutex>& buildLock)
+{
+	const auto load = [&] {
+		const auto begin = std::chrono::steady_clock::now();
+		auto entry = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
+		AddMs(g_benchmarkStats.clodReloadMs, begin);
+		if (entry) g_benchmarkStats.clodCacheHits.fetch_add(1, std::memory_order_relaxed);
+		return entry;
+	};
+	auto entry = load();
+	if (entry) {
+		spdlog::debug("    Cache HIT for prim='{}' subset='{}'", identity.primPath, subsetName);
+		return entry;
+	}
+	g_benchmarkStats.clodCacheMisses.fetch_add(1, std::memory_order_relaxed);
+	spdlog::debug("    Cache MISS for prim='{}' subset='{}' — will build", identity.primPath, subsetName);
+	buildLock = std::unique_lock<std::mutex>(GetClusterLODCacheBuildMutex(identity));
+	entry = load();
+	if (entry) {
+		spdlog::info("    Cache HIT for prim='{}' subset='{}' after waiting for another worker; skipping duplicate build.", identity.primPath, subsetName);
+	}
+	return entry;
+}
+
+// Builds and saves an entry whose lock the caller holds (LookUpEntry), and gives it as the cache reads it.
+static org::clod::ClusterLODPrebuiltData BuildEntry(
+	const org::clod::CLodCacheLoader::MeshCacheIdentity& identity, const std::string& subsetName, std::size_t vertexCount, std::size_t triangleCount,
+	const std::function<org::clod::ClusterLODPrebuildArtifacts()>& build)
+{
+	spdlog::info("    Building CLod artifacts: source='{}' prim='{}' subset='{}' vertices={} triangles={}.",
+		identity.sourceIdentifier, identity.primPath, subsetName, vertexCount, triangleCount);
+	const auto elapsedMs = [](std::chrono::steady_clock::time_point begin) {
+		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+	};
+	const auto buildBegin = std::chrono::steady_clock::now();
+	org::clod::ClusterLODPrebuildArtifacts artifacts;
+	{
+		ScopedCLodBuildHeartbeat heartbeat(identity.sourceIdentifier, identity.primPath, subsetName, vertexCount, triangleCount);
+		artifacts = build();
+	}
+	AddMs(g_benchmarkStats.clodBuildMs, buildBegin);
+	spdlog::info(
+		"    CLod artifacts built: source='{}' prim='{}' subset='{}' elapsed_ms={} groups={} nodes={} triangle_pages={} voxel_pages={} mesh_pages={}.",
+		identity.sourceIdentifier, identity.primPath, subsetName, elapsedMs(buildBegin), artifacts.prebuiltData.groups.size(), artifacts.prebuiltData.nodes.size(),
+		artifacts.prebuiltData.trianglePageCount, artifacts.prebuiltData.voxelPageCount, artifacts.cacheBuildData.meshPageBlobs.size());
+
+	const auto saveBegin = std::chrono::steady_clock::now();
+	org::clod::ClusterLODPrebuiltData saved;
+	if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &saved)) {
+		spdlog::warn("    Cache save FAILED — using in-memory artifacts only.");
+		return std::move(artifacts.prebuiltData);
+	}
+	AddMs(g_benchmarkStats.clodSaveMs, saveBegin);
+	spdlog::info("    CLod cache saved: source='{}' prim='{}' subset='{}' elapsed_ms={}.", identity.sourceIdentifier, identity.primPath, subsetName, elapsedMs(saveBegin));
+	const auto reloadBegin = std::chrono::steady_clock::now();
+	auto reloaded = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
+	AddMs(g_benchmarkStats.clodReloadMs, reloadBegin);
+	if (reloaded) return std::move(*reloaded);
+	spdlog::warn("    Cache reload missed immediately after save for prim='{}' subset='{}'; using saved disk metadata directly.", identity.primPath, subsetName);
+	return saved;
+}
+
+// The entry of a part joined from the materials of one mesh, by theirs in their order, which is that of its material slots.
+static org::clod::CLodCacheLoader::MeshCacheIdentity JoinedPartIdentity(std::span<const MeshPreprocessResult* const> materials)
+{
+	// What joins them (JoinClusterLODMeshes): raise it with any change there.
+	constexpr std::string_view kJoinVersion = "joined materials 1";
+	Sha256Stream hash;
+	hash.Add(std::as_bytes(std::span(kJoinVersion)));
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity = materials[0]->cacheIdentity;
+	identity.doubleSidedVoxelSourceNormals = false;
+	for (const MeshPreprocessResult* material : materials) {
+		const org::clod::CLodCacheLoader::MeshCacheIdentity& part = material->cacheIdentity;
+		hash.Add(std::as_bytes(std::span(part.primPath)));
+		const std::uint8_t doubleSided = part.doubleSidedVoxelSourceNormals ? 1u : 0u;
+		hash.Add(std::as_bytes(std::span(&doubleSided, 1u)));
+	}
+	identity.primPath = PartPrimPath(hash.Finish());
+	return identity;
+}
+
+std::optional<org::clod::ClusterLODPrebuiltData> LoadOrBuildPart(std::span<const MeshPreprocessResult* const> materials, std::string& outReason)
+{
+	if (materials.empty()) {
+		outReason = "the part has no materials";
+		return std::nullopt;
+	}
+	const auto vertexCount = [](const MeshIngestBuilder& ingest) { return ingest.GetVertexSize() == 0u ? std::size_t{ 0 } : ingest.GetVertices().size() / ingest.GetVertexSize(); };
+	std::size_t vertices = 0, triangles = 0;
+	for (const MeshPreprocessResult* material : materials) {
+		vertices += vertexCount(material->ingest);
+		triangles += material->ingest.GetIndices().size() / 3u;
+	}
+	const bool joined = materials.size() > 1u;
+	const org::clod::CLodCacheLoader::MeshCacheIdentity identity = joined ? JoinedPartIdentity(materials) : materials[0]->cacheIdentity;
+	const std::string label = joined ? std::format("{} materials of {}", materials.size(), materials[0]->sourcePrimPath) : materials[0]->sourcePrimPath;
+	try {
+		std::optional<org::clod::ClusterLODPrebuiltData> part;
+		// Isolated: another mesh of the import can want the same entry's lock.
+		TaskSchedulerManager::RunIsolated([&] {
+			std::unique_lock<std::mutex> buildLock;
+			part = LookUpEntry(identity, label, buildLock);
+			if (part) return;
+			part = BuildEntry(identity, label, vertices, triangles, [&] {
+				if (!joined) return materials[0]->ingest.BuildClusterLODArtifacts();
+				std::vector<org::clod::ClusterLODPrebuildArtifacts> meshes;
+				std::vector<const org::clod::ClusterLODPrebuildArtifacts*> pointers;
+				for (const MeshPreprocessResult* material : materials) meshes.push_back(material->ingest.BuildClusterLODArtifacts());
+				for (const auto& mesh : meshes) pointers.push_back(&mesh);
+				return org::clod::JoinClusterLODMeshes(pointers);
+			});
+		});
+		return part;
+	}
+	catch (const std::exception& e) {
+		outReason = e.what();
+		return std::nullopt;
+	}
+}
+
 MeshPreprocessResult ExtractSubMeshGroup(
 	const UsdGeomMesh& mesh,
 	const std::vector<UsdGeomSubset>& subsets,
@@ -1931,37 +2101,9 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		geomTimeCode.IsDefault() ? -1.0 : geomTimeCode.GetValue());
 
 	g_benchmarkStats.submeshes.fetch_add(1, std::memory_order_relaxed);
-	const auto cacheLoadBegin = std::chrono::steady_clock::now();
 	std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
-	prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
-	AddMs(g_benchmarkStats.clodReloadMs, cacheLoadBegin);
-	if (prebuiltData.has_value()) {
-		g_benchmarkStats.clodCacheHits.fetch_add(1, std::memory_order_relaxed);
-	}
-	else {
-		g_benchmarkStats.clodCacheMisses.fetch_add(1, std::memory_order_relaxed);
-	}
-	if (prebuiltData.has_value())
-		spdlog::debug("    Cache HIT for prim='{}' subset='{}'", cacheIdentity.primPath, subsetName);
-	else
-		spdlog::debug("    Cache MISS for prim='{}' subset='{}' — will build", cacheIdentity.primPath, subsetName);
-
 	std::unique_lock<std::mutex> cacheBuildLock;
-	if (!prebuiltData.has_value()) {
-		cacheBuildLock = std::unique_lock<std::mutex>(GetClusterLODCacheBuildMutex(cacheIdentity));
-		const auto lockedReloadBegin = std::chrono::steady_clock::now();
-		prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
-		AddMs(g_benchmarkStats.clodReloadMs, lockedReloadBegin);
-		if (prebuiltData.has_value()) {
-			g_benchmarkStats.clodCacheHits.fetch_add(1, std::memory_order_relaxed);
-			spdlog::info(
-				"    Cache HIT for prim='{}' subset='{}' after waiting for another worker; skipping duplicate build.",
-				cacheIdentity.primPath,
-				subsetName);
-		}
-	}
-
-	const bool cacheHitBeforeBuild = prebuiltData.has_value();
+	if (!options.nameByContent) prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
 	// Tri-planar sampling needs the source triangles for its texel density, cached or not.
 	if (prebuiltData.has_value() && options.skipCachedClusterLODMeshBuilds &&
 		options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::TriplanarStochastic) {
@@ -2020,6 +2162,12 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		tessellationFactor,
 		mesh.GetPrim().GetPath().GetString());
 	AddMs(g_benchmarkStats.loadGeomMs, loadGeomBegin);
+	if (options.nameByContent) {
+		const std::span<const std::byte> skinning = skinningData && *skinningData ? std::span<const std::byte>(**skinningData) : std::span<const std::byte>();
+		cacheIdentity = ContentIdentity(*rawData, vertexSize, vertexFlags, skinning, skinningVertexSize, indices, uvSets, builderSettings, doubleSidedVoxelSourceNormals);
+		if (!options.deferClusterLODBuild) prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
+	}
+	const bool cacheHitBeforeBuild = prebuiltData.has_value();
 
 	ObjectSurfaceSamplingMode objectSurfaceSamplingMode = options.objectSurfaceSamplingMode;
 	float objectSurfaceTexelDensity = rawData
@@ -2085,85 +2233,9 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	ingest.ReserveIndices(indices.size());
 	ingest.AppendIndices(indices.data(), indices.size());
 
-	std::shared_ptr<const org::clod::ClusterLODPrebuildArtifacts> transientArtifacts;
-	bool builtClusterLODArtifacts = false;
-
-	// Build CLod cache if needed. Assembly construction can request retained
-	// artifacts even on cache hits because it needs page blobs, not metadata only.
-	if (!prebuiltData.has_value() || options.retainClusterLODArtifacts) {
-		spdlog::info(
-			"    Building CLod artifacts: source='{}' prim='{}' subset='{}' vertices={} triangles={} reason={}.",
-			cacheIdentity.sourceIdentifier,
-			cacheIdentity.primPath,
-			subsetName,
-			vertexCount,
-			indices.size() / 3u,
-			prebuiltData.has_value() ? "assembly-retained-artifacts" : "cache-miss");
-		const auto clodBuildBegin = std::chrono::steady_clock::now();
-		org::clod::ClusterLODPrebuildArtifacts artifacts;
-		{
-			ScopedCLodBuildHeartbeat heartbeat(
-				cacheIdentity.sourceIdentifier,
-				cacheIdentity.primPath,
-				subsetName,
-				vertexCount,
-				indices.size() / 3u);
-			artifacts = ingest.BuildClusterLODArtifacts();
-		}
-		builtClusterLODArtifacts = true;
-		AddMs(g_benchmarkStats.clodBuildMs, clodBuildBegin);
-		org::clod::ClusterLODPrebuiltData savedPrebuiltData;
-		const auto clodBuildMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-			std::chrono::steady_clock::now() - clodBuildBegin).count();
-		spdlog::info(
-			"    CLod artifacts built: source='{}' prim='{}' subset='{}' elapsed_ms={} groups={} nodes={} triangle_pages={} voxel_pages={} mesh_pages={}.",
-			cacheIdentity.sourceIdentifier,
-			cacheIdentity.primPath,
-			subsetName,
-			clodBuildMs,
-			artifacts.prebuiltData.groups.size(),
-			artifacts.prebuiltData.nodes.size(),
-			artifacts.prebuiltData.trianglePageCount,
-			artifacts.prebuiltData.voxelPageCount,
-			artifacts.cacheBuildData.meshPageBlobs.size());
-
-		if (!prebuiltData.has_value()) {
-			spdlog::info(
-				"    Saving CLod cache: source='{}' prim='{}' subset='{}'.",
-				cacheIdentity.sourceIdentifier,
-				cacheIdentity.primPath,
-				subsetName);
-		const auto clodSaveBegin = std::chrono::steady_clock::now();
-		if (org::clod::CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData,
-			artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData))
-		{
-			AddMs(g_benchmarkStats.clodSaveMs, clodSaveBegin);
-				spdlog::info(
-					"    CLod cache saved: source='{}' prim='{}' subset='{}' elapsed_ms={}.",
-					cacheIdentity.sourceIdentifier,
-					cacheIdentity.primPath,
-					subsetName,
-					std::chrono::duration_cast<std::chrono::milliseconds>(
-						std::chrono::steady_clock::now() - clodSaveBegin).count());
-			const auto clodReloadBegin = std::chrono::steady_clock::now();
-			auto diskBackedPrebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
-			AddMs(g_benchmarkStats.clodReloadMs, clodReloadBegin);
-			if (diskBackedPrebuilt.has_value())
-				prebuiltData = std::move(diskBackedPrebuilt);
-			else {
-				spdlog::warn("    Cache reload missed immediately after save for prim='{}' subset='{}'; using saved disk metadata directly.",
-					cacheIdentity.primPath,
-					subsetName);
-				prebuiltData = std::move(savedPrebuiltData);
-			}
-		}
-		else {
-			spdlog::warn("    Cache save FAILED — using in-memory artifacts only.");
-			prebuiltData = artifacts.prebuiltData;
-		}
-		}
-
-		transientArtifacts = std::make_shared<org::clod::ClusterLODPrebuildArtifacts>(std::move(artifacts));
+	const bool buildEntry = !prebuiltData.has_value() && !options.deferClusterLODBuild;
+	if (buildEntry) {
+		prebuiltData = BuildEntry(cacheIdentity, subsetName, vertexCount, indices.size() / 3u, [&] { return ingest.BuildClusterLODArtifacts(); });
 	}
 
 	TfToken subdivisionScheme = UsdGeomTokens->catmullClark;
@@ -2186,9 +2258,8 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	result.objectSurfaceUseTriplanarProjection = options.objectSurfaceUseTriplanarProjection;
 	result.objectSurfaceUseTripleTapStochastic = options.objectSurfaceUseTripleTapStochastic;
 	result.objectSurfaceTexelDensity = objectSurfaceTexelDensity;
-	result.transientArtifacts = std::move(transientArtifacts);
 	result.clodCacheHit = cacheHitBeforeBuild;
-	result.clodCacheBuilt = builtClusterLODArtifacts;
+	result.clodCacheBuilt = buildEntry;
 	return result;
 }
 
@@ -2227,6 +2298,19 @@ MeshPreprocessResult ExtractSubMesh(
 		options);
 }
 
+std::uint32_t AddAssemblyPart(std::vector<org::clod::ClusterLODExternalPart>& parts, const org::clod::ClusterLODPrebuiltData& part)
+{
+	const org::clod::ClusterLODCacheSource& source = part.cacheSource;
+	const auto found = std::ranges::find_if(parts, [&](const org::clod::ClusterLODExternalPart& named) {
+		return named.sourceIdentifier == source.sourceIdentifier && named.primPath == source.primPath && named.subsetName == source.subsetName &&
+			named.buildConfigHash == source.buildConfigHash;
+	});
+	if (found != parts.end()) return static_cast<std::uint32_t>(found - parts.begin());
+	parts.push_back({ .sourceIdentifier = source.sourceIdentifier, .primPath = source.primPath, .subsetName = source.subsetName,
+		.buildConfigHash = source.buildConfigHash });
+	return static_cast<std::uint32_t>(parts.size() - 1u);
+}
+
 org::clod::ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
 	const GfMatrix4d& matrix,
 	double metersPerUnit)
@@ -2257,18 +2341,6 @@ org::clod::ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
 		static_cast<float>(basisZ[2]),
 		static_cast<float>(origin[2] * metersPerUnit));
 	return transform;
-}
-
-static GfMatrix4d GetAssemblyStageUpAxisCorrection(const UsdStageRefPtr& stage)
-{
-	const TfToken upAxis = UsdGeomGetStageUpAxis(stage);
-	if (upAxis == UsdGeomTokens->z) {
-		return GfMatrix4d(GfRotation(GfVec3d(1.0, 0.0, 0.0), -90.0), GfVec3d(0.0));
-	}
-	if (upAxis == UsdGeomTokens->x) {
-		return GfMatrix4d(GfRotation(GfVec3d(0.0, 1.0, 0.0), -90.0), GfVec3d(0.0));
-	}
-	return GfMatrix4d(1.0);
 }
 
 std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
@@ -2495,7 +2567,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 
 	constexpr const char* kAssetAssemblySubsetName = "CLodAssetAssembly";
 	constexpr const char* kAssetAssemblyPrimName = "__CLodAssetAssembly";
-	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=23#authored_up_axis_baked=1";
+	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=25#authored_up_axis_baked=1";
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	(void)identityMesh;
@@ -2516,249 +2588,6 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 	identity.sourceIdentifier += kSkinningPayloadAbiSuffix;
 	identity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	return identity;
-}
-
-std::string BuildWholeAssetAssemblyBucketIdentitySuffix(
-	bool skinned,
-	std::uint64_t skinDomain,
-	const std::string& materialPath)
-{
-	std::string suffix;
-	if (skinned) {
-		suffix += "#skinned=1";
-		suffix += "#skin_domain=" + Hex64(skinDomain);
-	}
-	if (!materialPath.empty()) {
-		suffix += "#material_domain=" + Hex64(StableHashString64(materialPath));
-	}
-	return suffix;
-}
-
-void AppendWholeAssetAssemblyBucketIdentity(
-	org::clod::CLodCacheLoader::MeshCacheIdentity& identity,
-	bool skinned,
-	std::uint64_t skinDomain,
-	const std::string& materialPath)
-{
-	identity.sourceIdentifier += BuildWholeAssetAssemblyBucketIdentitySuffix(skinned, skinDomain, materialPath);
-}
-
-std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
-	const UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	UsdTimeCode geomTimeCode,
-	const std::vector<const MeshPreprocessResult*>& preprocessedSubmeshes,
-	const std::string& identitySuffix)
-{
-	std::vector<UsdGeomPointInstancer> pointInstancers;
-
-	auto primRange = UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
-	for (auto primIt = primRange.begin(); primIt != primRange.end(); ++primIt) {
-		UsdGeomPointInstancer pointInstancer(*primIt);
-		if (!pointInstancer) {
-			continue;
-		}
-
-		pointInstancers.push_back(pointInstancer);
-	}
-
-	if (pointInstancers.empty()) {
-		return std::nullopt;
-	}
-
-	std::unordered_map<std::string, std::vector<size_t>> resultsBySourcePrim;
-	for (size_t resultIndex = 0; resultIndex < preprocessedSubmeshes.size(); ++resultIndex) {
-		const MeshPreprocessResult* submeshPtr = preprocessedSubmeshes[resultIndex];
-		if (!submeshPtr) {
-			continue;
-		}
-		const MeshPreprocessResult& submesh = *submeshPtr;
-		if (!submesh.transientArtifacts) {
-			continue;
-		}
-		resultsBySourcePrim[submesh.sourcePrimPath].push_back(resultIndex);
-	}
-	if (resultsBySourcePrim.empty()) {
-		spdlog::warn("USD point-instancer assembly requested, but no transient CLod artifacts were retained.");
-		return std::nullopt;
-	}
-
-	std::vector<const org::clod::ClusterLODPrebuildArtifacts*> parts;
-	std::unordered_map<size_t, uint32_t> partByResultIndex;
-	auto addPart = [&](size_t resultIndex) -> uint32_t {
-		const auto existing = partByResultIndex.find(resultIndex);
-		if (existing != partByResultIndex.end()) {
-			return existing->second;
-		}
-
-		const MeshPreprocessResult& submesh = *preprocessedSubmeshes[resultIndex];
-		if (!submesh.transientArtifacts) {
-			throw std::runtime_error("USD assembly part is missing retained CLod artifacts");
-		}
-		const uint32_t partIndex = static_cast<uint32_t>(parts.size());
-		parts.push_back(submesh.transientArtifacts.get());
-		partByResultIndex.emplace(resultIndex, partIndex);
-		return partIndex;
-	};
-
-	std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
-	UsdGeomMesh firstRootMesh;
-	const double metersPerUnit = UsdGeomGetStageMetersPerUnit(stage);
-	const GfMatrix4d upAxisCorrection = GetAssemblyStageUpAxisCorrection(stage);
-	for (const AssemblyMeshInstance& meshInstance : EnumerateAssemblyMeshInstances(stage, geomTimeCode)) {
-		const auto found = resultsBySourcePrim.find(meshInstance.mesh.GetPrim().GetPath().GetString());
-		if (found == resultsBySourcePrim.end()) {
-			continue;
-		}
-		if (!firstRootMesh) {
-			firstRootMesh = meshInstance.mesh;
-		}
-		const org::clod::ClusterLODAssemblyTransform transform =
-			AssemblyTransformFromUsdMatrix(meshInstance.localToStage * upAxisCorrection, metersPerUnit);
-		for (size_t resultIndex : found->second) {
-			instances.push_back(org::clod::ClusterLODAssemblyInstanceSpec{
-				.partIndex = addPart(resultIndex),
-				.rootNode = 0u,
-				.transform = transform,
-				.flags = 0u,
-			});
-		}
-	}
-
-	if (parts.empty() || instances.empty()) {
-		spdlog::warn("USD point-instancer assembly requested, but no assembly parts or instances were produced.");
-		return std::nullopt;
-	}
-
-	try {
-		org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
-		settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
-		org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts = org::clod::BuildClusterLODAssembly(parts, instances, settings);
-		org::clod::CLodCacheLoader::MeshCacheIdentity assemblyIdentity{};
-		if (firstRootMesh) {
-			assemblyIdentity = org::clod::CLodCacheLoader::BuildIdentity(firstRootMesh, stage, "CLodAssembly", geomTimeCode, sourceIdentifier);
-		}
-		else {
-			assemblyIdentity.sourceIdentifier = sourceIdentifier;
-			if (assemblyIdentity.sourceIdentifier.empty() && stage && stage->GetRootLayer()) {
-				assemblyIdentity.sourceIdentifier = stage->GetRootLayer()->GetIdentifier();
-			}
-			assemblyIdentity.subsetName = "CLodAssembly";
-		}
-		const UsdPrim defaultPrim = stage->GetDefaultPrim();
-		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
-		assemblyIdentity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
-		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=11#authored_up_axis_baked=1";
-		assemblyIdentity.sourceIdentifier += identitySuffix;
-		assemblyIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
-
-		org::clod::ClusterLODPrebuiltData savedPrebuiltData;
-		if (org::clod::CLodCacheLoader::SavePrebuiltLocked(
-			assemblyIdentity,
-			assemblyArtifacts.prebuiltData,
-			assemblyArtifacts.cacheBuildData.AsPayload(),
-			&savedPrebuiltData)) {
-			auto diskBackedPrebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(assemblyIdentity);
-			if (diskBackedPrebuilt.has_value()) {
-				savedPrebuiltData = std::move(*diskBackedPrebuilt);
-			}
-
-			MeshIngestBuilder dummyIngest(0u, 0u, 0u, org::clod::GetDefaultBuilderSettings());
-			MeshPreprocessResult assemblyResult(
-				std::move(dummyIngest),
-				std::move(assemblyIdentity),
-				std::make_optional(std::move(savedPrebuiltData)));
-			assemblyResult.sourcePrimPath = assemblyResult.cacheIdentity.primPath;
-			assemblyResult.transientArtifacts = std::make_shared<org::clod::ClusterLODPrebuildArtifacts>(std::move(assemblyArtifacts));
-			return assemblyResult;
-		}
-		else {
-			spdlog::warn("  USD CLod assembly cache save failed.");
-		}
-	}
-	catch (const std::exception& e) {
-		spdlog::warn("  USD CLod assembly cache build failed: {}", e.what());
-	}
-	return std::nullopt;
-}
-
-void AppendWholeAssetAssemblyCaches(
-	const UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	UsdTimeCode geomTimeCode,
-	StageExtractionResult& result)
-{
-	ZoneScopedN("USDGeometryExtractor::AppendWholeAssetAssemblyCaches");
-	std::map<std::string, std::vector<const MeshPreprocessResult*>> materialBuckets;
-	std::map<std::string, MaterialDescription> materials;
-	const std::size_t sourceSubmeshCount = result.submeshes.size();
-	for (std::size_t index = 0; index < sourceSubmeshCount; ++index) {
-		const MeshPreprocessResult& submesh = result.submeshes[index];
-		if (!submesh.transientArtifacts) continue;
-		materialBuckets[submesh.materialPath].push_back(&submesh);
-		materials.try_emplace(submesh.materialPath, submesh.cachedMaterial);
-	}
-
-	std::vector<USDMaterialCache::AssemblyMaterialEntry> manifest;
-	std::vector<MeshPreprocessResult> completedAssemblies;
-	completedAssemblies.reserve(materialBuckets.size());
-	for (const auto& [materialPath, submeshes] : materialBuckets) {
-		const std::string suffix = BuildWholeAssetAssemblyBucketIdentitySuffix(false, 0u, materialPath);
-		auto assembly = BuildInstancedAssemblyCache(stage, sourceIdentifier, geomTimeCode, submeshes, suffix);
-		if (!assembly) {
-			spdlog::warn("USD material assembly cache build failed for material '{}'.", materialPath);
-			continue;
-		}
-		// A network or document material's source (OP9.6, manifest version 13), read again from the stage.
-		std::optional<MaterialGraphSource> source;
-		if (!materialPath.empty()) {
-			source = USDMaterialCache::ExtractMaterialGraphSource(UsdShadeMaterial(stage->GetPrimAtPath(SdfPath(materialPath))));
-			// Rendered from its description: the importer stores none either.
-			if (source && GraphSourceRendersFromRow(*source, materials.at(materialPath))) source.reset();
-		}
-		// A converted NIF's shape (BRNifly's metadata, OP11.4a, D187): a Skyrim source, its shader part the first shape's, before the
-		// preview surface, as the uncached load makes it (USDGeometryConversion). The cached load makes it from the stored row and
-		// shader part.
-		if (!submeshes.empty()) {
-			if (const UsdPrim meshPrim = stage->GetPrimAtPath(SdfPath(submeshes.front()->sourcePrimPath))) {
-				if (auto shader = USDLoader::ReadBrniflySkyrimShader(meshPrim)) {
-					MaterialGraphSource skyrimSource;
-					skyrimSource.kind = MaterialGraphSourceKind::Skyrim;
-					skyrimSource.skyrim.shader = std::move(*shader);
-					if (auto pbr = USDLoader::ReadBrniflyCommunityShadersPbr(meshPrim)) skyrimSource.skyrim.pbr = std::move(*pbr); // OP11.5b
-					source = std::move(skyrimSource);
-				}
-			}
-		}
-		manifest.push_back(USDMaterialCache::AssemblyMaterialEntry{
-			.identity = assembly->cacheIdentity,
-			.material = materials.at(materialPath),
-			.source = std::move(source),
-		});
-		completedAssemblies.push_back(std::move(*assembly));
-	}
-	// materialBuckets contains pointers into result.submeshes. Appending while
-	// building buckets can reallocate that vector and invalidate every pointer
-	// still needed by subsequent assembly builds.
-	result.submeshes.reserve(result.submeshes.size() + completedAssemblies.size());
-	for (MeshPreprocessResult& assembly : completedAssemblies) {
-		result.submeshes.push_back(std::move(assembly));
-		result.cachesBuilt++;
-	}
-	if (manifest.size() != materialBuckets.size()) {
-		USDMaterialCache::RemoveAssemblyMaterialManifest(sourceIdentifier);
-		spdlog::warn(
-			"USD assembly material manifest not published for '{}': completed {} of {} buckets.",
-			sourceIdentifier,
-			manifest.size(),
-			materialBuckets.size());
-	}
-	else if (manifest.empty() || !USDMaterialCache::SaveAssemblyMaterialManifest(sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage))) {
-		spdlog::warn("USD assembly material manifest save failed for '{}'.", sourceIdentifier);
-	}
-	else {
-		spdlog::info("USD assembly material manifest saved: source='{}' buckets={}", sourceIdentifier, manifest.size());
-	}
 }
 
 StageExtractionResult ExtractAllFromStage(
@@ -2879,16 +2708,16 @@ StageExtractionResult ExtractAllFromStage(
 			const UsdShadeMaterial material = subset
 				? UsdShadeMaterialBindingAPI(*subset).ComputeBoundMaterial()
 				: UsdShadeMaterialBindingAPI(workItem.mesh).ComputeBoundMaterial();
-			MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, subset, stage, geomTimeCode, metersPerUnit,
-				requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
-				workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, partOptions),
-				sourceIdentifier, tessellationFactor, partOptions);
-			submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
-			submesh.cachedMaterial = USDMaterialCache::ExtractMaterialDescription(material);
-			ApplyCachedBrniflyMetadata(submesh.cachedMaterial, material, workItem.mesh);
-			submesh.cachedMaterial.forceDoubleSided = submesh.forceDoubleSidedPreview;
+			std::optional<MeshPreprocessResult> submesh;
+			// Isolated: it builds a missing entry under the entry's lock, which another mesh of the same content also takes.
+			TaskSchedulerManager::RunIsolated([&] {
+				submesh.emplace(ExtractSubMesh(workItem.mesh, subset, stage, geomTimeCode, metersPerUnit,
+					requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
+					workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, partOptions),
+					sourceIdentifier, tessellationFactor, partOptions));
+			});
 			std::lock_guard lock(resultMutex);
-			result.submeshes.push_back(std::move(submesh));
+			result.submeshes.push_back(std::move(*submesh));
 		};
 		if (workItem.subsets.empty()) {
 			extract(std::nullopt, options);
@@ -2914,10 +2743,6 @@ StageExtractionResult ExtractAllFromStage(
 		[](const MeshPreprocessResult& submesh) {
 			return submesh.clodCacheBuilt;
 		}));
-	if (options.buildWholeAssetAssemblyCaches) {
-		AppendWholeAssetAssemblyCaches(stage, sourceIdentifier, geomTimeCode, result);
-	}
-
 	return result;
 }
 

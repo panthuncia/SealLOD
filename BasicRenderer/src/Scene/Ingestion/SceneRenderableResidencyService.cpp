@@ -10,6 +10,7 @@
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "Scene/Ingestion/MeshMaterialUse.h"
 #include "Scene/Ingestion/SceneRetirementQueue.h"
+#include "BasicRenderer/StaticImport/Advanced/StaticImportPreparation.h"
 
 namespace br::render {
 namespace {
@@ -70,6 +71,34 @@ void SceneRenderableResidencyService::NoteVoxelMaterialRow(const Mesh& mesh, uns
     Storage(m_meshes, "Renderable residency geometry storage is unavailable").NoteVoxelMaterialRow(mesh, materialRow);
 }
 
+void SceneRenderableResidencyService::AcquirePalette(Mesh& mesh, unsigned int firstRasterBucket, MeshMaterialUse& use) const {
+    auto& materials = Storage(m_materials, "Renderable residency material storage is unavailable");
+    const auto& palette = mesh.GetMaterialPalette();
+    const auto& slotScales = mesh.GetCLodAsset()->MaterialSlotScales();
+    std::vector<org::clod::CLodMaterialPaletteEntry> entries;
+    std::vector<std::pair<uint32_t, float>> displacing; // the root's bounds hold the largest displacement among its materials
+    for (std::size_t slot = 0; slot < palette.size(); ++slot) {
+        Material& material = *palette[slot];
+        unsigned int row = use.materialRow, bucket = firstRasterBucket;
+        if (slot != 0u) {
+            row = AcquireMaterial(material);
+            MergeReyesUvDensity(mesh, material);
+            NoteVoxelMaterialRow(mesh, row);
+            const auto flags = br::staticimport::ComposeDirectStaticRasterFlags(mesh, material);
+            bucket = AcquireRasterBucket(flags);
+            use.furtherMaterials.push_back({ palette[slot], flags });
+        }
+        use.paletteMaterialRows.push_back(row);
+        entries.push_back(MakeMaterialPaletteEntry({ row, bucket }));
+        if ((material.Technique().rasterFlags & MaterialRasterFlagsGeometricDisplacement) != 0u) {
+            displacing.emplace_back(row, slot < slotScales.size() ? slotScales[slot] : 1.0f);
+        }
+    }
+    if (!displacing.empty()) use.paletteDisplacementRow = materials.AcquirePaletteDisplacementRow(displacing);
+    use.paletteBase = Storage(m_meshes, "Renderable residency geometry storage is unavailable")
+        .AcquireMaterialPaletteRows(entries, use.paletteDisplacementRow.value_or(use.materialRow));
+}
+
 std::shared_ptr<MeshMaterialUse> SceneRenderableResidencyService::HoldMaterialUse(MeshMaterialUse&& use) const {
     return std::shared_ptr<MeshMaterialUse>(new MeshMaterialUse(std::move(use)),
         [meshes = m_meshes, materials = m_materials, retirements = m_retirements](MeshMaterialUse* released) {
@@ -80,6 +109,12 @@ std::shared_ptr<MeshMaterialUse> SceneRenderableResidencyService::HoldMaterialUs
                 if (owned->releaseDraws) owned->releaseDraws(*owned);
                 materials->ReleaseRasterBucket(owned->rasterFlags);
                 materials->DecrementMaterialUsageCount(*owned->material);
+                for (const auto& [material, rasterFlags] : owned->furtherMaterials) {
+                    materials->ReleaseRasterBucket(rasterFlags);
+                    materials->DecrementMaterialUsageCount(*material);
+                }
+                if (owned->paletteDisplacementRow) materials->ReleasePaletteDisplacementRow(*owned->paletteDisplacementRow);
+                if (!owned->paletteMaterialRows.empty()) meshes->ReleaseMaterialPaletteRows(owned->paletteBase);
                 meshes->ReleasePerMeshOverrideBuffer(owned->overrideRow);
             });
         });

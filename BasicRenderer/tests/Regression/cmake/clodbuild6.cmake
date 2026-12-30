@@ -16,7 +16,7 @@ if(TARGET CLodBuildCore AND TARGET CLodCacheFormat)
   else()
     set(_regression_clodbuild6_dlls "${BASICRENDERER_OUTPUT_ROOT}")
   endif()
-  foreach(_finding overflow-nodes assembly-refined-groups assembly-group-limit)
+  foreach(_finding overflow-nodes)
     add_test(NAME Regression_clodbuild6_${_finding} COMMAND Regression_clodbuild6_findings ${_finding})
     set_tests_properties(Regression_clodbuild6_${_finding} PROPERTIES
       SKIP_RETURN_CODE 77

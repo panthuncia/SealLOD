@@ -7,6 +7,7 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -350,6 +351,29 @@ int main() {
             "must-not-run", [&ran](const br::TaskContext&) { ran.store(true, std::memory_order_release); }));
         scope.CancelAndWait();
         Check(!ran.load(std::memory_order_acquire));
+    }
+
+    // A thread that waits inside isolated work starts no other body of the outer loop, also when it waits two loops deep.
+    {
+        static thread_local bool isolated = false;
+        std::atomic<int> started{0};
+        std::atomic<int> parts{0};
+        scheduler.ParallelFor("isolated-outer", 256, [&](std::size_t) {
+            if (isolated) started.fetch_add(1, std::memory_order_relaxed);
+            br::TaskSchedulerManager::RunIsolated([&] {
+                const bool prior = std::exchange(isolated, true);
+                scheduler.ParallelFor("isolated-inner", 8, [&](std::size_t) {
+                    scheduler.ParallelFor("isolated-innermost", 8, [&](std::size_t) {
+                        const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(20);
+                        while (std::chrono::steady_clock::now() < end) {}
+                        parts.fetch_add(1, std::memory_order_relaxed);
+                    });
+                });
+                isolated = prior;
+            });
+        });
+        Check(started.load() == 0);
+        Check(parts.load() == 256 * 64);
     }
 
     // Delayed blocking I/O runs while a ParallelFor holds every worker (the shader store's periodic index save during a preprocess).

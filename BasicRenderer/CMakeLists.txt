@@ -307,6 +307,7 @@ set(SOURCES
     "src/Assets/Import/NIF/NifLoader.cpp"
     "src/Assets/GeometryProcessing/Reyes/ObjectReyesAtlasBaker.cpp"
     "src/Assets/Import/RenderableAsset.cpp"
+    "src/Assets/Cache/Sha256.h"
     "src/Assets/Cache/Skeleton/SkeletonArtifactCache.cpp"
     "src/Assets/Import/USD/USDGeometryExtractor.cpp"
     "src/Assets/Import/USD/USDLoader.cpp"
@@ -572,6 +573,7 @@ add_library(${PROJECT_NAME} STATIC ${SOURCES})
 include("${BASICRENDERER_REPO_ROOT}/cmake/SourceFingerprint.cmake")
 set(_br_import_dir "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import")
 set(_br_import_shared_files
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Cache/Sha256.h"
     "${_br_import_dir}/USD/USDAssetAssembly.cpp"
     "${_br_import_dir}/USD/USDAssetAssembly.h"
     "${_br_import_dir}/USD/USDGeometryConversion.cpp"

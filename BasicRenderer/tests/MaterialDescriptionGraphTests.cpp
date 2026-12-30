@@ -1519,15 +1519,21 @@ def Material "Link"
 		// The manifest stores the source (version 14) and rejects a manifest of another version.
 		_putenv_s("SARP_CACHE_ROOT", (dir / "cache").string().c_str());
 		const std::string id = (dir / "manifest_test.usda").string();
-		USDMaterialCache::AssemblyMaterialEntry entry;
-		entry.identity.sourceIdentifier = id;
+		USDMaterialCache::AssemblyEntry assembly;
+		assembly.identity.sourceIdentifier = id;
+		assembly.palette.resize(2u);
+		assembly.palette[0].material.name = "First";
+		USDMaterialCache::AssemblyMaterialEntry& entry = assembly.palette[1];
 		entry.material.name = "Net";
 		entry.source = *net;
 		entry.source->displacement = true;
-		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, { entry }), "the manifest saves");
+		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, { assembly }), "the manifest saves");
 		const auto loaded = USDMaterialCache::LoadAssemblyMaterialManifest(id);
-		Require(loaded && loaded->size() == 1u && (*loaded)[0].source && (*loaded)[0].source->kind == MaterialGraphSourceKind::Network &&
-					(*loaded)[0].source->network == net->network && (*loaded)[0].source->displacement && (*loaded)[0].material.name == "Net",
+		Require(loaded && loaded->size() == 1u && (*loaded)[0].palette.size() == 2u, "the manifest keeps the slots of an assembly");
+		const auto& stored = (*loaded)[0].palette[1];
+		Require((*loaded)[0].palette[0].material.name == "First" && !(*loaded)[0].palette[0].source && stored.source &&
+					stored.source->kind == MaterialGraphSourceKind::Network && stored.source->network == net->network && stored.source->displacement &&
+					stored.material.name == "Net",
 			"the manifest round-trips the network");
 		std::string canonical = id;
 		std::replace(canonical.begin(), canonical.end(), '/', '\\');

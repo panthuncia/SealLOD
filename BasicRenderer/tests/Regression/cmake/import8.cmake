@@ -46,7 +46,7 @@ if(WIN32 AND TARGET BasicRenderer)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_dlls}")
     endfunction()
 
-    _import8_test(usd_stage instancer_placement instancer_visibility scenegraph_instances mesh_variant uncovered_faces no_points)
+    _import8_test(usd_stage instancer_placement instancer_visibility scenegraph_instances mesh_variant uncovered_faces no_points same_content)
     _import8_test(usd_skeleton_animation assembly joint_order stage_time inherited_source default_values rest_pose)
     _import8_test(gltf_channel_lengths)
     _import8_test(glb_meshopt_fallback)

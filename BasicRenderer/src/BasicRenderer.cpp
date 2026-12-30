@@ -3837,7 +3837,13 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
                     if (!id || !meshes) return;
                     auto& materials = objects[id->value];
                     for (const auto& meshInstance : meshes->meshInstances) {
-                        if (const auto material = meshInstance ? meshInstance->GetEffectiveMaterial() : nullptr) materials.push_back(material->GetMaterialID());
+                        const auto material = meshInstance ? meshInstance->GetEffectiveMaterial() : nullptr;
+                        if (!material) continue;
+                        materials.push_back(material->GetMaterialID());
+                        if (meshInstance->HasMaterialOverride()) continue;
+                        for (const auto& slotMaterial : meshInstance->GetMesh()->GetMaterialPalette()) {
+                            if (slotMaterial != material) materials.push_back(slotMaterial->GetMaterialID());
+                        }
                     }
                 };
                 std::function<void(flecs::entity)> collect = [&](flecs::entity entity) {

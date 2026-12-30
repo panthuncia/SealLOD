@@ -24,8 +24,6 @@
 #include <nlohmann/json.hpp>
 #include <tracy/Tracy.hpp>
 
-#include <boost/functional/hash.hpp>
-
 #include <pxr/usd/ar/asset.h>
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/ar/defaultResolver.h>
@@ -75,7 +73,7 @@
 #include "BasicRenderer/Assets/Import/Filetypes.h"
 #include "BasicRenderer/Assets/Geometry/Mesh.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
-#include <ORGClusterLOD/ClusterLODMergedMesh.h>
+#include <BasicRenderer/Assets/Import/ClusterLODMergedMesh.h>
 #include "BasicRenderer/Scene/Animation/Skeleton.h"
 #include "Assets/Cache/Skeleton/SkeletonArtifactCache.h"
 #include "BasicRenderer/Scene/Components.h"
@@ -384,6 +382,19 @@ namespace USDLoader {
 		return material ? material.GetPrim().GetPath().GetString() : std::string("<unbound>");
 	}
 
+	static bool AssetAssemblyMaterialIsBlended(const AssetAssemblies& assemblies, const std::string& path)
+	{
+		return assemblies.materials[assemblies.materialByPath.at(path)].resolved->Technique().alphaBlend;
+	}
+
+	// Of a mesh's materials, those that the assembly of blended or of other materials draws, in their order.
+	static std::vector<std::string> AssetAssemblyMaterialPaths(const AssetAssemblies& assemblies, const std::vector<std::string>& paths, bool blended)
+	{
+		std::vector<std::string> drawn;
+		std::ranges::copy_if(paths, std::back_inserter(drawn), [&](const std::string& path) { return AssetAssemblyMaterialIsBlended(assemblies, path) == blended; });
+		return drawn;
+	}
+
 	static bool MeshHasUsdSkinningPrimvars(const UsdGeomMesh& mesh)
 	{
 		if (!mesh) {
@@ -420,16 +431,6 @@ namespace USDLoader {
 		return hash;
 	}
 
-	static std::wstring AssetAssemblyBucketName(const AssetAssemblyBucketKey& key, std::size_t skinnedIndex, std::size_t rigidIndex)
-	{
-		if (!key.skinned) {
-			return rigidIndex == 0u
-				? L"__CLodAssetAssembly"
-				: s2ws("__CLodAssetAssembly_Material" + std::to_string(rigidIndex));
-		}
-		return s2ws("__CLodAssetAssembly_Skinned" + std::to_string(skinnedIndex));
-	}
-
 	static bool AssetPathHasAnyPrefix(const SdfPath& path, const std::vector<SdfPath>& prefixes)
 	{
 		for (const SdfPath& prefix : prefixes) {
@@ -444,30 +445,26 @@ namespace USDLoader {
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
-		const AssetAssemblyBucketInfo& bucket)
+		const AssetAssemblyInfo& assembly)
 	{
 		if (!stage) {
 			return std::nullopt;
 		}
-		auto identity = USDGeometryExtractor::BuildWholeAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, bucket.firstMesh);
+		auto identity = USDGeometryExtractor::BuildWholeAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly.firstMesh);
 		if (!identity) {
 			return std::nullopt;
 		}
-		USDGeometryExtractor::AppendWholeAssetAssemblyBucketIdentity(
-			*identity,
-			bucket.key.skinned,
-			bucket.key.skinDomain,
-			bucket.key.materialPath);
+		if (assembly.blended) identity->sourceIdentifier += "#blended=1";
 		return identity;
 	}
 
-	static std::optional<AssetAssemblyBucketKey> ClassifyAssetAssemblyMesh(
+	// Nothing, without a reason, for a mesh that no assembly draws; with one, when it keeps the asset from having any.
+	static std::optional<AssetAssemblyMesh> ClassifyAssetAssemblyMesh(
 		const UsdGeomMesh& mesh,
-		const UsdShadeMaterial& material,
 		UsdSkelCache& skelCache,
 		const UsdStageRefPtr& stage,
 		double metersPerUnit,
-		std::unordered_map<AssetAssemblyBucketKey, std::shared_ptr<Skeleton>, AssetAssemblyBucketKeyHash>& skeletonsByKey,
+		std::unordered_map<std::uint64_t, std::shared_ptr<Skeleton>>& skeletons,
 		std::string* fallbackReason)
 	{
 		if (!mesh || IsBrNiflyCollisionMesh(mesh) || IsBrNiflyLODRenderMesh(mesh)) {
@@ -477,8 +474,7 @@ namespace USDLoader {
 			fallbackReason->clear();
 		}
 
-		AssetAssemblyBucketKey key{};
-		key.materialPath = AssetAssemblyMaterialDomainPath(material);
+		AssetAssemblyMesh kind;
 
 		auto skinningQuery = USDGeometryExtractor::GetSkinningQuery(mesh, skelCache);
 		if (!skinningQuery) {
@@ -489,7 +485,7 @@ namespace USDLoader {
 				}
 				return std::nullopt;
 			}
-			return key;
+			return kind;
 		}
 
 		UsdSkelBindingAPI bindingAPI(mesh.GetPrim());
@@ -514,10 +510,10 @@ namespace USDLoader {
 		}
 
 		const VtTokenArray jointOrder = skelQuery.GetJointOrder();
-		key.skinned = true;
-		key.skinDomain = ComputeUsdSkeletonDomainHash(skel, jointOrder, skelQuery);
+		kind.skinned = true;
+		kind.skinDomain = ComputeUsdSkeletonDomainHash(skel, jointOrder, skelQuery);
 
-		if (!skeletonsByKey.contains(key)) {
+		if (!skeletons.contains(kind.skinDomain)) {
 			auto skeleton = BuildPayloadSkeleton(skel, jointOrder, skelQuery, metersPerUnit, true, stage);
 			if (!skeleton) {
 				if (fallbackReason) {
@@ -526,339 +522,123 @@ namespace USDLoader {
 				}
 				return std::nullopt;
 			}
-			skeletonsByKey.emplace(key, std::move(skeleton));
+			skeletons.emplace(kind.skinDomain, std::move(skeleton));
 		}
 
-		(void)stage;
-		return key;
+		return kind;
 	}
 
-	static void AttachAssemblySkeletonBucketsToPrimary(std::vector<AssetAssemblyBucketInfo>& buckets)
-	{
-		struct Candidate
-		{
-			size_t bucketIndex = 0;
-			PayloadSkeletonBuildMetadata metadata;
-		};
-
-		std::vector<Candidate> candidates;
-		candidates.reserve(buckets.size());
-		for (size_t bucketIndex = 0; bucketIndex < buckets.size(); ++bucketIndex) {
-			const auto& bucket = buckets[bucketIndex];
-			if (!bucket.key.skinned || !bucket.skeleton) {
-				continue;
-			}
-			const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(bucket.skeleton.get());
-			if (metadataIt == loadingCache.payloadSkeletonMetadata.end() ||
-				metadataIt->second.bindXforms.empty() ||
-				metadataIt->second.boneNames.empty()) {
-				continue;
-			}
-			candidates.push_back(Candidate{ bucketIndex, metadataIt->second });
-		}
-
-		if (candidates.size() < 2u) {
-			return;
-		}
-
-		auto primaryIt = std::max_element(candidates.begin(), candidates.end(), [](const Candidate& lhs, const Candidate& rhs) {
-			return lhs.metadata.boneNames.size() < rhs.metadata.boneNames.size();
-		});
-		if (primaryIt == candidates.end() || primaryIt->metadata.boneNames.size() < 2u) {
-			return;
-		}
-
-		const PayloadSkeletonBuildMetadata& primary = primaryIt->metadata;
-		std::vector<GfVec3d> primaryPositions;
-		primaryPositions.reserve(primary.bindXforms.size());
-		for (const GfMatrix4d& bind : primary.bindXforms) {
-			primaryPositions.push_back(ExtractUsdMatrixTranslation(bind));
-		}
-
-		size_t attachedSkeletons = 0;
-		size_t attachedRoots = 0;
-		for (const Candidate& candidate : candidates) {
-			AssetAssemblyBucketInfo& bucket = buckets[candidate.bucketIndex];
-			const PayloadSkeletonBuildMetadata& metadata = candidate.metadata;
-			if (&metadata == &primary || metadata.skeletonPath == primary.skeletonPath) {
-				continue;
-			}
-			if (metadata.parentIndices.size() != metadata.boneNames.size() ||
-				metadata.bindXforms.size() != metadata.boneNames.size()) {
-				continue;
-			}
-
-			std::vector<DirectX::XMMATRIX> inverseBindMatrices;
-			std::vector<Components::Transform> restLocalTransforms;
-			std::vector<DirectX::XMMATRIX> rootParentGlobals(
-				metadata.boneNames.size(),
-				DirectX::XMMatrixIdentity());
-			inverseBindMatrices.reserve(metadata.boneNames.size());
-			restLocalTransforms.reserve(metadata.boneNames.size());
-			const GfMatrix4d attachmentTransform = bucket.skeletonInstanceTransforms.empty()
-				? GfMatrix4d(1.0)
-				: bucket.skeletonInstanceTransforms.front();
-			if (bucket.skeletonInstanceTransforms.size() > 1u) {
-				spdlog::info(
-					"USD assembly skeleton attach '{}': bucket has {} instance transforms; using first for external root parent in current per-bucket skin representation",
-					metadata.skeletonPath,
-					bucket.skeletonInstanceTransforms.size());
-			}
-
-			size_t skeletonRootAttachments = 0;
-			for (size_t jointIndex = 0; jointIndex < metadata.boneNames.size(); ++jointIndex) {
-				const int32_t parentIndex = metadata.parentIndices[jointIndex];
-				const GfMatrix4d bindMatrix = metadata.bindXforms[jointIndex];
-				const GfMatrix4d attachmentBindMatrix = bindMatrix * attachmentTransform;
-				GfMatrix4d localBindMatrix = bindMatrix;
-
-				if (parentIndex >= 0 && static_cast<size_t>(parentIndex) < metadata.bindXforms.size()) {
-					localBindMatrix = bindMatrix * metadata.bindXforms[static_cast<size_t>(parentIndex)].GetInverse();
-				}
-				else if (!primary.bindXforms.empty()) {
-					const GfVec3d rootPosition = ExtractUsdMatrixTranslation(attachmentBindMatrix);
-					size_t bestParent = 0;
-					double bestDistance = std::numeric_limits<double>::max();
-					for (size_t primaryJointIndex = 0; primaryJointIndex < primaryPositions.size(); ++primaryJointIndex) {
-						const double distance = UsdDistance(rootPosition, primaryPositions[primaryJointIndex]);
-						if (distance < bestDistance) {
-							bestDistance = distance;
-							bestParent = primaryJointIndex;
-						}
-					}
-
-					const GfMatrix4d& parentBind = primary.bindXforms[bestParent];
-					localBindMatrix = attachmentBindMatrix * parentBind.GetInverse();
-					rootParentGlobals[jointIndex] = DirectXMatrixFromUsdMatrix(parentBind, metadata.metersPerUnit);
-					++skeletonRootAttachments;
-					++attachedRoots;
-
-					spdlog::info(
-						"USD assembly skeleton attach '{}': root '{}' -> primary '{}' joint '{}' distance={:.4f}",
-						metadata.skeletonPath,
-						UsdJointLeafName(metadata.boneNames[jointIndex]),
-						primary.skeletonPath,
-						UsdJointLeafName(primary.boneNames[bestParent]),
-						bestDistance);
-				}
-
-				restLocalTransforms.push_back(ComponentsTransformFromUsdMatrix(localBindMatrix, metadata.metersPerUnit));
-				inverseBindMatrices.push_back(DirectX::XMMatrixInverse(nullptr, DirectXMatrixFromUsdMatrix(bindMatrix, metadata.metersPerUnit)));
-			}
-
-			if (skeletonRootAttachments == 0u) {
-				continue;
-			}
-
-			auto attachedSkeleton = std::make_shared<Skeleton>(
-				metadata.boneNames,
-				metadata.parentIndices,
-				std::move(inverseBindMatrices),
-				std::move(restLocalTransforms),
-				std::move(rootParentGlobals),
-				metadata.windSimulationGroupIndices,
-				metadata.windProfileIdentity,
-				metadata.dynamicWindMetadata);
-			if (bucket.skeleton) {
-				for (const auto& animation : bucket.skeleton->animations) {
-					if (animation) {
-						attachedSkeleton->AddAnimation(animation);
-					}
-				}
-			}
-			bucket.skeleton = attachedSkeleton;
-			loadingCache.payloadSkeletonMetadata[attachedSkeleton.get()] = metadata;
-			++attachedSkeletons;
-		}
-
-		if (attachedRoots != 0u) {
-			spdlog::info(
-				"USD assembly skeleton attachments: primary='{}' primaryJoints={} attachedSkeletons={} attachedRoots={}",
-				primary.skeletonPath,
-				primary.boneNames.size(),
-				attachedSkeletons,
-				attachedRoots);
-		}
-	}
-
-	std::vector<AssetAssemblyBucketInfo> DiscoverAssetAssemblyBuckets(
+	AssetAssemblies DiscoverAssetAssemblies(
 		const UsdStageRefPtr& stage,
 		UsdSkelCache& skelCache,
-		double metersPerUnit,
+		const StageImportContext& stageContext,
 		UsdTimeCode geomTimeCode,
 		const InMemoryStageOptions& stageOptions,
 		const ImportSettings& importSettings,
 		std::string* fallbackReason)
 	{
-		ZoneScopedN("USDLoader::AssetAssembly::BucketizeParts");
-		std::unordered_map<AssetAssemblyBucketKey, AssetAssemblyBucketInfo, AssetAssemblyBucketKeyHash> buckets;
-		std::unordered_map<AssetAssemblyBucketKey, std::shared_ptr<Skeleton>, AssetAssemblyBucketKeyHash> skeletonsByKey;
-
-		auto addMeshToBucket = [&](const UsdGeomMesh& mesh, const UsdShadeMaterial& material, const std::optional<UsdGeomSubset>& subset, const GfMatrix4d& transform) -> bool {
-			if (!mesh) {
-				return true;
-			}
-			if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(
-				BuildGeometryExtractOptions(mesh, material, stageOptions))) {
-				spdlog::debug(
-					"USD whole-asset CLod discovery omitting temporary BRNifly overlay '{}'.",
-					mesh.GetPrim().GetPath().GetString());
-				return true;
-			}
-			std::string localReason;
-			auto key = ClassifyAssetAssemblyMesh(mesh, material, skelCache, stage, metersPerUnit, skeletonsByKey, &localReason);
-			if (!key) {
-				if (!localReason.empty() && fallbackReason) {
-					*fallbackReason = localReason;
-				}
-				return localReason.empty();
-			}
-
-			auto& bucket = buckets[*key];
-			bucket.key = *key;
-			if (!bucket.firstMesh) {
-				bucket.firstMesh = mesh;
-			}
-			if (!bucket.material && material) {
-				bucket.material = material;
-			}
-			if (bucket.staticTextureOverrideSourceName.empty()) {
-				bucket.staticTextureOverrideSourceName = mesh.GetPrim().GetName().GetString();
-			}
-			if (key->skinned) {
-				bucket.skeleton = skeletonsByKey[*key];
-				if (bucket.skeletonInstanceTransforms.size() < 64u) {
-					bucket.skeletonInstanceTransforms.push_back(transform);
-				}
+		ZoneScopedN("USDLoader::AssetAssembly::Discover");
+		AssetAssemblies result;
+		struct MeshMaterials
+		{
+			UsdGeomMesh mesh;
+			std::vector<std::string> paths; // in the order of the mesh's subsets
+		};
+		std::vector<MeshMaterials> meshes;
+		std::unordered_set<std::string> visited;
+		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance : USDGeometryExtractor::EnumerateAssemblyMeshInstances(stage, geomTimeCode)) {
+			const UsdGeomMesh& mesh = meshInstance.mesh;
+			if (!mesh || !visited.insert(mesh.GetPrim().GetPath().GetString()).second) continue;
+			std::string reason;
+			const auto kind = ClassifyAssetAssemblyMesh(mesh, skelCache, stage, stageContext.metersPerUnit, result.skeletons, &reason);
+			if (!kind) {
+				if (reason.empty()) continue;
+				if (fallbackReason) *fallbackReason = reason;
+				return {};
 			}
 			bool authoredDoubleSided = false;
-			if (UsdGeomGprim gprim(mesh.GetPrim()); gprim) {
-				gprim.GetDoubleSidedAttr().Get(&authoredDoubleSided, geomTimeCode);
-			}
-			bucket.forceDoubleSided =
-				bucket.forceDoubleSided ||
-				authoredDoubleSided ||
-				ShouldForceDoubleSidedByName(material, subset, importSettings);
-			bucket.meshPaths.push_back(mesh.GetPrim().GetPath().GetString());
-			return true;
-		};
+			if (UsdGeomGprim gprim(mesh.GetPrim()); gprim) gprim.GetDoubleSidedAttr().Get(&authoredDoubleSided, geomTimeCode);
 
-		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance :
-			USDGeometryExtractor::EnumerateAssemblyMeshInstances(stage, geomTimeCode)) {
-			UsdShadeMaterialBindingAPI bindAPI(meshInstance.mesh);
-			auto subsets = bindAPI.GetMaterialBindSubsets();
-			if (subsets.empty()) {
-				if (!addMeshToBucket(
-					meshInstance.mesh,
-					bindAPI.ComputeBoundMaterial(),
-					std::nullopt,
-					meshInstance.localToStage)) {
-					return {};
+			MeshMaterials entry{ .mesh = mesh };
+			const auto addMaterial = [&](const UsdShadeMaterial& material, const std::optional<UsdGeomSubset>& subset) {
+				if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(BuildGeometryExtractOptions(mesh, material, stageOptions))) {
+					spdlog::debug("USD whole-asset CLod discovery omitting temporary BRNifly overlay '{}'.", mesh.GetPrim().GetPath().GetString());
+					return;
 				}
-			}
-			else {
-				for (const UsdGeomSubset& subset : subsets) {
-					if (!addMeshToBucket(
-						meshInstance.mesh,
-						UsdShadeMaterialBindingAPI(subset).ComputeBoundMaterial(),
-						subset,
-						meshInstance.localToStage)) {
-						return {};
-					}
-				}
-				// Faces in no subset keep the mesh's own material.
-				if (USDGeometryExtractor::HasUnassignedFaces(meshInstance.mesh, subsets, geomTimeCode) &&
-					!addMeshToBucket(meshInstance.mesh, bindAPI.ComputeBoundMaterial(), std::nullopt, meshInstance.localToStage)) {
-					return {};
-				}
-			}
+				const std::string path = AssetAssemblyMaterialDomainPath(material);
+				const auto [found, added] = result.materialByPath.try_emplace(path, static_cast<std::uint32_t>(result.materials.size()));
+				if (added) result.materials.push_back({ .material = material, .firstMesh = mesh, .staticTextureOverrideSourceName = mesh.GetPrim().GetName().GetString() });
+				AssetAssemblyMaterial& shared = result.materials[found->second];
+				shared.forceDoubleSided = shared.forceDoubleSided || authoredDoubleSided || ShouldForceDoubleSidedByName(material, subset, importSettings);
+				entry.paths.push_back(path);
+			};
+			UsdShadeMaterialBindingAPI bindAPI(mesh);
+			const auto subsets = bindAPI.GetMaterialBindSubsets();
+			for (const UsdGeomSubset& subset : subsets) addMaterial(UsdShadeMaterialBindingAPI(subset).ComputeBoundMaterial(), subset);
+			// Faces in no subset keep the mesh's own material.
+			if (subsets.empty() || USDGeometryExtractor::HasUnassignedFaces(mesh, subsets, geomTimeCode)) addMaterial(bindAPI.ComputeBoundMaterial(), std::nullopt);
+			if (entry.paths.empty()) continue;
+			result.meshes.emplace(mesh.GetPrim().GetPath().GetString(), *kind);
+			meshes.push_back(std::move(entry));
 		}
-		std::vector<AssetAssemblyBucketInfo> orderedBuckets;
-		orderedBuckets.reserve(buckets.size());
-		for (auto& [_, bucket] : buckets) {
-			std::sort(bucket.meshPaths.begin(), bucket.meshPaths.end());
-			bucket.meshPaths.erase(std::unique(bucket.meshPaths.begin(), bucket.meshPaths.end()), bucket.meshPaths.end());
-			orderedBuckets.push_back(std::move(bucket));
+
+		for (AssetAssemblyMaterial& material : result.materials) {
+			if (material.material) {
+				ProcessMaterial(material.material, stage, stageOptions, stageContext.isUSDZ, stageContext.directory, importSettings.loadMaterialTextures);
+			}
+			material.resolved = ResolveMaterialForMesh(material.material, BuildMaterialUvSetDescriptors(material.material), material.forceDoubleSided,
+				material.firstMesh.GetPrim(), nullptr, material.staticTextureOverrideSourceName);
 		}
-		std::sort(orderedBuckets.begin(), orderedBuckets.end(), [](const auto& lhs, const auto& rhs) {
-			if (lhs.key.skinned != rhs.key.skinned) {
-				return !lhs.key.skinned;
+
+		for (const bool blended : { false, true }) {
+			AssetAssemblyInfo assembly;
+			assembly.blended = blended;
+			for (const MeshMaterials& mesh : meshes) {
+				const std::vector<std::string> paths = AssetAssemblyMaterialPaths(result, mesh.paths, blended);
+				if (paths.empty()) continue;
+				if (!assembly.firstMesh) assembly.firstMesh = mesh.mesh;
+				if (!assembly.slotsByMaterials.try_emplace(paths, static_cast<std::uint32_t>(assembly.palette.size())).second) continue;
+				for (const std::string& path : paths) assembly.palette.push_back(result.materialByPath.at(path));
 			}
-			if (lhs.key.skinDomain != rhs.key.skinDomain) {
-				return lhs.key.skinDomain < rhs.key.skinDomain;
-			}
-			return lhs.key.materialPath < rhs.key.materialPath;
-		});
-		return orderedBuckets;
+			if (!assembly.palette.empty()) result.assemblies.push_back(std::move(assembly));
+		}
+		return result;
 	}
 
 	std::shared_ptr<Mesh> BuildMeshFromAssetAssemblyPrebuilt(
 		std::optional<org::clod::ClusterLODPrebuiltData>&& prebuilt,
-		const std::shared_ptr<Material>& material)
+		std::vector<std::shared_ptr<Material>> palette)
 	{
 		if (!prebuilt) {
 			return nullptr;
 		}
-		std::string artifactError;
-		std::shared_ptr<Skeleton> baseSkeleton = SkeletonArtifactCache::ResolveSkeleton(prebuilt->assemblySkeletonArtifact, &artifactError);
+		std::string error;
+		std::shared_ptr<Skeleton> baseSkeleton = SkeletonArtifactCache::ResolveSkeleton(prebuilt->assemblySkeletonArtifact, &error);
 		if (!prebuilt->assemblySkeletonArtifact.Empty() && !baseSkeleton) {
 			spdlog::warn("USD CLod skeleton artifact {} could not be resolved: {}",
-				prebuilt->assemblySkeletonArtifact.id.ToString(), artifactError);
+				prebuilt->assemblySkeletonArtifact.id.ToString(), error);
 			return nullptr;
 		}
-		MeshIngestBuilder ingest(
-			0u,
-			0u,
-			baseSkeleton ? VertexFlags::VERTEX_SKINNED : 0u,
-			org::clod::GetDefaultBuilderSettings());
-		auto mesh = ingest.Build(material ? material : Material::GetDefaultMaterial(), std::move(prebuilt), MeshCpuDataPolicy::ReleaseAfterUpload);
-		if (mesh && baseSkeleton) {
-			mesh->SetBaseSkin(baseSkeleton);
-		}
+		auto mesh = CreateClusterLODMergedMesh(std::move(*prebuilt), std::move(palette), &error, std::move(baseSkeleton));
+		if (!mesh) spdlog::warn("USD CLod assembly mesh could not be made: {}", error);
 		return mesh;
 	}
 
 	bool TryLoadAssetAssemblyMeshes(
 		const UsdStageRefPtr& stage,
-		const StageImportContext& stageContext,
-		const ImportSettings& importSettings,
-		const InMemoryStageOptions& options,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
-		const std::vector<AssetAssemblyBucketInfo>& buckets,
+		const AssetAssemblies& assemblies,
 		std::vector<std::shared_ptr<Mesh>>& meshes)
 	{
 		ZoneScopedN("USDLoader::AssetAssembly::TryLoadCache");
 		meshes.clear();
-		meshes.reserve(buckets.size());
-		for (const AssetAssemblyBucketInfo& bucket : buckets) {
-			auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, bucket);
-			if (!identity) {
-				return false;
-			}
-			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
-			if (!prebuilt || prebuilt->groups.empty()) {
-				meshes.clear();
-				return false;
-			}
-			if (bucket.material) {
-				ProcessMaterial(
-					bucket.material,
-					stage,
-					options,
-					stageContext.isUSDZ,
-					stageContext.directory,
-					importSettings.loadMaterialTextures);
-			}
-			const std::vector<MeshUvSetData> materialUvSets = BuildMaterialUvSetDescriptors(bucket.material);
-			auto material = ResolveMaterialForMesh(
-				bucket.material,
-				materialUvSets,
-				bucket.forceDoubleSided,
-				bucket.firstMesh.GetPrim(),
-				nullptr,
-				bucket.staticTextureOverrideSourceName);
-			auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), material);
+		for (const AssetAssemblyInfo& assembly : assemblies.assemblies) {
+			auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);
+			auto prebuilt = identity ? org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity) : std::nullopt;
+			std::vector<std::shared_ptr<Material>> palette;
+			for (const std::uint32_t material : assembly.palette) palette.push_back(assemblies.materials[material].resolved);
+			auto mesh = prebuilt && !prebuilt->groups.empty() ? BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette)) : nullptr;
 			if (!mesh) {
 				meshes.clear();
 				return false;
@@ -871,17 +651,14 @@ namespace USDLoader {
 	bool BuildAssetAssemblyMeshesFromPreprocessedData(
 		const UsdStageRefPtr& stage,
 		const StageImportContext& stageContext,
-		const ImportSettings& importSettings,
-		const InMemoryStageOptions& options,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
-		const std::vector<AssetAssemblyBucketInfo>& buckets,
+		const AssetAssemblies& assemblies,
 		std::vector<std::shared_ptr<Mesh>>& meshes,
 		std::string* outFailureReason)
 	{
 		ZoneScopedN("USDLoader::AssetAssembly::BuildCache");
 		meshes.clear();
-		meshes.reserve(buckets.size());
 		if (outFailureReason) outFailureReason->clear();
 		auto fail = [&](std::string reason) {
 			if (outFailureReason) *outFailureReason = std::move(reason);
@@ -889,107 +666,117 @@ namespace USDLoader {
 			return false;
 		};
 
-		struct BuildBucket {
-			const AssetAssemblyBucketInfo* info = nullptr;
-			std::vector<const org::clod::ClusterLODPrebuildArtifacts*> parts;
+		struct Placement
+		{
+			const AssetAssemblyMesh* mesh = nullptr;
+			GfMatrix4d transform;
+			std::string bindJoint;
+		};
+		struct BuildAssembly
+		{
+			const AssetAssemblyInfo* info = nullptr;
+			std::vector<org::clod::ClusterLODExternalPart> parts;
 			std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
-			std::unordered_map<const MeshPreprocessResult*, uint32_t> partByResult;
-			std::vector<MeshUvSetData> representativeUvSets;
-			std::string staticTextureOverrideSourceName;
-			std::vector<GfMatrix4d> instanceTransforms;
-			std::vector<std::string> instanceBindJoints;
+			std::vector<Placement> placements; // of the instances
+		};
+		std::vector<BuildAssembly> builds;
+		for (const AssetAssemblyInfo& assembly : assemblies.assemblies) builds.push_back({ .info = &assembly });
+
+		// What the geometry adds to a material: its UV sets, and a reason to draw both sides.
+		struct MaterialGeometry
+		{
+			const std::vector<MeshUvSetData>* uvSets = nullptr;
 			bool forceDoubleSided = false;
 		};
+		std::vector<MaterialGeometry> materialGeometry(assemblies.materials.size());
 
-		std::unordered_map<AssetAssemblyBucketKey, std::size_t, AssetAssemblyBucketKeyHash> bucketIndexByKey;
-		std::vector<BuildBucket> buildBuckets;
-		buildBuckets.reserve(buckets.size());
-		for (const AssetAssemblyBucketInfo& bucket : buckets) {
-			bucketIndexByKey.emplace(bucket.key, buildBuckets.size());
-			buildBuckets.push_back(BuildBucket{ .info = &bucket });
-		}
-
-		auto addResultInstance = [&](BuildBucket& bucket, const MeshPreprocessResult& result, const GfMatrix4d& transform, std::string_view bindJoint) -> bool {
-			if (!result.transientArtifacts) {
-				return fail("missing retained CLod artifacts for '" + result.sourcePrimPath + "'");
-			}
-			uint32_t partIndex = 0u;
-			const auto existing = bucket.partByResult.find(&result);
-			if (existing != bucket.partByResult.end()) {
-				partIndex = existing->second;
-			}
-			else {
-				partIndex = static_cast<uint32_t>(bucket.parts.size());
-				bucket.parts.push_back(result.transientArtifacts.get());
-				bucket.partByResult.emplace(&result, partIndex);
-			}
-			bucket.instances.push_back(org::clod::ClusterLODAssemblyInstanceSpec{
-				.partIndex = partIndex,
-				.rootNode = 0u,
-				.transform = USDGeometryExtractor::AssemblyTransformFromUsdMatrix(transform, stageContext.metersPerUnit),
-				.flags = 0u,
-			});
-			bucket.instanceTransforms.push_back(transform);
-			bucket.instanceBindJoints.emplace_back(bindJoint);
-			return true;
+		// The materials of a mesh that one assembly draws are one part, with a slot for each.
+		struct MeshPart
+		{
+			std::size_t build = 0;
+			std::uint32_t firstSlot = 0;
+			std::vector<const MeshPreprocessResult*> materials;
+			std::vector<std::optional<org::clod::ClusterLODPrebuiltData>> entries; // the part's, or one for each material
+			std::string reason;
 		};
-
-		auto addMeshInstances = [&](const UsdGeomMesh& mesh, const GfMatrix4d& transform, std::string_view bindJoint) -> bool {
-			std::string ignoredReason;
-			UsdSkelCache localSkelCache;
-			std::unordered_map<AssetAssemblyBucketKey, std::shared_ptr<Skeleton>, AssetAssemblyBucketKeyHash> ignoredSkeletons;
-			const auto recordIt = loadingCache.preprocessedMeshCache.find(mesh.GetPrim().GetPath().GetString());
+		std::vector<MeshPart> parts;
+		std::unordered_map<std::string, std::vector<std::size_t>> partsByMesh;
+		const auto instancesOfStage = USDGeometryExtractor::EnumerateAssemblyMeshInstances(stage, geomTimeCode);
+		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance : instancesOfStage) {
+			const std::string meshPath = meshInstance.mesh.GetPrim().GetPath().GetString();
+			if (!assemblies.meshes.contains(meshPath)) continue;
+			const auto [meshParts, added] = partsByMesh.try_emplace(meshPath);
+			if (!added) continue;
+			const auto recordIt = loadingCache.preprocessedMeshCache.find(meshPath);
 			if (recordIt == loadingCache.preprocessedMeshCache.end()) {
-				const std::string meshPath = mesh.GetPrim().GetPath().GetString();
 				if (const auto skipped = loadingCache.skippedPreprocessedMeshReasons.find(meshPath);
 					skipped != loadingCache.skippedPreprocessedMeshReasons.end()) {
-					spdlog::debug(
-						"USD whole-asset CLod assembly omitting intentionally skipped mesh '{}': {}.",
-						meshPath,
-						skipped->second);
-					return true;
+					spdlog::debug("USD whole-asset CLod assembly omitting intentionally skipped mesh '{}': {}.", meshPath, skipped->second);
+					continue;
 				}
 				return fail("unexpectedly missing preprocessed mesh '" + meshPath + "'");
 			}
-			for (const PreprocessedMeshSubset& subset : recordIt->second.subsets) {
-				auto key = ClassifyAssetAssemblyMesh(mesh, subset.material, localSkelCache, stage, UsdGeomGetStageMetersPerUnit(stage), ignoredSkeletons, &ignoredReason);
-				if (!key) {
-					if (ignoredReason.empty()) return true;
-					return fail("mesh '" + mesh.GetPrim().GetPath().GetString() + "' is not assembly-compatible: " + ignoredReason);
-				}
-				const auto bucketIt = bucketIndexByKey.find(*key);
-				if (bucketIt == bucketIndexByKey.end()) {
-					continue;
-				}
-				BuildBucket& bucket = buildBuckets[bucketIt->second];
-				bucket.forceDoubleSided =
-					bucket.forceDoubleSided ||
-					recordIt->second.authoredDoubleSided ||
-					subset.inferredDoubleSided ||
-					subset.result.forceDoubleSidedPreview;
-				if (bucket.representativeUvSets.empty()) {
-					bucket.representativeUvSets = subset.result.ingest.GetAttributeSets();
-				}
-				if (bucket.staticTextureOverrideSourceName.empty()) {
-					bucket.staticTextureOverrideSourceName = subset.staticTextureOverrideSourceName.empty()
-						? mesh.GetPrim().GetName().GetString()
-						: subset.staticTextureOverrideSourceName;
-				}
-				if (!addResultInstance(bucket, subset.result, transform, bindJoint)) {
-					return false;
-				}
+			const PreprocessedMeshRecord& record = recordIt->second;
+			std::vector<std::string> paths;
+			for (const PreprocessedMeshSubset& subset : record.subsets) {
+				const std::string& path = paths.emplace_back(AssetAssemblyMaterialDomainPath(subset.material));
+				const auto material = assemblies.materialByPath.find(path);
+				if (material == assemblies.materialByPath.end()) return fail("mesh '" + meshPath + "' has the unexpected material '" + path + "'");
+				MaterialGeometry& geometry = materialGeometry[material->second];
+				if (geometry.uvSets == nullptr || geometry.uvSets->empty()) geometry.uvSets = &subset.result.ingest.GetAttributeSets();
+				geometry.forceDoubleSided = geometry.forceDoubleSided || record.authoredDoubleSided || subset.inferredDoubleSided || subset.result.forceDoubleSidedPreview;
 			}
-			return true;
-		};
+			for (std::size_t b = 0; b < builds.size(); ++b) {
+				const std::vector<std::string> drawn = AssetAssemblyMaterialPaths(assemblies, paths, builds[b].info->blended);
+				if (drawn.empty()) continue;
+				const auto slots = builds[b].info->slotsByMaterials.find(drawn);
+				if (slots == builds[b].info->slotsByMaterials.end()) return fail("the materials of mesh '" + meshPath + "' changed since discovery");
+				MeshPart part{ .build = b, .firstSlot = slots->second };
+				for (std::size_t i = 0; i < paths.size(); ++i) {
+					if (AssetAssemblyMaterialIsBlended(assemblies, paths[i]) == builds[b].info->blended) part.materials.push_back(&record.subsets[i].result);
+				}
+				meshParts->second.push_back(parts.size());
+				parts.push_back(std::move(part));
+			}
+		}
 
-		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance :
-			USDGeometryExtractor::EnumerateAssemblyMeshInstances(stage, geomTimeCode)) {
-			const GfMatrix4d correctedTransform =
-				meshInstance.localToStage * GfMatrix4d(stageContext.upRot, GfVec3d(0.0));
-			if (!addMeshInstances(meshInstance.mesh, correctedTransform, meshInstance.assemblyBindJoint)) {
-				return fail(outFailureReason && !outFailureReason->empty()
-					? *outFailureReason
-					: "failed to add an enumerated mesh instance");
+		TaskSchedulerManager::GetInstance().ParallelFor("USDLoader::AssetAssembly::Parts", parts.size(), [&](std::size_t index) {
+			MeshPart& part = parts[index];
+			if (part.materials.size() == 1u && part.materials[0]->HasPartEntry()) {
+				part.entries.push_back(part.materials[0]->prebuiltData);
+				return;
+			}
+			if (auto entry = USDGeometryExtractor::LoadOrBuildPart(part.materials, part.reason)) {
+				part.entries.push_back(std::move(entry));
+				return;
+			}
+			if (part.materials.size() == 1u) return;
+			spdlog::warn("USD CLod assembly: the {} materials of '{}' are parts of their own: {}", part.materials.size(), part.materials[0]->sourcePrimPath, part.reason);
+			for (const MeshPreprocessResult* const& material : part.materials) {
+				part.entries.push_back(USDGeometryExtractor::LoadOrBuildPart(std::span(&material, 1u), part.reason));
+			}
+		});
+		for (const MeshPart& part : parts) {
+			const bool complete = !part.entries.empty() && std::ranges::all_of(part.entries, [](const auto& entry) { return entry && entry->cacheSource.contentHash != 0u; });
+			if (!complete) return fail("no CLod cache entry for '" + part.materials[0]->sourcePrimPath + "': " + part.reason);
+		}
+
+		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance : instancesOfStage) {
+			const std::string meshPath = meshInstance.mesh.GetPrim().GetPath().GetString();
+			const auto meshParts = partsByMesh.find(meshPath);
+			if (meshParts == partsByMesh.end()) continue;
+			const GfMatrix4d transform = meshInstance.localToStage * GfMatrix4d(stageContext.upRot, GfVec3d(0.0));
+			for (const std::size_t index : meshParts->second) {
+				const MeshPart& part = parts[index];
+				BuildAssembly& build = builds[part.build];
+				for (std::size_t i = 0; i < part.entries.size(); ++i) {
+					build.instances.push_back({
+						.partIndex = USDGeometryExtractor::AddAssemblyPart(build.parts, *part.entries[i]),
+						.transform = USDGeometryExtractor::AssemblyTransformFromUsdMatrix(transform, stageContext.metersPerUnit),
+						.materialBase = part.firstSlot + static_cast<std::uint32_t>(i),
+					});
+					build.placements.push_back({ &assemblies.meshes.at(meshPath), transform, meshInstance.assemblyBindJoint });
+				}
 			}
 		}
 
@@ -1230,77 +1017,53 @@ namespace USDLoader {
 
 		struct SkeletonAppendWorkItem
 		{
-			BuildBucket* bucket = nullptr;
-			std::size_t instanceIndex = 0;
-			std::size_t jointCount = 0;
-			std::string skeletonPath;
+			org::clod::ClusterLODAssemblyInstanceSpec* instance = nullptr;
+			const Placement* placement = nullptr;
+			std::shared_ptr<Skeleton> skeleton;
+			const PayloadSkeletonBuildMetadata* metadata = nullptr;
+			std::size_t order = 0;
 		};
 
 		std::vector<SkeletonAppendWorkItem> skeletonAppendWork;
-		for (BuildBucket& bucket : buildBuckets) {
-			if (bucket.info == nullptr || !bucket.info->key.skinned || !bucket.info->skeleton) {
-				continue;
-			}
-			const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(bucket.info->skeleton.get());
-			if (metadataIt == loadingCache.payloadSkeletonMetadata.end()) {
-				continue;
-			}
-			const PayloadSkeletonBuildMetadata& metadata = metadataIt->second;
-			const std::size_t instanceCount = std::min(bucket.instances.size(), bucket.instanceTransforms.size());
-			for (std::size_t instanceIndex = 0; instanceIndex < instanceCount; ++instanceIndex) {
-				skeletonAppendWork.push_back(SkeletonAppendWorkItem{
-					.bucket = &bucket,
-					.instanceIndex = instanceIndex,
-					.jointCount = metadata.boneNames.size(),
-					.skeletonPath = metadata.skeletonPath,
-				});
+		for (BuildAssembly& build : builds) {
+			for (std::size_t i = 0; i < build.instances.size(); ++i) {
+				const Placement& placement = build.placements[i];
+				if (!placement.mesh->skinned) continue;
+				const auto skeleton = assemblies.skeletons.find(placement.mesh->skinDomain);
+				if (skeleton == assemblies.skeletons.end()) continue;
+				const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(skeleton->second.get());
+				if (metadataIt == loadingCache.payloadSkeletonMetadata.end()) continue;
+				skeletonAppendWork.push_back({ &build.instances[i], &placement, skeleton->second, &metadataIt->second, skeletonAppendWork.size() });
 			}
 		}
-		std::sort(skeletonAppendWork.begin(), skeletonAppendWork.end(), [](const SkeletonAppendWorkItem& lhs, const SkeletonAppendWorkItem& rhs) {
-			if (lhs.jointCount != rhs.jointCount) {
-				return lhs.jointCount > rhs.jointCount;
-			}
-			if (lhs.skeletonPath != rhs.skeletonPath) {
-				return lhs.skeletonPath < rhs.skeletonPath;
-			}
-			return lhs.instanceIndex < rhs.instanceIndex;
+		std::ranges::sort(skeletonAppendWork, [](const SkeletonAppendWorkItem& lhs, const SkeletonAppendWorkItem& rhs) {
+			const std::size_t left = lhs.metadata->boneNames.size(), right = rhs.metadata->boneNames.size();
+			if (left != right) return left > right;
+			if (lhs.metadata->skeletonPath != rhs.metadata->skeletonPath) return lhs.metadata->skeletonPath < rhs.metadata->skeletonPath;
+			return lhs.order < rhs.order;
 		});
 		const bool windDriven = std::ranges::any_of(skeletonAppendWork, [](const SkeletonAppendWorkItem& workItem) {
-			return std::ranges::any_of(
-				loadingCache.payloadSkeletonMetadata.at(workItem.bucket->info->skeleton.get()).windSimulationGroupIndices,
-				[](uint32_t group) { return group != 0xFFFFFFFFu; });
+			return std::ranges::any_of(workItem.metadata->windSimulationGroupIndices, [](uint32_t group) { return group != 0xFFFFFFFFu; });
 		});
 		std::unordered_set<std::string> animationsRead;
 		for (const SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
-			if (windDriven || !animationsRead.insert(workItem.skeletonPath).second) {
-				continue;
-			}
-			if (auto animation = ReadSkeletonAnimation(UsdSkelSkeleton(stage->GetPrimAtPath(SdfPath(workItem.skeletonPath))), stage)) {
-				animationBySkeleton.emplace(workItem.skeletonPath, std::move(*animation));
+			const std::string& path = workItem.metadata->skeletonPath;
+			if (windDriven || !animationsRead.insert(path).second) continue;
+			if (auto animation = ReadSkeletonAnimation(UsdSkelSkeleton(stage->GetPrimAtPath(SdfPath(path))), stage)) {
+				animationBySkeleton.emplace(path, std::move(*animation));
 			}
 		}
-		for (SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
-			if (workItem.bucket == nullptr || workItem.instanceIndex >= workItem.bucket->instances.size() ||
-				workItem.instanceIndex >= workItem.bucket->instanceTransforms.size()) {
-				continue;
-			}
-			workItem.bucket->instances[workItem.instanceIndex].boneRemapIndices =
-				appendOrReuseSkeletonInstance(
-					workItem.bucket->info->skeleton,
-					skeletonInstanceTransform(
-						loadingCache.payloadSkeletonMetadata.at(workItem.bucket->info->skeleton.get()),
-						workItem.bucket->instanceTransforms[workItem.instanceIndex]),
-					workItem.instanceIndex < workItem.bucket->instanceBindJoints.size()
-						? std::string_view(workItem.bucket->instanceBindJoints[workItem.instanceIndex])
-						: std::string_view{});
+		for (const SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
+			workItem.instance->boneRemapIndices = appendOrReuseSkeletonInstance(
+				workItem.skeleton, skeletonInstanceTransform(*workItem.metadata, workItem.placement->transform), workItem.placement->bindJoint);
 		}
 
 		if (!expandedAssemblySkeleton.Empty()) {
 			spdlog::info(
-				"USD CLod assembly expanded skeleton: joints={} uniqueInstances={} buckets={} appendJobs={}",
+				"USD CLod assembly expanded skeleton: joints={} uniqueInstances={} assemblies={} appendJobs={}",
 				expandedAssemblySkeleton.jointNames.size(),
 				remapByInstanceKey.size(),
-				buildBuckets.size(),
+				builds.size(),
 				skeletonAppendWork.size());
 			LogAssemblySkeletonTopologyDiagnostics(expandedAssemblySkeleton, "build");
 		}
@@ -1315,67 +1078,40 @@ namespace USDLoader {
 			expandedSkeletonArtifact = *savedArtifact;
 		}
 
-		for (BuildBucket& bucket : buildBuckets) {
-			if (bucket.parts.empty() || bucket.instances.empty()) {
-				spdlog::warn(
-					"USD whole-asset CLod assembly bucket produced no instances: skinned={}, domain={}.",
-					bucket.info && bucket.info->key.skinned,
-					bucket.info ? std::to_string(bucket.info->key.skinDomain) : std::string("<none>"));
-				return fail("material bucket produced no parts or instances");
-			}
+		std::vector<std::shared_ptr<Material>> materials;
+		for (std::size_t i = 0; i < assemblies.materials.size(); ++i) {
+			const AssetAssemblyMaterial& material = assemblies.materials[i];
+			const MaterialGeometry& geometry = materialGeometry[i];
+			const bool hasUvSets = geometry.uvSets != nullptr && !geometry.uvSets->empty();
+			materials.push_back(ResolveMaterialForMesh(material.material, hasUvSets ? *geometry.uvSets : BuildMaterialUvSetDescriptors(material.material),
+				material.forceDoubleSided || geometry.forceDoubleSided, material.firstMesh.GetPrim(), nullptr, material.staticTextureOverrideSourceName));
+		}
+
+		for (BuildAssembly& build : builds) {
+			if (build.instances.empty()) return fail("an assembly has no placements");
 			try {
 				org::clod::ClusterLODMergeStats stats;
 				org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
 				settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
-				org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts = org::clod::BuildClusterLODAssembly(bucket.parts, bucket.instances, settings, &stats);
-				spdlog::info("USD CLod assembly: {} placements of {} parts, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes; root {} triangles, error {}",
-					bucket.instances.size(), bucket.parts.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.rootTriangles, stats.rootError);
-
-				if (bucket.info != nullptr && bucket.info->key.skinned && !expandedSkeletonArtifact.Empty()) {
-					assemblyArtifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
+				settings.materialSlotCount = static_cast<std::uint32_t>(build.info->palette.size());
+				org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(build.parts, build.instances, settings, &stats);
+				spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes; root {} triangles, error {}",
+					build.instances.size(), build.parts.size(), build.info->palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.rootTriangles, stats.rootError);
+				if (std::ranges::any_of(build.placements, [](const Placement& placement) { return placement.mesh->skinned; })) {
+					artifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
 				}
 
-				auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, *bucket.info);
-				if (!identity) {
-					return fail("could not derive the material-bucket cache identity");
+				const auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, *build.info);
+				if (!identity) return fail("could not derive the assembly's cache identity");
+				if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(*identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload())) {
+					return fail("assembly cache save failed");
 				}
-				org::clod::ClusterLODPrebuiltData savedPrebuiltData;
-				if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(
-					*identity,
-					assemblyArtifacts.prebuiltData,
-					assemblyArtifacts.cacheBuildData.AsPayload(),
-					&savedPrebuiltData)) {
-					return fail("material-bucket cache save failed");
-				}
-				auto prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
-				if (!prebuiltData) {
-					return fail("material-bucket cache could not be reopened after save");
-				}
-
-				std::shared_ptr<Material> material = Material::GetDefaultMaterial();
-				if (bucket.info && bucket.info->material) {
-					ProcessMaterial(
-						bucket.info->material,
-						stage,
-						options,
-						stageContext.isUSDZ,
-						stageContext.directory,
-						importSettings.loadMaterialTextures);
-					const std::vector<MeshUvSetData> materialUvSets = bucket.representativeUvSets.empty()
-						? BuildMaterialUvSetDescriptors(bucket.info->material)
-						: bucket.representativeUvSets;
-					material = ResolveMaterialForMesh(
-						bucket.info->material,
-						materialUvSets,
-						bucket.forceDoubleSided || bucket.info->forceDoubleSided,
-						bucket.info->firstMesh.GetPrim(),
-						nullptr,
-						bucket.staticTextureOverrideSourceName.empty()
-							? bucket.info->staticTextureOverrideSourceName
-							: bucket.staticTextureOverrideSourceName);
-				}
-				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuiltData), material);
-				if (!mesh) return fail("published material-bucket cache could not create a mesh");
+				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
+				if (!prebuilt) return fail("the assembly's cache entry could not be reopened after save");
+				std::vector<std::shared_ptr<Material>> palette;
+				for (const std::uint32_t material : build.info->palette) palette.push_back(materials[material]);
+				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
+				if (!mesh) return fail("the assembly's cache entry could not create a mesh");
 				meshes.push_back(std::move(mesh));
 			}
 			catch (const std::exception& e) {

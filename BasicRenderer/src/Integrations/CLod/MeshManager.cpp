@@ -500,13 +500,14 @@ bool MeshManager::IsStaticMeshTemplateReady(uint32_t meshTemplateIndex) {
 }
 
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
-// the root's hierarchy has voxel pages, else the palette slots whose portal part has them. The program table builds those rows'
+// the root's hierarchy has voxel pages, else the palette slots whose portal part has them. An assembly's parts do not name their slots, so each may use any. The program table builds those rows'
 // programs' voxel variants at bind (BrMaterialPrograms.h; docs/material/Materials_Cutover.md stage 5b).
 void MeshManager::NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows) {
 	const auto& asset = request.mesh->GetCLodAsset();
 	const bool rootVoxels = asset && asset->VoxelPageCount() != 0u;
 	if (request.palette.size() <= 1u) {
-		if (rootVoxels) rows.push_back(request.mesh->GetPerMeshCBData().materialDataIndex);
+		const uint32_t row = request.mesh->GetPerMeshCBData().materialDataIndex;
+		if (HasVoxels(*request.mesh, row)) rows.push_back(row);
 		return;
 	}
 	if (!asset) return;
@@ -514,7 +515,14 @@ void MeshManager::NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequ
 	const auto& paletteParts = asset->PaletteParts();
 	for (size_t slot = 0; slot < request.palette.size(); ++slot) {
 		const uint32_t row = MaterialPaletteRecord(request.palette[slot]).materialDataIndex;
-		if (rootVoxels || (slot < paletteParts.size() && paletteParts[slot] < parts.size() && PartHasVoxels(parts[paletteParts[slot]], row))) rows.push_back(row);
+		bool voxels = rootVoxels;
+		if (paletteParts.empty()) {
+			// Each part is asked: one that is not in yet keeps the row until it is.
+			for (const auto& part : parts) voxels = PartHasVoxels(part, row) || voxels;
+		} else if (!voxels) {
+			voxels = slot < paletteParts.size() && paletteParts[slot] < parts.size() && PartHasVoxels(parts[paletteParts[slot]], row);
+		}
+		if (voxels) rows.push_back(row);
 	}
 }
 
@@ -704,18 +712,19 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	}
 	mesh->SetBufferViewUsingBaseMesh(std::move(perMeshInstanceBufferView));
 
-
-	// A renderer's copy shares the scene instance's use, so it draws with the same override row.
-	const auto& materialUse = mesh->GetMaterialUse();
-	const org::BufferView* overridePerMeshView = materialUse ? materialUse->overrideRow.get() : nullptr;
-	uint32_t perMeshIndex = overridePerMeshView
-		? static_cast<uint32_t>(overridePerMeshView->GetOffset() / sizeof(PerMeshCB))
-		: static_cast<uint32_t>(mesh->GetMesh()->GetPerMeshBufferView()->GetOffset() / sizeof(PerMeshCB));
-	mesh->SetPerMeshBufferIndex(perMeshIndex);
+	// A renderer's copy shares the scene instance's use, so it draws with the same records.
+	mesh->UpdateMaterialSlots();
 
 	const auto meshTemplateIndex = static_cast<uint32_t>(mesh->GetPerMeshInstanceBufferOffset() / sizeof(PerMeshInstanceCB));
-	{
-		const uint32_t materialRow = overridePerMeshView
+	const auto& materialUse = mesh->GetMaterialUse();
+	if (materialUse && !materialUse->paletteMaterialRows.empty()) {
+		NoteMeshStreams(meshTemplateIndex, *mesh->GetMesh(), materialUse->paletteMaterialRows);
+	} else {
+		if (mesh->GetMesh()->GetMaterialPalette().size() > 1u && !mesh->HasMaterialOverride()) {
+			spdlog::warn("MeshManager: mesh {} draws its {} material slots with its first material: its instance was registered without a scene's material use.",
+				mesh->GetMesh()->GetGlobalID(), mesh->GetMesh()->GetMaterialPalette().size());
+		}
+		const uint32_t materialRow = materialUse && materialUse->overrideRow
 			? materialUse->materialRow : mesh->GetMesh()->GetPerMeshCBData().materialDataIndex;
 		NoteMeshStreams(meshTemplateIndex, *mesh->GetMesh(), std::span<const uint32_t>(&materialRow, 1u));
 	}
@@ -1092,13 +1101,17 @@ std::shared_ptr<const std::vector<float>> MeshManager::SkinDisplacementBounds() 
 	return m_templateDisplacement.SkinBounds();
 }
 
-void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
+bool MeshManager::HasVoxels(const Mesh& mesh, uint32_t materialRow) {
 	const auto& asset = mesh.GetCLodAsset();
 	bool voxels = asset && asset->VoxelPageCount() != 0u;
 	if (asset && !voxels) {
 		for (const auto& part : asset->ExternalParts()) voxels = PartHasVoxels(part, materialRow) || voxels;
 	}
-	if (voxels) br::render::NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t>(&materialRow, 1u));
+	return voxels;
+}
+
+void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
+	if (HasVoxels(mesh, materialRow)) br::render::NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t>(&materialRow, 1u));
 }
 
 std::unique_ptr<org::BufferView> MeshManager::AllocatePerMeshOverrideBuffer(const PerMeshCB& data) {

@@ -34,6 +34,9 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	const pxr::UsdStageRefPtr& stage,
 	pxr::UsdTimeCode geomTimeCode);
 
+// The place in parts of the name of a part's cache entry, added if it is new. The part has an entry (MeshPreprocessResult::HasPartEntry).
+std::uint32_t AddAssemblyPart(std::vector<org::clod::ClusterLODExternalPart>& parts, const org::clod::ClusterLODPrebuiltData& part);
+
 org::clod::ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
 	const pxr::GfMatrix4d& matrix,
 	double metersPerUnit);
@@ -60,9 +63,12 @@ struct ExtractOptions {
 	bool objectSurfaceUseTriplanarProjection = false;
 	bool objectSurfaceUseTripleTapStochastic = false;
 	std::string objectSurfaceSamplingConfigHash;
-	bool retainClusterLODArtifacts = false;
 	bool skipCachedClusterLODMeshBuilds = false;
-	bool buildWholeAssetAssemblyCaches = false;
+	// A part of an assembly: its cache entry is named by what it is built from (the extracted geometry and the builder's settings), so that
+	// all scenes with the same part share one entry. The scene's path and the material are not in the name. Reads the geometry on a hit too.
+	bool nameByContent = false;
+	// Extract and name the part, but neither look its entry up nor build it: LoadOrBuildPart does, with the mesh's other materials.
+	bool deferClusterLODBuild = false;
 	bool importSkinningAsRigidBindPose = false;
 	bool enableDoubleSidedNameHeuristic = true;
 	// Extract the faces that no materialBind subset of the mesh holds; they keep the mesh's own material. Goes with no subsets.
@@ -104,6 +110,11 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	std::uint32_t tessellationFactor = 1,
 	const ExtractOptions& options = {});
 
+// The cache entry of an assembly's part, loaded or built: one mesh's materials, each extracted with ExtractOptions::nameByContent and
+// deferClusterLODBuild, become its material slots in the order given. A single one is an ordinary mesh. Nothing, and the reason, when it
+// cannot be built or the materials are too much for one mesh.
+std::optional<org::clod::ClusterLODPrebuiltData> LoadOrBuildPart(std::span<const MeshPreprocessResult* const> materials, std::string& outReason);
+
 // Whether a mesh prim is drawn by its computed purpose: default and render are, proxies (stand-ins for viewports) and guides
 // are not. A prim's purpose says nothing about its children, which may state their own.
 bool IsDrawnPurpose(const pxr::UsdPrim& prim);
@@ -142,31 +153,10 @@ StageExtractionResult ExtractAllFromStage(
 	std::uint32_t tessellationFactor = 1,
 	const ExtractOptions& options = {});
 
-// Build and persist the CLod assembly of the supplied submeshes, one material's, over a stage with
-// PointInstancers. The submeshes must retain their transient CLod artifacts. An import finds it through
-// the assembly material manifest, which stores its identity.
-std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
-	const pxr::UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	pxr::UsdTimeCode geomTimeCode,
-	const std::vector<const MeshPreprocessResult*>& preprocessedSubmeshes,
-	const std::string& identitySuffix);
-
 std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAssemblyIdentity(
 	const pxr::UsdStageRefPtr& stage,
 	const std::string& sourceIdentifier,
 	pxr::UsdTimeCode geomTimeCode,
 	const pxr::UsdGeomMesh& identityMesh);
-
-std::string BuildWholeAssetAssemblyBucketIdentitySuffix(
-	bool skinned,
-	std::uint64_t skinDomain,
-	const std::string& materialPath);
-
-void AppendWholeAssetAssemblyBucketIdentity(
-	org::clod::CLodCacheLoader::MeshCacheIdentity& identity,
-	bool skinned,
-	std::uint64_t skinDomain,
-	const std::string& materialPath);
 
 } // namespace USDGeometryExtractor

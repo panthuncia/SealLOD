@@ -24,7 +24,7 @@ bool ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(
 void PreprocessAllMeshes(
     const pxr::UsdStageRefPtr& stage, double metersPerUnit, const std::string& directory,
     bool isUSDZ, const ImportSettings& importSettings, const InMemoryStageOptions& stageOptions,
-    const std::string& sourceIdentifierOverride = {}, bool retainArtifactsForAssetAssembly = false);
+    const std::string& sourceIdentifierOverride = {}, bool assemblyParts = false);
 std::vector<std::shared_ptr<Mesh>> ProcessMesh(
     const pxr::UsdGeomMesh& mesh, const pxr::UsdStageRefPtr& stage, double metersPerUnit,
     pxr::GfRotation upRot, const std::string& directory, bool isUSDZ,
