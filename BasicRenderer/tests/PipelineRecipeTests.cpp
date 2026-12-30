@@ -240,7 +240,8 @@ template<class Exception, class F> bool Rejects(F&& record)
 }
 
 // Compute culling: the culling programs are 1..12 in ComputeCullingPrograms
-// order, the dispatch signature 40.
+// order but for beginReplayLevel (13) and noteUnfinished (14), the dispatch
+// signature 40.
 struct CullingFixture {
     DeclaredFrame declared;
     org::clod::ComputeCullingBindings bindings;
@@ -251,6 +252,7 @@ struct CullingFixture {
         using br::tests::ModulePipelineOf;
         b.programs = org::clod::ComputeCullingPrograms{ModulePipelineOf(Pipeline(1)), ModulePipelineOf(Pipeline(2)), ModulePipelineOf(Pipeline(3)),
             ModulePipelineOf(Pipeline(4)), ModulePipelineOf(Pipeline(5)), ModulePipelineOf(Pipeline(6)),
+            ModulePipelineOf(Pipeline(13)), ModulePipelineOf(Pipeline(14)),
             ModulePipelineOf(Pipeline(7)), ModulePipelineOf(Pipeline(8)), ModulePipelineOf(Pipeline(9)),
             ModulePipelineOf(Pipeline(10)), ModulePipelineOf(Pipeline(11)),
             {} /* skinnedVoxelLeaves: no voxel output */, ModulePipelineOf(Pipeline(12)),
@@ -301,9 +303,9 @@ void TestComputeCullingRecording()
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
         org::clod::ComputeCullingPass::Record(b, frame, context);
-        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 7, 6, 4, 10, 11, 3, 12, 2},
+        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 7, 6, 4, 10, 11, 3, 12, 14, 2},
             "phase-1 culling stages changed order");
-        Require(trace.Handles(Trace::Kind::Layout) == std::vector<uint32_t>{51, 51, 51, 51, 51, 57, 56, 54, 60, 61, 53, 62, 52},
+        Require(trace.Handles(Trace::Kind::Layout) == std::vector<uint32_t>{51, 51, 51, 51, 51, 57, 56, 54, 60, 61, 53, 62, 64, 52},
             "culling programs were bound without their layouts");
 
         const std::vector<org::DeclaredViewToken> counters{b.frontiers.currentNodeCounter, b.frontiers.nextNodeCounter,
@@ -340,7 +342,7 @@ void TestComputeCullingRecording()
 
         // Every stage reading the shared block sees this frame's values and the
         // declared views.
-        for (const uint32_t program : {7u, 6u, 4u, 10u, 11u, 3u, 12u}) {
+        for (const uint32_t program : {7u, 6u, 4u, 10u, 11u, 3u, 12u, 14u}) {
             for (const auto& constants : trace.MiscPushes(program)) {
                 Require(constants[CLOD_WG_DYNAMIC_WIND_BOUNDS_CACHE_GENERATION] == 77u
                     && constants[CLOD_WG_DYNAMIC_WIND_BOUNDS_CACHE_ENTRY_COUNT] == 123u
@@ -390,7 +392,7 @@ void TestComputeCullingRecording()
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
         org::clod::ComputeCullingPass::Record(fixture.bindings, frame, context);
-        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 4, 10, 11, 3, 12, 2},
+        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 13, 10, 14, 3, 11, 3, 12, 2},
             "phase-2 culling stages changed order");
         Require(trace.Of(Trace::Kind::Indirect).size() == 6, "phase-2 culling lost an indirect dispatch");
         for (const auto& constants : trace.MiscPushes(8))
@@ -400,6 +402,41 @@ void TestComputeCullingRecording()
         const auto replay = trace.MiscPushes(5);
         Require(replay.size() == 2 && replay[0][CLOD_PC_REPLAY_SOURCE_INDEX] == 0u && replay[1][CLOD_PC_REPLAY_SOURCE_INDEX] == 1u,
             "occlusion replay seeded its sources out of order");
+    }
+
+    // Phase 2's levels: arguments and nodes, by turns in the two lists. The leaves and clusters of all of them come once.
+    {
+        CullingFixture fixture(false, false);
+        const auto& f = fixture.bindings.frontiers;
+        auto deeper = frame;
+        deeper.traversalDepth = 3u;
+        Trace trace;
+        auto context = fixture.declared.Context(TraceList(trace));
+        org::clod::ComputeCullingPass::Record(fixture.bindings, deeper, context);
+        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 13, 10, 13, 10, 13, 10, 14, 3, 11, 3, 12, 2},
+            "a level of phase 2 is more than its arguments and its nodes");
+        const auto begin = trace.MiscPushes(13);
+        const auto nodes = trace.MiscPushes(10);
+        const auto rest = trace.MiscPushes(14);
+        Require(begin.size() == 3 && nodes.size() == 3 && rest.size() == 1, "phase 2 lost a level");
+        const org::DeclaredViewToken lists[] = {f.currentNodes, f.nextNodes};
+        const org::DeclaredViewToken counters[] = {f.currentNodeCounter, f.nextNodeCounter};
+        for (size_t level = 0; level < 3; ++level) {
+            const auto& in = counters[level % 2];
+            const auto& out = counters[1 - level % 2];
+            Require(begin[level][CLOD_PC_DISPATCH_COUNTER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(in)
+                && begin[level][CLOD_PC_FRONTIER_OUTPUT_COUNT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(out)
+                && nodes[level][CLOD_PC_FRONTIER_INPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(lists[level % 2])
+                && nodes[level][CLOD_PC_FRONTIER_INPUT_COUNT_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(in)
+                && nodes[level][CLOD_PC_FRONTIER_OUTPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(lists[1 - level % 2])
+                && nodes[level][CLOD_PC_FRONTIER_OUTPUT_COUNT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(out)
+                && nodes[level][CLOD_PC_LEAF_OUTPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(f.currentLeaves),
+                "a level of phase 2 does not go on from the one before");
+        }
+        Require(rest[0][CLOD_PC_DISPATCH_COUNTER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(f.nextNodeCounter)
+            && rest[0][CLOD_PC_SECOND_DISPATCH_COUNTER_DESCRIPTOR_INDEX] == 0u, "phase 2 does not count what its last level left");
+        Require(trace.MiscPushes(11).size() == 1
+            && trace.MiscPushes(11)[0][CLOD_PC_FRONTIER_INPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(f.currentLeaves), "phase 2 lost its leaves");
     }
 
     // A frame without a render snapshot records nothing.

@@ -44,6 +44,23 @@ namespace {
 constexpr const char* CLodVisibilityTelemetryDebugSettingName = "clodVisibilityTelemetryDebug";
 constexpr const char* CLodVirtualShadowTelemetryDebugSettingName = "clodVirtualShadowTelemetryDebug";
 
+// scripts/clod_culling_compare.py reads this line. Silent unless the kernels were compiled with CLOD_CULLING_LIST_COUNTERS.
+void LogCLodCullingLists(const char* view, uint64_t frame, const org::clod::CLodWorkGraphTelemetryCounters& decoded)
+{
+    constexpr const char* names[] = { "raster", "raster_hash", "voxels", "voxels_hash", "rays", "rays_hash", "nodes", "levels" };
+    constexpr std::size_t perPhase = std::size(names);
+    constexpr auto base = static_cast<std::size_t>(org::clod::CLodWorkGraphCounterIndex::CullingLists);
+    static_assert(static_cast<std::size_t>(org::clod::CLodWorkGraphCounterIndex::CullingListsLast) + 1u == base + 2u * perPhase);
+    std::string text;
+    bool any = false;
+    for (std::size_t i = 0; i < 2u * perPhase; ++i) {
+        const uint32_t value = decoded.counters[base + i];
+        any = any || value != 0u;
+        text += ' ' + std::string(names[i % perPhase]) + (i < perPhase ? "1=" : "2=") + std::to_string(value);
+    }
+    if (any) spdlog::info("SARP CLOD culling lists: view={} frame={}{}", view, frame, text);
+}
+
 bool ReadTruthyEnvironmentFlag(const char* name)
 {
     char* value = nullptr;
@@ -525,6 +542,17 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         }
     }
 
+    // The rays' own culling view, which a frame with one walk for both does not have.
+    if (const auto rays = org::clod::FindCLodDiagnosticBuffer(org::clod::CLodDiagnosticVariant::RayTracing, CLodDiagnosticBuffer::WorkGraphTelemetry)) {
+        readbackService->RequestReadbackCapture("CLodRayTracing::HierarchicalCullingPass1", rays.get(), org::RangeSpec{},
+            [requestedFrame](br::ReadbackCaptureResult&& result) {
+                org::clod::CLodWorkGraphTelemetryCounters decoded{};
+                if (result.data.size() < sizeof(decoded.counters)) return;
+                std::memcpy(decoded.counters.data(), result.data.data(), sizeof(decoded.counters));
+                LogCLodCullingLists("rays", requestedFrame, decoded);
+            });
+    }
+
     readbackService->RequestReadbackCapture(
         "CLodOpaque::RasterizeClustersPass2",
         telemetryResource.get(),
@@ -543,6 +571,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 
             org::clod::CLodWorkGraphTelemetryCounters decoded{};
             std::memcpy(decoded.counters.data(), result.data.data(), telemetryBytes);
+            LogCLodCullingLists("opaque", requestedFrame, decoded);
             auto counter = [&](org::clod::CLodWorkGraphCounterIndex idx) -> uint32_t {
                 return decoded.counters[static_cast<size_t>(idx)];
             };
