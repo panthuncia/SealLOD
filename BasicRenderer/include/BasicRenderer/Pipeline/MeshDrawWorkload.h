@@ -34,7 +34,7 @@ void ForEachMeshDrawWorkload(const Mesh& mesh, const Material& material, F&& cal
     const bool isClodMesh = mesh.IsCLodMesh();
     const bool alphaBlend = IsAlphaBlendTechnique(technique);
     const bool alphaTest = IsAlphaTestTechnique(technique);
-    const bool clodAlphaBlend = isClodMesh && alphaBlend && !alphaTest;
+    const bool clodAlphaBlend = isClodMesh && technique.DrawsBlended();
     const bool skinned =
         (mesh.GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u;
 

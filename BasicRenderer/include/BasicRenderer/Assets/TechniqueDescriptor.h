@@ -10,6 +10,8 @@ struct TechniqueDescriptor {
 	bool alphaBlend = false; // Blended (OIT): draws in the transparent phases.
 	bool alphaTest = false;  // Masked: alpha-tested in every raster.
 	MaterialRasterFlags rasterFlags = MaterialRasterFlagsNone; // Any difference here requires a separate raster PSO.
+	// CLod draws it in the transparent phase instead of the opaque one. A mesh is in the phases of one material, so a palette holds only one kind.
+	bool DrawsBlended() const noexcept { return alphaBlend && !alphaTest; }
 	// alphaBlend and alphaTest packed (DrawWorkloadKey::BlendBits), for logs.
 	uint32_t BlendBits() const noexcept { return (alphaBlend ? 1u : 0u) | (alphaTest ? 2u : 0u); }
 	struct Hasher {
