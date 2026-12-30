@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -102,3 +103,10 @@ inline constexpr std::array<char, 8> SKELETON_ARTIFACT_MAGIC{
 inline constexpr std::uint32_t SKELETON_ARTIFACT_VALID_FINITE = 1u << 0u;
 inline constexpr std::uint32_t SKELETON_ARTIFACT_VALID_HIERARCHY = 1u << 1u;
 inline constexpr std::uint32_t SKELETON_ARTIFACT_VALID_WIND = 1u << 2u;
+
+namespace SkeletonArtifactCache {
+
+// Reads a stored skeleton from the cache. Null, with the reason in error, when it is missing or damaged.
+std::shared_ptr<const SkeletonArtifactData> Load(const SkeletonArtifactReference& reference, std::string* error = nullptr);
+
+}

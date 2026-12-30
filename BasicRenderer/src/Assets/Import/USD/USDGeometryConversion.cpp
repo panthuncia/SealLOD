@@ -83,6 +83,7 @@
 #include "Assets/Textures/Processing/TextureProcessingManager.h"
 
 #include "BasicRenderer/Assets/USD/USDLoader.h"
+#include "Assets/Import/AlphaCoverage.h"
 #include "Assets/Import/USD/USDImportState.h"
 #include "Assets/Import/USD/USDMaterialConversion.h"
 #include "Assets/Import/USD/USDSkeletonConversion.h"
@@ -594,10 +595,8 @@ namespace USDLoader {
 		return data;
 	}
 
-	USDGeometryExtractor::ExtractOptions BuildGeometryExtractOptions(
-		const UsdGeomMesh& mesh,
-		const UsdShadeMaterial& material,
-		const InMemoryStageOptions& stageOptions)
+	// The material's template with what the material's and the mesh's own metadata say.
+	static MaterialDescription MeshMaterialDescription(const UsdGeomMesh& mesh, const UsdShadeMaterial& material)
 	{
 		MaterialDescription desc{};
 		if (material) {
@@ -611,7 +610,57 @@ namespace USDLoader {
 		if (mesh) {
 			ApplyBrniflyMaterialMetadata(desc, mesh.GetPrim());
 		}
+		return desc;
+	}
 
+	static std::shared_ptr<const br::textures::TextureSource> OpenTexture(const std::string& path, const ImportSettings& importSettings)
+	{
+		if (importSettings.openTexture) return importSettings.openTexture(path);
+		if (const auto file = ResolveTexturePathFromSearchRoots(path)) {
+			return std::make_shared<const br::textures::TextureSource>(br::textures::MakeFileTextureSource(*file));
+		}
+		return nullptr;
+	}
+
+	// The texture whose transparent texels the mesh's voxels leave out. Nothing for a surface that is not alpha tested, nor for one that
+	// does not read its texture at the mesh's coordinates.
+	static std::optional<CutOutTexture> FindCutOutTexture(
+		const UsdGeomMesh& mesh,
+		const UsdShadeMaterial& material,
+		const USDGeometryExtractor::ExtractOptions& extractOptions,
+		const ImportSettings& importSettings)
+	{
+		if (extractOptions.objectSurfaceUseTriplanarProjection || extractOptions.objectSurfaceUseTripleTapStochastic ||
+			extractOptions.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
+			return std::nullopt;
+		}
+		const MaterialDescription desc = MeshMaterialDescription(mesh, material);
+		CutOutTexture cutOut;
+		cutOut.reference = AlphaCoverageReference(desc.blendState == BlendState::BLEND_STATE_MASK, desc.alphaCutoff,
+			desc.diffuseColor.w * desc.opacity.factor.Get());
+		if (cutOut.reference == 0u || desc.baseColor.sourcePath.empty()) {
+			return std::nullopt;
+		}
+		cutOut.texture = OpenTexture(desc.baseColor.sourcePath, importSettings);
+		if (!cutOut.texture) {
+			spdlog::warn("Voxels of mesh '{}' keep the transparent texels of '{}': the texture is not found",
+				mesh.GetPrim().GetPath().GetString(), desc.baseColor.sourcePath);
+			return std::nullopt;
+		}
+		cutOut.textureClampMode = MaterialTextureClampMode(desc);
+		if (const auto shader = ReadBrniflySkyrimShader(mesh.GetPrim())) {
+			cutOut.uvScale = { static_cast<float>(shader->lighting.uvScale[0]), static_cast<float>(shader->lighting.uvScale[1]) };
+			cutOut.uvOffset = { static_cast<float>(shader->lighting.uvOffset[0]), static_cast<float>(shader->lighting.uvOffset[1]) };
+		}
+		return cutOut;
+	}
+
+	USDGeometryExtractor::ExtractOptions BuildGeometryExtractOptions(
+		const UsdGeomMesh& mesh,
+		const UsdShadeMaterial& material,
+		const InMemoryStageOptions& stageOptions)
+	{
+		const MaterialDescription desc = MeshMaterialDescription(mesh, material);
 		USDGeometryExtractor::ExtractOptions options{};
 		options.brniflyVertexAlpha = desc.brniflyVertexAlpha;
 		options.brniflyZBufferWrite = desc.brniflyZBufferWrite;
@@ -1668,6 +1717,7 @@ namespace USDLoader {
 						.skelJointOrderRaw = skelJointOrderRaw,
 						.skelJointOrderMapped = skelJointOrderMapped,
 						.extractOptions = extractOptions,
+						.cutOut = stageOptions.voxelsFollowAlphaTest ? FindCutOutTexture(mesh, mat, extractOptions, importSettings) : std::nullopt,
 						.authoredDoubleSided = authoredDoubleSided,
 						.inferredDoubleSided = inferredDoubleSided
 						});
@@ -1713,6 +1763,7 @@ namespace USDLoader {
 							.skelJointOrderRaw = skelJointOrderRaw,
 							.skelJointOrderMapped = skelJointOrderMapped,
 							.extractOptions = extractOptions,
+							.cutOut = stageOptions.voxelsFollowAlphaTest ? FindCutOutTexture(mesh, mat, extractOptions, importSettings) : std::nullopt,
 							.authoredDoubleSided = authoredDoubleSided,
 							.inferredDoubleSided = inferredDoubleSided
 							});
@@ -1749,8 +1800,16 @@ namespace USDLoader {
 		std::vector<std::optional<MeshPreprocessResult>> preprocessed(workItems.size());
 		TaskSchedulerManager::GetInstance().ParallelFor("USDLoader::PreprocessMeshes", workItems.size(), [&](size_t workIndex) {
 			ZoneScopedN("USDLoader::PreprocessAllMeshes::ExtractSubMesh");
-			const MeshPreprocessWorkItem& workItem = workItems[workIndex];
+			MeshPreprocessWorkItem& workItem = workItems[workIndex];
 			ZoneText(workItem.meshPath.data(), workItem.meshPath.size());
+			if (workItem.cutOut) {
+				workItem.extractOptions.alphaCoverage = std::make_shared<const br::import::AlphaCoverage>(br::import::AlphaCoverage{
+					.mask = br::import::LoadAlphaCoverageMask(*workItem.cutOut->texture, workItem.cutOut->reference),
+					.uvScale = workItem.cutOut->uvScale,
+					.uvOffset = workItem.cutOut->uvOffset,
+					.textureClampMode = workItem.cutOut->textureClampMode,
+				});
+			}
 			preprocessed[workIndex] = USDGeometryExtractor::ExtractSubMeshGroup(
 				workItem.mesh,
 				workItem.subsets,

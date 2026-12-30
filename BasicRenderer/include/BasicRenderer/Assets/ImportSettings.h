@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace br::import { struct ImportProfile; }
+namespace br::textures { struct TextureSource; }
 
 namespace USDLoader {
 
@@ -25,6 +26,10 @@ struct ImportSettings {
 	// path must name a materialized filesystem file for the duration of the
 	// import. Loose-file and ordinary USD resolution remain the first choice.
 	std::function<std::optional<std::string>(std::string_view)> resolveResourcePath;
+	// Opens a texture that the import reads itself (an alpha tested material's, for its voxels) where the host keeps it, by the path the
+	// material names; null when it has none. Unset: the search roots, then resolveResourcePath. NIF only, for now. Every process that
+	// shares the cache must open the same texture for the same path, as the name of a mesh's entry states what was read.
+	std::function<std::shared_ptr<const br::textures::TextureSource>(std::string_view)> openTexture;
 	// Offline-only. Allows construction of the temporary geometry/material
 	// recipe used to publish Reyes height-atlas variants.
 	bool prepareObjectReyesAtlasRecipes = false;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <cstdint>
 #include <string>
@@ -16,6 +17,8 @@
 
 #include <BasicRenderer/Assets/Import/MeshPreprocessData.h>
 #include "BasicRenderer/Assets/MaterialDescription.h"
+
+namespace br::import { struct AlphaCoverage; }
 
 namespace USDGeometryExtractor {
 
@@ -73,6 +76,9 @@ struct ExtractOptions {
 	bool enableDoubleSidedNameHeuristic = true;
 	// Extract the faces that no materialBind subset of the mesh holds; they keep the mesh's own material. Goes with no subsets.
 	bool unassignedFacesOnly = false;
+	// Of an alpha tested material: which texels are drawn (Assets/Import/AlphaCoverage.h). Voxels are made from those alone, and the
+	// entry's name states them. Null: every texel is drawn.
+	std::shared_ptr<const br::import::AlphaCoverage> alphaCoverage;
 };
 
 void ResetBenchmarkStats();

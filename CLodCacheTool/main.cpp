@@ -51,11 +51,13 @@
 #include <BasicRenderer/StaticImport/ImportedAssetLibrary.h>
 #include <BasicRenderer/Assets/Import/USDMaterialCache.h>
 #include <BasicRenderer/Assets/Import/BRNiflyClient.h>
+#include <BasicRenderer/Assets/Import/NifLoader.h>
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/Import/ImportProfile.h>
 #include <BasicRenderer/Assets/DefaultCLodSettings.h>
 
+#include "BoneMergeStudy.h"
 #include "GltfSceneBuild.h"
 
 #include <pxr/usd/sdf/layer.h>
@@ -1240,7 +1242,22 @@ static bool WriteBuildManifest(const fs::path& manifestPath, const std::vector<M
     return !renameError;
 }
 
+// --bone-merge-study=<assembly.clodmeta>: runs that and nothing else.
+static fs::path g_boneMergeStudy;
+static BoneMergeStudyOptions g_boneMergeStudyOptions;
+
+// --game-data=<folder>: NIF files below its "meshes" are imported as the game host imports them (NifLoader), textures looked up in it.
+static fs::path g_gameData;
+
 static bool TryConsumeOption(const std::string& arg) {
+    if (constexpr std::string_view data = "--game-data="; arg.starts_with(data)) { g_gameData = arg.substr(data.size()); return true; }
+    constexpr std::string_view study = "--bone-merge-study=", studyShare = "--bone-merge-share=", studyAngle = "--bone-merge-angle=", studyLimit = "--bone-merge-limit=", studyNodes = "--bone-merge-nodes=";
+    if (arg.starts_with(study)) { g_boneMergeStudy = arg.substr(study.size()); return true; }
+    if (arg.starts_with(studyShare)) { g_boneMergeStudyOptions.jointErrorShare = std::stof(arg.substr(studyShare.size())); return true; }
+    if (arg.starts_with(studyAngle)) { g_boneMergeStudyOptions.unboundedAngle = std::stof(arg.substr(studyAngle.size())); return true; }
+    if (arg.starts_with(studyLimit)) { g_boneMergeStudyOptions.nodeBoneLimit = static_cast<unsigned>(std::stoul(arg.substr(studyLimit.size()))); return true; }
+    if (constexpr std::string_view entry = "--bone-merge-entry="; arg.starts_with(entry)) { g_boneMergeStudyOptions.entryErrorRadiusFraction = std::stof(arg.substr(entry.size())); return true; }
+    if (arg.starts_with(studyNodes)) { g_boneMergeStudyOptions.nodes = arg.substr(studyNodes.size()); return true; }
     if (arg == "--debug") {
         spdlog::set_level(spdlog::level::debug);
         spdlog::flush_on(spdlog::level::debug);
@@ -1472,6 +1489,16 @@ static bool ProcessFile(const fs::path& path) {
         }
         case AssetFormat::Nif: {
             ZoneScopedN("CLodCacheTool::ProcessFile::NIF");
+            if (!g_gameData.empty()) {
+                br::import::ImportSettings settings{};
+                settings.loadMaterialTextures = false;
+                settings.additionalTextureSearchRoots.push_back(g_gameData.string());
+                const auto result = NifLoader::PreprocessNifWithCacheKey(pathStr, fs::path(canonical).lexically_relative(fs::weakly_canonical(g_gameData)).string(), settings);
+                spdlog::info("  NIF result: submeshes={} payload='{}' source='{}'", result.submeshes, result.assetCachePath.string(), result.sourceIdentifier);
+                if (!result.success) spdlog::error("  NIF import failed: {}", result.failureReason);
+                if (!result.success) return false;
+                break;
+            }
             spdlog::info("  Converting NIF through BRNifly...");
             std::string errorMessage;
             std::optional<BRNiflyClient::UsdAssetPackage> package;
@@ -1672,6 +1699,12 @@ int main(int argc, char* argv[]) {
         } else {
             files.push_back(p);
         }
+        }
+
+        if (!g_boneMergeStudy.empty() && inputsValid) {
+            const int result = RunBoneMergeStudy(g_boneMergeStudy, g_boneMergeStudyOptions);
+            scheduler.Cleanup();
+            return result;
         }
 
         if (!g_assetOverridesConfig.empty()) {
