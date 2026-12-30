@@ -12,7 +12,16 @@ target_include_directories(Regression_life_StaticImportShutdownWaitsForBuilds PR
     $<TARGET_PROPERTY:BasicRenderer,INCLUDE_DIRECTORIES>)
 
 add_test(NAME Regression_life_1_StaticImportShutdownWaitsForBuilds COMMAND Regression_life_StaticImportShutdownWaitsForBuilds)
-set(_regression_life_tests Regression_life_1_StaticImportShutdownWaitsForBuilds)
+
+add_executable(Regression_life_StaticRootsAreLetGo "${_regression_life_dir}/life_StaticRootsAreLetGo.cpp")
+target_link_libraries(Regression_life_StaticRootsAreLetGo PRIVATE BasicRenderer)
+target_compile_features(Regression_life_StaticRootsAreLetGo PRIVATE cxx_std_23)
+target_compile_definitions(Regression_life_StaticRootsAreLetGo PRIVATE NOMINMAX)
+target_include_directories(Regression_life_StaticRootsAreLetGo PRIVATE "${BR_REGRESSION_ROOT}/BasicRenderer/src"
+    $<TARGET_PROPERTY:BasicRenderer,INCLUDE_DIRECTORIES>)
+add_test(NAME Regression_life_2_StaticRootsAreLetGo COMMAND Regression_life_StaticRootsAreLetGo)
+
+set(_regression_life_tests Regression_life_1_StaticImportShutdownWaitsForBuilds Regression_life_2_StaticRootsAreLetGo)
 set_tests_properties(${_regression_life_tests} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 if(WIN32)
     set_tests_properties(${_regression_life_tests} PROPERTIES
