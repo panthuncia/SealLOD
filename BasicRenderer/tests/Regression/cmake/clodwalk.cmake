@@ -44,7 +44,7 @@ foreach(_fault RANGE 1 ${_regression_clodwalk_fault_count})
     _regression_clodwalk_variant(fault_${_fault} both_voxels ${_fault} CLOD_WG_ENABLE_VOXEL_OUTPUT=1 CLOD_UNIFIED_RT=1)
 endforeach()
 
-foreach(_property agree faults)
+foreach(_property agree faults settles)
     add_test(NAME Regression_clodwalk_${_property} COMMAND Regression_clodwalk_combined ${_property})
     set_tests_properties(Regression_clodwalk_${_property} PROPERTIES TIMEOUT 60)
 endforeach()

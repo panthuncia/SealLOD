@@ -124,12 +124,26 @@ The pinned pages of the whole Skyrim cache, put through the real pool in a test 
 
 | | Pages | Slabs of 4 |
 |---|---|---|
-| Powers of two | 1,536.1 | 1,560 |
+| Powers of two (no longer in the test) | 1,536.1 | 1,560 |
 | Half steps | 1,322.1 | 1,372 |
 
-At the saved view 717 are in use, so about 90 less is expected there. A sixteenth of the streaming pages takes 565.8 MiB in slabs of 608 with the old classes, 522.1 in 640 with half steps and large
-slabs only, and 522.1 in **584** with small slabs too. **None of it is measured in the game yet.** `ORGCLOD_PAGE_CLASSES=0` brings the old classes and slabs back for that comparison, `=1` has
-half steps for pinned pages only.
+A sixteenth of the streaming pages takes 565.8 MiB in slabs of 608 with the old classes, 522.1 in 640 with half steps and large slabs only, and 522.1 in **584** with small slabs too.
+
+**Measured in Skyrim** (2026-12-30, saved view, radius 100, one launch each, MiB). "After the moves" is after four jumps and a 20 s orbit:
+
+| | Raster: powers of two | half steps, bases only | **half steps and small slabs** | Path traced: powers of two | bases only | **both** |
+|---|---|---|---|---|---|---|
+| Base pages | 721 | 611 | **612** | 722 | 610 | **611** |
+| Base slabs | 736 | 644 | **644** | 736 | 644 | **644** |
+| All pages in, saved view | 1,336 | 1,221 | **1,161** | 1,441 | 1,332 | **1,254** |
+| Streaming slabs, saved view | 704 | 720 | **624** | 816 | 848 | **720** |
+| Streaming slabs, after the moves | 1,856 | 1,856 | **1,688** | 1,920 | 1,920 | **1,708** |
+
+- Half steps for the bases save 92 of slabs. Small slabs and half steps for streaming pages save 96 more in raster and 128 path traced, and 168 and 212 after the moves.
+- Settling after a jump, what the flight reads and reads again, and the longest wait for a slab (120 to 180 ms) are the same with all three. Raster pass times are the same too: culling 0.92 ms and 0.93, software raster 0.69 and 0.67, all passes 3.72 and 3.69 (powers of two, then both with pages kept as below; one launch each).
+  The path traced pass took 13.3 and 11.9; nothing here explains such a gain, and other programs may have run beside the first, so do not count on it.
+- **Compare slabs, not the device's memory,** between launches. The device held 220 to 380 more in the two runs with small slabs, for other reasons: part-filled allocator blocks after loading in
+  raster (718 instead of 430 with the same 330 in use; the build before had 734), and path traced a frame graph pool of 380 that stayed (`open-defects.md`).
 
 - **One buffer for both kinds of slab.** The unit of the streaming buffers is 4 MiB, and a large slab is a run of four with one heap. A second buffer for small slabs has no place: the limit of
   2,304 MiB takes three of the four buffers that an address can name. So addresses, views, declared resources and shaders are the same as before, and a page read does the same work.
@@ -138,6 +152,23 @@ half steps for pinned pages only.
 - **Cost.** A class is found in a table by the page's size, and a page is taken from its class's first open slab, however many classes there are. A service pass at rest takes 1.0 us
   instead of 0.8 with 2,600 pages, and 2.3 instead of 1.9 with 24,400. A tick of the full pool, with the search for a slab to move, takes 5 us instead of 2 in a test with 704 units instead of 272 (the defaults have 832 and 400).
   The search runs at most once a tick for a class that found none.
+
+### Pages that were asked for and not kept
+
+Until 2026-12-30 the walk asked for some pages without marking them as used once they were in: the finer pages that hide a cluster, the page with the clusters that a portal stands for, and pages of
+nodes that it goes through. Mostly something else kept them. Where culling drew nothing behind such a page, nothing did: it went when idle, was missed, asked for and read again. At the saved
+raster view that were 106 pages, most of them terrain. With the default pool they came back once a minute, 12 MiB. A pool that is too small evicts what is idle after 130 to 500 ms, and read them for ever.
+
+Now whatever a view asks for while it is missing counts as used while it is in. MiB read per second with the camera still, raster:
+
+| Pool limit | 512 | 448 |
+|---|---|---|
+| Powers of two | not measured | 29 |
+| Half steps and small slabs | 46 | 18 |
+| and pages kept | **0** | **0** |
+
+`Regression_clodwalk_settles` checks the rule on random hierarchies, with every page in and each one taken away in turn. The report that a page is used comes 4 to 5 frames (about 60 ms) after the GPU is told
+of it, in the median, so the 130 ms are long enough for most.
 
 ## What meshes that nobody uses take
 

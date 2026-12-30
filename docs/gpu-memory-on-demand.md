@@ -500,7 +500,7 @@ Savings are estimates from the measured use, "raster / path traced", after the m
 | **After stage 7** | | | | | |
 | 11 | **Dropped for now** (2026-12-30). Moving pages out of thin slabs | random moves under a fixed camera: same image | at most 80 / 64 at rest | M | medium |
 | **With stage 8** | | | | | |
-| 12a | **Built, not measured live** (2026-12-30). Page classes in half steps | the pack's own pages through the pool: `pclod_streaming_random pack` | about 90 of pinned pages; streaming up to 144 / 128 with 4 MiB slabs for classes up to 48 KiB | S | low: no format change, the pool rounds, not the file |
+| 12a | **Done** (2026-12-30). Page classes in half steps, and 4 MiB slabs for streaming classes up to 48 KiB | the pack's own pages through the pool: `pclod_streaming_random pack`; and in the game ([clod-memory.md](clod-memory.md), "Page classes") | measured: 92 of pinned slabs; 96 raster and 128 path traced of streaming slabs at the saved view, 168 and 212 after the moves | S | low: no format change, the pool rounds, not the file |
 | 12b | **Dropped for now** (2026-12-30). No pinned pool | | about 11 | M | kept pages would have to move |
 | Later | Shadow atlas as a reserved texture | | the unused part of 512 | M | |
 

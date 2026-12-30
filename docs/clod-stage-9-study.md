@@ -161,12 +161,13 @@ In this order. Steps 1 and 2 are independent of stage 9 and of any cache.
   `CLodStreamingSystem.cpp` (loops and the log), `clod-memory.md`.
 - Tests without a GPU: `pclod_streaming_random` and `clodrt_streaming_tests` with the new classes. New: a page of each size gets the smallest class that holds it, and the last page of a
   192 KiB slab ends inside the slab. Page offsets are multiples of 4 KiB, as addresses need.
-- **Built 2026-12-30**, without the live launch. The pack's base pages take 1,322.1 MiB in slabs of 1,372; before, 1,536.1 in 1,560.
+- **Built 2026-12-30**. The pack's base pages take 1,322.1 MiB in slabs of 1,372; before, 1,536.1 in 1,560. In the game the base went from 736 to 644 MiB of slabs.
 - *Done when* they pass, and the pool filled with the pack's base pages takes 1,322 MiB plus part-filled slabs. Then one live launch: base about 90 MiB smaller, same image.
 
 **Step 2. Small slabs and half steps for streaming pages** (S to M, a few hours).
 - 4 MiB slabs for classes up to 48 KiB, as section 7 of gpu-memory-on-demand.md designed.
-- **Built 2026-12-30**, without the live launch, and without the second buffer that this study first asked for: large slabs are runs of four small ones in the same buffers.
+- **Built 2026-12-30**, without the second buffer that this study first asked for: large slabs are runs of four small ones in the same buffers. In the game, at the saved view, 624 MiB of streaming
+  slabs instead of 720 in raster and 720 instead of 848 path traced: it stays. The numbers are in [clod-memory.md](clod-memory.md), "Page classes".
 - Tests as in step 1, plus a random run in which both kinds of slab run out.
 - *Done when* they pass, and one live launch at the saved view holds fewer slabs than 672 raster and 688 path traced, with no more missed pages. Between 0 and 144 / 128 MiB is possible; if
   it is below 30, undo it.

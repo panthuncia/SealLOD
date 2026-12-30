@@ -45,6 +45,8 @@
 #include <tuple>
 #include <vector>
 
+#include <process.h>
+
 namespace {
 int g_failures = 0;
 
@@ -1273,7 +1275,7 @@ void TestEntryLevels()
 int main()
 {
 	// The merged-mesh cache case writes a cache: keep it out of the real one.
-	const std::filesystem::path cacheRoot = std::filesystem::temp_directory_path() / "sarp_merge_hierarchy_tests";
+	const std::filesystem::path cacheRoot = std::filesystem::temp_directory_path() / ("sarp_merge_hierarchy_tests_" + std::to_string(_getpid())); // another build may run this at the same time
 	std::error_code ec;
 	std::filesystem::remove_all(cacheRoot, ec);
 	_putenv_s("SARP_CACHE_ROOT", cacheRoot.string().c_str());
@@ -1298,6 +1300,7 @@ int main()
 		std::fprintf(stderr, "exception: %s\n", e.what());
 		return 1;
 	}
+	std::filesystem::remove_all(cacheRoot, ec);
 	if (g_failures != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", g_failures);
 		return 1;

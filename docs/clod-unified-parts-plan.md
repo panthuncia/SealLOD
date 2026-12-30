@@ -1513,7 +1513,7 @@ the three together 3% faster. The same view costs 1.4 times as much in such a se
 - The published traversal depth still comes from the tables' registration.
 - The page walk writes 0 as a visible cluster's group. Only `clodSourceGroupValidation.hlsli` (debug) read it. The voxel root counters of the telemetry are not counted in the page walk.
 - A forced level draws the leaves whose stored `level` is that one. A leaf that is not in no longer asks for what it refines into; the clusters or portals in front of it ask for its page.
-- Requests carry the error over distance of what is wanted. Pages that are only passed through (hierarchy) are asked for, but not marked as used: what is behind them waits for them, and keeps them.
+- Requests carry the error over distance of what is wanted. Whatever is asked for while it is missing counts as used while it is in, pages that are only passed through (hierarchy) included. Until 2026-12-30 those were not marked, and went when culling drew nothing behind them ([clod-memory.md](clod-memory.md), "Pages that were asked for and not kept").
 - A part that a host loaded for itself counts as in for the portals of others, but nothing holds it there. If the host drops it, its pages go, the portals shut and ask, and the store loads it: a short step back in detail.
   Holding named parts belongs to stage 8's handles.
 - Links have at most `CLOD_LINK_MAX_TARGETS` targets, which bounds the shader's loop. The most in Skyrim is 9.
