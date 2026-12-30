@@ -22,6 +22,7 @@
 #include <typeinfo>
 #include <chrono>
 #include "Runtime/Device/DeviceManager.h"
+#include "Runtime/Renderer/FrameClock.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "BasicRenderer/Streaming/TaskScheduler.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
@@ -613,6 +614,7 @@ void Renderer::ExecuteFrameGraph(const org::UpdateExecutionContext& frameContext
             // The frame boundary: everything this frame submitted is on the device queues. Runs and the runtime's
             // retirement wait only for runs a seal came after.
             m_frameHost->SealSubmitted();
+            br::render::RendererFrameClock().NoteSubmitted(m_frameHost->SubmissionsMade());
             RecordFrameGraphExecution(SIZE_MAX, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - executeBegin).count());
             // Texture readbacks and after-graph captures copy what the frame wrote, so they are submitted after the frame's last
             // execution, through the last graph's client.

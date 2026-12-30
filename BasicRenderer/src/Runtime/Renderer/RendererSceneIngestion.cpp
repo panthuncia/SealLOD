@@ -10,6 +10,7 @@
 #include <BasicTelemetry/Tracy.h>
 #include "Animation/Skeletons/SkeletonManager.h"
 #include "Integrations/Materials/Store/MaterialManager.h"
+#include "Runtime/Renderer/FrameClock.h"
 #include "Runtime/Settings/SettingsManager.h"
 #include "Integrations/CLod/MeshManager.h"
 #include "Scene/Ingestion/SceneRetirementQueue.h"
@@ -509,9 +510,10 @@ std::optional<std::uint64_t> Renderer::PublishedDrawSetSequence() const {
 
 void Renderer::ReleaseRetiredSceneResources() {
     if (!m_sceneRetirements || !m_pObjectManager || !m_rendererStateRequests) return;
-    const auto& versions = m_rendererStateRequests->VersionedBuffers();
+    // Not VersionedBufferRuntime's clock: that one also advances whenever the state graph lets go of versions, any number of times a frame.
+    const auto& frames = br::render::RendererFrameClock();
     const auto ready = m_sceneRetirements->TakeReady([&] { return m_pObjectManager->DrawSetWriteSequence(); }, PublishedDrawSetSequence(),
-        versions.RetirementEpoch(), versions.SupersededSafeAt());
+        frames.Finished(), frames.Submitted() + m_numFramesInFlight + 1u);
     if (ready.empty()) return;
     // The releases lower the scene world's draw counts, which the update task reads.
     WaitForSceneUpdateTask();

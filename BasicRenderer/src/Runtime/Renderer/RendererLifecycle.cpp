@@ -74,6 +74,7 @@
 #include "Runtime/Scheduling/TbbTaskService.h"
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Runtime/Renderer/FrameClock.h"
 #include "Runtime/Publication/StateBuildRetry.h"
 #include "Scene/Ingestion/SceneRetirementQueue.h"
 #include "Camera/Lens/LensManager.h"
@@ -277,6 +278,7 @@ void Renderer::Cleanup() {
     // The host retires its graphs and waits only for their own work (the device is idle by now).
     if (m_frameHost) m_frameHost->DestroyGraph();
     m_frameHost.reset();
+    br::render::RendererFrameClock().NoteIdle();
     m_frameHostExtensionIds.clear();
     m_frameIoService.reset();
     currentRenderGraph = nullptr;
@@ -720,6 +722,7 @@ void Renderer::Initialize(
         m_frameHost->SetCompletedFrameCallback([this](uint64_t hostFrame, const org::runtime::IStatisticsService& stats) {
             OnFrameHostRunCompleted(hostFrame, stats);
         });
+        m_frameHost->SetRetiredCallback([](uint64_t submissions) { br::render::RendererFrameClock().NoteRetired(submissions); });
         {
             // The frame's host epochs in frame order: each graph's uses count at its position, so a transient two epochs use
             // is placed over the span between them and keeps its contents from the writing epoch to the reading one.

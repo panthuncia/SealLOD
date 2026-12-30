@@ -216,6 +216,7 @@ void TestCLodSettings() {
 	services.taskRunner = std::make_shared<NoTasks>();
 	services.device = [] { return rhi::Device{}; };
 	services.publishedState = std::make_shared<NoPublishedState>();
+	services.frameProgress = [] { return org::clod::CLodFrameProgress{}; };
 	services.rasterBucketTraits = [](uint32_t) { return 0u; };
 	org::clod::InstallCLodHostServices(std::move(services));
 	Require(budget() == 500, "the upload budget changes when a host is installed");

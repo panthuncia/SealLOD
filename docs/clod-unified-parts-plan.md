@@ -1776,15 +1776,15 @@ stays off by default; nothing here was run live.
 |---|---|
 | Draws in frames under way | The host releases rows only after the frames (`SceneRetirementQueue`). A part behind a portal is reached only by drawing its root, which went the same way |
 | The root page references of a loaded root | The root counts in `openingRoots` until it is forgotten itself |
-| The word in `CLod::RootPages` | Written 0 first. The number waits until that upload has arrived, and `quietTicks` more |
-| Page requests on their way back | `quietTicks` covers the readback ring. One that is later still loads a page of the new part, or names no page at all |
+| The word in `CLod::RootPages` | Written 0 first. The number waits until that upload has arrived and the frames submitted until then, and one more, have finished |
+| Page requests on their way back | Nothing waits for them. One that comes after the number is used again loads a page of the new part, or names no page at all |
 | Reads under way | The streamer keeps the part until none is left (`Leave`, `FinishLeaving`). The read holds its file itself |
 | Pages waiting to be used again | In the same queue, before the number |
 | `PageOwners` | Taken back when the page is unpublished, while the state is still there |
 | Events from the store to the streamer | They keep their order. None names the number between `PartForgotten` and `SetCLodPartGone` |
 | The streamer's stand-ins | Erased by `ForgetPart` |
 | Shadow map dependencies | The streaming system drops the part's buckets with `PartForgotten` |
-| Micromaps | Their key has the content's stamp and identity. *Guess:* a build that lags more than the quiet time could still meet a new part; first in, first out makes that unlikely |
+| Micromaps | Their key has the content's stamp and identity beside the number (`OmmKey`). A build that lags has another key than the new part's, or the same content |
 | CLAS and BLAS caches | They go by page address and its stamp, not by number |
 | `MeshMetadata` row | Read only by those above |
 
@@ -1796,12 +1796,13 @@ resets in between. Checked all along: every page a frame reaches belongs to the 
 is ready in the end. After the last release nothing is left: no page, row, number or record.
 
 Faults were planted one at a time, 200 cases a mode each. Noticed: a number given back at once; its root word not cleared; a stand-in kept; `openingRoots` not counted
-down; a part forgotten although a portal part names it; a base told of before its upload has arrived; an activation that stays the same. **Not noticed, two:**
+down; a part forgotten although a portal part names it; a base told of before its upload has arrived; an activation that stays the same; `openingRoots` ignored when forgetting (rare: 2 cases of 400).
 
-- *A number without its quiet time.* It guards only against late page requests, which are harmless, because the host waits for the frames before it releases. The arrival of the batch
-  that clears the word is what counts, and that fault is noticed. A test of the quiet time itself is missing.
-- *`openingRoots` ignored when forgetting.* A root opens parts only by name, and the name counts in `namedParts` for as long as the root is there. So the second count is never the
-  only one that holds a part (by reading): it is a second guard.
+**The wait for frames** (added after this stage). Pages and numbers waited for ten ticks of the service, which can pass within one frame. They now wait for the frames
+(`CLodFrameProgress`; `docs/open-defects.md` of SARP says what was found). In the model, ticks and frames go at rates of their own: up to 16 ticks at once, frames that take long,
+none for a while. A frame holds the addresses it read until it is over. No such page may be given out again or lose its memory, and no number may go before the frames are over that
+were begun when its word was cleared. The old rule fails in the third case. Also noticed: no wait for a page, or for a number (only with missing parts: elsewhere its pages stand
+before it in the same queue); the frame that is being recorded not counted. Without faults 400 cases pass.
 
 Without faults no case failed: 600 with the step for the base, 800 before it. Under ASan 150 more ran clean (a Clang tree with `-fsanitize=address`, without annotations of the standard containers). A case ends with a fresh pool, but no case fills the pool (256 MiB is its smallest limit); full pools are
 tested on the streamer alone (`pclod_streaming`). `all` builds, the audits pass, and of the 681 tests without the label GPU all pass that this stage can reach. Those that do not:
