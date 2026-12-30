@@ -12,6 +12,7 @@
 #include <pxr/usd/usdGeom/mesh.h>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -183,6 +184,56 @@ int UncoveredFaces()
 	return rev::kPass;
 }
 
+// Parts of an assembly are named by their content, and one worker builds a content while it holds that name's lock. While its build
+// waits for its own parallel work, the worker must not take up another mesh of the import: with the same content it needs the same lock.
+// Several contents at once, or every other worker waits for the one lock and none takes a share of its holder's work.
+int SameContent()
+{
+	constexpr int kSide = 128; // several groups at each level of detail, so that a build has parallel work
+	constexpr int kContents = 8, kCopies = 16, kRounds = 4;
+	std::string counts, indices;
+	for (int y = 0; y < kSide; ++y) {
+		for (int x = 0; x < kSide; ++x) {
+			const int a = y * (kSide + 1) + x;
+			counts += counts.empty() ? "4" : ", 4";
+			for (const int index : { a, a + kSide + 1, a + kSide + 2, a + 1 }) indices += (indices.empty() ? "" : ", ") + std::to_string(index);
+		}
+	}
+	USDGeometryExtractor::ExtractOptions options;
+	options.nameByContent = true;
+	for (int round = 0; round < kRounds; ++round) {
+		std::string text;
+		for (int content = 0; content < kContents; ++content) {
+			std::string points;
+			const double scale = 1.0 + 0.1 * content + 0.01 * round;
+			for (int y = 0; y <= kSide; ++y) {
+				for (int x = 0; x <= kSide; ++x) {
+					points += (points.empty() ? "(" : ", (") + std::to_string(x * 0.1) + ", " + std::to_string(std::sin(x * 0.7) * std::cos(y * 0.9) * scale) + ", " + std::to_string(y * 0.1) + ")";
+				}
+			}
+			text += "class Mesh \"Content" + std::to_string(content) + "\"\n{\n    uniform token subdivisionScheme = \"none\"\n    int[] faceVertexCounts = [" + counts +
+				"]\n    int[] faceVertexIndices = [" + indices + "]\n    point3f[] points = [" + points + "]\n}\n";
+		}
+		text += "def Xform \"Root\"\n{\n";
+		for (int i = 0; i < kContents * kCopies; ++i) {
+			text += "def Mesh \"Mesh" + std::to_string(i) + "\" (\n    prepend references = </Content" + std::to_string(i % kContents) + ">\n)\n{\n}\n";
+		}
+		std::string problem;
+		std::size_t meshes = 0;
+		try {
+			const auto result = USDGeometryExtractor::ExtractAllFromStage(Stage(text + "}\n"), "import_same_content.usda", 1u, options);
+			for (const auto& mesh : result.submeshes) meshes += mesh.prebuiltData && !mesh.prebuiltData->groups.empty() ? 1u : 0u;
+		} catch (const std::exception& error) {
+			problem = error.what();
+		}
+		if (!problem.empty() || meshes != static_cast<std::size_t>(kContents * kCopies)) {
+			std::printf("BUG import-same-content: round %d: expected %d meshes of %d contents, got %zu: %s\n", round, kContents * kCopies, kContents, meshes, problem.c_str());
+			return rev::kBug;
+		}
+	}
+	return rev::kPass;
+}
+
 LONG WINAPI ReportDivision(EXCEPTION_POINTERS* info)
 {
 	const bool division = info->ExceptionRecord->ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO;
@@ -222,6 +273,7 @@ int main(int argc, char** argv)
 		if (name == "mesh_variant") return MeshVariant(root);
 		if (name == "uncovered_faces") return UncoveredFaces();
 		if (name == "no_points") return NoPoints();
+		if (name == "same_content") return SameContent();
 		std::printf("CONTROL BROKEN: no such case\n");
 		return rev::kBroken;
 	});

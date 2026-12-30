@@ -183,6 +183,10 @@ public:
             [callable = std::move(callable)](std::size_t i) mutable { callable(i); });
     }
 
+    // Runs work on the calling thread. While it waits for parallel loops inside work, the thread takes up nothing but their parts. For work under
+    // a lock that other work of the same pool also takes: a waiting thread could otherwise start that and want the lock it holds.
+    static void RunIsolated(const std::function<void()>& work);
+
     // A pool whose tasks admit more tasks as they finish (work bounded by something other than a count, like memory).
     // start runs first and spawns the initial tasks; any task may spawn more. Everything runs on the scheduler's workers,
     // the calling thread joining in, and returns once every spawned task is done. A ParallelFor inside a task shares the

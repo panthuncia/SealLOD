@@ -25,6 +25,7 @@
 #include <condition_variable>
 #include <map>
 #include <thread>
+#include <functional>
 
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/imageable.h>
@@ -1882,6 +1883,70 @@ static org::clod::CLodCacheLoader::MeshCacheIdentity ContentIdentity(
 	return identity;
 }
 
+// The entry, if the cache has it. Otherwise buildLock holds the entry's lock on return, so that one worker builds it and the others then find it.
+static std::optional<org::clod::ClusterLODPrebuiltData> LookUpEntry(
+	const org::clod::CLodCacheLoader::MeshCacheIdentity& identity, const std::string& subsetName, std::unique_lock<std::mutex>& buildLock)
+{
+	const auto load = [&] {
+		const auto begin = std::chrono::steady_clock::now();
+		auto entry = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
+		AddMs(g_benchmarkStats.clodReloadMs, begin);
+		if (entry) g_benchmarkStats.clodCacheHits.fetch_add(1, std::memory_order_relaxed);
+		return entry;
+	};
+	auto entry = load();
+	if (entry) {
+		spdlog::debug("    Cache HIT for prim='{}' subset='{}'", identity.primPath, subsetName);
+		return entry;
+	}
+	g_benchmarkStats.clodCacheMisses.fetch_add(1, std::memory_order_relaxed);
+	spdlog::debug("    Cache MISS for prim='{}' subset='{}' — will build", identity.primPath, subsetName);
+	buildLock = std::unique_lock<std::mutex>(GetClusterLODCacheBuildMutex(identity));
+	entry = load();
+	if (entry) {
+		spdlog::info("    Cache HIT for prim='{}' subset='{}' after waiting for another worker; skipping duplicate build.", identity.primPath, subsetName);
+	}
+	return entry;
+}
+
+// Builds and saves an entry whose lock the caller holds (LookUpEntry), and gives it as the cache reads it.
+static org::clod::ClusterLODPrebuiltData BuildEntry(
+	const org::clod::CLodCacheLoader::MeshCacheIdentity& identity, const std::string& subsetName, std::size_t vertexCount, std::size_t triangleCount,
+	const std::function<org::clod::ClusterLODPrebuildArtifacts()>& build)
+{
+	spdlog::info("    Building CLod artifacts: source='{}' prim='{}' subset='{}' vertices={} triangles={}.",
+		identity.sourceIdentifier, identity.primPath, subsetName, vertexCount, triangleCount);
+	const auto elapsedMs = [](std::chrono::steady_clock::time_point begin) {
+		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+	};
+	const auto buildBegin = std::chrono::steady_clock::now();
+	org::clod::ClusterLODPrebuildArtifacts artifacts;
+	{
+		ScopedCLodBuildHeartbeat heartbeat(identity.sourceIdentifier, identity.primPath, subsetName, vertexCount, triangleCount);
+		artifacts = build();
+	}
+	AddMs(g_benchmarkStats.clodBuildMs, buildBegin);
+	spdlog::info(
+		"    CLod artifacts built: source='{}' prim='{}' subset='{}' elapsed_ms={} groups={} nodes={} triangle_pages={} voxel_pages={} mesh_pages={}.",
+		identity.sourceIdentifier, identity.primPath, subsetName, elapsedMs(buildBegin), artifacts.prebuiltData.groups.size(), artifacts.prebuiltData.nodes.size(),
+		artifacts.prebuiltData.trianglePageCount, artifacts.prebuiltData.voxelPageCount, artifacts.cacheBuildData.meshPageBlobs.size());
+
+	const auto saveBegin = std::chrono::steady_clock::now();
+	org::clod::ClusterLODPrebuiltData saved;
+	if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload(), &saved)) {
+		spdlog::warn("    Cache save FAILED — using in-memory artifacts only.");
+		return std::move(artifacts.prebuiltData);
+	}
+	AddMs(g_benchmarkStats.clodSaveMs, saveBegin);
+	spdlog::info("    CLod cache saved: source='{}' prim='{}' subset='{}' elapsed_ms={}.", identity.sourceIdentifier, identity.primPath, subsetName, elapsedMs(saveBegin));
+	const auto reloadBegin = std::chrono::steady_clock::now();
+	auto reloaded = org::clod::CLodCacheLoader::TryLoadPrebuilt(identity);
+	AddMs(g_benchmarkStats.clodReloadMs, reloadBegin);
+	if (reloaded) return std::move(*reloaded);
+	spdlog::warn("    Cache reload missed immediately after save for prim='{}' subset='{}'; using saved disk metadata directly.", identity.primPath, subsetName);
+	return saved;
+}
+
 MeshPreprocessResult ExtractSubMeshGroup(
 	const UsdGeomMesh& mesh,
 	const std::vector<UsdGeomSubset>& subsets,
@@ -1973,36 +2038,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	g_benchmarkStats.submeshes.fetch_add(1, std::memory_order_relaxed);
 	std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
 	std::unique_lock<std::mutex> cacheBuildLock;
-	const auto lookUp = [&] {
-		const auto cacheLoadBegin = std::chrono::steady_clock::now();
-		prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
-		AddMs(g_benchmarkStats.clodReloadMs, cacheLoadBegin);
-		if (prebuiltData.has_value()) {
-			g_benchmarkStats.clodCacheHits.fetch_add(1, std::memory_order_relaxed);
-		}
-		else {
-			g_benchmarkStats.clodCacheMisses.fetch_add(1, std::memory_order_relaxed);
-		}
-		if (prebuiltData.has_value())
-			spdlog::debug("    Cache HIT for prim='{}' subset='{}'", cacheIdentity.primPath, subsetName);
-		else
-			spdlog::debug("    Cache MISS for prim='{}' subset='{}' — will build", cacheIdentity.primPath, subsetName);
-
-		if (!prebuiltData.has_value()) {
-			cacheBuildLock = std::unique_lock<std::mutex>(GetClusterLODCacheBuildMutex(cacheIdentity));
-			const auto lockedReloadBegin = std::chrono::steady_clock::now();
-			prebuiltData = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
-			AddMs(g_benchmarkStats.clodReloadMs, lockedReloadBegin);
-			if (prebuiltData.has_value()) {
-				g_benchmarkStats.clodCacheHits.fetch_add(1, std::memory_order_relaxed);
-				spdlog::info(
-					"    Cache HIT for prim='{}' subset='{}' after waiting for another worker; skipping duplicate build.",
-					cacheIdentity.primPath,
-					subsetName);
-			}
-		}
-	};
-	if (!options.nameByContent) lookUp();
+	if (!options.nameByContent) prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
 	// Tri-planar sampling needs the source triangles for its texel density, cached or not.
 	if (prebuiltData.has_value() && options.skipCachedClusterLODMeshBuilds &&
 		options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::TriplanarStochastic) {
@@ -2064,7 +2100,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	if (options.nameByContent) {
 		const std::span<const std::byte> skinning = skinningData && *skinningData ? std::span<const std::byte>(**skinningData) : std::span<const std::byte>();
 		cacheIdentity = ContentIdentity(*rawData, vertexSize, vertexFlags, skinning, skinningVertexSize, indices, uvSets, builderSettings, doubleSidedVoxelSourceNormals);
-		lookUp();
+		prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
 	}
 	const bool cacheHitBeforeBuild = prebuiltData.has_value();
 
@@ -2132,77 +2168,9 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	ingest.ReserveIndices(indices.size());
 	ingest.AppendIndices(indices.data(), indices.size());
 
-	bool builtClusterLODArtifacts = false;
-
-	if (!prebuiltData.has_value()) {
-		spdlog::info(
-			"    Building CLod artifacts: source='{}' prim='{}' subset='{}' vertices={} triangles={}.",
-			cacheIdentity.sourceIdentifier,
-			cacheIdentity.primPath,
-			subsetName,
-			vertexCount,
-			indices.size() / 3u);
-		const auto clodBuildBegin = std::chrono::steady_clock::now();
-		org::clod::ClusterLODPrebuildArtifacts artifacts;
-		{
-			ScopedCLodBuildHeartbeat heartbeat(
-				cacheIdentity.sourceIdentifier,
-				cacheIdentity.primPath,
-				subsetName,
-				vertexCount,
-				indices.size() / 3u);
-			artifacts = ingest.BuildClusterLODArtifacts();
-		}
-		builtClusterLODArtifacts = true;
-		AddMs(g_benchmarkStats.clodBuildMs, clodBuildBegin);
-		org::clod::ClusterLODPrebuiltData savedPrebuiltData;
-		const auto clodBuildMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-			std::chrono::steady_clock::now() - clodBuildBegin).count();
-		spdlog::info(
-			"    CLod artifacts built: source='{}' prim='{}' subset='{}' elapsed_ms={} groups={} nodes={} triangle_pages={} voxel_pages={} mesh_pages={}.",
-			cacheIdentity.sourceIdentifier,
-			cacheIdentity.primPath,
-			subsetName,
-			clodBuildMs,
-			artifacts.prebuiltData.groups.size(),
-			artifacts.prebuiltData.nodes.size(),
-			artifacts.prebuiltData.trianglePageCount,
-			artifacts.prebuiltData.voxelPageCount,
-			artifacts.cacheBuildData.meshPageBlobs.size());
-
-		spdlog::info(
-			"    Saving CLod cache: source='{}' prim='{}' subset='{}'.",
-			cacheIdentity.sourceIdentifier,
-			cacheIdentity.primPath,
-			subsetName);
-		const auto clodSaveBegin = std::chrono::steady_clock::now();
-		if (org::clod::CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData,
-			artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData))
-		{
-			AddMs(g_benchmarkStats.clodSaveMs, clodSaveBegin);
-				spdlog::info(
-					"    CLod cache saved: source='{}' prim='{}' subset='{}' elapsed_ms={}.",
-					cacheIdentity.sourceIdentifier,
-					cacheIdentity.primPath,
-					subsetName,
-					std::chrono::duration_cast<std::chrono::milliseconds>(
-						std::chrono::steady_clock::now() - clodSaveBegin).count());
-			const auto clodReloadBegin = std::chrono::steady_clock::now();
-			auto diskBackedPrebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(cacheIdentity);
-			AddMs(g_benchmarkStats.clodReloadMs, clodReloadBegin);
-			if (diskBackedPrebuilt.has_value())
-				prebuiltData = std::move(diskBackedPrebuilt);
-			else {
-				spdlog::warn("    Cache reload missed immediately after save for prim='{}' subset='{}'; using saved disk metadata directly.",
-					cacheIdentity.primPath,
-					subsetName);
-				prebuiltData = std::move(savedPrebuiltData);
-			}
-		}
-		else {
-			spdlog::warn("    Cache save FAILED — using in-memory artifacts only.");
-			prebuiltData = artifacts.prebuiltData;
-		}
+	const bool buildEntry = !prebuiltData.has_value();
+	if (buildEntry) {
+		prebuiltData = BuildEntry(cacheIdentity, subsetName, vertexCount, indices.size() / 3u, [&] { return ingest.BuildClusterLODArtifacts(); });
 	}
 
 	TfToken subdivisionScheme = UsdGeomTokens->catmullClark;
@@ -2226,7 +2194,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	result.objectSurfaceUseTripleTapStochastic = options.objectSurfaceUseTripleTapStochastic;
 	result.objectSurfaceTexelDensity = objectSurfaceTexelDensity;
 	result.clodCacheHit = cacheHitBeforeBuild;
-	result.clodCacheBuilt = builtClusterLODArtifacts;
+	result.clodCacheBuilt = buildEntry;
 	return result;
 }
 
@@ -2700,12 +2668,16 @@ StageExtractionResult ExtractAllFromStage(
 			const UsdShadeMaterial material = subset
 				? UsdShadeMaterialBindingAPI(*subset).ComputeBoundMaterial()
 				: UsdShadeMaterialBindingAPI(workItem.mesh).ComputeBoundMaterial();
-			MeshPreprocessResult submesh = ExtractSubMesh(workItem.mesh, subset, stage, geomTimeCode, metersPerUnit,
-				requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
-				workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, partOptions),
-				sourceIdentifier, tessellationFactor, partOptions);
+			std::optional<MeshPreprocessResult> submesh;
+			// Isolated: it builds a missing entry under the entry's lock, which another mesh of the same content also takes.
+			TaskSchedulerManager::RunIsolated([&] {
+				submesh.emplace(ExtractSubMesh(workItem.mesh, subset, stage, geomTimeCode, metersPerUnit,
+					requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
+					workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, partOptions),
+					sourceIdentifier, tessellationFactor, partOptions));
+			});
 			std::lock_guard lock(resultMutex);
-			result.submeshes.push_back(std::move(submesh));
+			result.submeshes.push_back(std::move(*submesh));
 		};
 		if (workItem.subsets.empty()) {
 			extract(std::nullopt, options);
