@@ -533,7 +533,7 @@ left open.
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
-| 8a | **Host side built (2026-12-30), not run live.** Root handles, their holders, and the letting go, off by default. CLod does not release roots yet. Results below |
+| 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is next. Results below |
 
 #### Stage 0 results
 
@@ -1659,6 +1659,60 @@ transforms (`RemoveObjectsBulkOptions::deferBufferRangeRetirement`). A template 
 6. Forgetting a mesh (4) is also when the host can give back the mesh's own record row (`MeshManager::RemoveMesh`): `AddMesh` refuses a mesh whose
    CLod asset is still registered, so the row can not go before that.
 
+**What CLod must change** (from today's code, ORG-ClusterLOD `8c535e0`; the brief for the next step). Files without a folder are in
+`src/Runtime/VirtualGeometry/`; the store is `GeometryStorage/CLodGeometryStore.cpp` and `CLodGeometryStoreParts.cpp`. "Part number" is `clodMeshMetadataIndex`.
+
+1. *A handle per template row.* `CreateStaticTemplates` raises `activeInstanceCount`, sets `basePinned`, raises `portalActivations` through `ActivatePortalParts` and
+   writes `m_clodStreamingStateByTemplate`, and nothing undoes it. Add `ReleaseStaticTemplates(rows)` that does what `UntrackInstance` does and frees the rows of
+   `m_meshTemplates`. `AddDataRange` makes one block of a batch, and `DynamicBuffer::DeallocateRange` (ORGModuleServices) returns without a word for a range that is not a whole block: add the rows one by one, or let it split a block (`Deallocate`
+   takes a view; `ReleaseTemplateRow` is for dynamic instances). `UntrackInstance` and `DeactivatePortalParts` clear `basePinned` only when nothing at all is active: a part that
+   is drawn itself and also entered through portals keeps its base after its own last template went. Count templates and portals apart.
+2. *Meshlets.* `AddActiveMeshlets` changes `m_activeMeshletCount` for whoever calls. Keep the count in `CLodStreamingInstanceState` (its `groupCount` is never set and can go),
+   add it in `CreateStaticTemplates` and `TrackInstance`, take it off with the row, and drop the public function. The host calls it at three places in `MeshManager.cpp`.
+3. *Is the base resident.* Only `CLodPageStreamer` knows it (`KeepBase`, `IsPublished`), on the streaming worker. `PublishSlot` reports pages through
+   `CLodStreamingSystem::ReportPages`; let the streamer count the missing base pages of a part and tell the store when the count reaches 0, in an atomic beside `m_partStates`.
+   Note that a part is only entered in the streamer after its `PartActivated`, so a registration must activate it first and be asked again later:
+   `CLodTemplateRegistration::pendingResources` today means that nothing was registered, and `MeshManager::AddStaticMeshTemplatesBulk` gives everything back for it. It needs a third answer.
+4. *Forgetting a mesh.* Nothing erases from `m_registeredMeshes`, `m_statesByEntry`, `m_portalParts`, `m_partsByStandIn` or `m_partStates`. `CLodSharedStreamingState::ownedMeshMetadataView` and
+   `ownedRootPageView` are never given to `Deallocate`. Forgetting is allowed when `activeInstanceCount` is 0, no registered root lists the part in `portalParts` or `references`, and no
+   `PortalPart` has it as `state`. `portalParts` are strong pointers from root to part, so a root must drop them first, and `waitingRoots` with it. A part that was `adopted`
+   is listed under two asset ids. In the streamer `RemovePart` already evicts and waits for reads (`Leave`, `FinishLeaving`); `m_standIns` keeps an entry for each number for good.
+   Also by mesh or number: `g_clodMeshSources` (`CLodTelemetry.h`) and `PageOwners`, which `PublishSlot` empties.
+   `RecomputeCLodActiveMaxTraversalDepth` visits all registered meshes at each part that goes: with releases in bulk that is a loop over all parts, so call it once a batch, or count depths.
+5. *Reuse of numbers.* The host waits for the frames of the **draws**. A part number is also named by what outlives a frame, so it needs its own wait:
+   the root page's references of roots that are still loaded (rule 4 excludes them); page requests on their way back (`CLodDecodedRequest`, `CLodStreamingSystem::ProcessReadbacks`), which would
+   load pages of the new part, harmless but wrong; reads in flight (`CLodDiskStreamingPipeline::Queue` holds the source, `Part::reading` the streamer's side; `AddPart` handles a number that
+   is still leaving through `next`); micromaps (`OmmKey::partPlusOne` with group, content stamp and identity in `m_ommKnown` and the table: the same content gives the same key, other content another stamp);
+   shadow dependencies (`m_virtualShadowDependencyBuckets`, by page name). The simplest rule: free the number when the streamer has finished leaving, plus `quietTicks`, told by an event back to the store.
+   The root page slot (`m_clodRootPages`) goes with it, after its word was written 0 and that batch arrived.
+6. *The mesh's own row.* With 4 in place `MeshManager::RemoveMesh` can run in `ReleaseStaticMeshTemplates` for the last template of a mesh, and the check `IsMeshRegistered` in `MeshManager::AddMesh` then passes.
+   `MeshManager::ReleaseStaticMeshTemplates` is the one call that all of this hangs on: it runs under `AuthoringMutex()`, after the frames.
+
+**In the game** (2026-12-30, merged with stage 7b; SaveLab)
+
+- **Option off**, scene script, radius 100: the compared counts equal the build before the merge. Load 5,395 ms before, 5,323 and 4,306 after; frame 11.06 ms in all
+  (capped by the display); coordinator tick, median, 48 before and 52 us after. Moves runs in raster and path tracing: no odd tiles against stage 7b.
+- **Option on**: `scripts/clod_parts_flight.py` flies 10 cells away and back twice in one launch, static radius 5, and checks counts, pending work, holes, log and waiting cells.
+  Raster with grass and a grace period of 2 s and of 0, path traced with 2 s. All pass: nothing missing, nothing pending, no residency violation, no GPU error.
+  Against the option off, all with grass at rest: 0.00 % odd tiles at each return and away, detail within 0.4 %. Pictures looked at in full size.
+- **What it lets go of**: 762 templates and 574 assets in two laps (774 templates without grace). 1,772 templates are left at home and 1,809 away on both laps.
+- **It saves no memory that can be measured yet.** CLod and the caches named above still hold what was let go of. MiB, raster, grass at rest:
+
+| | home | away 1 | home 1 | away 2 | home 2 |
+|---|---|---|---|---|---|
+| Host private, off | 11,257 | 11,698 | 11,972 | 11,751 | 12,044 |
+| Host private, on, 2 s | 11,332 | 11,814 | 12,162 | 11,944 | 12,225 |
+| Device, off | 4,365 | 4,585 | 4,617 | 4,585 | 4,633 |
+| Device, on, 2 s | 4,317 | 4,569 | 4,677 | 4,645 | 4,693 |
+| CLod, off | 402 | 528 | 528 | 523 | 527 |
+| CLod, on, 2 s | 402 | 527 | 583 | 550 | 608 |
+
+  From the first return to the second, private memory grows by 63 MiB with it on and by 72 with it off. CLod grows by 25, for the second set of rows and bases. So the option
+  stays off until CLod can release a root.
+- **Found on the way**, both older than this stage or its test only: grass waited for ever where no static used its normal texture (`docs/open-defects.md` of SARP; fixed), and
+  `Regression_life_2` did too little work on a busy machine to pass its own minimum (it now runs on until it has).
+- **Not checked live:** a hitch or a paused renderer while rows wait, dynamic objects that share a let-go template, voxel grass, and a run longer than two laps.
+
 **Checked**
 
 - `Regression_life_2_StaticRootsAreLetGo`: six threads admit, retire, return and shut down at random against a plain count of users, with a grace
@@ -1667,8 +1721,7 @@ transforms (`RemoveObjectsBulkOptions::deferBufferRangeRetirement`). A template 
   names it. Deliberate breaks of the four headers are each noticed: nine of the counting, and rows given back at once, without the frames, without
   the publication, with the sequence read too early, and a refused root without a wait.
 - `Regression_rev_3_released_asset_is_loaded_again`: `ImportedAssetLibrary` keeps an asset that is held or loading, forgets it otherwise, and loads it again.
-- **Not checked:** the coordinator, `MeshManager` and `AssetBridge` letting go for real. They need a device or game data, so the option has compiled but
-  never run. The packets that are queued again, the grass hold and the stale host group were only read. Nothing measured says that the default is
+- **Not checked by a test:** the coordinator, `MeshManager` and `AssetBridge` letting go for real. They need a device or game data; "In the game" above ran them. The packets that are queued again, the grass hold and the stale host group were only read. Nothing measured says that the default is
   unchanged either; new with it off are the counting, a log line, shared pointers to assets, the grass hold, and the last two fixes above.
 
 **Review** (2026-12-30), without a GPU. What differs with the option off, besides the list above, all by reading:
@@ -1684,7 +1737,7 @@ Left as they are: `ReleaseMaterialPaletteRows` can not tell row 0 from no row if
 `sceneIngestionServices.meshes` without the null check that the coordinator has; `AcquireSkinningInstance` uses an allocation without a check when the fixed
 palettes are full (older than this stage).
 
-**Live checks to do**, SaveLab, the normal scene script
+**Live checks**, done except where "In the game" says otherwise
 
 1. Option off, before and after: `GetBenchmarkSnapshot` counts equal, load time and frame time within noise. The log may say
    "templates and ... assets were unused", never "they are let go".

@@ -78,7 +78,7 @@ private:
 	mutable std::mutex m_mutex;
 	std::vector<std::uint64_t> m_holders;
 	std::vector<std::uint32_t> m_free;
-	std::uint64_t m_reused = 0;
+	std::atomic<std::uint64_t> m_reused{ 0 };
 };
 
 // One made template: what a root names.
@@ -346,6 +346,7 @@ void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, std::chro
 		variants.push_back(std::move(variant));
 	}
 	constexpr std::uint32_t kThreads = 6u;
+	constexpr std::uint64_t kEnough = 50u;
 	std::atomic<bool> stop{ false };
 	std::vector<std::vector<Cell>> cells(kThreads);
 	std::vector<std::thread> threads;
@@ -364,7 +365,9 @@ void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, std::chro
 		}
 	});
 	const auto end = UnusedRoots::Clock::now() + length;
-	while (UnusedRoots::Clock::now() < end) owner.Tick(UnusedRoots::Clock::now());
+	// A busy machine does less in that time, so the run goes on, up to 5 s more, until it has done what is checked below.
+	const auto enough = [&] { return rows.Reused() > kEnough && owner.letGo > kEnough && owner.made > kEnough; };
+	for (auto now = UnusedRoots::Clock::now(); now < end || (now < end + 5s && !enough()); now = UnusedRoots::Clock::now()) owner.Tick(now);
 	stop.store(true);
 	for (auto& thread : threads) thread.join();
 
@@ -398,8 +401,8 @@ void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, std::chro
 		Check(rows.Taken() == 0u, "every row is given back");
 	}
 	renderer.Finish();
-	Check(rows.Reused() > 50u, "the run used rows again");
-	Check(owner.letGo > 50u && owner.made > 50u, "the run let go of roots and made them again");
+	Check(rows.Reused() > kEnough, "the run used rows again");
+	Check(owner.letGo > kEnough && owner.made > kEnough, "the run let go of roots and made them again");
 	std::printf("seed %u, grace %lld us: made %llu, let go %llu, rows used again %llu, %zu in use at the end\n", seed,
 		static_cast<long long>(grace.count()), static_cast<unsigned long long>(owner.made),
 		static_cast<unsigned long long>(owner.letGo), static_cast<unsigned long long>(rows.Reused()), distinct);
