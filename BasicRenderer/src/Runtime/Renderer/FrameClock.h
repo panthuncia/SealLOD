@@ -18,19 +18,20 @@ public:
         const auto frame = m_submitted.load(std::memory_order_relaxed) + 1u;
         m_running.emplace_back(frame, submissionsMade);
         m_submitted.store(frame);
+        // The host reports a count once: it may have come before this call, or be that of a frame before one that submitted nothing.
+        FinishRetired();
     }
     // The graph host's retired callback, on any thread.
     void NoteRetired(std::uint64_t submissions) {
         std::scoped_lock lock(m_mutex);
-        while (!m_running.empty() && m_running.front().second <= submissions) {
-            m_finished.store(m_running.front().first);
-            m_running.pop_front();
-        }
+        m_retired = submissions;
+        FinishRetired();
     }
     // The device is idle and the graph host gone: the next one counts its submissions from 0.
     void NoteIdle() {
         std::scoped_lock lock(m_mutex);
         m_running.clear();
+        m_retired = 0;
         m_finished.store(m_submitted.load(std::memory_order_relaxed));
     }
 
@@ -39,8 +40,16 @@ public:
     [[nodiscard]] std::uint64_t Finished() const noexcept { return m_finished.load(); }
 
 private:
+    void FinishRetired() {
+        while (!m_running.empty() && m_running.front().second <= m_retired) {
+            m_finished.store(m_running.front().first);
+            m_running.pop_front();
+        }
+    }
+
     std::mutex m_mutex;
     std::deque<std::pair<std::uint64_t, std::uint64_t>> m_running; // m_mutex: a frame, and the submissions made with it
+    std::uint64_t m_retired = 0; // m_mutex: the host's submissions
     std::atomic<std::uint64_t> m_submitted{ 0 };
     std::atomic<std::uint64_t> m_finished{ 0 };
 };

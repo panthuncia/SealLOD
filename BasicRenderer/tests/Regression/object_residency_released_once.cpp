@@ -62,14 +62,19 @@ void RunFrameClock() {
 	clock.NoteSubmitted(9); // one without work of its own
 	clock.NoteRetired(9);
 	expect("frames when all have run", 3, 3);
+	clock.NoteSubmitted(9); // another one without, when the host has nothing left to report
+	expect("frames when one submitted nothing", 4, 4);
+	clock.NoteRetired(11);
+	clock.NoteSubmitted(11); // seen by the host before its end
+	expect("frames when one had run before it was counted", 5, 5);
 	clock.NoteSubmitted(12);
 	clock.NoteIdle();
-	expect("frames when the renderer is gone", 4, 4);
+	expect("frames when the renderer is gone", 6, 6);
 	clock.NoteSubmitted(2); // the next one's graph host counts from the start
 	clock.NoteRetired(1);
-	expect("frames while the next renderer's first one runs", 5, 4);
+	expect("frames while the next renderer's first one runs", 7, 6);
 	clock.NoteRetired(2);
-	expect("frames after the next renderer's first one", 5, 5);
+	expect("frames after the next renderer's first one", 7, 7);
 }
 
 int Run() {
