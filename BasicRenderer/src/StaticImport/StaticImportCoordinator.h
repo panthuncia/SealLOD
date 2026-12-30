@@ -33,6 +33,7 @@
 #include <BasicRenderer/StaticImport/Advanced/StaticImportIdentity.h>
 #include "StaticImport/StaticGroupLifecycleStore.h"
 #include "StaticImport/StaticImportPipelineState.h"
+#include "StaticImport/UnusedRoots.h"
 #include "StaticImport/StaticImportWorkBus.h"
 #include "StaticImport/StaticImportDrainScheduler.h"
 #include "StaticImport/StaticStreamingContext.h"
@@ -115,6 +116,28 @@ namespace br::staticimport
 		void ReleasePreparedTicket(std::uint64_t ticketID);
 
 		void TransferPreparedTicketToMaterialized(std::uint64_t ticketID);
+
+		// Counts a group into its variant's state while it is pending, so that nothing its preparation needs is let go of.
+		void CountPendingGroup(StaticGroupLifecycleRecord& record, const br::render::ArtifactAddress& variantAddress);
+
+		void UncountPendingGroup(StaticGroupLifecycleRecord& record);
+
+		// The template that is registered under `key`, or null: none, or its root was let go.
+		[[nodiscard]] const br::render::StaticMeshTemplateRef* LiveTemplate(const DirectStaticTemplateKey& key) const;
+
+		// Takes the roots whose last use went away, and lets go of those that stayed unused for the grace period (or counts
+		// them, see StaticImportSettings::letGoOfUnusedRoots).
+		bool DrainUnusedRoots();
+
+		// templateRefs without the templates that were let go.
+		[[nodiscard]] std::shared_ptr<StaticTemplateRefMap> CopyTemplateRefs();
+
+		void PublishTemplateRefs(std::shared_ptr<StaticTemplateRefMap> refs);
+
+		void LetGoOfTemplate(const std::shared_ptr<br::render::RootRecord>& root);
+
+		// Returns false when somebody outside the pipeline still uses the asset; it is noted as unused again.
+		bool LetGoOfAsset(const std::shared_ptr<br::render::RootRecord>& root);
 
 		bool RemoveGroup(std::uint64_t groupID, StaticGroupLifecycleStage terminalStage = StaticGroupLifecycleStage::Cancelled, std::vector<std::shared_ptr<StaticGroupLifecycleRecord>>* deferredReleases = nullptr);
 
@@ -217,6 +240,8 @@ namespace br::staticimport
 		bool HasReadyWork() const;
 
 		StaticImportCoordinatorState _state;
+		UnusedRoots _unusedTemplates;
+		UnusedRoots _unusedAssets;
 		StaticImportShared* _shared;
 		StaticImportWorkBus* _bus;
 		StaticImportPipelineState* _importState;

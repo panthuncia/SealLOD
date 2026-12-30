@@ -16,6 +16,7 @@
 #include "BasicRenderer/Scene/RendererComponents.h"
 #include <BasicRenderer/Pipeline/DrawWorkload.h>
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
+#include <BasicRenderer/Streaming/RootHandle.h>
 
 class Material;
 class Mesh;
@@ -39,6 +40,10 @@ struct StaticMeshTemplateRef {
 	std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
 	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
+	// Who draws the template uses this root (RootHandle.h).
+	std::shared_ptr<RootRecord> root;
+	// The displacement row of the template's palette (StaticMeshTemplateRequest::paletteDisplacementRow).
+	std::uint32_t paletteDisplacementRow = 0;
 };
 
 struct StaticGroupBuildInfo {
@@ -333,6 +338,9 @@ struct StaticObjectRemovalResult {
 };
 
 struct StaticObjectRemovalPayload {
+	// The roots that the objects draw, of a payload that a static import host owns. Whoever retires it drops them when the
+	// removal is published.
+	std::shared_ptr<const void> rootUses;
 	enum class BufferKind : std::uint8_t {
 		PerObject,
 		InstanceTransform,

@@ -157,7 +157,7 @@ namespace br::staticimport
 	ImportedAssetLibrary::Entry& ImportedAssetLibrary::FindOrQueueLocked(const std::string& key)
 	{
 		if (const auto it = _entries.find(key); it != _entries.end()) return *it->second;
-		auto& entry = *_entries.emplace(key, std::make_unique<Entry>()).first->second;
+		auto& entry = *_entries.emplace(key, std::make_shared<Entry>()).first->second;
 		if (_shutdown) {
 			entry.state = State::Failed;
 			entry.reason = "asset library is shut down";
@@ -228,11 +228,12 @@ namespace br::staticimport
 
 	StaticAssetStatus ImportedAssetLibrary::TryPublish(const std::string& key)
 	{
-		Entry* entry = nullptr;
+		std::shared_ptr<Entry> entry;
 		std::optional<br::import::ImportedAssetPayload> payload;
 		{
 			std::lock_guard lock(_mutex);
-			entry = &FindOrQueueLocked(key);
+			(void)FindOrQueueLocked(key);
+			entry = _entries.at(key);
 			if (entry->state != State::ReadyToPublish) return ToStatus(entry->state);
 			payload = std::move(entry->payload);
 			entry->payload.reset();
@@ -297,7 +298,9 @@ namespace br::staticimport
 		const auto part = PartIndexOf(key);
 		if (!part || status != StaticAssetStatus::Ready) return status;
 		std::lock_guard lock(_mutex);
-		return StatusOf(*_entries.at(fileKey), part);
+		// It may have been released since.
+		const auto entry = _entries.find(fileKey);
+		return entry != _entries.end() ? StatusOf(*entry->second, part) : StaticAssetStatus::Loading;
 	}
 
 	std::size_t ImportedAssetLibrary::PublishReadyRenderableAssets(std::size_t maxCount)
@@ -328,7 +331,7 @@ namespace br::staticimport
 		return _readyToPublish.load(std::memory_order_acquire) != 0;
 	}
 
-	const std::vector<br::import::RenderableAssetPart>* ImportedAssetLibrary::TryGetReadyParts(
+	StaticAssetParts ImportedAssetLibrary::TryGetReadyParts(
 		std::string_view assetKey,
 		const StaticMaterialVariant& variant) const
 	{
@@ -338,7 +341,32 @@ namespace br::staticimport
 		std::lock_guard lock(_mutex);
 		const auto it = _entries.find(std::string(FileKeyOf(key)));
 		if (it == _entries.end() || StatusOf(*it->second, part) != StaticAssetStatus::Ready) return nullptr;
-		return part ? &it->second->partAssets[*part] : &it->second->staticParts;
+		it->second->takenKeys.insert(part.value_or(kWholeFile));
+		return StaticAssetParts(it->second, part ? &it->second->partAssets[*part] : &it->second->staticParts);
+	}
+
+	bool ImportedAssetLibrary::ReleaseAsset(std::string_view assetKey, const StaticMaterialVariant& variant,
+		std::vector<std::shared_ptr<const void>>& released)
+	{
+		// Every variant uses the asset's own materials, so the asset itself is all there is.
+		if (variant.overrides) return true;
+		const auto key = MakeAssetKey(assetKey);
+		std::lock_guard lock(_mutex);
+		const auto it = _entries.find(std::string(FileKeyOf(key)));
+		if (it == _entries.end()) return true;
+		auto& entry = *it->second;
+		if (entry.state == State::Failed || entry.state == State::Unsupported || !entry.skinnedParts.empty()) return true;
+		if (entry.state != State::Ready) return false;
+		const auto taken = PartIndexOf(key).value_or(kWholeFile);
+		if (entry.takenKeys.size() > entry.takenKeys.count(taken)) {
+			entry.takenKeys.erase(taken);
+			return true;
+		}
+		// New holders come from here only, under the lock.
+		if (it->second.use_count() > 1) return false;
+		released.push_back(std::move(it->second));
+		_entries.erase(it);
+		return true;
 	}
 
 	const std::vector<br::import::RenderableAssetPart>* ImportedAssetLibrary::TryGetSkinnedParts(std::string_view assetKey) const

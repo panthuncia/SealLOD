@@ -89,6 +89,9 @@ public:
 	[[nodiscard]] std::optional<br::render::ArtifactVersionHandle>
 		GeometryResidencyVersion() const;
 	std::vector<br::render::StaticMeshTemplateRegistration> AddStaticMeshTemplatesBulk(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
+	// StaticGeometryRequestService's calls of the same names.
+	[[nodiscard]] br::render::ReturnedRoots& ReturnedTemplateRoots() const { return *m_returnedTemplateRoots; }
+	void ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices);
 	// Posts the requests and returns: preparation runs on one serialized consumer, so
 	// import workers never wait on the authoring registry. Any thread.
 	void PrepareStaticMeshTemplateResourcesAsync(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
@@ -172,9 +175,24 @@ private:
 	std::unique_ptr<org::clod::CLodGeometryStore> m_store;
 
 	std::mutex m_materialPaletteMutex;
-	std::unordered_map<std::string, uint32_t> m_materialPaletteRows; // palette bytes -> first row
-	std::vector<std::unique_ptr<org::BufferView>> m_materialPaletteViews;
+	struct MaterialPaletteRows {
+		std::unique_ptr<org::BufferView> view;
+		uint32_t base = 0;
+		uint32_t templates = 0;
+	};
+	std::unordered_map<std::string, MaterialPaletteRows> m_materialPaletteRows; // by palette bytes
+	std::unordered_map<uint32_t, std::string> m_materialPaletteByBase;
 	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette, uint32_t displacementRow);
+	void ReleaseMaterialPaletteRows(uint32_t base);
+
+	// What a registered static template took. Under the store's authoring mutex.
+	struct StaticTemplateResources {
+		uint32_t paletteBase = UINT32_MAX;
+		const Skeleton* windType = nullptr;
+	};
+	void ReleaseTemplateResources(const StaticTemplateResources& resources);
+	std::unordered_map<uint32_t, StaticTemplateResources> m_staticTemplateResources; // by template row
+	const std::shared_ptr<br::render::ReturnedRoots> m_returnedTemplateRoots = std::make_shared<br::render::ReturnedRoots>();
 
 	// Held while a template row is written after its registration, so that no write puts an older bound back. No lock is taken under
 	// it but the buffers'.
@@ -232,7 +250,12 @@ private:
 	std::uint64_t m_clodResidencyGateRevision = 1;
 	std::uint32_t m_geometryFramesInFlight = 1;
 	SkeletonManager* m_skeletonManager = nullptr;
-	std::unordered_map<const Skeleton*, std::shared_ptr<Skeleton>> m_windTypeSkeletons;
+	struct WindType {
+		std::shared_ptr<Skeleton> base; // held, so that its address stays the key's
+		std::shared_ptr<Skeleton> skeleton;
+		uint32_t templates = 0;
+	};
+	std::unordered_map<const Skeleton*, WindType> m_windTypeSkeletons;
 	mutable std::mutex m_geometryResidencyPublicationMutex;
 	br::render::RendererStateRequestService* m_rendererStateRequests = nullptr;
 	std::shared_ptr<br::render::GeometryResidencyPublication> m_geometryResidencyPublication;

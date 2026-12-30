@@ -96,6 +96,12 @@ namespace br::staticimport
 			group.materialVariant.hash ^ (fingerprint >> 32u) };
 	}
 
+	// Names a variant where group ids name groups: its suspension and its state in the coordinator.
+	inline std::uint64_t StaticVariantGateID(const br::render::ArtifactAddress& variantAddress)
+	{
+		return variantAddress.primaryID ^ std::rotl(variantAddress.variantID, 17) ^ 0x8000000000000000ull;
+	}
+
 	inline StaticImportTransactionCost StaticImportPreparedBatchCost(const PreparedDirectStaticImportBatch& batch)
 	{
 		StaticImportTransactionCost cost;

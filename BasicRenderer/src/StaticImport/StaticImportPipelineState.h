@@ -132,11 +132,14 @@ namespace br::staticimport
 		mutable std::shared_mutex staticRecipeVariantBindingMutex;
 		std::array<std::mutex, 64> staticRecipeVariantBuildMutexes;
 		std::unordered_map<StaticRecipeVariantKey,
-			std::shared_ptr<const StaticRecipeVariantBinding>, StaticRecipeVariantKeyHash,
+			StaticVariantBindingCache, StaticRecipeVariantKeyHash,
 			StaticRecipeVariantKeyEqual> staticRecipeVariantBindings;
 		std::mutex staticSceneRecipeCompileMutex;
 		std::unordered_set<StaticSceneRecipeCompileKey, StaticSceneRecipeCompileKeyHash>
 			staticSceneRecipeCompiles;
+
+		// The asset roots whose last use went away (StaticVariantState::assetRoot). The coordinator drains them.
+		const std::shared_ptr<br::render::ReturnedRoots> returnedAssetRoots = std::make_shared<br::render::ReturnedRoots>();
 
 		// Group retirement awaiting publication.
 		mutable std::mutex staticRetirementMutex;

@@ -45,6 +45,9 @@ namespace br::staticimport
 		std::shared_ptr<const void> overrides;
 	};
 
+	// A published asset's parts. They stay valid while this is held, also when the source has forgotten the asset.
+	using StaticAssetParts = std::shared_ptr<const std::vector<br::import::RenderableAssetPart>>;
+
 	class IStaticAssetSource
 	{
 	public:
@@ -66,9 +69,21 @@ namespace br::staticimport
 
 		// The parts of an already published asset or material variant, or null when
 		// it is not ready. Never starts a load.
-		virtual const std::vector<br::import::RenderableAssetPart>* TryGetReadyParts(
+		virtual StaticAssetParts TryGetReadyParts(
 			std::string_view assetKey,
 			const StaticMaterialVariant& variant) const = 0;
+
+		// Forgets a published asset (or one variant of it) that nobody uses, so that the next request loads it again. False when
+		// somebody still holds its parts or it is still loading: ask again later. What it held goes to `released`, for the
+		// caller to destroy where that costs nothing. The default suits a source that keeps everything.
+		[[nodiscard]] virtual bool ReleaseAsset(std::string_view assetKey, const StaticMaterialVariant& variant,
+			std::vector<std::shared_ptr<const void>>& released)
+		{
+			(void)assetKey;
+			(void)variant;
+			(void)released;
+			return true;
+		}
 
 		// Starts an asynchronous load if none is known, otherwise reports its state.
 		// Does not publish a loaded result.

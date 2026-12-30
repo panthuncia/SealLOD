@@ -73,6 +73,9 @@ namespace br::staticimport
 
 		void UpdateStaticStreaming();
 
+		// Gives back what the templates in staticTemplateReleases hold. On the template publication lane, like the next.
+		void ReleaseTemplates();
+
 		void DrainTemplateRequests(const StaticStreamBudget& budget);
 
 		StaticImportServiceStats GetStatsSnapshot() const;

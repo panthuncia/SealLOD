@@ -44,6 +44,10 @@ namespace br::staticimport
 
 		BoundedMpscQueue<StaticTemplateRequest> staticImportTemplateRequestOutput{ 0 };
 		BoundedMpscQueue<StaticTemplateRefsPublished> staticImportTemplateRefsPublished{ 0 };
+		// Templates the coordinator let go of; the template publication lane gives back what they hold.
+		BoundedMpscQueue<StaticTemplateRef> staticTemplateReleases{ 0 };
+		// What only waits to be destroyed, off the coordinator.
+		BoundedMpscQueue<std::shared_ptr<const void>> staticReleasedAssets{ 0 };
 		BoundedMpscQueue<StaticGroupRemoval> staticImportRemovalOutput{ 0 };
 		BoundedMpscQueue<StaticRetirementOwnershipRequest>
 			staticRetirementOwnershipRequests{ 0 };

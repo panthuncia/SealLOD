@@ -52,7 +52,7 @@ namespace br::staticimport
 				br::import::RenderableAssetPart renderablePart;
 				renderablePart.meshes.push_back(std::move(built));
 				renderablePart.name = key;
-				mesh.renderable.assign(1, std::move(renderablePart));
+				mesh.renderable = std::make_shared<const std::vector<br::import::RenderableAssetPart>>(1, std::move(renderablePart));
 			}
 			if (mesh.polledWhileLoading) wake = _readyCallback;
 		}
@@ -96,14 +96,27 @@ namespace br::staticimport
 		_inner->SetReadyRenderableAssetsCallback(std::move(callback));
 	}
 
-	const std::vector<br::import::RenderableAssetPart>* MergedMeshAssetSource::TryGetReadyParts(
+	bool MergedMeshAssetSource::ReleaseAsset(std::string_view assetKey, const StaticMaterialVariant& variant,
+		std::vector<std::shared_ptr<const void>>& released)
+	{
+		if (!_isMergedMesh(assetKey)) return _inner->ReleaseAsset(assetKey, variant, released);
+		std::lock_guard lock(_mutex);
+		const auto it = _meshes.find(std::string(assetKey));
+		if (it == _meshes.end() || it->second.failed) return true;
+		if (it->second.loading || it->second.renderable.use_count() > 1) return false;
+		released.push_back(std::move(it->second.renderable));
+		_meshes.erase(it);
+		return true;
+	}
+
+	StaticAssetParts MergedMeshAssetSource::TryGetReadyParts(
 		std::string_view assetKey,
 		const StaticMaterialVariant& variant) const
 	{
 		if (_isMergedMesh(assetKey)) {
 			std::lock_guard lock(_mutex);
 			const auto it = _meshes.find(std::string(assetKey));
-			return it != _meshes.end() && !it->second.failed && !it->second.loading ? &it->second.renderable : nullptr;
+			return it != _meshes.end() && !it->second.failed && !it->second.loading ? it->second.renderable : nullptr;
 		}
 		return _inner->TryGetReadyParts(assetKey, variant);
 	}

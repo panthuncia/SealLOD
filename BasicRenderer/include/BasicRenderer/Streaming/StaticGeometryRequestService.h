@@ -19,6 +19,11 @@ public:
         const std::vector<StaticMeshTemplateRequest>& requests) const;
     void PrepareStaticMeshTemplateResourcesAsync(
         const std::vector<StaticMeshTemplateRequest>& requests) const;
+    // The static templates whose last RootHandle went away (StaticMeshTemplateRegistration::root). One thread drains them.
+    [[nodiscard]] ReturnedRoots& ReturnedTemplateRoots() const;
+    // Forgets templates whose roots their owner let go of (RootRecord::TryLetGo): nothing draws them and nothing will. What their
+    // registration took is given back; CLod keeps their rows and bases until it can release a root.
+    void ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) const;
 	std::uint64_t PublishDesiredBufferState() const;
 	std::optional<ArtifactRequirement> DesiredBufferStateRequirement() const;
 	std::optional<ArtifactRequirement> DesiredBufferStateRequirement(std::uint64_t& coverage) const;

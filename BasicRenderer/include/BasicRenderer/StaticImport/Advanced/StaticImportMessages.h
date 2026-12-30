@@ -30,6 +30,7 @@
 #include <BasicRenderer/StaticImport/Advanced/StaticImportRequests.h>
 #include <BasicRenderer/StaticImport/Advanced/StaticImportWorkScheduler.h>
 #include <BasicRenderer/StaticImport/Advanced/StaticImportSupport.h>
+#include <BasicRenderer/StaticImport/Advanced/StaticRootUses.h>
 
 namespace br::staticimport
 {
@@ -78,6 +79,37 @@ namespace br::staticimport
 
 	using StaticTemplateRefSnapshot = std::shared_ptr<const StaticTemplateRefMap>;
 
+	// The template under `key`, with a use of its root in `uses`. Null when there is none, or when its root was let go: a
+	// snapshot may still list such a template, and it has to be requested again.
+	[[nodiscard]] inline const br::render::StaticMeshTemplateRef* AcquireStaticTemplate(
+		const StaticTemplateRefMap& templateRefs, const DirectStaticTemplateKey& key, StaticRootUses& uses)
+	{
+		const auto found = templateRefs.find(key);
+		if (found == templateRefs.end() || !found->second || !uses.Acquire(found->second->root)) return nullptr;
+		return found->second.get();
+	}
+
+	// Where the binding of a recipe variant is found again. It keeps the binding alive, and with it the meshes and materials of
+	// its templates, unless unused roots are let go of (StaticImportSettings::letGoOfUnusedRoots): then the groups that use the
+	// binding do, and it is made again for the next group after the last of them.
+	class StaticVariantBindingCache
+	{
+	public:
+		[[nodiscard]] std::shared_ptr<const StaticRecipeVariantBinding> Load() const
+		{
+			return _binding.load(std::memory_order_acquire).lock();
+		}
+		void Store(const std::shared_ptr<const StaticRecipeVariantBinding>& binding, bool keepAlive)
+		{
+			if (keepAlive) _kept.store(binding, std::memory_order_release);
+			_binding.store(binding, std::memory_order_release);
+		}
+
+	private:
+		std::atomic<std::weak_ptr<const StaticRecipeVariantBinding>> _binding;
+		std::atomic<std::shared_ptr<const StaticRecipeVariantBinding>> _kept;
+	};
+
 	struct StaticRecipeVariantKey
 	{
 		std::string modelPath;
@@ -121,9 +153,9 @@ namespace br::staticimport
 	{
 		std::string modelPath;
 		br::staticimport::StaticMaterialVariant materialVariant;
+		// Held by the group that makes the binding, so that the others wait for it.
 		std::mutex bindingMutex;
-		std::shared_ptr<const StaticRecipeVariantBinding> binding;
-		std::atomic<const StaticRecipeVariantBinding*> readyBinding{ nullptr };
+		StaticVariantBindingCache binding;
 		std::atomic_bool assetPrimeRequested{ false };
 	};
 
@@ -143,6 +175,8 @@ namespace br::staticimport
 		StaticReadyGroupObject sceneObject;
 		std::vector<br::render::StaticGroupBuildInfo> buildInfos;
 		std::shared_ptr<const StaticRecipeVariantBinding> recipeVariantBinding;
+		// Handed to whatever ends up owning the group: its graph ownership, or a host payload.
+		std::shared_ptr<const StaticRootUses> rootUses;
 	};
 
 	struct PendingStaticGroup
@@ -225,6 +259,8 @@ namespace br::staticimport
 		PendingStaticGroup descriptor;
 		std::atomic<StaticGroupLifecycleStage> stage{
 			StaticGroupLifecycleStage::Discovered };
+		// The coordinator's StaticVariantState that counts this group while it is pending; 0 when none does.
+		std::uint64_t countedVariant{ 0 };
 		std::atomic<std::uint64_t> intentRevision{ 0 };
 		std::optional<StaticImportCapacityBroker::Reservation> capacityReservation;
 	};
@@ -413,6 +449,8 @@ namespace br::staticimport
 		std::vector<DrawWorkloadKey> workloadKeys;
 		std::shared_ptr<const StaticRecipeVariantBinding> recipeVariantBinding;
 		std::vector<br::staticimport::StaticGroupHold> extensionHolds;
+		// Dropped when the retirement is published, not with this record: old scene versions keep the record longer.
+		mutable std::atomic<std::shared_ptr<const StaticRootUses>> rootUses;
 		std::shared_ptr<const br::render::StaticObjectRemovalPayload> removalPayload;
 	};
 
@@ -487,6 +525,8 @@ namespace br::staticimport
 
 	struct StaticRecipeVariantBinding
 	{
+		// The roots of the templates below and of the asset. The binding does not use them; each group bound through it does.
+		StaticRootSet roots;
 		std::unordered_map<std::uint64_t, br::render::StaticMeshTemplateRef> templatesByOrdinal;
 		std::vector<std::vector<br::render::PreparedStaticMeshTemplateRef>> preparedTemplatesByPart;
 		std::vector<std::vector<std::uint64_t>> templateOrdinalsByPart;
@@ -575,6 +615,8 @@ namespace br::staticimport
 		std::uint64_t requiredMutationGeneration{ 0 };
 		std::vector<std::shared_ptr<const StaticGraphGroupOwnership>> ownerships;
 		std::vector<StaticImportGroupAck::UnpublishedGroup> unpublished;
+		// The roots that retired host payloads drew.
+		std::vector<std::shared_ptr<const void>> payloadRootUses;
 	};
 
 	struct PendingStaticImportPublication
@@ -655,6 +697,7 @@ namespace br::staticimport
 		std::uint64_t groupID{ 0 };
 		std::shared_ptr<StaticGroupLifecycleRecord> record;
 		std::shared_ptr<const StaticGroupPreparationCheckpoint> checkpoint;
+		std::shared_ptr<br::render::RootRecord> assetRoot;
 
 		[[nodiscard]] const PendingStaticGroup& Group() const
 		{
@@ -689,6 +732,8 @@ namespace br::staticimport
 		std::shared_ptr<StaticGroupIntentToken> intentToken;
 		std::vector<StaticImportDependencyRequest> dependencies;
 		std::shared_ptr<const StaticGroupPreparationCheckpoint> checkpoint;
+		// The templates that are there already while others are missing.
+		std::shared_ptr<const StaticRootUses> foundRoots;
 	};
 
 	struct DelayedStaticImportDependencyRequest
@@ -730,6 +775,8 @@ namespace br::staticimport
 		// The host liveness generation the variant was requested under.
 		std::uint64_t generation{ 0 };
 		std::shared_ptr<StaticGroupLifecycleRecord> representative;
+		std::shared_ptr<StaticVariantHold> hold;
+		std::shared_ptr<br::render::RootRecord> assetRoot;
 	};
 
 	struct StaticGroupSuspensionState
