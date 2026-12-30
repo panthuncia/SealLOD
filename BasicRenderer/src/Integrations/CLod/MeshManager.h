@@ -150,6 +150,9 @@ public:
 	// A scene mesh instance's material row, when its geometry has voxels: the program table builds that row's program's voxel
 	// variant at bind, as for static templates (NoteVoxelMaterialRows; Materials_Cutover.md stage 14b).
 	void NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow);
+	// The first of the consecutive records of a palette, shared by content; each call is one use, which the other gives back.
+	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette, uint32_t displacementRow);
+	void ReleaseMaterialPaletteRows(uint32_t base);
 	void ReleasePerMeshOverrideBuffer(std::unique_ptr<org::BufferView>& view);
 	void SetViewManager(ViewManager* viewManager) { m_pViewManager = viewManager; }
 
@@ -176,8 +179,6 @@ private:
 	};
 	std::unordered_map<std::string, MaterialPaletteRows> m_materialPaletteRows; // by palette bytes
 	std::unordered_map<uint32_t, std::string> m_materialPaletteByBase;
-	uint32_t AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& palette, uint32_t displacementRow);
-	void ReleaseMaterialPaletteRows(uint32_t base);
 
 	// What a registered static template took. Under the store's authoring mutex.
 	struct StaticTemplateResources {

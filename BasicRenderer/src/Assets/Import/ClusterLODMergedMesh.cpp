@@ -40,7 +40,8 @@ std::string ClusterLODExternalPartMismatch(const org::clod::ClusterLODExternalPa
 	return org::clod::ClusterLODExternalPartMismatch(expected, *part.GetCLodAsset());
 }
 
-std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltData prebuiltData, std::vector<std::shared_ptr<Material>> palette, std::string* outReason)
+std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltData prebuiltData, std::vector<std::shared_ptr<Material>> palette, std::string* outReason,
+	std::shared_ptr<Skeleton> baseSkin)
 {
 	const auto fail = [&](std::string reason) {
 		if (outReason) *outReason = std::move(reason);
@@ -52,10 +53,12 @@ std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltDa
 	for (std::size_t slot = 0; slot < palette.size(); ++slot) {
 		if (!palette[slot]) return fail(std::format("palette slot {} has no material", slot));
 	}
-	MeshIngestBuilder builder(MeshVertexLayout::VertexSize(kMergedMeshVertexFlags), 0u, kMergedMeshVertexFlags);
+	const unsigned int vertexFlags = kMergedMeshVertexFlags | (baseSkin ? VertexFlags::VERTEX_SKINNED : 0u);
+	MeshIngestBuilder builder(MeshVertexLayout::VertexSize(kMergedMeshVertexFlags), 0u, vertexFlags);
 	auto mesh = builder.Build(palette.front(), std::move(prebuiltData));
 	if (!mesh) return fail("the mesh could not be built from its cache");
 	mesh->SetMaterialPalette(std::move(palette));
+	if (baseSkin) mesh->SetBaseSkin(std::move(baseSkin));
 	return mesh;
 }
 

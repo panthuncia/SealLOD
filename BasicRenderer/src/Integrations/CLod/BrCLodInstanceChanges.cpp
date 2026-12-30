@@ -27,7 +27,7 @@ namespace br::render {
 			visit(change);
 		}
 
-		// Calls visit with the material id of each mesh the entity draws.
+		// Calls visit with the ids of the materials that the entity's meshes draw with.
 		template <class Visitor>
 		void ForEachMaterial(const Components::MeshInstances& meshes, Visitor&& visit) {
 			for (const auto& instance : meshes.meshInstances) {
@@ -35,6 +35,10 @@ namespace br::render {
 				auto material = instance->GetEffectiveMaterial();
 				if (!material && instance->GetMesh()) material = instance->GetMesh()->material;
 				if (material) visit(static_cast<uint32_t>(material->GetMaterialID()));
+				if (instance->HasMaterialOverride() || !instance->GetMesh()) continue;
+				for (const auto& slotMaterial : instance->GetMesh()->GetMaterialPalette()) {
+					if (slotMaterial != material) visit(static_cast<uint32_t>(slotMaterial->GetMaterialID()));
+				}
 			}
 		}
 

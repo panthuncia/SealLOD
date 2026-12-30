@@ -907,7 +907,10 @@ org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bu
 		std::memcpy(at + 24u, joints.data(), sizeof(joints));
 		std::memcpy(at + 56u, weights.data(), sizeof(weights));
 	}
-	return org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, skinned ? &skinning : nullptr, skinned ? kSkinStride : 0u, ball.indices, {}, flags, settings);
+	org::clod::ClusterLODPrebuildArtifacts built =
+		org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, skinned ? &skinning : nullptr, skinned ? kSkinStride : 0u, ball.indices, {}, flags, settings);
+	built.prebuiltData.vertexFlags = flags; // as a mesh's ingest does
+	return built;
 }
 
 // The same as a part's cache entry.
@@ -994,6 +997,118 @@ void TestAssembly(const char* name, bool forked, uint32_t keptOpenEvery)
 	// What is saved passes the validator (ORGCLOD_VALIDATE_SAVES).
 	CLodCacheLoader::MeshCacheIdentity identity{ std::string("merge_test.assembly ") + name, "/assembly", "", false };
 	CHECK(CLodCacheLoader::SavePrebuilt(identity, data, built.cacheBuildData.AsPayload()));
+}
+
+// The triangles of a cut, in no order, with `slot` added to their material slots.
+std::vector<std::array<float, 10>> SortedTriangles(const org::clod::ClusterLODMergeCut& cut, uint32_t slot)
+{
+	CHECK(cut.valid);
+	std::vector<std::array<float, 10>> out;
+	const org::clod::ClusterLODMergeGeometry& g = cut.geometry;
+	for (size_t i = 0; i + 2u < g.indices.size(); i += 3u) {
+		std::array<float, 10>& triangle = out.emplace_back();
+		for (int k = 0; k < 3; ++k) std::memcpy(&triangle[k * 3], &g.positions[g.indices[i + k]], sizeof(DirectX::XMFLOAT3));
+		triangle[9] = static_cast<float>(slot + (g.triangleSlots.empty() ? 0u : g.triangleSlots[i / 3u]));
+	}
+	std::ranges::sort(out);
+	return out;
+}
+
+// Meshes that are joined into one with a material slot each: every cut draws what the same cuts of the meshes draw.
+void TestJoinedMesh(const char* name, bool skinned)
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case joined mesh, %s\n", name);
+	const ClusterLODPrebuildArtifacts little = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, skinned), forked = BuildBall(48, 0.1f, ClusterLODVoxelForkMode::Forced, skinned),
+		large = BuildBall(64, 0.08f, ClusterLODVoxelForkMode::Off, skinned);
+	const std::array<const ClusterLODPrebuildArtifacts*, 3> meshes{ &little, &forked, &large };
+	const ClusterLODPrebuildArtifacts joined = JoinClusterLODMeshes(meshes);
+	const ClusterLODPrebuiltData& data = joined.prebuiltData;
+	CHECK(data.materialSlotCount == meshes.size() && data.voxelPageCount == forked.prebuiltData.voxelPageCount);
+	CHECK(skinned || data.voxelPageCount != 0u); // the skinned ball simplifies too well for voxels
+	CHECK(data.nodeSkinningInfos.size() == data.nodes.size());
+	CHECK(skinned == std::ranges::any_of(data.nodeSkinningInfos, [](const ClusterLODNodeSkinningInfo& info) { return info.boneCount != 0u; }));
+	CheckPagesRefineInside(joined);
+	for (const uint32_t branch : { CLOD_BRANCH_TRIANGLE, CLOD_BRANCH_VOXEL }) {
+		size_t before = SIZE_MAX;
+		for (const float error : { 0.0f, 0.01f, 0.05f, std::numeric_limits<float>::infinity() }) {
+			std::vector<std::array<float, 10>> expected;
+			for (uint32_t slot = 0; slot < meshes.size(); ++slot) {
+				const auto triangles = SortedTriangles(ExtractClusterLODMergeCut(*meshes[slot], branch, error), slot);
+				expected.insert(expected.end(), triangles.begin(), triangles.end());
+			}
+			std::ranges::sort(expected);
+			CHECK(!expected.empty() && expected.size() <= before);
+			before = expected.size();
+			CHECK(SortedTriangles(ExtractClusterLODMergeCut(joined, branch, error), 0u) == expected);
+		}
+	}
+	const CLodCacheLoader::MeshCacheIdentity identity{ std::string("merge_test.joined ") + name, "/part", "", false };
+	CHECK(CLodCacheLoader::SavePrebuilt(identity, data, joined.cacheBuildData.AsPayload()));
+	CHECK(CLodCacheLoader::TryLoadPrebuilt(identity).has_value());
+
+	const auto refused = [](std::span<const ClusterLODPrebuildArtifacts* const> what, const char* reason) {
+		try {
+			(void)JoinClusterLODMeshes(what);
+		} catch (const std::runtime_error& e) {
+			return std::string_view(e.what()).contains(reason);
+		}
+		return false;
+	};
+	const ClusterLODPrebuildArtifacts other = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, !skinned);
+	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &other }, "skinned"));
+	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &joined }, "slots of its own"));
+	ClusterLODPrebuildArtifacts many = little;
+	many.prebuiltData.groups.resize(0x10000u, little.prebuiltData.groups[0]);
+	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &many }, "more groups"));
+}
+
+// Placements of a part with several material slots in an assembly whose host gives the palette: each has its own first slot.
+void TestAssemblyPalette()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case assembly palette\n");
+	const ClusterLODPrebuildArtifacts a = BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off), b = BuildBall(24, 0.09f, ClusterLODVoxelForkMode::Off);
+	const std::array parts{ SavedPart("/palette 0", JoinClusterLODMeshes(std::array{ &a, &b })), SavedPart("/palette 1", a) };
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(40u);
+	std::map<std::pair<float, float>, uint32_t> bases;
+	for (uint32_t i = 0; i < instances.size(); ++i) {
+		instances[i].partIndex = i % 4u == 0u ? 1u : 0u;
+		instances[i].materialBase = i % 4u == 0u ? 6u : 2u * (i % 3u); // the joined part: 0-1, 2-3, 4-5
+		instances[i].transform.row0.w = 5.0f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 5.0f * static_cast<float>(i / 8u);
+		bases[{ instances[i].transform.row0.w, instances[i].transform.row2.w }] = instances[i].materialBase;
+	}
+	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.materialSlotCount = 7u;
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings);
+	CHECK(built.prebuiltData.materialSlotCount == 7u);
+	CHECK(!built.prebuiltData.assemblyInstances.empty());
+	for (const ClusterLODAssemblyInstance& portal : built.prebuiltData.assemblyInstances) {
+		const ClusterLODAssemblyTransform& at = built.prebuiltData.assemblyTransforms[portal.transformIndex];
+		CHECK(built.prebuiltData.assemblyTransformMaterialBases[portal.transformIndex] == bases.at({ at.row0.w, at.row2.w }));
+	}
+	// Above every portal, each merged triangle has the slot of the ball that it stands for.
+	const ClusterLODMergeCut top = ExtractClusterLODMergeCut(built, CLOD_BRANCH_ALL, std::numeric_limits<float>::infinity());
+	CHECK(top.valid && !top.geometry.triangleSlots.empty());
+	std::set<uint16_t> used;
+	for (size_t t = 0; t < top.geometry.triangleSlots.size(); ++t) {
+		const DirectX::XMFLOAT3& p = top.geometry.positions[top.geometry.indices[t * 3u]];
+		const uint32_t base = bases.at({ 5.0f * std::round(p.x / 5.0f), 5.0f * std::round(p.z / 5.0f) });
+		const uint16_t slot = top.geometry.triangleSlots[t];
+		CHECK(slot >= base && slot < base + (base == 6u ? 1u : 2u));
+		used.insert(slot);
+	}
+	CHECK(used.size() == 7u);
+	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.assembly_palette", "/assembly", "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	settings.materialSlotCount = 6u;
+	bool refused = false;
+	try {
+		(void)BuildClusterLODAssembly(parts, instances, settings);
+	} catch (const std::runtime_error&) {
+		refused = true;
+	}
+	CHECK(refused);
 }
 
 // The entry of an assembly can be used only while the parts that its portals open are those it was built against.
@@ -1349,6 +1464,9 @@ int main()
 		TestAssembly("some skinned", false, 7u);
 		TestAssembly("skinned", true, 1u);
 		TestAssemblyEntry();
+		TestJoinedMesh("rigid", false);
+		TestJoinedMesh("skinned", true);
+		TestAssemblyPalette();
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
 		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
 		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });

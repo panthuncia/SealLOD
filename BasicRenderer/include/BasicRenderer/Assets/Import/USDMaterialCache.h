@@ -48,13 +48,18 @@ namespace USDMaterialCache {
 // Version 26: the stage's layer files after the source's write time; the manifest holds while none of them changes.
 // Version 27: a texture's path is the file USD resolves it to (USDLoader::UsdAssetFile), not the authored text; same layout.
 // Version 28: MaterialDescription::textureClampMode.
-inline constexpr std::uint32_t kManifestVersion = 28;
+// Version 29: an entry is an assembly with the materials of its slots.
+inline constexpr std::uint32_t kManifestVersion = 29;
 
 struct AssemblyMaterialEntry {
-	org::clod::CLodCacheLoader::MeshCacheIdentity identity;
 	MaterialDescription material; // the row's description (and the program's, for an entry without a source)
 	// A network or document source (OP9.6): kind, network, shaderNode, document and documentMaterial; no row, no textures.
 	std::optional<MaterialGraphSource> source;
+};
+
+struct AssemblyEntry {
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity;
+	std::vector<AssemblyMaterialEntry> palette; // by material slot
 };
 
 // Extracts the renderer-facing, texture-path-only description. No texture data is
@@ -65,10 +70,10 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 
 bool SaveAssemblyMaterialManifest(
 	const std::string& sourceIdentifier,
-	const std::vector<AssemblyMaterialEntry>& entries,
+	const std::vector<AssemblyEntry>& entries,
 	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles = {});
 
-std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(
+std::optional<std::vector<AssemblyEntry>> LoadAssemblyMaterialManifest(
 	const std::string& sourceIdentifier);
 
 } // namespace USDMaterialCache

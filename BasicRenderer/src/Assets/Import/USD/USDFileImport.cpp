@@ -61,7 +61,7 @@ namespace USDLoader {
 		}
 		std::vector<std::shared_ptr<TextureAsset>> textures;
 		std::unordered_set<std::string> seen;
-		for (auto& entry : *manifest) {
+		for (USDMaterialCache::AssemblyEntry& assembly : *manifest) for (USDMaterialCache::AssemblyMaterialEntry& entry : assembly.palette) {
 			MaterialDescription& material = entry.material;
 			RestoreSkyrimPbr(entry);
 			LoadPackedOpacityTexture(material, {}, true);
@@ -112,7 +112,11 @@ namespace USDLoader {
 					std::unordered_set<const Material*> seen;
 					const auto collect = [&](const std::vector<std::shared_ptr<Mesh>>& meshes) {
 						for (const auto& mesh : meshes) {
-							if (mesh && mesh->material && seen.insert(mesh->material.get()).second) materials->push_back(mesh->material);
+							if (!mesh) continue;
+							if (mesh->material && seen.insert(mesh->material.get()).second) materials->push_back(mesh->material);
+							for (const auto& material : mesh->GetMaterialPalette()) {
+								if (material && seen.insert(material.get()).second) materials->push_back(material);
+							}
 						}
 					};
 					collect(payload->meshes);
@@ -165,37 +169,39 @@ namespace USDLoader {
 			RenderablePartPayload part;
 			part.localMatrix = DirectX::XMMatrixIdentity();
 			part.name = "__CachedMaterialCLodAssembly";
-			for (auto& entry : *manifest) {
-				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(entry.identity);
+			for (USDMaterialCache::AssemblyEntry& assembly : *manifest) {
+				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(assembly.identity);
 				if (!prebuilt) {
 					loadingCache.Clear();
-					spdlog::warn("USD cached material assembly is incomplete for source '{}' material '{}'.", options.sourceIdentifier, entry.material.name);
+					spdlog::warn("USD cached assembly is incomplete for source '{}'.", options.sourceIdentifier);
 					return std::nullopt;
 				}
-				RestoreSkyrimPbr(entry);
-				LoadPackedOpacityTexture(entry.material, {}, importSettings.loadMaterialTextures);
-				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures,
-					entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
-				std::shared_ptr<Material> material;
-				if (entry.source) {
-					// A network or document (OP9.6): the stored source, its sides with it, its row the stored description.
-					MaterialGraphSource source = *entry.source;
-					LoadMaterialGraphSourceTextures(source, {}, importSettings.loadMaterialTextures);
-					source.row = std::make_shared<const MaterialDescription>(entry.material);
-					material = Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd);
-				} else {
-					material = Material::CreateShared(entry.material, MaterialSourceFamily::Usd);
+				std::vector<std::shared_ptr<Material>> palette;
+				for (USDMaterialCache::AssemblyMaterialEntry& entry : assembly.palette) {
+					RestoreSkyrimPbr(entry);
+					LoadPackedOpacityTexture(entry.material, {}, importSettings.loadMaterialTextures);
+					LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures,
+						entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
+					if (entry.source) {
+						// A network or document: the stored source, its sides with it, its row the stored description.
+						MaterialGraphSource source = *entry.source;
+						LoadMaterialGraphSourceTextures(source, {}, importSettings.loadMaterialTextures);
+						source.row = std::make_shared<const MaterialDescription>(entry.material);
+						palette.push_back(Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd));
+					} else {
+						palette.push_back(Material::CreateShared(entry.material, MaterialSourceFamily::Usd));
+					}
 				}
 				const auto cachedJointCount = prebuilt->assemblySkeletonArtifact.jointCount;
-				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), material);
+				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
 				if (!mesh) {
 					loadingCache.Clear();
 					return std::nullopt;
 				}
 				if (cachedJointCount != 0u) {
 					spdlog::info(
-						"USD cached material assembly skeleton restored: source='{}' material='{}' joints={} hasBaseSkin={} windEnabled={}.",
-						options.sourceIdentifier, entry.material.name, cachedJointCount,
+						"USD cached material assembly skeleton restored: source='{}' materials={} joints={} hasBaseSkin={} windEnabled={}.",
+						options.sourceIdentifier, assembly.palette.size(), cachedJointCount,
 						mesh->HasBaseSkin(), mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups());
 				}
 				payload.meshes.push_back(mesh);
@@ -203,7 +209,7 @@ namespace USDLoader {
 			}
 			payload.parts.push_back(std::move(part));
 			loadingCache.Clear();
-			spdlog::info("USD cached material CLod assembly loaded without opening source: source='{}' buckets={}.", options.sourceIdentifier, payload.meshes.size());
+			spdlog::info("USD cached material CLod assembly loaded without opening source: source='{}' assemblies={}.", options.sourceIdentifier, payload.meshes.size());
 			return payload;
 		};
 		if (auto cachedPayload = tryLoadCachedMaterialAssembly()) {

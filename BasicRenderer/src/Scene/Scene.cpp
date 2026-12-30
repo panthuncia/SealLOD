@@ -484,6 +484,7 @@ void Scene::AcquireMaterialUse(MeshInstance& meshInstance, const std::shared_ptr
 	} else {
 		mesh.SetMaterialDataIndex(use.materialRow);
 		mesh.SetRasterBucketIndex(rasterBucketIndex);
+		if (mesh.GetMaterialPalette().size() > 1u) residency.AcquirePalette(mesh, rasterBucketIndex, use);
 	}
 	meshInstance.SetMaterialUse(residency.HoldMaterialUse(std::move(use)));
 }
@@ -839,9 +840,7 @@ bool Scene::SetMeshInstanceMaterialOverride(flecs::entity entity, std::size_t me
 		// The old use goes back once nothing draws with it; the renderer's copy keeps it until the new one is ingested.
 		AcquireMaterialUse(*meshInstance, material);
 		if (meshInstance->GetPerMeshInstanceBufferView()) {
-			const auto& overrideRow = meshInstance->GetMaterialUse()->overrideRow;
-			const auto& row = overrideRow ? overrideRow : mesh->GetPerMeshBufferView();
-			meshInstance->SetPerMeshBufferIndex(static_cast<uint32_t>(row->GetOffset() / sizeof(PerMeshCB)));
+			meshInstance->UpdateMaterialSlots();
 			CountDraws(*meshInstance);
 		}
 

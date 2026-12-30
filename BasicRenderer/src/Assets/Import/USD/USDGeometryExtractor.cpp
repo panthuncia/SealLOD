@@ -55,6 +55,7 @@
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include <ORGClusterLOD/CLodCache.h>
+#include <ORGClusterLOD/ClusterLODMergeHierarchy.h>
 #include <ORGClusterLOD/ClusterLODMergedMesh.h>
 #include "BasicRenderer/Assets/Geometry/VertexLayout.h"
 #include <BasicRenderer/Scene/VertexFlags.h>
@@ -1840,6 +1841,13 @@ std::optional<UsdSkelSkinningQuery> GetSkinningQuery(
 std::uint64_t StableHashString64(const std::string& value);
 std::string Hex64(std::uint64_t value);
 
+static std::string PartPrimPath(const std::array<std::uint8_t, 32>& digest)
+{
+	std::string path = "/";
+	for (std::size_t i = 0; i < 16u; ++i) path += std::format("{:02x}", digest[i]);
+	return path;
+}
+
 // The entry of an assembly's part, by all that its build reads: the same geometry with the same settings is the same entry, whatever scene and
 // prim it came from. MeshCacheIdentity::doubleSidedVoxelSourceNormals and the build configuration are the entry's own fields.
 static org::clod::CLodCacheLoader::MeshCacheIdentity ContentIdentity(
@@ -1876,8 +1884,7 @@ static org::clod::CLodCacheLoader::MeshCacheIdentity ContentIdentity(
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	identity.sourceIdentifier = "clod-parts";
-	identity.primPath = "/";
-	for (std::size_t i = 0; i < 16u; ++i) identity.primPath += std::format("{:02x}", digest[i]);
+	identity.primPath = PartPrimPath(digest);
 	identity.doubleSidedVoxelSourceNormals = doubleSidedVoxelSourceNormals;
 	identity.builderSettings = org::clod::CLodCache::BuilderSettingsCacheKey(settings, identity.sourceIdentifier);
 	return identity;
@@ -1945,6 +1952,64 @@ static org::clod::ClusterLODPrebuiltData BuildEntry(
 	if (reloaded) return std::move(*reloaded);
 	spdlog::warn("    Cache reload missed immediately after save for prim='{}' subset='{}'; using saved disk metadata directly.", identity.primPath, subsetName);
 	return saved;
+}
+
+// The entry of a part joined from the materials of one mesh, by theirs in their order, which is that of its material slots.
+static org::clod::CLodCacheLoader::MeshCacheIdentity JoinedPartIdentity(std::span<const MeshPreprocessResult* const> materials)
+{
+	// What joins them (JoinClusterLODMeshes): raise it with any change there.
+	constexpr std::string_view kJoinVersion = "joined materials 1";
+	Sha256Stream hash;
+	hash.Add(std::as_bytes(std::span(kJoinVersion)));
+	org::clod::CLodCacheLoader::MeshCacheIdentity identity = materials[0]->cacheIdentity;
+	identity.doubleSidedVoxelSourceNormals = false;
+	for (const MeshPreprocessResult* material : materials) {
+		const org::clod::CLodCacheLoader::MeshCacheIdentity& part = material->cacheIdentity;
+		hash.Add(std::as_bytes(std::span(part.primPath)));
+		const std::uint8_t doubleSided = part.doubleSidedVoxelSourceNormals ? 1u : 0u;
+		hash.Add(std::as_bytes(std::span(&doubleSided, 1u)));
+	}
+	identity.primPath = PartPrimPath(hash.Finish());
+	return identity;
+}
+
+std::optional<org::clod::ClusterLODPrebuiltData> LoadOrBuildPart(std::span<const MeshPreprocessResult* const> materials, std::string& outReason)
+{
+	if (materials.empty()) {
+		outReason = "the part has no materials";
+		return std::nullopt;
+	}
+	const auto vertexCount = [](const MeshIngestBuilder& ingest) { return ingest.GetVertexSize() == 0u ? std::size_t{ 0 } : ingest.GetVertices().size() / ingest.GetVertexSize(); };
+	std::size_t vertices = 0, triangles = 0;
+	for (const MeshPreprocessResult* material : materials) {
+		vertices += vertexCount(material->ingest);
+		triangles += material->ingest.GetIndices().size() / 3u;
+	}
+	const bool joined = materials.size() > 1u;
+	const org::clod::CLodCacheLoader::MeshCacheIdentity identity = joined ? JoinedPartIdentity(materials) : materials[0]->cacheIdentity;
+	const std::string label = joined ? std::format("{} materials of {}", materials.size(), materials[0]->sourcePrimPath) : materials[0]->sourcePrimPath;
+	try {
+		std::optional<org::clod::ClusterLODPrebuiltData> part;
+		// Isolated: another mesh of the import can want the same entry's lock.
+		TaskSchedulerManager::RunIsolated([&] {
+			std::unique_lock<std::mutex> buildLock;
+			part = LookUpEntry(identity, label, buildLock);
+			if (part) return;
+			part = BuildEntry(identity, label, vertices, triangles, [&] {
+				if (!joined) return materials[0]->ingest.BuildClusterLODArtifacts();
+				std::vector<org::clod::ClusterLODPrebuildArtifacts> meshes;
+				std::vector<const org::clod::ClusterLODPrebuildArtifacts*> pointers;
+				for (const MeshPreprocessResult* material : materials) meshes.push_back(material->ingest.BuildClusterLODArtifacts());
+				for (const auto& mesh : meshes) pointers.push_back(&mesh);
+				return org::clod::JoinClusterLODMeshes(pointers);
+			});
+		});
+		return part;
+	}
+	catch (const std::exception& e) {
+		outReason = e.what();
+		return std::nullopt;
+	}
 }
 
 MeshPreprocessResult ExtractSubMeshGroup(
@@ -2100,7 +2165,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	if (options.nameByContent) {
 		const std::span<const std::byte> skinning = skinningData && *skinningData ? std::span<const std::byte>(**skinningData) : std::span<const std::byte>();
 		cacheIdentity = ContentIdentity(*rawData, vertexSize, vertexFlags, skinning, skinningVertexSize, indices, uvSets, builderSettings, doubleSidedVoxelSourceNormals);
-		prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
+		if (!options.deferClusterLODBuild) prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
 	}
 	const bool cacheHitBeforeBuild = prebuiltData.has_value();
 
@@ -2168,7 +2233,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	ingest.ReserveIndices(indices.size());
 	ingest.AppendIndices(indices.data(), indices.size());
 
-	const bool buildEntry = !prebuiltData.has_value();
+	const bool buildEntry = !prebuiltData.has_value() && !options.deferClusterLODBuild;
 	if (buildEntry) {
 		prebuiltData = BuildEntry(cacheIdentity, subsetName, vertexCount, indices.size() / 3u, [&] { return ingest.BuildClusterLODArtifacts(); });
 	}
@@ -2502,7 +2567,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 
 	constexpr const char* kAssetAssemblySubsetName = "CLodAssetAssembly";
 	constexpr const char* kAssetAssemblyPrimName = "__CLodAssetAssembly";
-	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=24#authored_up_axis_baked=1";
+	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=25#authored_up_axis_baked=1";
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	(void)identityMesh;
@@ -2523,31 +2588,6 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 	identity.sourceIdentifier += kSkinningPayloadAbiSuffix;
 	identity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	return identity;
-}
-
-std::string BuildWholeAssetAssemblyBucketIdentitySuffix(
-	bool skinned,
-	std::uint64_t skinDomain,
-	const std::string& materialPath)
-{
-	std::string suffix;
-	if (skinned) {
-		suffix += "#skinned=1";
-		suffix += "#skin_domain=" + Hex64(skinDomain);
-	}
-	if (!materialPath.empty()) {
-		suffix += "#material_domain=" + Hex64(StableHashString64(materialPath));
-	}
-	return suffix;
-}
-
-void AppendWholeAssetAssemblyBucketIdentity(
-	org::clod::CLodCacheLoader::MeshCacheIdentity& identity,
-	bool skinned,
-	std::uint64_t skinDomain,
-	const std::string& materialPath)
-{
-	identity.sourceIdentifier += BuildWholeAssetAssemblyBucketIdentitySuffix(skinned, skinDomain, materialPath);
 }
 
 StageExtractionResult ExtractAllFromStage(

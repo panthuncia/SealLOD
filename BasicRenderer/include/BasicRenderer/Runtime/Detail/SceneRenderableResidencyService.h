@@ -31,8 +31,11 @@ public:
     std::unique_ptr<org::BufferView> AllocateMeshOverride(const PerMeshCB& data) const;
     // The material row a mesh instance draws with, for its voxel geometry's program variant (MeshManager::NoteVoxelMaterialRow).
     void NoteVoxelMaterialRow(const Mesh& mesh, unsigned int materialRow) const;
+    // Acquires the rest of the mesh's palette for a use that holds its first material and raster bucket: the further materials with
+    // theirs, the displacement row and the palette's records.
+    void AcquirePalette(Mesh& mesh, unsigned int firstRasterBucket, MeshMaterialUse& use) const;
     // Takes over what was acquired above for one mesh instance: a use of the material and of the raster bucket, the override row
-    // if there is one, and the counted draws. It all goes back once, after the last copy of the pointer is gone and no frame can
+    // or the palette if there is one, and the counted draws. It all goes back once, after the last copy of the pointer is gone and no frame can
     // read it any more (SceneRetirementQueue).
     [[nodiscard]] std::shared_ptr<MeshMaterialUse> HoldMaterialUse(MeshMaterialUse&& use) const;
     bool MaterializeMesh(std::shared_ptr<Mesh>& mesh, bool reordered) const;

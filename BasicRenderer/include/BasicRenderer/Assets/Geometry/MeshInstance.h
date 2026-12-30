@@ -77,7 +77,8 @@ public:
 		}
 	}
 
-    void SetPerMeshBufferIndex(uint32_t index);
+    // Draws with the records of the material use: its palette's, its override's or the mesh's own. The mesh must have its row.
+    void UpdateMaterialSlots();
     // The mesh's CLod::MeshMetadata row (the geometry store's PartOf), which the template row carries to CLod.
     void SetClodMeshMetadataIndex(uint32_t index);
     uint32_t GetPerMeshBufferIndex() const { return m_perMeshInstanceBufferData.materialSlotBase; }

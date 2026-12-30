@@ -278,7 +278,7 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 	return source;
 }
 
-bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std::vector<AssemblyMaterialEntry>& entries,
+bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std::vector<AssemblyEntry>& entries,
 	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles) {
 	const auto path = ManifestPath(sourceIdentifier);
 	const std::string canonicalSourceIdentifier = CanonicalSourceIdentifier(sourceIdentifier);
@@ -291,17 +291,17 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	for (const auto& file : sourceFiles) { out.String(file.path); out.Pod(file.size); out.Pod(file.writeTime); }
 	const std::uint64_t count = entries.size(); out.Pod(count);
 	for (const auto& entry : entries) {
-		spdlog::info(
-			"USD cached assembly material: name='{}' baseColor=({}, {}, {}, {}) albedo='{}'.",
-			entry.material.name,
-			entry.material.diffuseColor.x, entry.material.diffuseColor.y,
-			entry.material.diffuseColor.z, entry.material.diffuseColor.w,
-			entry.material.baseColor.sourcePath);
 		out.String(entry.identity.sourceIdentifier); out.String(entry.identity.primPath); out.String(entry.identity.subsetName);
-		out.Pod(entry.identity.doubleSidedVoxelSourceNormals); WriteMaterial(out, entry.material);
-		// Version 13: the source after the row's description.
-		out.Pod(static_cast<std::uint8_t>(entry.source ? 1u : 0u));
-		if (entry.source) WriteSource(out, *entry.source);
+		out.Pod(entry.identity.doubleSidedVoxelSourceNormals);
+		out.Pod(static_cast<std::uint64_t>(entry.palette.size()));
+		for (const auto& [material, source] : entry.palette) {
+			spdlog::info(
+				"USD cached assembly material: name='{}' baseColor=({}, {}, {}, {}) albedo='{}'.",
+				material.name, material.diffuseColor.x, material.diffuseColor.y, material.diffuseColor.z, material.diffuseColor.w, material.baseColor.sourcePath);
+			WriteMaterial(out, material);
+			out.Pod(static_cast<std::uint8_t>(source ? 1u : 0u));
+			if (source) WriteSource(out, *source);
+		}
 	}
 	if (!out.Good()) return false;
 	out.Close();
@@ -310,7 +310,7 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	return !ec;
 }
 
-std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(const std::string& sourceIdentifier) {
+std::optional<std::vector<AssemblyEntry>> LoadAssemblyMaterialManifest(const std::string& sourceIdentifier) {
 	Reader in(ManifestPath(sourceIdentifier)); if (!in) return std::nullopt;
 	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t count = 0, fingerprint = 0;
 	std::int64_t writeTime = 0;
@@ -326,16 +326,16 @@ std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(c
 			!org::clod::CLodCacheLoader::AreSourceFilesCurrent({ &file, 1u })) return std::nullopt;
 	}
 	if (!in.Pod(count) || count > 4096) return std::nullopt;
-	std::vector<AssemblyMaterialEntry> entries(static_cast<std::size_t>(count));
+	std::vector<AssemblyEntry> entries(static_cast<std::size_t>(count));
 	for (auto& entry : entries) {
+		std::uint64_t slots = 0;
 		if (!in.String(entry.identity.sourceIdentifier) || !in.String(entry.identity.primPath) || !in.String(entry.identity.subsetName) ||
-			!in.Pod(entry.identity.doubleSidedVoxelSourceNormals) || !ReadMaterial(in, entry.material)) return std::nullopt;
-		std::uint8_t hasSource = 0;
-		if (!in.Pod(hasSource) || hasSource > 1u) return std::nullopt;
-		if (hasSource) {
-			MaterialGraphSource source;
-			if (!ReadSource(in, source)) return std::nullopt;
-			entry.source = std::move(source);
+			!in.Pod(entry.identity.doubleSidedVoxelSourceNormals) || !in.Pod(slots) || slots == 0u || slots > 0xFFFFu) return std::nullopt;
+		for (std::uint64_t slot = 0; slot < slots; ++slot) {
+			AssemblyMaterialEntry& material = entry.palette.emplace_back();
+			std::uint8_t hasSource = 0;
+			if (!ReadMaterial(in, material.material) || !in.Pod(hasSource) || hasSource > 1u) return std::nullopt;
+			if (hasSource && !ReadSource(in, material.source.emplace())) return std::nullopt;
 		}
 	}
 	return entries;

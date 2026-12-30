@@ -1,5 +1,6 @@
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "Integrations/CLod/MeshManager.h"
+#include "Scene/Ingestion/MeshMaterialUse.h"
 #include "BasicRenderer/Runtime/Detail/PoseInstanceRegistrationService.h"
 #include "BasicRenderer/Assets/Material.h"
 
@@ -133,8 +134,11 @@ void MeshInstance::SetSkeleton(std::shared_ptr<Skeleton> skeleton) {
     SyncSkinningStateFromSkeleton();
 }
 
-void MeshInstance::SetPerMeshBufferIndex(uint32_t index) {
-	m_perMeshInstanceBufferData.materialSlotBase = index;
+void MeshInstance::UpdateMaterialSlots() {
+	const bool palette = m_materialUse && !m_materialUse->paletteMaterialRows.empty();
+	const org::BufferView* row = m_materialUse && m_materialUse->overrideRow ? m_materialUse->overrideRow.get() : m_mesh->GetPerMeshBufferView().get();
+	m_perMeshInstanceBufferData.materialSlotBase = palette ? m_materialUse->paletteBase : static_cast<uint32_t>(row->GetOffset() / sizeof(PerMeshCB));
+	m_perMeshInstanceBufferData.materialSlotCount = palette ? static_cast<uint32_t>(m_materialUse->paletteMaterialRows.size()) : PerMeshInstanceCB{}.materialSlotCount;
 	if (m_pCurrentMeshManager && m_perMeshInstanceBufferView) {
 		m_pCurrentMeshManager->UpdatePerMeshInstanceBuffer(m_perMeshInstanceBufferView, m_perMeshInstanceBufferData);
 	}

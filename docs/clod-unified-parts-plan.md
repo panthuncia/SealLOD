@@ -536,6 +536,7 @@ left open.
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
 | 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
 | 9a | **Built and tested on the CPU (2026-12-30); not yet drawn.** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
+| 9A | **Built and tested on the CPU (2026-12-30); not yet drawn.** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles. Results below |
 
 #### Stage 0 results
 
@@ -1976,6 +1977,51 @@ asks for its part at once and holds back its root until the part's base is in.
 - A second scene with the same parts adds only its two assemblies. A lost or a cut part file is built again. An import that was stopped between
   the two parts goes on and gives the same files. An import of a complete cache changes no file.
 - For the pine, the census expects 3,088.0 MiB of models to be all that is left of 6,175 MiB. That is an estimate: it was not imported.
+
+### Stage 9A results
+
+**One part for a mesh, whatever its materials.** The extractor names every material's faces by content as before, but builds them together:
+each becomes a mesh of its own, and `JoinClusterLODMeshes` puts these into one part with a material slot each. The part's name covers the names of its
+slots in order. A material's triangles are simplified apart from the others', as before, so nothing changes in what is drawn. A mesh with one material
+is an ordinary entry without slots. When the materials cannot be joined (more groups than a cluster can name), each is a part of its own, placed with
+the same transform.
+
+**One assembly for the asset.** Its placements have a material base, as those of merged meshes do (`ClusterLODPrebuiltData::assemblyTransformMaterialBases`),
+and slots of equal materials are shared between placements. Rigid and skinned parts go into the same one.
+
+**Two when some materials are blended.** The renderer draws a mesh's clusters once for each workload that the mesh is in, and a
+workload is chosen for the mesh, not for a palette entry. Opaque and blended materials in one mesh would draw everything twice. So the blended ones have an
+assembly of their own.
+
+**The palette is the host's.** A merged mesh takes a slot's material from the part that the slot names. An assembly's parts know no material, so
+the assembly's file gives only the number of slots, and the material manifest (version 29) lists the palette. From there on both are the same
+mesh with a palette: `CreateClusterLODMergedMesh`, the palette rows in `MeshManager`, and the static import. Dynamic
+objects now have palettes too: their material use holds a row for each slot, and a material change writes the rows again.
+
+**What is still only an assembly's:**
+
+| What | Why |
+|---|---|
+| The palette comes from the manifest | Its parts' names leave the material out, so that differently painted copies share a part |
+| The base skeleton, and the bones that a placement renames | A merged region has no skeleton |
+| Placements with bones stay open at every distance | Merged geometry has no bones yet (9c) |
+| It is made even when nothing merges, and for a single placement | It is the asset, where a merged region only saves work |
+
+**No CLod shader changed.** A rigid part in a skinned assembly draws in place: its vertices have no weights, and its nodes no bones.
+
+**The cost.** Rigid parts that share an assembly with skinned ones count as moving: their shadows go to the dynamic layer. An asset with a large rigid
+half and a few skinned parts would pay for that.
+
+**Measured** with the test branch, by `CLodEval view-cost` on the CPU:
+
+| Eye | Before, two assemblies: triangles, clusters, pages | One assembly |
+|---|---|---|
+| 0,3,0 | 2,536,826 + 500,288; 63,221 + 11,941; 6,723 + 1,118 | 3,037,114; 75,162; 7,681 |
+| 30,5,20 | 121,104 + 255,376; 2,944 + 4,720; 352 + 495 | 376,480; 7,664; 719 |
+| 400,20,50 | 24,048 + 255,376; 256 + 4,704; 96 + 448 | 279,424; 4,960; 448 |
+
+Portals are 16 instead of 32 at every eye. The files have the same size. The pine is expected to be 1 assembly with 1,667
+placements instead of 23 with 3,324, by the census. It was not imported.
 
 ### Content
 
