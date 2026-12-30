@@ -1537,7 +1537,6 @@ namespace USDLoader {
 				<< static_cast<int>(item.authoredDoubleSided) << '|'
 				<< static_cast<int>(item.inferredDoubleSided) << '|'
 				<< static_cast<int>(item.skinQ.has_value()) << '|'
-				<< static_cast<int>(item.extractOptions.retainClusterLODArtifacts) << '|'
 				<< static_cast<int>(item.extractOptions.nameByContent) << '|'
 				<< static_cast<int>(item.extractOptions.importSkinningAsRigidBindPose) << '|'
 				<< static_cast<int>(item.extractOptions.objectSurfaceSamplingMode) << '|'
@@ -1644,9 +1643,7 @@ namespace USDLoader {
 					ProcessMaterial(mat, stage, stageOptions, isUSDZ, directory, importSettings.loadMaterialTextures);
 					auto extractOptions = BuildGeometryExtractOptions(mesh, mat, stageOptions);
 					extractOptions.nameByContent = assemblyParts;
-					extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
-						(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
-					extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry && !extractOptions.retainClusterLODArtifacts &&
+					extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry &&
 						!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 					if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(extractOptions)) {
 						spdlog::info(
@@ -1690,9 +1687,7 @@ namespace USDLoader {
 						auto extractOptions = BuildGeometryExtractOptions(mesh, mat, stageOptions);
 						extractOptions.unassignedFacesOnly = !subset;
 						extractOptions.nameByContent = assemblyParts;
-						extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
-							(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
-						extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry && !extractOptions.retainClusterLODArtifacts &&
+						extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry &&
 							!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 						if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(extractOptions)) {
 							spdlog::info(

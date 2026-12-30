@@ -13,7 +13,6 @@
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 
-#include <ORGClusterLOD/ClusterLODMergedMesh.h>
 #include "Build/ClusterLODVoxelClosure.h"  // the module's private header (Plugins/ClusterLOD/src)
 #include "../src/Assets/Textures/Cache/ProcessedTextureCache.h"
 
@@ -440,88 +439,6 @@ void TestVoxelForkRoundTrip(const fs::path& root, const SourceMesh& source)
 	for (uint32_t meshPage = loaded.voxelPageBase; meshPage < loaded.voxelPageBase + loaded.voxelPageCount; ++meshPage) {
 		CHECK(org::clod::CLodCache::GetPageKind(pages[meshPage]) == org::clod::CLodCache::PageKind::Voxel);
 	}
-}
-
-// A whole-asset assembly with a forked part (an automatic fork is what a stalled foliage part gets without the sloppy
-// fallback). The assembly copies the part with its branches, rebuilds its shadow records over the assembly, and merges its
-// placements in each branch, so that a view that chose a branch draws only that branch below and above a portal.
-void TestForkedAssemblyPart(const fs::path& root, const SourceMesh& source)
-{
-	const org::clod::ClusterLODPrebuildArtifacts forked =
-		Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges, org::clod::ClusterLODVoxelForkMode::Forced);
-	const org::clod::ClusterLODPrebuildArtifacts plain = Build(source, org::clod::ClusterLODCoveragePreservationMode::PrioritizeEdges);
-	const auto& forkedGroups = forked.prebuiltData.groups;
-	uint32_t copied = static_cast<uint32_t>(forkedGroups.size());
-	while (copied != 0u && (forkedGroups[copied - 1u].flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
-		--copied;
-	}
-	const uint32_t partShadows = static_cast<uint32_t>(forkedGroups.size()) - copied;
-	CHECK(partShadows > 0u);
-
-	const std::array parts{ &forked, &plain };
-	std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances(3);
-	instances[1].transform.row0.w = 2.0f;
-	instances[2].partIndex = 1u;
-	instances[2].transform.row1.w = 2.0f;
-
-	org::clod::ClusterLODMergeStats stats;
-	const org::clod::ClusterLODPrebuildArtifacts assembly = org::clod::BuildClusterLODAssembly(parts, instances, org::clod::ClusterLODAssemblySettings(), &stats);
-	const org::clod::ClusterLODPrebuiltData& built = assembly.prebuiltData;
-	CHECK(built.groups.size() > copied);
-	uint32_t shadows = 0u;
-	for (uint32_t index = 0; index < built.groups.size(); ++index) {
-		const org::clod::ClusterLODGroup& group = built.groups[index];
-		if ((group.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u) {
-			++shadows;
-			CHECK(group.segmentCount == 0u && group.pageCount == 0u);
-			continue;
-		}
-		const uint32_t branches = org::clod::ClusterLODGroupBranches(group.flags);
-		for (uint32_t s = 0; s < group.segmentCount; ++s) {
-			const int32_t child = built.segments[group.firstSegment + s].refinedGroup;
-			if (child >= 0) {
-				CHECK((org::clod::ClusterLODGroupBranches(built.groups[child].flags) & branches) == branches);
-			}
-		}
-	}
-	CHECK(shadows == partShadows);
-	// The forked part is part 0, copied first: its groups keep their flags, parents and voxel-branch shadows.
-	for (uint32_t index = 0; index < copied && index < built.groups.size(); ++index) {
-		const org::clod::ClusterLODGroup& a = forkedGroups[index];
-		const org::clod::ClusterLODGroup& b = built.groups[index];
-		CHECK(a.flags == b.flags && a.depth == b.depth && a.segmentCount == b.segmentCount);
-		CHECK(std::memcmp(&a.bounds, &b.bounds, sizeof(a.bounds)) == 0);
-		CHECK(a.parentGroupId == b.parentGroupId && a.maxParentError == b.maxParentError);
-		CHECK((a.branchGroupId >= 0) == (b.branchGroupId >= 0));
-		if (a.branchGroupId >= 0 && b.branchGroupId >= 0 && static_cast<size_t>(b.branchGroupId) < built.groups.size()) {
-			const org::clod::ClusterLODGroup& oldShadow = forkedGroups[a.branchGroupId];
-			const org::clod::ClusterLODGroup& newShadow = built.groups[b.branchGroupId];
-			CHECK((newShadow.flags & org::clod::CLOD_GROUP_FLAG_BRANCH_SHADOW) != 0u);
-			CHECK(std::memcmp(&oldShadow.bounds, &newShadow.bounds, sizeof(oldShadow.bounds)) == 0);
-			CHECK(oldShadow.parentGroupId == newShadow.parentGroupId && oldShadow.maxParentError == newShadow.maxParentError);
-		}
-	}
-	// Each placement is drawn once in each branch: by a portal, or by merged triangles that are its finest.
-	uint32_t portals[2]{};
-	for (const org::clod::ClusterLODNode& node : built.nodes) {
-		if (node.range.kind != org::clod::CLOD_NODE_PORTAL) continue;
-		const uint32_t branches = org::clod::ClusterLODGroupBranches(built.groups[node.range.ownerGroupId].flags);
-		CHECK(branches != 0u);
-		portals[0] += (branches & org::clod::CLOD_BRANCH_TRIANGLE) != 0u ? 1u : 0u;
-		portals[1] += (branches & org::clod::CLOD_BRANCH_VOXEL) != 0u ? 1u : 0u;
-	}
-	std::fprintf(stderr, "forked assembly: portals=%u/%u folded=%u merged nodes=%u/%u\n", portals[0], portals[1], stats.foldedItems, stats.nodes, stats.voxelBranchNodes);
-	CHECK(portals[0] + stats.foldedItems == instances.size());
-	CHECK(portals[1] >= portals[0] && portals[1] <= instances.size());
-	CHECK(stats.nodes > 0u && stats.voxelBranchNodes > 0u);
-	CHECK(built.voxelPageCount > 0u);
-
-	org::clod::CLodCacheLoader::MeshCacheIdentity identity{ "clod_format_test.source", "/forked-assembly", "", false };
-	CHECK(org::clod::CLodCacheLoader::SavePrebuilt(identity, built, assembly.cacheBuildData.AsPayload()));
-	const org::clod::CLodCache::OpenedMetadata opened = org::clod::CLodCache::OpenMetadataFile(FindMetadataFile(root, "/forked-assembly"));
-	CHECK(opened.status == org::clod::CLodCache::OpenMetadataStatus::Ok);
-	CHECK(opened.data.prebuiltData.groups.size() == built.groups.size());
-	CHECK(ReadAllPages(opened).size() == built.trianglePageCount + built.voxelPageCount);
 }
 
 // Voxel replace with a stuck sibling, the Baltic pine's failure without the sloppy fallback: group 4 (a seed) and group 5
@@ -1439,7 +1356,6 @@ int main()
 		TestPrioritizeEdgesRoundTrip(root, source);
 		TestVoxelRoundTrip(root, source);
 		TestVoxelForkRoundTrip(root, source);
-		TestForkedAssemblyPart(root, source);
 		TestVoxelReplaceClosure();
 		TestOpenFailures(root);
 		TestAppearanceBlocksRoundTrip(root, source);

@@ -2140,20 +2140,16 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	ingest.ReserveIndices(indices.size());
 	ingest.AppendIndices(indices.data(), indices.size());
 
-	std::shared_ptr<const org::clod::ClusterLODPrebuildArtifacts> transientArtifacts;
 	bool builtClusterLODArtifacts = false;
 
-	// Build CLod cache if needed. Assembly construction can request retained
-	// artifacts even on cache hits because it needs page blobs, not metadata only.
-	if (!prebuiltData.has_value() || options.retainClusterLODArtifacts) {
+	if (!prebuiltData.has_value()) {
 		spdlog::info(
-			"    Building CLod artifacts: source='{}' prim='{}' subset='{}' vertices={} triangles={} reason={}.",
+			"    Building CLod artifacts: source='{}' prim='{}' subset='{}' vertices={} triangles={}.",
 			cacheIdentity.sourceIdentifier,
 			cacheIdentity.primPath,
 			subsetName,
 			vertexCount,
-			indices.size() / 3u,
-			prebuiltData.has_value() ? "assembly-retained-artifacts" : "cache-miss");
+			indices.size() / 3u);
 		const auto clodBuildBegin = std::chrono::steady_clock::now();
 		org::clod::ClusterLODPrebuildArtifacts artifacts;
 		{
@@ -2182,12 +2178,11 @@ MeshPreprocessResult ExtractSubMeshGroup(
 			artifacts.prebuiltData.voxelPageCount,
 			artifacts.cacheBuildData.meshPageBlobs.size());
 
-		if (!prebuiltData.has_value()) {
-			spdlog::info(
-				"    Saving CLod cache: source='{}' prim='{}' subset='{}'.",
-				cacheIdentity.sourceIdentifier,
-				cacheIdentity.primPath,
-				subsetName);
+		spdlog::info(
+			"    Saving CLod cache: source='{}' prim='{}' subset='{}'.",
+			cacheIdentity.sourceIdentifier,
+			cacheIdentity.primPath,
+			subsetName);
 		const auto clodSaveBegin = std::chrono::steady_clock::now();
 		if (org::clod::CLodCacheLoader::SavePrebuiltLocked(cacheIdentity, artifacts.prebuiltData,
 			artifacts.cacheBuildData.AsPayload(), &savedPrebuiltData))
@@ -2216,9 +2211,6 @@ MeshPreprocessResult ExtractSubMeshGroup(
 			spdlog::warn("    Cache save FAILED — using in-memory artifacts only.");
 			prebuiltData = artifacts.prebuiltData;
 		}
-		}
-
-		transientArtifacts = std::make_shared<org::clod::ClusterLODPrebuildArtifacts>(std::move(artifacts));
 	}
 
 	TfToken subdivisionScheme = UsdGeomTokens->catmullClark;
@@ -2241,7 +2233,6 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	result.objectSurfaceUseTriplanarProjection = options.objectSurfaceUseTriplanarProjection;
 	result.objectSurfaceUseTripleTapStochastic = options.objectSurfaceUseTripleTapStochastic;
 	result.objectSurfaceTexelDensity = objectSurfaceTexelDensity;
-	result.transientArtifacts = std::move(transientArtifacts);
 	result.clodCacheHit = cacheHitBeforeBuild;
 	result.clodCacheBuilt = builtClusterLODArtifacts;
 	return result;
@@ -2733,7 +2724,6 @@ std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
 				std::move(assemblyIdentity),
 				std::make_optional(std::move(savedPrebuiltData)));
 			assemblyResult.sourcePrimPath = assemblyResult.cacheIdentity.primPath;
-			assemblyResult.transientArtifacts = std::make_shared<org::clod::ClusterLODPrebuildArtifacts>(std::move(assemblyArtifacts));
 			return assemblyResult;
 		}
 		else {

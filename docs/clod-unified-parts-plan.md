@@ -1950,6 +1950,10 @@ counts who does.
 **What an assembly's entry holds:** placements with their bones, the merged geometry above them, and the names of the parts with the hash of the content
 they had. With only animated placements it has no page of clusters at all, only those of its hierarchy.
 
+**The builder has no other way.** `BuildClusterLODAssembly` takes names only. Before the way that copied parts went, `MergeHierarchyTests` compared both
+on the CPU (rigid, forked and skinned parts, the bones of the placements included) and found the same surfaces drawn. Nothing but tests still used it: no
+assembly has an assembly as a part, and every import writes to the cache.
+
 **When a part's entry is missing, damaged, cut off or was built again with other content,** the assembly's entry is a miss (`CLodCacheLoader::TryLoadPrebuilt`
 logs it as STALE and removes it), so the import runs again and builds what is missing. In cache-only mode the entry stays and the lookup misses. If a part
 fails to load after that, the store logs an error, because nothing stands in for a placement that is open at every distance.

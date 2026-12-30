@@ -63,7 +63,6 @@ struct ExtractOptions {
 	bool objectSurfaceUseTriplanarProjection = false;
 	bool objectSurfaceUseTripleTapStochastic = false;
 	std::string objectSurfaceSamplingConfigHash;
-	bool retainClusterLODArtifacts = false;
 	bool skipCachedClusterLODMeshBuilds = false;
 	// A part of an assembly: its cache entry is named by what it is built from (the extracted geometry and the builder's settings), so that
 	// all scenes with the same part share one entry. The scene's path and the material are not in the name. Reads the geometry on a hit too.

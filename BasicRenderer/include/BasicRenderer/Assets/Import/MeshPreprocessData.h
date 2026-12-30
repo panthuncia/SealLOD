@@ -23,7 +23,6 @@ struct MeshPreprocessResult {
 	std::string materialPath;
 	MaterialDescription cachedMaterial;
 	std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
-	std::shared_ptr<const org::clod::ClusterLODPrebuildArtifacts> transientArtifacts;
 	br::import::RenderablePrototypeGeometry prototypeGeometry;
 	bool forceDoubleSidedPreview = false;
 	bool geometricDisplacementOptIn = false;
