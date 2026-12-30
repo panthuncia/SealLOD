@@ -139,6 +139,25 @@ namespace br::staticimport
 		}
 	}
 
+	bool StaticImportStreamingPump::PublishWaitingTemplates()
+	{
+		if (_waitingTemplates.empty()) return false;
+		BT_ZONE_SCOPE("SARP::StaticImport::PublishWaitingTemplates");
+		const auto now = std::chrono::steady_clock::now();
+		StaticTemplateRefsPublished published;
+		std::size_t late = 0;
+		std::erase_if(_waitingTemplates, [&](WaitingTemplate& waiting) {
+			const bool ready = _shared->sceneIngestionServices.meshes->IsStaticMeshTemplateReady(waiting.ref->meshTemplateIndex);
+			if (!ready && now < waiting.latest) return false;
+			if (!ready) ++late;
+			published.refs.emplace(waiting.key, std::move(waiting.ref));
+			return true;
+		});
+		if (late != 0) spdlog::warn("StaticImport: {} templates are drawn before their geometry is in: it did not come in {} ms", late, kMostTemplateWait.count());
+		if (!published.refs.empty()) CompleteStaticTemplateArtifacts(std::move(published));
+		return !_waitingTemplates.empty();
+	}
+
 	void StaticImportStreamingPump::DrainTemplateRequests(const StaticStreamBudget& budget)
 	{
 		// A template batch is an exact dependency closure. This acceptance path is
@@ -411,8 +430,13 @@ namespace br::staticimport
 							ref.workloadKeys.push_back(workloadKey);
 						});
 					}
-					publishedRefs.refs.emplace(keys[i],
-						std::make_shared<const br::render::StaticMeshTemplateRef>(std::move(ref)));
+					auto published = std::make_shared<const br::render::StaticMeshTemplateRef>(std::move(ref));
+					// With letting go, meshes come back to places that are in view.
+					if (_settings->letGoOfUnusedRoots && !meshManager->IsStaticMeshTemplateReady(published->meshTemplateIndex)) {
+						_waitingTemplates.push_back({ keys[i], std::move(published), std::chrono::steady_clock::now() + kMostTemplateWait });
+					} else {
+						publishedRefs.refs.emplace(keys[i], std::move(published));
+					}
 					++_counters->staticDirectTemplatesCreated;
 					++validRegistrations;
 				}

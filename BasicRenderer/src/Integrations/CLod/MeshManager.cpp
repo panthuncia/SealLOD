@@ -494,6 +494,11 @@ void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTe
 		meshTemplateIndices.size(), m_staticTemplateResources.size(), forgotten, counts.registered, counts.named, counts.numbersInUse, counts.numbers);
 }
 
+bool MeshManager::IsStaticMeshTemplateReady(uint32_t meshTemplateIndex) {
+	std::lock_guard publicationLock(m_store->AuthoringMutex());
+	return m_store->IsTemplateReady(meshTemplateIndex);
+}
+
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
 // the root's hierarchy has voxel pages, else the palette slots whose portal part has them. The program table builds those rows'
 // programs' voxel variants at bind (BrMaterialPrograms.h; docs/material/Materials_Cutover.md stage 5b).
@@ -1043,6 +1048,7 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 	case org::clod::CLodStreamingDomainEventKind::PartLoaded:
 	case org::clod::CLodStreamingDomainEventKind::PartFailed:
 	case org::clod::CLodStreamingDomainEventKind::PartForgotten:
+	case org::clod::CLodStreamingDomainEventKind::PartWanted:
 		return;
 	}
 	delta.part = { event.streamed.part, event.maxTraversalDepth };

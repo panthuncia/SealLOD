@@ -13,6 +13,7 @@ void StaticGeometryRequestService::RetireAfterFrames(std::function<void()> relea
     if (const auto retirements = m_retirements.lock()) retirements->Retire(std::move(release));
 }
 void StaticGeometryRequestService::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) const { Storage(m_meshes).ReleaseStaticMeshTemplates(meshTemplateIndices); }
+bool StaticGeometryRequestService::IsStaticMeshTemplateReady(uint32_t meshTemplateIndex) const { return Storage(m_meshes).IsStaticMeshTemplateReady(meshTemplateIndex); }
 std::uint64_t StaticGeometryRequestService::PublishDesiredBufferState() const { return Storage(m_meshes).PublishDesiredBufferState(); }
 std::optional<ArtifactRequirement> StaticGeometryRequestService::DesiredBufferStateRequirement() const { return Storage(m_meshes).DesiredBufferStateRequirement(); }
 std::optional<ArtifactRequirement> StaticGeometryRequestService::DesiredBufferStateRequirement(std::uint64_t& coverage) const { return Storage(m_meshes).DesiredBufferStateRequirement(coverage); }

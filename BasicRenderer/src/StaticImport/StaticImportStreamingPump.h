@@ -78,6 +78,9 @@ namespace br::staticimport
 
 		void DrainTemplateRequests(const StaticStreamBudget& budget);
 
+		// The templates that waited for their geometry and have it now. True while others wait: call again soon.
+		bool PublishWaitingTemplates();
+
 		StaticImportServiceStats GetStatsSnapshot() const;
 
 		std::uint64_t StaticPreparationQueueDepth() const;
@@ -150,5 +153,15 @@ namespace br::staticimport
 		StaticGroupLifecycleStore* _lifecycle;
 		StaticImportCapacityBroker* _capacity;
 		Hooks _hooks;
+
+		// On the template publication lane. A template that got its rows, and that nobody knows of before its geometry is in, or kMostTemplateWait is over.
+		struct WaitingTemplate
+		{
+			DirectStaticTemplateKey key;
+			std::shared_ptr<const br::render::StaticMeshTemplateRef> ref;
+			std::chrono::steady_clock::time_point latest;
+		};
+		static constexpr std::chrono::milliseconds kMostTemplateWait{ 5000 };
+		std::vector<WaitingTemplate> _waitingTemplates;
 	};
 }

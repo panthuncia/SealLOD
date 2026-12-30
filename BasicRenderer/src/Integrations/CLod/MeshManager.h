@@ -93,6 +93,8 @@ public:
 	[[nodiscard]] br::render::ReturnedRoots& ReturnedTemplateRoots() const { return *m_returnedTemplateRoots; }
 	// A mesh that has no template left is forgotten, and can be added again.
 	void ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices);
+	// CLodGeometryStore::IsTemplateReady
+	bool IsStaticMeshTemplateReady(uint32_t meshTemplateIndex);
 	// Posts the requests and returns: preparation runs on one serialized consumer, so
 	// import workers never wait on the authoring registry. Any thread.
 	void PrepareStaticMeshTemplateResourcesAsync(const std::vector<br::render::StaticMeshTemplateRequest>& requests);
@@ -127,6 +129,7 @@ public:
 	void RequestCLodPart(uint32_t standInPart, uint32_t priority) { m_store->RequestCLodPart(standInPart, priority); }
 	void ServiceCLodParts() { m_store->ServiceCLodParts(); }
 	void SetCLodPartGone(uint32_t part) { m_store->SetCLodPartGone(part); }
+	void SetCLodPartBaseIn(uint32_t part, uint32_t activation, bool in) { m_store->SetCLodPartBaseIn(part, activation, in); }
 	org::clod::CLodPartLoadStats GetCLodPartLoadStats() const { return m_store->GetCLodPartLoadStats(); }
 	// Called, on a background thread, when portals open parts that were loaded since: a geometry state has to publish them. Set before
 	// anything is added.

@@ -76,7 +76,7 @@ namespace br::staticimport
 		std::uint32_t maxMaterializedDecisionDrainPerFrame = 1024;
 
 		// Roots (a template with its CLod base, a loaded asset) that no group has used for unusedRootGraceMs. By default they
-		// are only counted: CLod cannot release a root yet, so letting go of a mesh and importing it again adds a second one.
+		// are only counted. With letGoOfUnusedRoots a new template also waits for its geometry before groups use it.
 		bool letGoOfUnusedRoots = false;
 		std::uint32_t unusedRootGraceMs = 10'000;
 
