@@ -530,6 +530,7 @@ left open.
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
 | 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading is about 1 s faster than before the stage, after a follow-up; pass times are the same. Results below |
 | 5 | **Done (2026-12-29).** Everything after culling finds a cluster by its page. Results below |
+| 8a | **Host side built (2026-12-30), not run live.** Root handles, their holders, and the letting go, off by default. CLod does not release roots yet. Results below |
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 
 #### Stage 0 results
@@ -1438,6 +1439,67 @@ happens only when the view mode changes what branches are drawn, on a full reset
 - A page's place is its directory word and, for a root page, its `RootPages` word. `MoveSlabs` lists the pages of a slab that leaves; today they are evicted and read again.
 - CLAS hold the address that hits decode, so a moved page's CLAS is built again. Avoiding that needs hits that carry a page name.
 - The old place is free when the batch with the new word has **arrived** and the frames before it are done (`Retire`).
+
+#### Stage 8a results
+
+The host's side of root handles, built without a GPU beside stage 7. SARP's `docs/static_streaming.md`, "Who Keeps a Mesh", describes how it works;
+this section has the inventory, the choices and what CLod must offer. Dropping is off by default (`StaticImportSettings::letGoOfUnusedRoots`).
+
+**Who held what, before**
+
+| Held | Added by | Dropped now |
+|---|---|---|
+| `templateRefs` entry (mesh, material) | `DrainTemplateRefs` | When the root is let go |
+| Template artifact, its completion, source and version | `EnqueueRequest`, the template build | The same |
+| Raster buckets, material usages, palette displacement row | `DrainTemplateRequests` | `ReleaseTemplates` |
+| Palette rows (`m_materialPaletteRows`), shared by content | `AddStaticMeshTemplatesBulk` | Counted per template; with the last one |
+| `m_windTypeSkeletons`, its skinning instance | The same | Counted per template; with the last one |
+| Template's displacement bound, `BrMeshStreams` entry | The same | `ReleaseStaticMeshTemplates` |
+| Cached variant binding (meshes, materials) | The variant build | Held weakly; its groups hold it |
+| Variant artifact | `ScheduleGroups` | When none of the variant's groups is pending |
+| `ImportedAssetLibrary::_entries`, `MergedMeshAssetSource::_meshes`, `AssetBridge` records | The asset's load | `ReleaseAsset`, after the grace period |
+| CLod template row, mesh activation, `AddActiveMeshlets` | `AddStaticMeshTemplatesBulk` | **Not yet: needs CLod, below** |
+| `AssetBridge`'s material, texture and override payload caches | Material and texture loads | **Never.** Not part of this stage: they are shared across assets and need counts of their own |
+| Skinned assets in `ImportedAssetLibrary` | The asset's load | Never: `SkinnedPartsCallback` promises them for the library's life |
+| `m_voxelRowsByPart` | Palettes whose part is not attached yet | When the part attaches, as before. An entry may name a material row that was freed since; stage 8 should drop it with the root |
+
+Sections 2.5 and 2.6 of the stream-out plan were right except that dynamic objects and grass hold templates or parts too.
+
+**Choices**
+
+- **Two kinds of root**: a template, whose record `MeshManager` makes, and an asset variant, whose record the coordinator makes. An asset is dropped 10 s
+  after its last group, and so are its templates, because one asset gives several templates and materials decide which.
+- **A count, not an adapter over the activation.** A handle counts in its `RootRecord`. The activation in `MeshManager` stays one per registered template,
+  because CLod can not take it back yet. That is the one place to connect.
+- **The coordinator drains the queues.** It alone changes `templateRefs`, so a returning group and the letting go can not cross.
+- **Higher artifact revisions** after a release, because the state graph may answer the same revision with the archived payload.
+
+**What the host needs from CLod**
+
+1. Per registered template row: take a root handle at registration (as `ActivateMesh` does now) and release it from any thread or under the authoring lock.
+   `MeshManager::ReleaseStaticMeshTemplates` calls it. The release unpins the base and frees the row once the frames and readbacks that could name it are done.
+2. The release undoes `AddActiveMeshlets`. The host knows the count (`Mesh::GetCLodMeshletCount`), so CLod should keep it with the row.
+3. Whether the base of a new root is resident. Registration can then stay `pendingResources` until it is, and the existing retry makes the admission wait.
+4. A mesh can be forgotten: after the release of its last row nothing in CLod holds the `Mesh` or its asset, and registering the same mesh again works like
+   the first time.
+5. Row numbers may be used again only when no frame in flight names them. The host drops its own rows by template row number right at the release.
+
+**Checked**
+
+- `Regression_life_2_StaticRootsAreLetGo`: six threads admit, retire, return and shut down at random against a plain count of users. Nine deliberate
+  breaks of the three headers are each noticed.
+- `Regression_rev_3_released_asset_is_loaded_again`: `ImportedAssetLibrary` keeps an asset that is held or loading, forgets it otherwise, and loads it again.
+- **Not checked:** the coordinator, `MeshManager` and `AssetBridge` letting go for real. They need a device or game data, so the option has compiled but never
+  run. Nothing measured says that the default is unchanged either; what is new with it off is the counting, a log line, and shared pointers to assets.
+
+**Live checks to do**, SaveLab, the normal scene script
+
+1. Option off, before and after: `GetBenchmarkSnapshot` counts equal, load time and frame time within noise. The log may say
+   "templates and ... assets were unused", never "they are let go".
+2. Option off, fly away 10 cells and back: the unused counts follow the cells that left.
+3. `SARP_STATIC_STREAM_LET_GO_OF_UNUSED_MESHES=1` and `SARP_STATIC_STREAM_UNUSED_MESH_GRACE_MS=2000`, the same flight, twice: the log says "MeshManager: released", nothing is
+   missing on return, the final image equals the one without the option, no group stays pending, memory does not grow from the second return on but for CLod's rows.
+4. The same with grass on, and with validation on, for rows that are freed too early.
 
 ### Content
 
