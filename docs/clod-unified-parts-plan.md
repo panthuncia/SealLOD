@@ -1899,6 +1899,48 @@ extractor is there to be raised.
 *Done when* the test branch is one assembly with material slots, every item is drawn once with the same surfaces and materials as before,
 and the census expects 1 assembly and 1,667 placements for the pine.
 
+**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. From reading the code; nothing
+here is built yet.
+
+*Today.* A mesh goes into the draw lists of its phases on the CPU (`ForEachMeshDrawWorkload`), and each phase walks the hierarchy and emits every cluster.
+The cluster's material is known where it is emitted (`clodClusterCull.hlsli`, `clusterPaletteIndex`) but only picks a raster bucket. So blended materials
+need an assembly of their own (9A).
+
+*First, two fixes that do not wait for routes* (found by reading, to be reproduced first):
+1. `MergeHierarchyStage` does not look at blending, and a merged mesh's phases come from its first palette slot (`StaticImportStreamingPump`). A blended part
+   among opaque ones would be drawn opaque, or the whole region blended. Until routes exist, a model with a blended material does not merge, and the
+   summary counts it as a reason of its own. An import whose palette mixes both is an error, not a silent choice.
+2. The transparent variant culls after the last depth pyramid, so against this frame's depth, but the shaders test last frame's bounds and camera there, as phase 1
+   of the opaque variant must. No replay corrects it. It has to test this frame's bounds, in both culling backends. The variant's place in the graph decides:
+   where it runs before the pyramid (path tracing, ray traced primary visibility) the pyramid is not this frame's.
+
+*Then routes.*
+1. The host gives each material slot a route, in its table by slot as the raster bucket is. It says what the material *does*, and culling follows from it:
+
+   | Route | Culling | Goes to |
+   |---|---|---|
+   | Writes depth | Two phases, as today | The visibility buffer's list |
+   | Does not write depth | The same walk; its clusters skip the occlusion test there and are tested once against the finished depth | A late list |
+
+2. Casting shadows and being seen by rays are flags of their own. Today every description material casts a full raster shadow, blended or not; that
+   stays as it is until the host says otherwise.
+3. The host can register more than one late list, each with its raster passes: transparency now; effects or refraction later.
+4. A mesh has the union of its slots' routes. Draw lists, the passes that are added on demand (`SetCLodAlphaOnDemand`) and the walk use it, so a mesh with one
+   route costs what it did.
+5. Nodes that phase 1 finds hidden are replayed in phase 2 as today. Late clusters come out of both phases, before the one test against the finished depth.
+6. A material change that changes the route writes the slot's row and the mesh's union. The mesh does not move between assemblies.
+7. Rays: whether hits are forced opaque holds for a whole instance (`rayTracingSceneBuild.hlsl`, `anyTranslucent`). Mixed parts may need an instance for each kind;
+   measure before building that.
+8. Then the import makes one assembly again, and models with blended materials merge where the merged geometry stays triangles.
+
+*Done when* an asset with opaque and blended materials is one assembly, walked once and with each cluster drawn once, in raster, shadows and ray tracing; the
+pictures match the two-assembly version, camera moving included; and culling time in scenes without blended materials is unchanged.
+
+*Not part of it.* **Voxels of blended materials**: what happens there today stays, and merged geometry with voxels takes no blended parts. The owner wants a design
+pass of its own for this once the rest is settled. **Effects** (additive and multiplicative blending, soft fading near surfaces, animated opacity for each
+object) come with Skyrim's effects. `AVBOITShade.hlsl` drops fragments without coverage, so a purely additive surface draws nothing until then. **Particles and
+camera-facing sprites** stay outside the hierarchy; they may share the late list's shading.
+
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
 1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
    Names in slot 0 are today's numbers.
