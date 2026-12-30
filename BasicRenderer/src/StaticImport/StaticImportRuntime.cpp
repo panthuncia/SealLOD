@@ -2322,7 +2322,7 @@ namespace br::staticimport
 						ownership->instanceCount = prepared.ready.sceneObject.instanceCount;
 						ownership->residencyClass = prepared.residencyClass;
 						ownership->workloadKeys = prepared.ready.sceneObject.directWorkloadKeys;
-						ownership->recipeVariantBinding = prepared.ready.recipeVariantBinding;
+						ownership->recipeVariantBinding.store(prepared.ready.recipeVariantBinding);
 						ownership->extensionHolds = prepared.extensionHolds;
 						// A host group's roots go with the payload the host gets (StaticObjectRemovalPayload::rootUses).
 						if (prepared.residencyClass == StaticImportResidencyClass::Placed) ownership->rootUses.store(prepared.ready.rootUses);
@@ -2556,6 +2556,7 @@ namespace br::staticimport
 				for (const auto& ownership : batch.ownerships) {
 					if (!ownership || !ownership->CompleteRetirement()) continue;
 					ownership->rootUses.store(nullptr, std::memory_order_release);
+					ownership->recipeVariantBinding.store(nullptr, std::memory_order_release);
 					if (ownership->residencyClass == StaticImportResidencyClass::Placed) {
 						for (std::size_t extensionIndex = 0; extensionIndex < _staticExtensions.size(); ++extensionIndex) {
 							_staticExtensions[extensionIndex]->OnGroupRetired(ownership->groupID,

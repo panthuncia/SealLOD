@@ -447,9 +447,10 @@ namespace br::staticimport
 		std::size_t instanceCount{ 0 };
 		StaticImportResidencyClass residencyClass{ StaticImportResidencyClass::Placed };
 		std::vector<DrawWorkloadKey> workloadKeys;
-		std::shared_ptr<const StaticRecipeVariantBinding> recipeVariantBinding;
 		std::vector<br::staticimport::StaticGroupHold> extensionHolds;
-		// Dropped when the retirement is published, not with this record: old scene versions keep the record longer.
+		// Both are dropped when the retirement is published, not with this record: old scene versions keep the record longer,
+		// and the binding holds meshes and materials.
+		mutable std::atomic<std::shared_ptr<const StaticRecipeVariantBinding>> recipeVariantBinding;
 		mutable std::atomic<std::shared_ptr<const StaticRootUses>> rootUses;
 		std::shared_ptr<const br::render::StaticObjectRemovalPayload> removalPayload;
 	};

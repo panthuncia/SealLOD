@@ -18,6 +18,8 @@
 
 #include <BasicRenderer/StaticImport/Advanced/StaticImportMessages.h>
 
+#include "StaticImport/StaticTransactionUses.h"
+
 namespace br::staticimport
 {
 	// A group in the coordinator's desired set: the revision of its current add
@@ -86,6 +88,8 @@ namespace br::staticimport
 		// placement convergence and StaticScene roots are derived from it.
 		std::unordered_set<std::uint64_t> graphOwnedActiveGroups;
 		std::unordered_map<std::uint64_t, br::render::ArtifactVersionID> graphOwnedGroupVersions;
+		// Counts the entries of graphOwnedGroupVersions, and the ready events that still hand groups out.
+		StaticTransactionUses graphOwnedTransactionUses;
 		std::unordered_map<std::uint64_t, std::uint64_t> graphOwnedGroupPlacementCounts;
 		// The group revision each accepted group was published from.
 		std::unordered_map<std::uint64_t, std::uint64_t> graphOwnedGroupRevisions;

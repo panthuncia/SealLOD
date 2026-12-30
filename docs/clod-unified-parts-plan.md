@@ -534,7 +534,7 @@ left open.
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
-| 8b | **Built without a GPU (2026-12-30), not run live.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. One pool is left. Results below |
+| 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
 
 #### Stage 0 results
 
@@ -1752,7 +1752,7 @@ palettes are full (older than this stage).
 
 CLod lets go of roots. With `StaticImportSettings::letGoOfUnusedRoots` on, a mesh costs nothing once its last template went: its base, its pages, its
 rows, CLod's records of it and the host's mesh row all go, and it can come back like a new one. Built without a GPU beside the culling work. The option
-stays off by default; nothing here was run live.
+stays off by default. "In the game" below has the live results.
 
 **What was built**, by the points above
 
@@ -1822,16 +1822,54 @@ eight that `all` does not build, `MaterialsCompileTool`, `LensCoreTests` (this t
 - A request for micromaps that comes back late looks its number up without a check of the stamp, so it can store micromaps of the new part under the old one's key. They are only
   used if the old content gets that same number again. Read in the code, not seen.
 - A mesh whose template registration fails for good is not forgotten.
+- *Material usage batches* stay in the state graph for good, one address each (about 360 a lap of 40 cells with the option on, a few hundred bytes to some KiB each by
+  the look of the types; not measured in bytes). `StaticImportRuntime.cpp`, `ArtifactKind::MaterialUsageBatch`.
 - *One pool.* Kept pages still have the fourth buffer with slabs of 4 MiB and no limit (`PagePool::Role::Pinned`). Taking it out is small in the pool, and shaders do not
   tell the two apart. What it needs first: a kept page can not be evicted, so it can hold a slab that wants to change class or to go (`MoveSlabTo`). The pool must
   then move kept pages, or keep them together by some other means; a page whose part becomes kept or unkept must no longer be read again; and the limit of 2,304 MiB must
   make room for bases. That is a change of the pool's policy with live measurements, not a removal, so it was not done here.
 - *Meshes with dynamic instances* stay registered when their last static template goes, until the process ends. The last dynamic instance does not forget the mesh.
 - `g_clodMeshSources` and `m_voxelRowsByPart` keep small entries for parts that never load.
-- *The caches of `AssetBridge`* keep materials, textures and override payloads for good. `SARP_LOG_ASSET_MEMORY=1` says what they hold; nobody has read its numbers yet.
+- *The caches of `AssetBridge`* keep materials, textures and override payloads for good. `SARP_LOG_ASSET_MEMORY=1` says what they hold; the numbers are below.
 - Without a running streaming system no number comes back, because nobody answers `PartForgotten`.
 
-**Live checks**
+**In the game (2026-12-30).** Skyrim, static radius 5, grass on, raster unless noted. Validations and DRED on, but for the times. Single runs.
+
+*Memory over three laps of 40 cells* (MiB, at home after lap 1, 2, 3; pages and device after lap 3):
+
+| | Host private | Streaming pages mapped | Bases mapped / in use | Device |
+|---|---|---|---|---|
+| Option off, before the leak was fixed (no TBB allocator) | 11,430 / 11,478 / 11,520 | | 232 / | |
+| Option on, before (no TBB allocator) | 11,374 / 11,529 / 11,749 | | 196 / | |
+| Option off | 11,054 / 11,001 / 10,999 | 800 | 232 / 208 | 5,015 |
+| Option on | 10,950 / 10,924 / 10,904 | 672 | 180 / 153 | 4,655 |
+
+So the option saves about 180 MiB of pages after long flights and about 100 MiB of host memory. Without the TBB allocator host memory is as flat (10,991 / 10,937 / 10,972 on, 11,001 / 10,952 / 11,017 off), but
+no lower with the option, so do not count on those 100. The device's difference is larger than the pages' and contains textures and heaps that vary between runs.
+
+*A short flight* (10.3 cells, two laps) hardly saves anything, since most meshes are still in use nearby: pages at home 2 are 513 MiB against 527, away 454 against 524. Host private was 130 MiB higher with the option
+(10,884 against 10,756) and the device 36. It does not grow with the laps. Parts are the same at home 1 and home 2: 2,375 registered, 747 named, 2,769 numbers in use. Same with a grace period of 0, and path traced.
+
+*The leak.* Each static transaction has an address of its own in the state graph, and nothing released any. Its groups' ownership records held the variant binding, and that held meshes and materials. So with the option on
+one `Mesh` stayed for each released template, and host memory grew by 150 to 200 MiB a lap; it leaked with the option off too. The coordinator now counts what is published from each transaction (`StaticTransactionUses`) and releases the address
+once nothing is, and no page build in flight may still read it. The record also drops the binding when its retirement is published. `Regression_life_2b_StaticTransactionsAreForgotten` fails without the release, and when the wait for page builds is taken out.
+
+*Right.* No holes, nothing missing at any stop, no "drawn before their geometry is in", no violation, no GPU event. A mountain that comes back can show its coarsest geometry for less than a second.
+**Cells can come back later** when flying fast: path traced, the front cells were still bare terrain at step 22 of the flight home in three of four returns with the option, and in none of two without; at step 28, at least 1.5 s on, they were in.
+In raster the arrival varies on both sides. Few samples, so how much later is not known. Minimized for 8 s during the letting go, it went
+on and nothing was freed early; a resize, which builds the graph again, loses no callback (`frameProgress` is read at each call, `SetRetiredCallback` is set once per graph host). Host private and device were 230 and 190 MiB higher at home 2 in that flight than without the disturbance; there is no such flight with the option off to compare with.
+
+*Times.* Frames cost the same: 10.6 to 10.8 ms on average in flight on both sides. The first flight out has a few frames of 40 to 55 ms, also with the option off, so they come from loading. A jump home settles in 0.2 to 0.3 s instead of 0.1. In both launches with the option
+the second jump read a last 2.5 MiB 11 s late; why is not known. Radius 100, option off: 4.6 and 4.8 s against 4.9 before, equal counts.
+
+*What `AssetBridge` keeps* (option on, two laps of 40): textures 48.7 MiB in 864 entries, of which 31.2 MiB (110) belong to no material in use; records 1.5 MiB; override payloads nothing. About 3,000 materials, of which only 15 are held by the caches alone. This was read before the leak was fixed;
+the leak held materials too, so more may be the caches' alone now. The caches do not grow with the laps. The 31 MiB would go with weak entries for textures, as nothing else names them.
+
+*What one pool would still save:* the unused rest of the pinned slabs. That is 17 to 18 MiB of 740 at radius 100, 22 of 176 at radius 5, and 24 to 27 after long flights. Not worth moving kept pages for by itself.
+
+*The streaming thread's long drains* in the small pool runs are the validation: `ORGCLOD_STREAMING_VALIDATE=1` walks all parts and pages in each tick (8,000 to 13,500 long drains a run; the log prints one line per 5 s and counts the others as suppressed). Without it a whole flight logs one or two lines.
+
+**Live checks** (all done, see above)
 
 1. Option off: `GetBenchmarkSnapshot` counts and the picture equal the build before.
 2. Option on, `SARP_STATIC_STREAM_UNUSED_MESH_GRACE_MS=2000`: `scripts/clod_parts_flight.py` as in stage 8a. The log line "MeshManager: released" now ends with

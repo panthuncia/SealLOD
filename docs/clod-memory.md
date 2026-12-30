@@ -119,7 +119,8 @@ Path traced, after the moves:
 
 With SARP's `SARP_STATIC_STREAM_LET_GO_OF_UNUSED_MESHES=1` (off by default) a mesh gives everything back once its last template went: its pages, base included, its rows and its
 part number (stage 8b of `clod-unified-parts-plan.md`). Without it the bases of every mesh that was ever loaded stay in the pool. The log line "MeshManager: released"
-tells how many parts are registered and named, and how many numbers are in use. Not measured in the game yet.
+tells how many parts are registered and named, and how many numbers are in use. After three laps of 40 cells in Skyrim (radius 5) the option saves about 180 MiB of pages
+(852 mapped instead of 1,032, bases 180 instead of 232). After a short flight it saves next to nothing. Host memory stays flat over the laps with and without it. The numbers are in "Stage 8b results" there.
 
 Kept pages, the bases, have slabs of 4 MiB in a buffer of their own, without a limit. A slab goes when its last page does.
 

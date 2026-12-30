@@ -1984,6 +1984,7 @@ namespace br::staticimport
 			const auto& desired = _state.graphOwnedDesiredPages[event.pageIndex];
 			if (!desired || event.snapshot.Version() != desired.version) continue;
 			_state.graphOwnedPageAwaiters[event.pageIndex].Reset();
+			_state.graphOwnedTransactionUses.PageBuildEnded(event.pageIndex);
 			if (!br::render::ArtifactReachedMilestone(event.snapshot.readiness,
 					br::render::ArtifactReadiness::CpuReady)) {
 				// The page version terminated. Drop the desired cursor and mark the
@@ -2002,6 +2003,11 @@ namespace br::staticimport
 				continue;
 			}
 			_state.graphOwnedReadyPages[event.pageIndex] = std::move(event.snapshot);
+		}
+		StaticTransactionUses::Pages buildingPages;
+		for (std::size_t index = 0; index < br::render::kStaticScenePageCount; ++index) {
+			const auto& desired = _state.graphOwnedDesiredPages[index];
+			buildingPages[index] = desired && _state.graphOwnedReadyPages[index].Version() != desired.version;
 		}
 
 		BT_ZONE_SCOPE("SARP::LiveSceneBridge::StaticImportCoordinator::DrainGroupAcks");
@@ -2044,6 +2050,8 @@ namespace br::staticimport
 					1, std::memory_order_relaxed);
 				continue;
 			}
+			// The event itself is a user until its last group is handed out; it may take several passes.
+			if (ready.nextGroupIndex == 0) _state.graphOwnedTransactionUses.Add(ready.version);
 			const auto groupBegin = ready.nextGroupIndex;
 			const auto groupEnd = (std::min)(
 				ready.input->groups.size(),
@@ -2080,6 +2088,9 @@ namespace br::staticimport
 					oldCount != _state.graphOwnedGroupPlacementCounts.end()) {
 					_state.graphOwnedDesiredPlacementCount -= oldCount->second;
 				}
+				_state.graphOwnedTransactionUses.Add(ready.version);
+				if (const auto replaced = _state.graphOwnedGroupVersions.find(group.groupID); replaced != _state.graphOwnedGroupVersions.end())
+					_state.graphOwnedTransactionUses.Remove(replaced->second, buildingPages);
 				_state.graphOwnedGroupVersions.insert_or_assign(group.groupID, ready.version);
 				if (newGroup) {
 					_state.graphOwnedDesiredGroupDigest ^=
@@ -2111,6 +2122,8 @@ namespace br::staticimport
 			if (ready.nextGroupIndex < ready.input->groups.size()) {
 				(void)_drains->PushBlocking(
 					_bus->staticTransactionReadyEvents, std::move(ready), false);
+			} else {
+				_state.graphOwnedTransactionUses.Remove(ready.version, buildingPages);
 			}
 			if (readyTransactionGroupsConsumed >= kReadyTransactionGroupBudget) {
 				for (++transactionIndex; transactionIndex < readyTransactions.size(); ++transactionIndex) {
@@ -2157,8 +2170,11 @@ namespace br::staticimport
 				}
 				_state.capacityHintDrawRecordsByGroup.erase(groupID);
 				_state.graphOwnedGroupRevisions.erase(groupID);
-				const bool removedOwner = _state.graphOwnedGroupVersions.erase(groupID) != 0;
+				const auto owner = _state.graphOwnedGroupVersions.find(groupID);
+				const bool removedOwner = owner != _state.graphOwnedGroupVersions.end();
 				if (removedOwner) {
+					_state.graphOwnedTransactionUses.Remove(owner->second, buildingPages);
+					_state.graphOwnedGroupVersions.erase(owner);
 					_state.graphOwnedDesiredGroupDigest ^=
 						br::render::StaticSceneGroupDigest(groupID);
 					const auto pageIndex = static_cast<std::uint32_t>(
@@ -2208,6 +2224,11 @@ namespace br::staticimport
 		_importState->graphDesiredPlacementSetDigest.store(br::render::StaticScenePlacementDigest(
 			_state.graphOwnedDesiredGroupDigest, _state.graphOwnedDesiredPlacementCount,
 			_state.graphOwnedGroupVersions.size()), std::memory_order_release);
+		if (auto unused = _state.graphOwnedTransactionUses.TakeUnused(); !unused.empty()) {
+			for (auto& transaction : unused) (void)_bus->staticImportGroupArtifactReleaseJobs.TryPush(std::move(transaction));
+			_shared->staticImportWorkScheduler.Signal(StaticImportWorkSource::GroupArtifactRelease);
+			_drains->ScheduleWorkerDrains();
+		}
 		_state.graphOwnedMembershipChangesSinceCheckpoint += graphMembershipChanges;
 		if (!_state.graphOwnedDirtyPages.empty() &&
 			_state.graphOwnedDirtySince == std::chrono::steady_clock::time_point{}) {
