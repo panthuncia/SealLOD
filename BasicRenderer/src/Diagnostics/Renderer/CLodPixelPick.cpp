@@ -213,9 +213,9 @@ namespace br::diagnostics {
 		const org::clod::CLodMaterialResolveDescription resolve =
 			org::clod::DescribeCLodMaterialResolve(pick.paletteBase, pick.paletteCount, key, tables);
 		pick.paletteIndexUsed = resolve.paletteIndexUsed;
-		// A palette row is a BasicRenderer material record (PerMeshCB): the material table row and the raster bucket.
+		// A palette row is a BasicRenderer material record (PerMeshCB): the material table row, the raster bucket and the routes.
 		for (const auto& entry : resolve.palette) {
-			pick.palette.push_back({ entry.hostWords[0], entry.hostWords[1] });
+			pick.palette.push_back({ entry.hostWords[0], entry.hostWords[1], entry.hostWords[2] });
 		}
 		pick.resolvedMaterialDataIndex = resolve.fromPalette ? resolve.palette[resolve.paletteIndexUsed].hostWords[0] : pick.perMeshMaterialDataIndex;
 

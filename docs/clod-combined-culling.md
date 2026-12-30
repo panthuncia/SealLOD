@@ -247,6 +247,7 @@ half their bounds, 1.1 to 1.2 ms (estimate).
 - "Request only" goes with stage 7 as planned.
 - "Replay source" is not needed: everything in phase 2 is a replay and nothing in phase 1 is (`CLodWorkGraphIsPhase2`). From reading the code, not tried.
 - The bit also means "ask for no pages". A ray-only workload's draws are asked for by their own raster pass.
+  Since routes (step 9R) there are no such workloads: the walk lists draws that write no depth for raster too, and asks for their pages.
 
 **Cluster run record:** the raster and ray bits, beside page and run.
 

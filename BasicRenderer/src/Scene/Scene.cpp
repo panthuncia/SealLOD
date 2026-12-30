@@ -480,10 +480,11 @@ void Scene::AcquireMaterialUse(MeshInstance& meshInstance, const std::shared_ptr
 		auto meshData = mesh.GetPerMeshCBData();
 		meshData.materialDataIndex = use.materialRow;
 		meshData.rasterBucketIndex = rasterBucketIndex;
+		meshData.routes = MaterialRoutes(mesh, *material);
 		use.overrideRow = residency.AllocateMeshOverride(meshData);
 	} else {
 		mesh.SetMaterialDataIndex(use.materialRow);
-		mesh.SetRasterBucketIndex(rasterBucketIndex);
+		mesh.SetRasterBucketAndRoutes(rasterBucketIndex, MaterialRoutes(mesh, *material));
 		if (mesh.GetMaterialPalette().size() > 1u) residency.AcquirePalette(mesh, rasterBucketIndex, use);
 	}
 	meshInstance.SetMaterialUse(residency.HoldMaterialUse(std::move(use)));

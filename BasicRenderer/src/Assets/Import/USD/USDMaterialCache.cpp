@@ -278,7 +278,7 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 	return source;
 }
 
-bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std::vector<AssemblyEntry>& entries,
+bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const AssemblyEntry& entry,
 	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles) {
 	const auto path = ManifestPath(sourceIdentifier);
 	const std::string canonicalSourceIdentifier = CanonicalSourceIdentifier(sourceIdentifier);
@@ -289,19 +289,16 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	out.Pod(SourceWriteTime(sourceIdentifier));
 	out.Pod(static_cast<std::uint64_t>(sourceFiles.size()));
 	for (const auto& file : sourceFiles) { out.String(file.path); out.Pod(file.size); out.Pod(file.writeTime); }
-	const std::uint64_t count = entries.size(); out.Pod(count);
-	for (const auto& entry : entries) {
-		out.String(entry.identity.sourceIdentifier); out.String(entry.identity.primPath); out.String(entry.identity.subsetName);
-		out.Pod(entry.identity.doubleSidedVoxelSourceNormals);
-		out.Pod(static_cast<std::uint64_t>(entry.palette.size()));
-		for (const auto& [material, source] : entry.palette) {
-			spdlog::info(
-				"USD cached assembly material: name='{}' baseColor=({}, {}, {}, {}) albedo='{}'.",
-				material.name, material.diffuseColor.x, material.diffuseColor.y, material.diffuseColor.z, material.diffuseColor.w, material.baseColor.sourcePath);
-			WriteMaterial(out, material);
-			out.Pod(static_cast<std::uint8_t>(source ? 1u : 0u));
-			if (source) WriteSource(out, *source);
-		}
+	out.String(entry.identity.sourceIdentifier); out.String(entry.identity.primPath); out.String(entry.identity.subsetName);
+	out.Pod(entry.identity.doubleSidedVoxelSourceNormals);
+	out.Pod(static_cast<std::uint64_t>(entry.palette.size()));
+	for (const auto& [material, source] : entry.palette) {
+		spdlog::info(
+			"USD cached assembly material: name='{}' baseColor=({}, {}, {}, {}) albedo='{}'.",
+			material.name, material.diffuseColor.x, material.diffuseColor.y, material.diffuseColor.z, material.diffuseColor.w, material.baseColor.sourcePath);
+		WriteMaterial(out, material);
+		out.Pod(static_cast<std::uint8_t>(source ? 1u : 0u));
+		if (source) WriteSource(out, *source);
 	}
 	if (!out.Good()) return false;
 	out.Close();
@@ -310,9 +307,9 @@ bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const std
 	return !ec;
 }
 
-std::optional<std::vector<AssemblyEntry>> LoadAssemblyMaterialManifest(const std::string& sourceIdentifier) {
+std::optional<AssemblyEntry> LoadAssemblyMaterialManifest(const std::string& sourceIdentifier) {
 	Reader in(ManifestPath(sourceIdentifier)); if (!in) return std::nullopt;
-	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t count = 0, fingerprint = 0;
+	std::uint32_t magic = 0, version = 0; std::string storedSource; std::uint64_t fingerprint = 0;
 	std::int64_t writeTime = 0;
 	if (!in.Pod(magic) || !in.Pod(version) || magic != kMagic || version != kManifestVersion || !in.Pod(fingerprint) ||
 		fingerprint != br::generated::kUsdConverterFingerprint || !in.String(storedSource) ||
@@ -325,20 +322,17 @@ std::optional<std::vector<AssemblyEntry>> LoadAssemblyMaterialManifest(const std
 		if (!in.String(file.path) || !in.Pod(file.size) || !in.Pod(file.writeTime) ||
 			!org::clod::CLodCacheLoader::AreSourceFilesCurrent({ &file, 1u })) return std::nullopt;
 	}
-	if (!in.Pod(count) || count > 4096) return std::nullopt;
-	std::vector<AssemblyEntry> entries(static_cast<std::size_t>(count));
-	for (auto& entry : entries) {
-		std::uint64_t slots = 0;
-		if (!in.String(entry.identity.sourceIdentifier) || !in.String(entry.identity.primPath) || !in.String(entry.identity.subsetName) ||
-			!in.Pod(entry.identity.doubleSidedVoxelSourceNormals) || !in.Pod(slots) || slots == 0u || slots > 0xFFFFu) return std::nullopt;
-		for (std::uint64_t slot = 0; slot < slots; ++slot) {
-			AssemblyMaterialEntry& material = entry.palette.emplace_back();
-			std::uint8_t hasSource = 0;
-			if (!ReadMaterial(in, material.material) || !in.Pod(hasSource) || hasSource > 1u) return std::nullopt;
-			if (hasSource && !ReadSource(in, material.source.emplace())) return std::nullopt;
-		}
+	AssemblyEntry entry;
+	std::uint64_t slots = 0;
+	if (!in.String(entry.identity.sourceIdentifier) || !in.String(entry.identity.primPath) || !in.String(entry.identity.subsetName) ||
+		!in.Pod(entry.identity.doubleSidedVoxelSourceNormals) || !in.Pod(slots) || slots == 0u || slots > 0xFFFFu) return std::nullopt;
+	for (std::uint64_t slot = 0; slot < slots; ++slot) {
+		AssemblyMaterialEntry& material = entry.palette.emplace_back();
+		std::uint8_t hasSource = 0;
+		if (!ReadMaterial(in, material.material) || !in.Pod(hasSource) || hasSource > 1u) return std::nullopt;
+		if (hasSource && !ReadSource(in, material.source.emplace())) return std::nullopt;
 	}
-	return entries;
+	return entry;
 }
 
 } // namespace USDMaterialCache

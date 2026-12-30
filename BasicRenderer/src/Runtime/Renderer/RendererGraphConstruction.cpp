@@ -1194,6 +1194,9 @@ void Renderer::MakeFrameBuild(br::render::FrameBuild& build, flecs::entity prima
     // Stochastic lighting traces the sun itself.
     in.rayTracedSunShadow = m_rayTracedShadows && rayTracingSupported && !in.stochasticLightingActive;
     EnsureShadingInputs(in.rayTracedSunShadow, in.stochasticLightingActive);
+    const bool drawsBlended = m_pipelineRecipe.Contains<br::pipeline::ClusterLodAlphaTechnique>();
+    in.clodMaterialRoutes = drawsBlended || !m_clodAlphaOnDemand;
+    if (drawsBlended) EnsureLateClusters();
     in.frameInterface = *m_frameInterface;
     in.rayTracedReflections = m_rayTracedReflections && rayTracingSupported;
     in.rayTracedSubsurface = m_rayTracedSubsurface && rayTracingSupported;
@@ -1509,6 +1512,26 @@ void Renderer::UpdateFrameInterface(uint64_t primaryViewID) {
     spdlog::info("Renderer: frame interface: visibility buffer {}x{} for view {}", resolution.x, resolution.y, primaryViewID);
 }
 
+namespace {
+uint32_t CLodVisibleClusterCapacity() {
+    return std::clamp(
+        SettingsManager::GetInstance().getSettingGetter<uint32_t>(org::clod::CLodVisibleClusterCapacitySettingName)(),
+        org::clod::CLodMinVisibleClusterCapacity,
+        org::clod::CLodMaxVisibleClusterCapacity);
+}
+} // namespace
+
+void Renderer::EnsureLateClusters() {
+    if (!m_frameInterface) return;
+    auto& frameInterface = *m_frameInterface;
+    const uint32_t capacity = org::clod::CLodLateClusterCapacity(CLodVisibleClusterCapacity());
+    if (frameInterface.lateClusterCapacity == capacity) return;
+    frameInterface.lateClusters = m_frameTransients->Make([capacity] { return org::clod::CreateCLodLateClusters(capacity); });
+    frameInterface.lateClusterSideBand = m_frameTransients->Make([capacity] { return org::clod::CreateCLodLateClusterSideBand(capacity); });
+    if (!frameInterface.lateClustersCounter) frameInterface.lateClustersCounter = org::clod::CreateCLodLateClustersCounter();
+    frameInterface.lateClusterCapacity = capacity;
+}
+
 // Shading's inputs from Visibility (or Shading's own, by name in every graph): one resource for every build, so a Visibility rebuild
 // leaves Shading's graph valid and frame placement matches them across the two.
 void Renderer::EnsureShadingInputs(bool rayTracedSunShadow, bool stochasticLighting) {
@@ -1724,6 +1747,11 @@ void Renderer::DeclareFrameProviders(org::RenderGraph& graph) {
     // Registered only for the options that use them: passes read their presence.
     const auto& in = frameBuild->inputs;
     if (in.rayTracedSunShadow && frameInterface.sunShadowMask) graph.RegisterResolver(Builtin::RayTracing::SunShadow, frameInterface.sunShadowMask);
+    if (in.recipe->Contains<br::pipeline::ClusterLodAlphaTechnique>() && frameInterface.lateClusters) {
+        graph.RegisterResolver(org::clod::res::LateClusters, frameInterface.lateClusters);
+        graph.RegisterResolver(org::clod::res::LateClusterSideBand, frameInterface.lateClusterSideBand);
+        graph.RegisterResource(org::clod::res::LateClustersCounter, frameInterface.lateClustersCounter);
+    }
     if (in.stochasticLightingActive && frameInterface.stochasticDiffuse) {
         graph.RegisterResolver(Builtin::StochasticLighting::Diffuse, frameInterface.stochasticDiffuse);
         graph.RegisterResolver(Builtin::StochasticLighting::Specular, frameInterface.stochasticSpecular);
@@ -2543,15 +2571,15 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             }
 
             const auto& options = std::get<br::pipeline::ClusterLodOptions>(optionsVariant);
+            const bool drawsBlended = m_pipelineRecipe.Contains<br::pipeline::ClusterLodAlphaTechnique>();
             const bool voxelRasterizationEnabled =
                 m_pipelineRecipe.Contains<br::pipeline::ClusterLodVoxelTechnique>();
             const uint32_t voxelRasterWorkCapacity = voxelRasterizationEnabled
                 ? m_pipelineRecipe.Options<br::pipeline::ClusterLodVoxelTechnique>().workRecordCapacity
                 : 0u;
-            const uint32_t maxClusters = std::clamp(
-                SettingsManager::GetInstance().getSettingGetter<uint32_t>(org::clod::CLodVisibleClusterCapacitySettingName)(),
-                org::clod::CLodMinVisibleClusterCapacity,
-                org::clod::CLodMaxVisibleClusterCapacity);
+            // What the blended variant draws comes from the late list, so its own lists need no more room than that has.
+            const uint32_t lateClusters = drawsBlended ? in.frameInterface.lateClusterCapacity : 0u;
+            const uint32_t maxClusters = id == br::pipeline::TechniqueId::ClusterLodAlpha ? lateClusters : CLodVisibleClusterCapacity();
 
             // PrepareFrameRayTracing made the BVH if anything traces it.
             const bool pathTraced = m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>();
@@ -2583,9 +2611,13 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .enableReyes = options.reyes == br::pipeline::ReyesMode::Enabled,
                 .occlusionCulling = occlusionCulling,
                 .shadeWithVirtualShadowMap = VirtualShadowMapsActive(),
-                .enableVoxelRasterization = voxelRasterizationEnabled,
+                // Nothing draws the voxels of blended materials, and the late list has none.
+                .enableVoxelRasterization = voxelRasterizationEnabled && id != br::pipeline::TechniqueId::ClusterLodAlpha,
                 .voxelRasterWorkCapacity = voxelRasterWorkCapacity,
                 .streamingSystem = streaming,
+                .materialRoutes = in.clodMaterialRoutes,
+                .lateClusterCapacity = lateClusters,
+                .lateClustersCounter = in.frameInterface.lateClustersCounter,
                 .streamingActiveBranches = streamingActiveBranches,
                 .virtualShadowCasters = visibilityOutputs.virtualShadowCasters,
                 .virtualShadowMap = virtualShadowMap,
@@ -2618,6 +2650,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .enableVoxelRasterization = false,
                     .voxelRasterWorkCapacity = 0u,
                     .streamingSystem = streaming,
+                    .materialRoutes = in.clodMaterialRoutes,
                     .virtualShadowCasters = visibilityOutputs.virtualShadowCasters,
                     .slabResourceGroup = slabs,
                     .rayTracingSystem = rayTracingSystem,

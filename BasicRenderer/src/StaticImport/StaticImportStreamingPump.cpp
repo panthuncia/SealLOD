@@ -331,7 +331,7 @@ namespace br::staticimport
 					};
 					{
 						BT_ZONE_SCOPE("SARP::LiveSceneBridge::DrainTemplateRequests::PrepareTemplateRows::RasterBucket");
-						request.mesh->SetRasterBucketIndex(acquireRasterBucket(*request.material));
+						request.mesh->SetRasterBucketAndRoutes(acquireRasterBucket(*request.material), MaterialRoutes(*request.mesh, *request.material));
 					}
 					std::vector<org::clod::CLodMaterialPaletteEntry> palette;
 					std::uint32_t paletteDisplacementRow = 0;
@@ -356,7 +356,7 @@ namespace br::staticimport
 						for (std::size_t entry = 0; entry < paletteMaterials.size(); ++entry) {
 							const auto& paletteMaterial = *paletteMaterials[entry];
 							palette.push_back(MakeMaterialPaletteEntry({ request.paletteMaterialDataIndices[entry],
-								acquireRasterBucket(paletteMaterial) }));
+								acquireRasterBucket(paletteMaterial), MaterialRoutes(*request.mesh, paletteMaterial) }));
 							if ((paletteMaterial.Technique().rasterFlags & MaterialRasterFlagsGeometricDisplacement) != 0u) {
 								displacing.emplace_back(request.paletteMaterialDataIndices[entry], entry < slotScales.size() ? slotScales[entry] : 1.0f);
 							}

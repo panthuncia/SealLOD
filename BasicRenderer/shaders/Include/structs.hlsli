@@ -210,6 +210,7 @@ struct PerObjectBuffer {
 struct PerMeshBuffer {
     uint materialDataIndex;
     uint rasterBucketIndex;
+    uint routes; // CLOD_ROUTE_*
 };
 
 // A mesh instance's template row: CLod's table (clodSceneTypes.hlsli). materialSlotBase is the first material record

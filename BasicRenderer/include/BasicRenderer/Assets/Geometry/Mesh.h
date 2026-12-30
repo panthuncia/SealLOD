@@ -130,7 +130,7 @@ public:
 	float GetSkinnedTraversalBoundsScale() const { return m_skinnedTraversalBoundsScale; }
 
 	void SetMaterialDataIndex(unsigned int index);
-	void SetRasterBucketIndex(unsigned int index);
+	void SetRasterBucketAndRoutes(unsigned int index, unsigned int routes); // PerMeshCB
 
 	// The sum of the CLod groups' meshlets, set once the asset is registered (it is counted before the store releases them).
 	void SetCLodMeshletCount(uint32_t meshletCount) { m_geometry.clodNumMeshlets = meshletCount; }

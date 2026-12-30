@@ -33,6 +33,7 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | Resource | Raster | Path traced | Peak in use | Decided by | Can it change? |
 |---|---|---|---|---|---|
 | Page pool | 1792, then 2816 | same | see below | limit of 2304 for streaming, `ORGCLOD_PAGE_POOL_MIB` | **now by slab**: 1,404 at the saved raster view, about 2,500 after the moves; empty slabs go, and since part D pages idle for 60 s |
+| Late list: clusters that write no depth, with its side band (step 9R), only when such materials are drawn | not measured | not made | not measured | a quarter of `clodVisibleClusterCapacity` (24 MB at 4 million) | fixed per graph |
 | Visible clusters and their sorted copies, opaque | 550, shared | not made | 67 thousand of 4 million clusters (99,791 by software raster) | setting `clodVisibleClusterCapacity` | fixed per graph |
 | Visible clusters, ray tracing | 96, shared | 96, shared | 527 thousand (raster) of 4.2 million listed | `CLodRayTracingLimits::maxClustersInBvh` | fixed |
 | Traversal and cluster queues | 791, shared | 272, shared | raster: 375 thousand clusters and 142 thousand leaves of 4 million | the same two capacities, once per phase and view | fixed per graph |

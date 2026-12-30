@@ -40,8 +40,14 @@ _regression_clodwalk_variant(rays rays 0 CLOD_WG_ENABLE_VOXEL_OUTPUT=0 CLOD_RT_V
 _regression_clodwalk_variant(rays_keeping rays_keeping 0 CLOD_WG_ENABLE_VOXEL_OUTPUT=0 CLOD_RT_VIEW=1 CLOD_RT_VIEW_STREAMS=1)
 _regression_clodwalk_variant(both_voxels both_voxels 0 CLOD_WG_ENABLE_VOXEL_OUTPUT=1 CLOD_UNIFIED_RT=1)
 _regression_clodwalk_variant(both_triangles both_triangles 0 CLOD_WG_ENABLE_VOXEL_OUTPUT=0 CLOD_UNIFIED_RT=1)
+foreach(_kind voxels triangles) # with materials that do not write depth (CLOD_ROUTES)
+    string(COMPARE EQUAL "${_kind}" voxels _voxels)
+    _regression_clodwalk_variant(raster_${_kind}_routes raster_${_kind}_routes 0 CLOD_WG_ENABLE_VOXEL_OUTPUT=${_voxels} CLOD_ROUTES=1)
+    _regression_clodwalk_variant(both_${_kind}_routes both_${_kind}_routes 0 CLOD_WG_ENABLE_VOXEL_OUTPUT=${_voxels} CLOD_UNIFIED_RT=1
+        CLOD_ROUTES=1)
+endforeach()
 foreach(_fault RANGE 1 ${_regression_clodwalk_fault_count})
-    _regression_clodwalk_variant(fault_${_fault} both_voxels ${_fault} CLOD_WG_ENABLE_VOXEL_OUTPUT=1 CLOD_UNIFIED_RT=1)
+    _regression_clodwalk_variant(fault_${_fault} both_voxels_routes ${_fault} CLOD_WG_ENABLE_VOXEL_OUTPUT=1 CLOD_UNIFIED_RT=1 CLOD_ROUTES=1)
 endforeach()
 
 foreach(_property agree faults)

@@ -89,7 +89,7 @@ void SceneRenderableResidencyService::AcquirePalette(Mesh& mesh, unsigned int fi
             use.furtherMaterials.push_back({ palette[slot], flags });
         }
         use.paletteMaterialRows.push_back(row);
-        entries.push_back(MakeMaterialPaletteEntry({ row, bucket }));
+        entries.push_back(MakeMaterialPaletteEntry({ row, bucket, MaterialRoutes(mesh, material) }));
         if ((material.Technique().rasterFlags & MaterialRasterFlagsGeometricDisplacement) != 0u) {
             displacing.emplace_back(row, slot < slotScales.size() ? slotScales[slot] : 1.0f);
         }

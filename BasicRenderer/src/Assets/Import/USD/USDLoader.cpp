@@ -365,15 +365,14 @@ namespace USDLoader {
 		// generic whole-asset assembly path deliberately discards that metadata,
 		// so TREE candidates stay on the ordinary per-mesh CLod payload path where
 		// it can be promoted into a BRSKEL artifact below.
-		AssetAssemblies assetAssemblies;
-		const std::vector<AssetAssemblyInfo>& assemblies = assetAssemblies.assemblies;
+		AssetAssembly assembly;
 		const bool isGrassPrototypePayload =
 			options.sourceIdentifier.find("#sarp-grass-prototype-v2") != std::string::npos;
 		if (options.allowWholeAssetAssembly &&
 			!isGrassPrototypePayload &&
 			!importSettings.enableNifTreeProceduralWind &&
 			!importSettings.prepareObjectReyesAtlasRecipes) {
-			assetAssemblies = DiscoverAssetAssemblies(
+			assembly = DiscoverAssetAssembly(
 				stage,
 				assemblySkelCache,
 				stageContext,
@@ -382,7 +381,7 @@ namespace USDLoader {
 				importSettings,
 				&assemblyFallbackReason);
 		}
-		if (assemblies.empty() && options.requireWholeAssetAssembly) {
+		if (assembly.Empty() && options.requireWholeAssetAssembly) {
 			spdlog::error(
 				"Required USD whole-asset CLod assembly could not be discovered for '{}': {}.",
 				options.sourceIdentifier,
@@ -390,40 +389,23 @@ namespace USDLoader {
 			loadingCache.Clear();
 			return std::nullopt;
 		}
-		if (!assemblies.empty()) {
-			auto makeAssemblyPayload = [&](std::vector<std::shared_ptr<Mesh>> assemblyMeshes,
-				std::string_view source) -> std::optional<ImportedAssetPayload> {
-				ImportedAssetPayload payload;
-				RenderablePartPayload part;
-				part.localMatrix = DirectX::XMMatrixIdentity();
-				part.name = "__CLodAssetAssembly";
-				std::vector<USDMaterialCache::AssemblyEntry> manifest;
-				for (size_t i = 0; i < assemblyMeshes.size(); ++i) {
-					auto& mesh = assemblyMeshes[i];
-					payload.meshes.push_back(mesh);
-					part.meshes.push_back(mesh);
-					auto identity = BuildAssetAssemblyIdentity(stage, options.sourceIdentifier, assemblyTimeCode, assemblies[i]);
-					if (!identity) continue;
-					USDMaterialCache::AssemblyEntry& entry = manifest.emplace_back(std::move(*identity));
-					for (const auto& material : mesh->GetMaterialPalette()) {
-						// The source a network or document material's program is built from.
-						std::optional<MaterialGraphSource> source;
-						if (const auto graphSource = material->GetGraphSource(); graphSource && graphSource->kind != MaterialGraphSourceKind::Gltf) {
-							source = *graphSource;
-							source->row.reset();
-							source->textures.clear();
-						}
-						entry.palette.push_back({ .material = material->ToCacheDescription(), .source = std::move(source) });
+		if (!assembly.Empty()) {
+			auto makeAssemblyPayload = [&](std::shared_ptr<Mesh> mesh, std::string_view source) -> std::optional<ImportedAssetPayload> {
+				auto identity = BuildAssetAssemblyIdentity(stage, options.sourceIdentifier, assemblyTimeCode, assembly);
+				if (!identity) {
+					spdlog::error("USD payload whole-asset assembly could not derive an identity: source='{}'.", options.sourceIdentifier);
+					return std::nullopt;
+				}
+				USDMaterialCache::AssemblyEntry manifest{ .identity = std::move(*identity) };
+				for (const auto& material : mesh->GetMaterialPalette()) {
+					// The source a network or document material's program is built from.
+					std::optional<MaterialGraphSource> graph;
+					if (const auto graphSource = material->GetGraphSource(); graphSource && graphSource->kind != MaterialGraphSourceKind::Gltf) {
+						graph = *graphSource;
+						graph->row.reset();
+						graph->textures.clear();
 					}
-				}
-				if (payload.meshes.empty()) {
-					return std::nullopt;
-				}
-				if (manifest.size() != payload.meshes.size()) {
-					spdlog::error(
-						"USD payload whole-asset assembly could not derive an identity for every assembly: source='{}' identities={} renderables={}.",
-						options.sourceIdentifier, manifest.size(), payload.meshes.size());
-					return std::nullopt;
+					manifest.palette.push_back({ .material = material->ToCacheDescription(), .source = std::move(graph) });
 				}
 				if (!USDMaterialCache::SaveAssemblyMaterialManifest(options.sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage))) {
 					spdlog::error(
@@ -431,22 +413,22 @@ namespace USDLoader {
 						options.sourceIdentifier);
 					return std::nullopt;
 				}
+				ImportedAssetPayload payload;
+				RenderablePartPayload part;
+				part.localMatrix = DirectX::XMMatrixIdentity();
+				part.name = "__CLodAssetAssembly";
+				payload.meshes.push_back(mesh);
+				part.meshes.push_back(std::move(mesh));
 				payload.parts.push_back(std::move(part));
 				spdlog::info(
-					"USD payload whole-asset CLod assembly {}: source='{}' assemblies={} materials={}.",
-					source, options.sourceIdentifier, payload.meshes.size(), assetAssemblies.materials.size());
+					"USD payload whole-asset CLod assembly {}: source='{}' materials={}.",
+					source, options.sourceIdentifier, assembly.materials.size());
 				loadingCache.Clear();
 				return payload;
 			};
 
-			std::vector<std::shared_ptr<Mesh>> assemblyMeshes;
-			if (TryLoadAssetAssemblyMeshes(
-				stage,
-				options.sourceIdentifier,
-				assemblyTimeCode,
-				assetAssemblies,
-				assemblyMeshes)) {
-				return makeAssemblyPayload(std::move(assemblyMeshes), "loaded from cache");
+			if (auto mesh = TryLoadAssetAssemblyMesh(stage, options.sourceIdentifier, assemblyTimeCode, assembly)) {
+				return makeAssemblyPayload(std::move(mesh), "loaded from cache");
 			}
 
 			PreprocessAllMeshes(
@@ -459,15 +441,14 @@ namespace USDLoader {
 				options.sourceIdentifier,
 				true);
 			std::string assemblyBuildFailureReason;
-			if (BuildAssetAssemblyMeshesFromPreprocessedData(
+			if (auto mesh = BuildAssetAssemblyMeshFromPreprocessedData(
 				stage,
 				stageContext,
 				options.sourceIdentifier,
 				assemblyTimeCode,
-				assetAssemblies,
-				assemblyMeshes,
+				assembly,
 				&assemblyBuildFailureReason)) {
-				return makeAssemblyPayload(std::move(assemblyMeshes), "built");
+				return makeAssemblyPayload(std::move(mesh), "built");
 			}
 			spdlog::error(
 				"USD payload whole-asset assembly build failed for '{}': {}",

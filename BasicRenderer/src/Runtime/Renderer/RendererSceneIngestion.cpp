@@ -159,7 +159,7 @@ void Renderer::RegisterExternalSnapshotMeshes(const br::render::SceneFrameSnapsh
                     rasterFlags |= MaterialRasterFlagsSkinned;
                 }
                 const auto rasterBucketIndex = m_pMaterialManager->AcquireRasterBucket(rasterFlags);
-                mesh->SetRasterBucketIndex(rasterBucketIndex);
+                mesh->SetRasterBucketAndRoutes(rasterBucketIndex, MaterialRoutes(*mesh, *material));
 
                 if (!m_pMeshManager->AddMesh(mesh, useMeshletReorderedVertices)) {
                     m_pMaterialManager->ReleaseRasterBucket(rasterFlags);

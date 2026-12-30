@@ -765,6 +765,8 @@ private:
     // Render thread, from MakeFrameBuild: makes the cross-epoch objects the recipe needs, or again when their shape changed.
     void UpdateFrameInterface(uint64_t primaryViewID);
     void EnsureShadingInputs(bool rayTracedSunShadow, bool stochasticLighting);
+    // CLod's late list, for builds that draw blended geometry (FrameInterface::lateClusters).
+    void EnsureLateClusters();
     // The building thread, after a build: every pass has a frame epoch (an error names those that have none), and what
     // crosses epochs is logged. Nullopt while the graph has no schedule yet (a graph built in place, before its first frame).
     // hostEpoch: the host epoch the graph is built for (kNoFrameEpoch: a graph with no epoch filter).

@@ -9,6 +9,8 @@
 //   uint ClodHostMaterialBin(uint materialSlot, uint featureMask)    the material evaluation bin a visibility pixel lists under
 //   uint ClodHostRasterBucket(uint materialSlot, uint featureMask)   the raster bucket a cluster sorts into (its PSO)
 //   uint ClodHostRasterMaterial(uint materialSlot)                   the opaque raster material CLod carries to raster time
+//   uint ClodHostMaterialRoutes(uint materialSlot)                   CLOD_ROUTE_*: where the slot's clusters go. The host keeps the union of
+//                                                                    a palette's slots in the record behind it (CLodTemplateRoutes)
 // plus the host's own accessors (BR: ClodHostMaterialDataIndex, for its material evaluation).
 //
 // The raster-time interface takes the raster material, in three files so a shader pulls in only the dependencies it uses:

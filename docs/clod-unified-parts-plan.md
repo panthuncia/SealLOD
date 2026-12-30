@@ -537,6 +537,7 @@ left open.
 | 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
 | 9a | **Built and tested on the CPU (2026-12-30); not yet drawn.** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 | 9A | **Built and tested on the CPU (2026-12-30); not yet drawn.** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles. Results below |
+| 9R | **Built and tested on the CPU (2026-12-30); never drawn.** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Prototype studied on the CPU (2026-12-30); off everywhere.** Placements with bones merge and move right: 390 of them cost 8 portals instead of 390 at 200 m, in 7 MiB. Four things are needed before imports can use it. [Results](#stage-9c-results) |
 
 #### Stage 0 results
@@ -1900,8 +1901,8 @@ extractor is there to be raised.
 *Done when* the test branch is one assembly with material slots, every item is drawn once with the same surfaces and materials as before,
 and the census expects 1 assembly and 1,667 placements for the pine.
 
-**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. From reading the code; nothing
-here is built yet.
+**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. Built on branch `clod-routes`,
+not yet run on a GPU; the design as built is below the plan.
 
 *Today.* A mesh goes into the draw lists of its phases on the CPU (`ForEachMeshDrawWorkload`), and each phase walks the hierarchy and emits every cluster.
 The cluster's material is known where it is emitted (`clodClusterCull.hlsli`, `clusterPaletteIndex`) but only picks a raster bucket. So blended materials
@@ -1975,6 +1976,25 @@ camera-facing sprites** stay outside the hierarchy; they may share the late list
 
 *Where this differs from the plan:* the late list has one test pass instead of a second object-level walk, a mesh with mixed routes is listed under the transparent
 phase, and blended materials stay parts of their own.
+
+*As built* (2026-12-30). All eleven points. Nothing has run on a GPU, so there are no pictures and no times.
+
+- **Without blended materials** (554 kernels of the two culling backends, taken from the renderer's own compile lists): no route code is compiled in. 321
+  kernels are the same bytes. In the others the record's stride went from 8 to 12 bytes, and the unified walk's object kernel lost 8 instructions, because
+  draws for rays only are gone. There is no late list and no pass for it. The record grows by 4 bytes for each material use.
+- **With them**, DXIL instructions in the median variant:
+
+  | Kernel | Raster | Raster and rays |
+  |---|---|---|
+  | Clusters | 2,692 to 2,796 | 2,836 to 2,944 |
+  | Traversal | 2,606 to 2,623 | 2,797 to 2,814 |
+  | Objects | 741, same | 994, same |
+  | Work graph, whole library | 27,922 to 28,664 | |
+
+- **The walk on the CPU** (`Regression_clodwalk_*`, compute backend): in 399 random scenes for each kind of view, raster's list with routes is that of the walk without them less the late clusters.
+  The late list is exactly what that walk draws when depth hides no cluster by itself. Rays, page requests and nodes read are the same. Three planted faults in the routes are noticed.
+- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26, manifest version 30.
+- **Merged regions** (`MergeRegionTests`): a region that builds voxel nodes leaves out its blended placements when anything else in it forks, and always those that fork themselves.
 
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
 1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
@@ -2066,12 +2086,11 @@ the same transform.
 **One assembly for the asset.** Its placements have a material base, as those of merged meshes do (`ClusterLODPrebuiltData::assemblyTransformMaterialBases`),
 and slots of equal materials are shared between placements. Rigid and skinned parts go into the same one.
 
-**Two when some materials are blended.** The renderer draws a mesh's clusters once for each workload that the mesh is in, and a
-workload is chosen for the mesh, not for a palette entry. Opaque and blended materials in one mesh would draw everything twice. So the blended ones have an
-assembly of their own.
+**Blended materials are in it too**, since routes (9R): the walk sends each cluster to the list of its material. Before, they had an assembly of their own,
+because a workload was chosen for the mesh. A USD mesh with both kinds still gives two parts.
 
 **The palette is the host's.** A merged mesh takes a slot's material from the part that the slot names. An assembly's parts know no material, so
-the assembly's file gives only the number of slots, and the material manifest (version 29) lists the palette. From there on both are the same
+the assembly's file gives only the number of slots, and the material manifest (version 30) lists the palette. From there on both are the same
 mesh with a palette: `CreateClusterLODMergedMesh`, the palette rows in `MeshManager`, and the static import. Dynamic
 objects now have palettes too: their material use holds a row for each slot, and a material change writes the rows again.
 
@@ -2159,7 +2178,7 @@ later: at 1600 m 5,800 triangles are drawn instead of 428. The default is theref
 names 16 at most (`CLOD_LINK_MAX_TARGETS`). The builder does not look at that limit when it chooses nodes, so such an asset fails with an error.
 
 **One tree over the whole pine** is possible: 9A makes it one assembly with material slots, and merged nodes keep each triangle's slot. It was not built. Blended materials
-stay an assembly of their own until 9R.
+have slots of their own (9R).
 
 **For 9B and 9C:** joints are plain 32-bit names here, and giving up a joint only walks to its parents. So a slot in the high 10 bits fits, and joints never merge across slots.
 

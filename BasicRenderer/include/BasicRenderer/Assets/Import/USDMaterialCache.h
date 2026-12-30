@@ -49,7 +49,8 @@ namespace USDMaterialCache {
 // Version 27: a texture's path is the file USD resolves it to (USDLoader::UsdAssetFile), not the authored text; same layout.
 // Version 28: MaterialDescription::textureClampMode.
 // Version 29: an entry is an assembly with the materials of its slots.
-inline constexpr std::uint32_t kManifestVersion = 29;
+// Version 30: one assembly.
+inline constexpr std::uint32_t kManifestVersion = 30;
 
 struct AssemblyMaterialEntry {
 	MaterialDescription material; // the row's description (and the program's, for an entry without a source)
@@ -70,10 +71,10 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 
 bool SaveAssemblyMaterialManifest(
 	const std::string& sourceIdentifier,
-	const std::vector<AssemblyEntry>& entries,
+	const AssemblyEntry& assembly,
 	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles = {});
 
-std::optional<std::vector<AssemblyEntry>> LoadAssemblyMaterialManifest(
+std::optional<AssemblyEntry> LoadAssemblyMaterialManifest(
 	const std::string& sourceIdentifier);
 
 } // namespace USDMaterialCache

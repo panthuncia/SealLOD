@@ -20,6 +20,7 @@ namespace br::diagnostics {
 	struct CLodPickPaletteEntry {
 		std::uint32_t materialDataIndex = 0;
 		std::uint32_t rasterBucketIndex = 0;
+		std::uint32_t routes = 0; // CLOD_ROUTE_*
 	};
 
 	struct CLodPixelPick {

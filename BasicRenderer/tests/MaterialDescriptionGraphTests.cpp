@@ -1527,11 +1527,11 @@ def Material "Link"
 		entry.material.name = "Net";
 		entry.source = *net;
 		entry.source->displacement = true;
-		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, { assembly }), "the manifest saves");
+		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, assembly), "the manifest saves");
 		const auto loaded = USDMaterialCache::LoadAssemblyMaterialManifest(id);
-		Require(loaded && loaded->size() == 1u && (*loaded)[0].palette.size() == 2u, "the manifest keeps the slots of an assembly");
-		const auto& stored = (*loaded)[0].palette[1];
-		Require((*loaded)[0].palette[0].material.name == "First" && !(*loaded)[0].palette[0].source && stored.source &&
+		Require(loaded && loaded->palette.size() == 2u, "the manifest keeps the slots of an assembly");
+		const auto& stored = loaded->palette[1];
+		Require(loaded->palette[0].material.name == "First" && !loaded->palette[0].source && stored.source &&
 					stored.source->kind == MaterialGraphSourceKind::Network && stored.source->network == net->network && stored.source->displacement &&
 					stored.material.name == "Net",
 			"the manifest round-trips the network");
