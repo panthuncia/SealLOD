@@ -536,8 +536,8 @@ left open.
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
 | 8b | **Done and run in the game (2026-12-30), on by default in SARP since the loose ends were closed.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
 | 9b | **Studied (2026-12-30), not built.** No merged region in the Skyrim cache holds a cluster copied from a model or another region, so there is nothing for portals within portals to share. USD assemblies do hold copies, but those cost disk and import time, not GPU memory. **What would reopen it:** content that places the same group of parts many times (building kits, copied forest patches), or USD as shipping content. The format bits and the refusal stay. [The study](clod-stage-9-study.md) led to finer page classes instead, which need no new format |
-| 9a | **Built and tested on the CPU (2026-12-30); not yet drawn.** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
-| 9A | **Built and tested on the CPU (2026-12-30); not yet drawn.** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles. Results below |
+| 9a | **Done and drawn (2026-12-30).** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
+| 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
 
 #### Stage 0 results
 
@@ -1912,6 +1912,11 @@ extractor is there to be raised.
 *Done when* the test branch is one assembly with material slots, every item is drawn once with the same surfaces and materials as before,
 and the census expects 1 assembly and 1,667 placements for the pine.
 
+**Before 9R: voxels of cut-out materials.** Approved by the owner on 2026-12-30. The NIF import gives the voxel builder no material sampler, so by reading the
+code, voxels take the color of transparent texels, and plants with a black texture background turn into black clumps at a distance. The import gets the sampler
+that other imports have, and the voxels of alpha tested Skyrim meshes are built again once. It follows the merge of 9A, so that caches are rebuilt for
+both before routes are measured. *Done when* the black shrubs near the reference view have their leaves' color, and distant plants keep their coverage.
+
 **9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. From reading the code; nothing
 here is built yet.
 
@@ -2077,6 +2082,34 @@ half and a few skinned parts would pay for that.
 
 Portals are 16 instead of 32 at every eye. The files have the same size. The pine is expected to be 1 assembly with 1,667
 placements instead of 23 with 3,324, by the census. It was not imported.
+
+**On the GPU (2026-12-30), old build against new.** The test branch, raster with shadows, no wind; milliseconds near / middle / far, one launch each:
+
+| | Two assemblies | One assembly |
+|---|---|---|
+| Culling, phase 1 | 0.280 / 0.266 / 0.198 | 0.260 / 0.227 / 0.216 |
+| Culling, phase 2 | 0.119 / 0.117 / 0.117 | 0.118 / 0.116 / 0.115 |
+| Hardware raster | 1.851 / 0.001 / 0.001 | 1.809 / 0.002 / 0.001 |
+| Software raster | 0.169 / 0.021 / 0.021 | 0.167 / 0.022 / 0.022 |
+| Voxels | 0.012 / 0.264 / 0.100 | 0.012 / 0.262 / 0.089 |
+| Shadow culling | 0.254 / 0.226 / 0.202 | 0.275 / 0.226 / 0.215 |
+| Roots walked; visible clusters | 32; 109,264 / 330 / 32 | 16; the same |
+
+- So half the placements saves about nothing here: the differences are as large as those between launches. Path tracing costs the same (8.77 ms).
+- Pictures at three distances, still, after far jumps, in wind and path traced show the same branch. Mean difference in raster 0.49, 0.13 and 0.01 of 255.
+- A second launch from the cache, and a launch after one part's file was taken away, are complete. The lost part is built again, byte for byte the same.
+- Dropped for 15 s and made again, the branch and a dynamic object with a palette (three materials, voxels, displacement) come back complete.
+- Skyrim does not change: `check_all.py` passes in raster, path tracing and with a small pool; two flights with the grace period of 10 s miss nothing on return. The warm
+  load to visual stability takes 4.3 and 3.6 s (4.8 and 4.3 before), a flight 2.70 ms for each frame (2.68 before).
+
+**A defect found on the way, older than this work, fixed.** An object made after another was removed was not drawn until one more object came. A phase's active list
+keeps the entries of removed draws until it is compacted, but its length was cut to the number of draws that are left, so the newest entries
+fell off. The culling shader skips entries that are out of date by itself, so the list is now as long as its entries (`IndirectStateArtifacts.cpp`).
+
+**Found and left:**
+- The launch that *imports* the branch shades with other normals than every later launch, which reads the cache (mean difference 3.4 of 255; depth and base color are equal).
+  The old build does the same.
+- `material.set` on a material of the palette reports one change and shows none, in both builds.
 
 ### Content
 
