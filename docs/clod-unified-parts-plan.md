@@ -1942,6 +1942,40 @@ pass of its own for this once the rest is settled. **Effects** (additive and mul
 object) come with Skyrim's effects. `AVBOITShade.hlsl` drops fragments without coverage, so a purely additive surface draws nothing until then. **Particles and
 camera-facing sprites** stay outside the hierarchy; they may share the late list's shading.
 
+*Design* (written 2026-12-30 against the code, before building; lane two, branch `clod-routes`).
+
+1. **Where a route lives.** In the host's material record, as a third word (`PerMeshCB`, `CLodMaterialPaletteEntry`, 8 to 12 bytes). 0 writes depth; bits 0-7
+   name late lists (bit 0: transparency); bit 8 says that the material casts no shadow map shadow. CLod asks through `ClodHostMaterialRoutes(slot)`. The record
+   behind a palette, which holds its largest displacement today, holds the union of the slots' words. A mesh with one material has its own record as its union.
+   `ClodMeshTemplate` keeps its layout.
+2. **One function decides** (`MaterialRoutes` in `MeshDrawWorkload.h`), for the records and for the draw lists. A mesh is in one raster list: the opaque phase's when all
+   its slots write depth, the transparent phase's when any does not. So "a list of the transparent phase exists" still means "something is blended", which is what
+   `SetCLodAlphaOnDemand` asks. The first palette slot decides nothing any more. The shadow lists hold a mesh when any of its slots casts.
+3. **The walk.** The opaque variant's walk culls the lists of both phases. A shader define (`CLOD_ROUTES`) compiles the routes in, only when the
+   recipe draws blended geometry or has switched it off by hand. A scene without blended materials has neither lists of the transparent phase nor the define: its shader
+   is the same as before. With the define, a cluster's material is read only when its mesh has a palette and the union is not 0.
+4. **A late cluster** passes the frustum and level tests, skips the occlusion test (so it is never replayed for itself) and goes to the late list. It is
+   not in the visibility buffer's list, the software raster's or Reyes'. Phase 2 has the same layout as today: its opaque clusters follow phase 1's in the visible list.
+   Late clusters of both phases go to one list with one counter, which only phase 1 clears.
+5. **The late list**: 16 bytes for each cluster, 8 for its transform and slot, a counter. A quarter of `clodVisibleClusterCapacity` (1 million: 24 MB), and the
+   transparent variant's own lists take the same capacity, which saves more than the list costs. What does not fit is dropped and counted
+   (`late_clusters_wanted`, `late_clusters_dropped`). The Visibility graph writes it and the Shading graph reads it, so the renderer owns it
+   (`FrameTransients`, found by name), as the sun's shadow mask. That also avoids root constants, of which culling has none left.
+6. **The one test.** `LateClusterCullPass` takes the place of the transparent variant's walk, after the last depth pyramid. It tests this frame's bounds, with the live pose for
+   skinned clusters, against this frame's depth, and writes the variant's visible list. Everything behind it stays as it is. The walk, its replay buffers and frontiers go away for
+   that variant. This replaces fix 2 above.
+7. **Backends.** `ClusterCullBody` is shared, so the work graph writes the same late list. Both backends bind it by name.
+8. **Shadows** keep their own walk. A blended cluster casts as today; bit 8 leaves a cluster out, which a mixed mesh could not say before.
+9. **Rays.** The BVH has blended clusters as today: the unified walk lists them for rays, and the separate view culls both phases' lists. Where rays replace primary visibility, late
+   clusters are treated as displaced ones are: raster keeps them, the ray tracing view leaves them out, cluster by cluster. Instances stay as they are: a part with
+   a translucent material is not forced opaque. An instance for each kind is not built; its cost has to be measured first.
+10. **Voxels** of a late slot are dropped where the walk would queue them. Today the transparent variant queues them and nothing draws them.
+11. **Import.** One assembly for all materials. Blended and other materials of one USD mesh stay separate *parts* of it, so no part's geometry, and no voxel, changes.
+    Merged regions take models with blended materials when the region has no voxels. This replaces fix 1 above.
+
+*Where this differs from the plan:* the late list has one test pass instead of a second object-level walk, a mesh with mixed routes is listed under the transparent
+phase, and blended materials stay parts of their own.
+
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
 1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
    Names in slot 0 are today's numbers.
