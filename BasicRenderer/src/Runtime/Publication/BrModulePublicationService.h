@@ -177,7 +177,7 @@ private:
 	std::vector<GroupState> m_groups;     // GroupId - 1
 	std::uint64_t m_post = 0;
 	std::uint64_t m_rootRevision = 0;
-	// Acknowledged roots, oldest first, with the retirement clock's point at which the frames before each one have completed.
+	// Acknowledged roots, oldest first, with the frame (FrameClock) after which no older one is bound.
 	mutable std::deque<std::pair<std::uint64_t, std::uint64_t>> m_superseding;
 	mutable std::uint64_t m_completedRoot = 0;
 	std::vector<ArtifactVersionID> m_rootVersions;  // what the last root named, by family

@@ -10,6 +10,7 @@
 #include <BasicRenderer/Diagnostics/ModulePublicationStats.h>
 #include <BasicRenderer/Extensions/Resources/PublishedStateResourceResolver.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
+#include "Runtime/Renderer/FrameClock.h"
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include "Resources/Buffers/Buffer.h"
 #include "Resources/Resource.h"
@@ -312,11 +313,13 @@ void BrModulePublicationService::Acknowledge(const PublishedRendererState& state
 	}
 	m_stats.acknowledged = published->revision;
 	AdvanceCompletedRoot();
-	m_superseding.emplace_back(published->revision, m_requests.VersionedBuffers().SupersededSafeAt());
+	// Every frame counted so far may bind an older root, and the one after them may be under way. Not VersionedBufferRuntime's clock: it also
+	// advances whenever the state graph lets go of versions.
+	m_superseding.emplace_back(published->revision, RendererFrameClock().Submitted() + 1u);
 }
 
 void BrModulePublicationService::AdvanceCompletedRoot() const {
-	const std::uint64_t completed = m_requests.VersionedBuffers().RetirementEpoch();
+	const std::uint64_t completed = RendererFrameClock().Finished();
 	for (; !m_superseding.empty() && m_superseding.front().second <= completed; m_superseding.pop_front())
 		m_completedRoot = m_superseding.front().first;
 }
