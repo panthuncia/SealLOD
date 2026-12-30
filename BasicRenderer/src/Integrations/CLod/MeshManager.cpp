@@ -480,7 +480,8 @@ void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTe
 		ReleaseTemplateResources(resources->second);
 		m_staticTemplateResources.erase(resources);
 	}
-	spdlog::info("MeshManager: released {} static templates, {} are left; CLod keeps their rows.", meshTemplateIndices.size(), m_staticTemplateResources.size());
+	m_store->ReleaseStaticTemplates(meshTemplateIndices);
+	spdlog::info("MeshManager: released {} static templates, {} are left.", meshTemplateIndices.size(), m_staticTemplateResources.size());
 }
 
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
@@ -652,7 +653,6 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 		registration.skinnedAssemblyBounds = descs[rowIndex].row.boundingSphere;
 		registration.skinnedBoundsScale = descs[rowIndex].row.deformedBoundsScale;
 		registration.valid = true;
-		m_store->AddActiveMeshlets(requests[requestIndex].mesh->GetCLodMeshletCount());
 	}
 
 	return registrations;
@@ -677,10 +677,8 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	mesh->SetCurrentMeshManager(this, m_lifetime);
 	(void)useMeshletReorderedVertices;
 
-	// The row carries the mesh's CLod metadata row, so the mesh is activated first.
 	const org::clod::CLodMeshAsset* asset = mesh->GetMesh()->GetCLodAsset().get();
-	const org::clod::CLodMeshActivation activation = m_store->ActivateMesh(asset);
-	mesh->SetClodMeshMetadataIndex(activation.clodMeshMetadataIndex);
+	mesh->SetClodMeshMetadataIndex(m_store->PartOf(asset).value_or(0u));
 
 	auto perMeshInstanceBufferView = m_store->AddTemplateRow(mesh->GetPerMeshInstanceBufferData());
 	if (!perMeshInstanceBufferView) {
@@ -689,7 +687,6 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	}
 	mesh->SetBufferViewUsingBaseMesh(std::move(perMeshInstanceBufferView));
 
-	m_store->AddActiveMeshlets(mesh->GetMesh()->GetCLodMeshletCount());
 
 	// A renderer's copy shares the scene instance's use, so it draws with the same override row.
 	const auto& materialUse = mesh->GetMaterialUse();
@@ -705,7 +702,7 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 			? materialUse->materialRow : mesh->GetMesh()->GetPerMeshCBData().materialDataIndex;
 		NoteMeshStreams(meshTemplateIndex, *mesh->GetMesh(), std::span<const uint32_t>(&materialRow, 1u));
 	}
-	if (activation.registered && m_store->TrackInstance(meshTemplateIndex, asset, activation.wasInactive)) {
+	if (m_store->TrackInstance(meshTemplateIndex, asset)) {
 		m_clodStreamingInstanceIndexByPtr[mesh] = meshTemplateIndex;
 	}
 	return true;
@@ -723,7 +720,6 @@ void MeshManager::RemoveMeshInstance(MeshInstance* mesh) {
 	}
 	m_store->ReleaseTemplateRow(mesh->GetPerMeshInstanceBufferView());
 	mesh->SetBufferViews(nullptr);
-	m_store->AddActiveMeshlets(-static_cast<int64_t>(mesh->GetMesh()->GetCLodMeshletCount()));
 
 	auto itLookup = m_clodStreamingInstanceIndexByPtr.find(mesh);
 	if (itLookup != m_clodStreamingInstanceIndexByPtr.end()) {
