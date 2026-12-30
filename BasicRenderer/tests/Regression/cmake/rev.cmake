@@ -27,3 +27,4 @@ endfunction()
 
 _regression_rev_test(1 replaced_nif_is_imported_again)
 _regression_rev_test(2 gltf_buffer_edit_rebuilds_mesh)
+_regression_rev_test(3 released_asset_is_loaded_again)

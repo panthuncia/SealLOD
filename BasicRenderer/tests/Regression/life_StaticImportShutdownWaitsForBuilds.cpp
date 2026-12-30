@@ -52,7 +52,7 @@ public:
 	static constexpr std::string_view kHeld = "held.nif";
 
 	void SetReadyRenderableAssetsCallback(ReadyAssetsCallback) override {}
-	const std::vector<br::import::RenderableAssetPart>* TryGetReadyParts(std::string_view key, const StaticMaterialVariant&) const override {
+	StaticAssetParts TryGetReadyParts(std::string_view key, const StaticMaterialVariant&) const override {
 		calls.fetch_add(1);
 		if (key == kHeld) {
 			std::unique_lock lock(m_mutex);

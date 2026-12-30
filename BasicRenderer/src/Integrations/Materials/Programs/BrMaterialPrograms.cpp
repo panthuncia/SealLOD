@@ -1149,6 +1149,10 @@ namespace br::render {
 		m_dirty = true;
 	}
 
+	void BrMaterialProgramTable::RemovePaletteDisplacementRow(uint32_t materialRow) {
+		if (m_paletteDisplacementRows.erase(materialRow) != 0u) m_dirty = true;
+	}
+
 	BrMaterialProgramTable::Stats BrMaterialProgramTable::GetStats() const {
 		Stats stats;
 		const ::org::materials::ProgramRuntimeStats runtime = m_runtime.Stats();

@@ -1023,9 +1023,9 @@ void Renderer::Update(float elapsedSeconds) {
             if (version.revision != 0) poseRequirements.push_back(br::render::Exact(version));
         }
         for (const auto& instance : m_pSkeletonManager->GetActiveInstanceViews()) {
-            if (!instance.skeleton) continue;
+            if (!instance.baseSkeleton) continue;
             desiredPoses->activeInstances.push_back({
-                .baseSkeleton = instance.skeleton->GetBaseSkeletonShared(),
+                .baseSkeleton = instance.baseSkeleton,
                 .instanceSlot = instance.instanceSlot,
                 .transformOffsetMatrices = instance.transformOffsetMatrices,
                 .inverseSkinOffsetMatrices = instance.inverseSkinOffsetMatrices,

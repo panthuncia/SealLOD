@@ -87,7 +87,6 @@ namespace br::staticimport
 				StaticImportWorkSource::ShaderVariant,
 				StaticImportWorkSource::RecipeCompile,
 				StaticImportWorkSource::MaterializedDecisionCleanup,
-				StaticImportWorkSource::RemovalCleanup,
 				StaticImportWorkSource::GroupArtifactRelease,
 				StaticImportWorkSource::SpeculativeAssetPublish,
 				StaticImportWorkSource::TransactionMaterialize,
@@ -211,7 +210,6 @@ namespace br::staticimport
 			case StaticImportWorkSource::RetirementApply: return "SARP::StaticImport::RetirementApply";
 			case StaticImportWorkSource::RetirementCommit: return "SARP::StaticImport::RetirementCommit";
 			case StaticImportWorkSource::MaterializedDecisionCleanup: return "SARP::StaticImport::DecisionCleanupDrain";
-			case StaticImportWorkSource::RemovalCleanup: return "SARP::StaticImport::RemovalCleanupDrain";
 			case StaticImportWorkSource::GroupArtifactRelease: return "SARP::StaticImport::ArtifactReleaseDrain";
 			case StaticImportWorkSource::GroupAssembly: return "SARP::StaticImport::GroupAssemblyDrain";
 			case StaticImportWorkSource::TransactionMaterialize: return "SARP::StaticImport::TransactionMaterializeDrain";
@@ -236,7 +234,6 @@ namespace br::staticimport
 			const bool cleanup = source == StaticImportWorkSource::RetirementApply ||
 				source == StaticImportWorkSource::RetirementCommit ||
 				source == StaticImportWorkSource::MaterializedDecisionCleanup ||
-				source == StaticImportWorkSource::RemovalCleanup ||
 				source == StaticImportWorkSource::GroupArtifactRelease;
 			return {
 				.admissionKey = static_cast<std::uint64_t>(source) + 1u,

@@ -913,6 +913,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/StaticImport_Advanced_StaticImportRequests.cpp"
     "tests/PublicHeaders/StaticImport_Advanced_StaticImportSupport.cpp"
     "tests/PublicHeaders/StaticImport_Advanced_StaticImportWorkScheduler.cpp"
+    "tests/PublicHeaders/StaticImport_Advanced_StaticRootUses.cpp"
     "tests/PublicHeaders/StaticImport_Advanced_StreamingQueues.cpp"
     "tests/PublicHeaders/StaticImport_ImportedAssetLibrary.cpp"
     "tests/PublicHeaders/StaticImport_StaticAssetSource.cpp"
@@ -923,6 +924,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/StaticImport_StaticSceneRecipe.cpp"
     "tests/PublicHeaders/StaticImport_StaticStreamCounters.cpp"
     "tests/PublicHeaders/Streaming_GraphSchedulerAdapter.cpp"
+    "tests/PublicHeaders/Streaming_RootHandle.cpp"
 )
 target_link_libraries(BasicRendererPublicHeaderSmoke PRIVATE ${PROJECT_NAME})
 add_dependencies(BasicRendererPublicHeaderSmoke Generate_BuiltinResources)

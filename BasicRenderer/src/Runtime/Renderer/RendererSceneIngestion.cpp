@@ -510,7 +510,7 @@ std::optional<std::uint64_t> Renderer::PublishedDrawSetSequence() const {
 void Renderer::ReleaseRetiredSceneResources() {
     if (!m_sceneRetirements || !m_pObjectManager || !m_rendererStateRequests) return;
     const auto& versions = m_rendererStateRequests->VersionedBuffers();
-    const auto ready = m_sceneRetirements->TakeReady(m_pObjectManager->DrawSetWriteSequence(), PublishedDrawSetSequence(),
+    const auto ready = m_sceneRetirements->TakeReady([&] { return m_pObjectManager->DrawSetWriteSequence(); }, PublishedDrawSetSequence(),
         versions.RetirementEpoch(), versions.SupersededSafeAt());
     if (ready.empty()) return;
     // The releases lower the scene world's draw counts, which the update task reads.

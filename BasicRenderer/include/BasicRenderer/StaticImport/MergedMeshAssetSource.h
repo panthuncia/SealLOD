@@ -30,9 +30,11 @@ namespace br::staticimport
 
 		[[nodiscard]] std::string CanonicalAssetKey(std::string_view assetKey) const override;
 		void SetReadyRenderableAssetsCallback(ReadyAssetsCallback callback) override;
-		const std::vector<br::import::RenderableAssetPart>* TryGetReadyParts(
+		StaticAssetParts TryGetReadyParts(
 			std::string_view assetKey,
 			const StaticMaterialVariant& variant) const override;
+		[[nodiscard]] bool ReleaseAsset(std::string_view assetKey, const StaticMaterialVariant& variant,
+			std::vector<std::shared_ptr<const void>>& released) override;
 		StaticAssetStatus QueueOrPollRenderableAsset(std::string_view assetKey) override;
 		StaticAssetStatus PublishRenderableAssetIfReady(std::string_view assetKey) override;
 		std::size_t PublishReadyRenderableAssets(std::size_t maxCount) override;
@@ -52,7 +54,7 @@ namespace br::staticimport
 	private:
 		struct MergedMesh
 		{
-			std::vector<br::import::RenderableAssetPart> renderable;
+			StaticAssetParts renderable;
 			bool failed = false;
 			bool loading = false;
 			bool polledWhileLoading = false; // that poll is owed the ready callback

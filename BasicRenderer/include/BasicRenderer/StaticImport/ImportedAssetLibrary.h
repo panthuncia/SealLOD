@@ -34,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <DirectXMath.h>
@@ -101,9 +102,13 @@ namespace br::staticimport
 
 		[[nodiscard]] std::string CanonicalAssetKey(std::string_view assetKey) const override;
 		void SetReadyRenderableAssetsCallback(ReadyAssetsCallback callback) override;
-		const std::vector<br::import::RenderableAssetPart>* TryGetReadyParts(
+		StaticAssetParts TryGetReadyParts(
 			std::string_view assetKey,
 			const StaticMaterialVariant& variant) const override;
+		// A file goes when none of the keys whose parts were taken is in use any more. One with skinned parts stays: see
+		// SkinnedPartsCallback.
+		[[nodiscard]] bool ReleaseAsset(std::string_view assetKey, const StaticMaterialVariant& variant,
+			std::vector<std::shared_ptr<const void>>& released) override;
 		StaticAssetStatus QueueOrPollRenderableAsset(std::string_view assetKey) override;
 		StaticAssetStatus PublishRenderableAssetIfReady(std::string_view assetKey) override;
 		std::size_t PublishReadyRenderableAssets(std::size_t maxCount) override;
@@ -137,7 +142,10 @@ namespace br::staticimport
 			// empty for a skinned part. Indexed by part index.
 			std::vector<std::vector<br::import::RenderableAssetPart>> partAssets;
 			std::string reason;
+			// The keys whose parts were taken: part indices, kWholeFile for the file's own key.
+			std::unordered_set<std::uint32_t> takenKeys;
 		};
+		static constexpr std::uint32_t kWholeFile = ~0u;
 
 		[[nodiscard]] static StaticAssetStatus ToStatus(State state);
 		[[nodiscard]] static std::optional<std::uint32_t> PartIndexOf(std::string_view assetKey);
@@ -152,7 +160,8 @@ namespace br::staticimport
 		br::import::ImportSettings _settings;
 		br::TaskScope _loadScope;
 		mutable std::mutex _mutex;
-		std::unordered_map<std::string, std::unique_ptr<Entry>> _entries;
+		// Shared with the parts handed out.
+		std::unordered_map<std::string, std::shared_ptr<Entry>> _entries;
 		std::atomic<std::size_t> _readyToPublish{ 0 };
 		std::mutex _callbackMutex;
 		ReadyAssetsCallback _readyCallback;

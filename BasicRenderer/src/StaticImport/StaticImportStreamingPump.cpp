@@ -102,6 +102,43 @@ namespace br::staticimport
 		UpdateStaticStreamingDirectImportService(std::chrono::steady_clock::now());
 	}
 
+	namespace
+	{
+		// What a template's request holds. Admission counted one use of its material, and one of each further palette material.
+		void ReleaseTemplateMaterialUsages(br::render::StaticMaterialRequestService& materials, const Mesh& mesh, const Material& material)
+		{
+			materials.DecrementMaterialUsageCount(material);
+			const auto& palette = mesh.GetMaterialPalette();
+			for (std::size_t entry = 1; entry < palette.size(); ++entry) {
+				if (palette[entry]) materials.DecrementMaterialUsageCount(*palette[entry]);
+			}
+		}
+
+		// What a template's prepared row acquired: a raster bucket for its material, one for each entry of a palette, and the
+		// palette's displacement row.
+		void ReleaseTemplateRow(br::render::StaticMaterialRequestService& materials, const br::render::StaticTemplateMaterialUse& use)
+		{
+			for (const auto flags : use.rasterBuckets) materials.ReleaseRasterBucket(flags);
+			if (use.paletteDisplacementRow) materials.ReleasePaletteDisplacementRow(*use.paletteDisplacementRow);
+		}
+	}
+
+	void StaticImportStreamingPump::ReleaseTemplates()
+	{
+		std::vector<StaticTemplateRef> released;
+		_bus->staticTemplateReleases->Drain(released, 4096);
+		if (released.empty() || !_shared->hasSceneIngestionServices) return;
+		BT_ZONE_SCOPE("SARP::StaticImport::ReleaseTemplates");
+		std::vector<std::uint32_t> templates;
+		templates.reserve(released.size());
+		for (const auto& ref : released) templates.push_back(ref->meshTemplateIndex);
+		_shared->sceneIngestionServices.meshes->ReleaseStaticMeshTemplates(templates);
+		for (const auto& ref : released) {
+			ReleaseTemplateRow(*_shared->sceneIngestionServices.materials, *ref->materialUse);
+			ReleaseTemplateMaterialUsages(*_shared->sceneIngestionServices.materials, *ref->mesh, *ref->material);
+		}
+	}
+
 	void StaticImportStreamingPump::DrainTemplateRequests(const StaticStreamBudget& budget)
 	{
 		// A template batch is an exact dependency closure. This acceptance path is
@@ -166,6 +203,7 @@ namespace br::staticimport
 			std::vector<std::shared_ptr<Material>> materials;
 			std::vector<StaticTemplateRequest> templateSourceRequests;
 			std::vector<br::render::StaticMeshTemplateRequest> templateRequests;
+			std::vector<std::shared_ptr<const br::render::StaticTemplateMaterialUse>> materialUses; // like templateRequests
 			std::vector<StaticTemplateRequest> retryRequests;
 			std::unordered_set<DirectStaticTemplateKey, DirectStaticTemplateKeyHash> queuedKeys;
 			std::unordered_set<Mesh*> queuedMeshesToRegister;
@@ -210,23 +248,8 @@ namespace br::staticimport
 				everyMeshTried = meshManager->AddMeshesBulk(meshesToRegister, false);
 			}
 
-			// What a request holds. Admission counted one use of its material, and one of each further palette material; a
-			// prepared row acquired a raster bucket for its material, and one for each entry of a palette.
 			const auto releaseMaterialUsages = [&](const StaticTemplateRequest& request) {
-				if (!request.materialDataIndex) return;
-				materialManager->DecrementMaterialUsageCount(*request.material);
-				const auto& paletteMaterials = request.mesh->GetMaterialPalette();
-				for (std::size_t entry = 1; entry < paletteMaterials.size(); ++entry) {
-					if (paletteMaterials[entry]) materialManager->DecrementMaterialUsageCount(*paletteMaterials[entry]);
-				}
-			};
-			const auto releaseRasterBuckets = [&](const StaticTemplateRequest& request) {
-				materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *request.material));
-				const auto& paletteMaterials = request.mesh->GetMaterialPalette();
-				if (paletteMaterials.size() <= 1u) return;
-				for (const auto& paletteMaterial : paletteMaterials) {
-					materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *paletteMaterial));
-				}
+				if (request.materialDataIndex) ReleaseTemplateMaterialUsages(*materialManager, *request.mesh, *request.material);
 			};
 
 			{
@@ -282,10 +305,14 @@ namespace br::staticimport
 							}
 						}
 					}
+					auto materialUse = std::make_shared<br::render::StaticTemplateMaterialUse>();
+					const auto acquireRasterBucket = [&](const Material& material) {
+						const auto flags = materialUse->rasterBuckets.emplace_back(ComposeDirectStaticRasterFlags(*request.mesh, material));
+						return materialManager->AcquireRasterBucket(flags);
+					};
 					{
 						BT_ZONE_SCOPE("SARP::LiveSceneBridge::DrainTemplateRequests::PrepareTemplateRows::RasterBucket");
-						const auto rasterBucketIndex = materialManager->AcquireRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *request.material));
-						request.mesh->SetRasterBucketIndex(rasterBucketIndex);
+						request.mesh->SetRasterBucketIndex(acquireRasterBucket(*request.material));
 					}
 					std::vector<org::clod::CLodMaterialPaletteEntry> palette;
 					std::uint32_t paletteDisplacementRow = 0;
@@ -298,7 +325,7 @@ namespace br::staticimport
 						}
 						if (!paletteReady) {
 							// The retry acquires the material's raster bucket again.
-							materialManager->ReleaseRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, *request.material));
+							ReleaseTemplateRow(*materialManager, *materialUse);
 							++missingMaterialHeightTexture;
 							retryRequests.push_back(request);
 							continue;
@@ -310,14 +337,16 @@ namespace br::staticimport
 						for (std::size_t entry = 0; entry < paletteMaterials.size(); ++entry) {
 							const auto& paletteMaterial = *paletteMaterials[entry];
 							palette.push_back(MakeMaterialPaletteEntry({ request.paletteMaterialDataIndices[entry],
-								materialManager->AcquireRasterBucket(ComposeDirectStaticRasterFlags(*request.mesh, paletteMaterial)) }));
+								acquireRasterBucket(paletteMaterial) }));
 							if ((paletteMaterial.Technique().rasterFlags & MaterialRasterFlagsGeometricDisplacement) != 0u) {
 								displacing.emplace_back(request.paletteMaterialDataIndices[entry], entry < slotScales.size() ? slotScales[entry] : 1.0f);
 							}
 						}
 						paletteDisplacementRow = displacing.empty() ? request.paletteMaterialDataIndices.front()
 							: materialManager->AcquirePaletteDisplacementRow(displacing);
+						materialUse->paletteDisplacementRow = paletteDisplacementRow;
 					}
+					materialUses.push_back(std::move(materialUse));
 					keys.push_back(request.key);
 					meshes.push_back(request.mesh);
 					materials.push_back(request.material);
@@ -357,7 +386,7 @@ namespace br::staticimport
 				std::size_t validRegistrations = 0;
 				for (std::size_t i = 0; i < registrations.size() && i < keys.size(); ++i) {
 					if (!registrations[i].valid) {
-						releaseRasterBuckets(templateSourceRequests[i]);
+						ReleaseTemplateRow(*materialManager, *materialUses[i]);
 						if (registrations[i].pendingResources) {
 							retryRequests.push_back(templateSourceRequests[i]);
 							continue;
@@ -372,6 +401,8 @@ namespace br::staticimport
 					ref.skinnedAssemblyTypeSlot = registrations[i].skinnedAssemblyTypeSlot;
 					ref.skinnedAssemblyBounds = registrations[i].skinnedAssemblyBounds;
 					ref.skinnedBoundsScale = registrations[i].skinnedBoundsScale;
+					ref.root = registrations[i].root;
+					ref.materialUse = std::move(materialUses[i]);
 					ref.mesh = meshes[i];
 					ref.material = materials[i];
 					if (ref.mesh && ref.material) {
@@ -781,6 +812,16 @@ namespace br::staticimport
 				_observedRequiredGeometryCoverage = required;
 				_drains->ScheduleCoordinatorDrain();
 			}
+		}
+		// The renderer's retirement queue wakes nobody either.
+		if (!_bus->staticTemplateReleases->Empty()) {
+			_shared->staticImportWorkScheduler.Signal(StaticImportWorkSource::TemplatePublication);
+			_drains->ScheduleWorkerDrains();
+		}
+		// A dropped root handle wakes nobody (RootHandle.h).
+		if ((_shared->hasSceneIngestionServices && !_shared->sceneIngestionServices.meshes->ReturnedTemplateRoots().Empty()) ||
+			!_importState->returnedAssetRoots->Empty()) {
+			_drains->ScheduleCoordinatorDrain();
 		}
 		const auto queueBudget = MakeStaticStreamBudget();
 		std::size_t applied = 0;
@@ -1351,6 +1392,7 @@ namespace br::staticimport
 
 							if (prepared.residencyClass == StaticImportResidencyClass::HostGroup) {
 								removalPayload = *removalOwnership;
+								removalPayload.rootUses = ready.rootUses;
 								br::staticimport::StaticHostGroupPublication publication{
 									.groupID = prepared.groupID,
 									.residencyGeneration = prepared.residencyGeneration,
@@ -1364,8 +1406,9 @@ namespace br::staticimport
 									if (publishResult != br::staticimport::StaticHostGroupPublishResult::NotOwned) break;
 								}
 								if (publishResult != br::staticimport::StaticHostGroupPublishResult::Accepted) {
-									_importState->staticImportRemovalPayloadCleanupBacklog.push_back(std::move(removalPayload));
-									_shared->staticImportWorkScheduler.Signal(StaticImportWorkSource::RemovalCleanup);
+									// Its objects are in the draw set already, and nobody else will take them out.
+									(void)_drains->PushBlocking(_bus->staticRetirementPayloadRequests, std::move(publication.destructionPayload), false);
+									_shared->staticImportWorkScheduler.Signal(StaticImportWorkSource::RetirementApply);
 									_drains->ScheduleWorkerDrains();
 									publishAck.dropped.push_back(prepared.groupID);
 									continue;
@@ -1387,6 +1430,7 @@ namespace br::staticimport
 
 							if (prepared.hostOwner) {
 								removalPayload = *removalOwnership;
+								removalPayload.rootUses = ready.rootUses;
 								br::staticimport::StaticHostImportPublication publication{
 									.groupID = prepared.groupID,
 									.payload = prepared.hostPayload,

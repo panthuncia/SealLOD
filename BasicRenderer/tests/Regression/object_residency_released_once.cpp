@@ -47,7 +47,7 @@ int Run() {
 	const auto queue = std::make_shared<br::render::SceneRetirementQueue>();
 	int held = 0, releases = 0;
 	const auto run = [&](std::uint64_t written, std::optional<std::uint64_t> published, std::uint64_t completed, std::uint64_t safeAt) {
-		for (const auto& release : queue->TakeReady(written, published, completed, safeAt)) release();
+		for (const auto& release : queue->TakeReady([&] { return written; }, published, completed, safeAt)) release();
 	};
 	const auto spawn = [&] {
 		auto instance = MeshInstance::CreateShared(mesh);

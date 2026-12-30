@@ -92,6 +92,15 @@ namespace br::render {
 		}
 	}
 
+	void RemoveBrMeshStreams(uint32_t meshTemplateIndex) {
+		Registry& registry = Streams();
+		std::scoped_lock lock(registry.mutex);
+		const auto found = registry.templates.find(meshTemplateIndex);
+		if (found == registry.templates.end()) return;
+		if (AnyWanted(registry, found->second.named)) ++registry.revision;
+		registry.templates.erase(found);
+	}
+
 	void SetBrMaterialRowStreams(uint32_t materialRow, std::span<const std::string> streams) {
 		RowStreams next;
 		for (const std::string& stream : streams) {

@@ -23,16 +23,22 @@ public:
         m_incoming.push_back(std::move(release));
     }
 
-    // Render thread, once per frame. writtenDrawSet: the draw set's authoring sequence. publishedDrawSet: the sequence the
-    // published draw set covers, or nullopt while none is published. completed and safeAt: the retirement clock, and the clock
+    // Render thread, once per frame. writtenDrawSet(): the draw set's authoring sequence. It is read here, after the releases
+    // that came in were taken: read before, it could miss the removal that a release followed. publishedDrawSet: the sequence
+    // the published draw set covers, or nullopt while none is published. completed and safeAt: the retirement clock, and the clock
     // point at which nothing superseded now is in use any more (VersionedBufferRuntime::SupersededSafeAt).
     // The caller runs what this returns.
-    [[nodiscard]] std::vector<Release> TakeReady(std::uint64_t writtenDrawSet, std::optional<std::uint64_t> publishedDrawSet,
+    template <class WrittenDrawSet>
+    [[nodiscard]] std::vector<Release> TakeReady(WrittenDrawSet&& writtenDrawSet, std::optional<std::uint64_t> publishedDrawSet,
         std::uint64_t completed, std::uint64_t safeAt) {
+        std::vector<Release> incoming;
         {
             std::scoped_lock lock(m_mutex);
-            for (auto& release : m_incoming) m_waiting.push_back({ std::move(release), writtenDrawSet, std::nullopt });
-            m_incoming.clear();
+            incoming.swap(m_incoming);
+        }
+        if (!incoming.empty()) {
+            const std::uint64_t written = writtenDrawSet();
+            for (auto& release : incoming) m_waiting.push_back({ std::move(release), written, std::nullopt });
         }
         std::vector<Release> ready;
         std::size_t kept = 0;

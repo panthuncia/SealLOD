@@ -428,6 +428,7 @@ namespace br::render {
 		// Acceptance domain. A row of no material (MaterialManager::AcquirePaletteDisplacementRow): its record's displacement is the
 		// largest of these rows', each times its scale, whichever of them are live.
 		void SetPaletteDisplacementRow(uint32_t materialRow, PaletteRowScales rowScales);
+		void RemovePaletteDisplacementRow(uint32_t materialRow);
 		// Acceptance domain. The raster key of a row whose program's raster flags differ from its material's (OP6.5): `flags` are
 		// the MaterialRasterFlags the program's metadata gives (BrMaterialProgramKeyFlags), nullopt when they match or the row has
 		// no such program. The row's clusters draw in that key's raster bucket once its pipelines are built (the row records'
