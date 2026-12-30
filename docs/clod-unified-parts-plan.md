@@ -534,7 +534,7 @@ left open.
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
-| 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
+| 8b | **Done and run in the game (2026-12-30), on by default in SARP since the loose ends were closed.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
 | 9 | **Studied (2026-12-30), not built.** No merged region in the Skyrim cache holds a cluster copied from a model or another region, so there is nothing for portals within portals to share. USD assemblies do hold copies, but those cost disk and import time, not GPU memory. **What would reopen it:** content that places the same group of parts many times (building kits, copied forest patches), or USD as shipping content. The format bits and the refusal stay. [The study](clod-stage-9-study.md) led to finer page classes instead, which need no new format |
 
 #### Stage 0 results
@@ -1869,6 +1869,18 @@ the leak held materials too, so more may be the caches' alone now. The caches do
 *What one pool would still save:* the unused rest of the pinned slabs. That is 17 to 18 MiB of 740 at radius 100, 22 of 176 at radius 5, and 24 to 27 after long flights. Not worth moving kept pages for by itself.
 
 *The streaming thread's long drains* in the small pool runs are the validation: `ORGCLOD_STREAMING_VALIDATE=1` walks all parts and pages in each tick (8,000 to 13,500 long drains a run; the log prints one line per 5 s and counts the others as suppressed). Without it a whole flight logs one or two lines.
+
+**Loose ends closed; on by default in SARP (2026-12-30).** Skyrim, static radius 5, grass on, grace period 2 s, single launches unless noted.
+
+- *The jump that read its last bytes 11 s late* is gone since ClusterLOD `6213f39` (missing use marks): seven jumps home of 40 cells in four launches with letting go, raster and path traced, read their last bytes after 0.42 to 0.93 s.
+- *Returning cells* are published later with letting go: raster 186 to 218 ms after the camera's step that asks for them against 71 to 96 without, path traced 368 to 468 against 89 to 186. Assets and materials are there after about
+  20 ms; then the cells wait for the bases of the new templates (read, upload, the GPU's fence), which takes a number of frames, so longer at the path tracer's frame rate. The wait was looked at every 50 ms, now every 5: raster took 246 to 268 ms before;
+  path tracing gains next to nothing.
+- *The bare terrain on return, path traced, is not from letting go.* Until its cells are published a block's far LOD stands there. Then it is hidden, but the path tracer shows the new cells only some 0.15 s later. Captures at rising delays after that step:
+  without letting go bare at 0.15 s and in at 0.3, with it bare at 0.45 and in at 0.6 to 0.9 (one capture for each delay). The flight's picture at step 22 comes about half a second after the step, so it fell into the gap only with letting go. SARP's `docs/open-defects.md` has the gap.
+- *Host memory on the short flight is not higher.* With the same steps on both sides, at home after it: 9,795 MiB with, 9,855 without, less the driver's system heaps. The 128 MiB were the system heaps (49) and the spread of launches.
+- *Memory after one long flight* (40 cells and back; pages and ray tracing data idle for 10 s, 20 s of rest), with and without: device 4,121 and 4,185 MiB, host less system heaps 9,784 and 9,876, bases in use 131 and 178, CLod 366 and 412.
+  **Within the 60 s that idle data stays there is no gain on the device** (4,485 and 4,457): the CLAS of released meshes stay as idle for that time (608 MiB mapped against 512). A buffer of the renderer is 64 MiB larger with letting go; which one is not known.
 
 **Live checks** (all done, see above)
 
