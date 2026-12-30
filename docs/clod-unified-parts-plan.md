@@ -535,6 +535,7 @@ left open.
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
 | 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
+| 9 | **Studied (2026-12-30), not built.** No merged region in the Skyrim cache holds a cluster copied from a model or another region, so there is nothing for portals within portals to share. USD assemblies do hold copies, but those cost disk and import time, not GPU memory. **What would reopen it:** content that places the same group of parts many times (building kits, copied forest patches), or USD as shipping content. The format bits and the refusal stay. [The study](clod-stage-9-study.md) led to finer page classes instead, which need no new format |
 
 #### Stage 0 results
 
@@ -1997,7 +1998,7 @@ the combined phase clearly cheaper than both run separately.
 - Remove the pinned pool. Return empty slabs. Only the bases of held roots are kept, and the pool grows by what this frees.
 - *Done when* walking a long loop through the world and back returns memory to where it started.
 
-**Stage 9. Portals within portals.**
+**Stage 9. Portals within portals.** Studied 2026-12-30 and not built. See [the study](clod-stage-9-study.md).
 - Composed transforms at run time; the builder stops copying merged parts; USD libraries become parts in one file.
 - Merged parts meant for nesting are built without an error cap.
 

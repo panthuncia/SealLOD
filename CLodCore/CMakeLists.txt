@@ -100,6 +100,7 @@ set(CLOD_EVAL_TEST_NAMES
     TestVoxelFork
     TestLeafGeometryHash
     TestPartDigest
+    TestSharingCensus
     TestValidationFlags
     TestReplacementVerticesOffAndDeterminism
     TestReplacementVerticesOnPlane
