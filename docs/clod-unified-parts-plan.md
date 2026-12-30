@@ -1757,7 +1757,7 @@ stays off by default; nothing here was run live.
 **What was built**, by the points above
 
 1. *Counts apart.* A state counts the templates that draw it (`templates`) and the portals of drawn roots that lead to it (`portalUses`). Only
-   the first keeps its base. `PublishUses` tells the streamer when either changes. The meshlet count is kept with the row and goes with it.
+   the first brings its base in; it then stays until nothing uses the mesh (`keepsBase`). `PublishUses` tells the streamer when either changes. The meshlet count is kept with the row and goes with it.
 2. *Rows.* `CLodGeometryStore::ReleaseStaticTemplates` frees the template rows one by one, so a batch need not go as one.
 3. *Forgetting.* `ForgetMesh` gives up the host's claim. `UnregisterUnused` then drops the state when nothing else has it: no template, no portal
    in use, no root that opens it (`openingRoots`), no `PortalPart` that names it (`namedParts`). Its root link goes too, and with it the parts that only
@@ -1809,13 +1809,23 @@ tested on the streamer alone (`pclod_streaming`). `all` builds, the audits pass,
 eight that `all` does not build, `MaterialsCompileTool`, `LensCoreTests` (this tree was checked out with CRLF, which changes the hash of the lens file), and four tests of material shaders that ran on the software device for too long.
 `Regression_clodrt_F3` fails without this stage too (`docs/open-defects.md` of SARP).
 
+**Review (2026-12-30), by reading and CPU tests.** Fixed, each with a test that failed before:
+
+- A mesh whose last template went while a portal in view still opened it lost its base, and the view had a hole if that portal has no stand-in. This also
+  came with the option off, through the last dynamic instance.
+- Page requests of a mesh were ignored for good when a load by name under its number had failed before (`CLodPageStreamer::IsUnloadable`). Older than this stage.
+- `FrameClock` missed a count of the graph host that came before the frame was noted, and frames that submitted nothing: they stayed unfinished until a later count.
+- Rows of material instances were freed by the old clock, which runs ahead of the frames (`BrModulePublicationService`). They follow `FrameClock` now.
+
 **Left**
 
+- A request for micromaps that comes back late looks its number up without a check of the stamp, so it can store micromaps of the new part under the old one's key. They are only
+  used if the old content gets that same number again. Read in the code, not seen.
+- A mesh whose template registration fails for good is not forgotten.
 - *One pool.* Kept pages still have the fourth buffer with slabs of 4 MiB and no limit (`PagePool::Role::Pinned`). Taking it out is small in the pool, and shaders do not
   tell the two apart. What it needs first: a kept page can not be evicted, so it can hold a slab that wants to change class or to go (`MoveSlabTo`). The pool must
   then move kept pages, or keep them together by some other means; a page whose part becomes kept or unkept must no longer be read again; and the limit of 2,304 MiB must
   make room for bases. That is a change of the pool's policy with live measurements, not a removal, so it was not done here.
-- *A template released while portals still open its mesh* evicts the base and may read it again, because kept pages have storage of their own. Goes with one pool.
 - *Meshes with dynamic instances* stay registered when their last static template goes, until the process ends. The last dynamic instance does not forget the mesh.
 - `g_clodMeshSources` and `m_voxelRowsByPart` keep small entries for parts that never load.
 - *The caches of `AssetBridge`* keep materials, textures and override payloads for good. `SARP_LOG_ASSET_MEMORY=1` says what they hold; nobody has read its numbers yet.
