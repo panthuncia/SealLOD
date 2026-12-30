@@ -414,7 +414,7 @@ part and page, and not by address. Since stage 6 they are found so, but a CLAS s
 |---|---|---|
 | Limits | settings, scaled by the video memory budget | a promise to the user, not content |
 | Page classes | code, one set for all content (`CLodPageClasses.h`) | pages are cut for powers of two, but any class that holds a page will do; addresses step by 4 KiB, so any multiple works |
-| Slab size per class | rule in code: 16 MiB, and 4 MiB for classes up to 32 KiB | the small classes use 2 to 41 MiB each, and waste most of a 16 MiB slab |
+| Slab size per class | rule in code: 16 MiB, and 4 MiB for classes up to 48 KiB (built 2026-12-30) | the small classes use 2 to 41 MiB each, and waste most of a 16 MiB slab |
 | Starting capacities of working buffers | last session's peaks | they depend on view, resolution and settings, which preprocessing does not know |
 | Slabs opened at the start | last session's use at rest, at most half the limit | avoids growing one by one while loading |
 | Number of slabs per class | nobody: they are taken as needed | a preset here is what we want to be rid of |
@@ -500,7 +500,7 @@ Savings are estimates from the measured use, "raster / path traced", after the m
 | **After stage 7** | | | | | |
 | 11 | **Dropped for now** (2026-12-30). Moving pages out of thin slabs | random moves under a fixed camera: same image | at most 80 / 64 at rest | M | medium |
 | **With stage 8** | | | | | |
-| 12a | **Built, not measured live** (2026-12-30). Page classes in half steps | the pack's own pages through the pool: `pclod_streaming_random pack` | about 90, pinned pages | S | low: no format change, the pool rounds, not the file |
+| 12a | **Built, not measured live** (2026-12-30). Page classes in half steps | the pack's own pages through the pool: `pclod_streaming_random pack` | about 90 of pinned pages; streaming up to 144 / 128 with 4 MiB slabs for classes up to 48 KiB | S | low: no format change, the pool rounds, not the file |
 | 12b | **Dropped for now** (2026-12-30). No pinned pool | | about 11 | M | kept pages would have to move |
 | Later | Shadow atlas as a reserved texture | | the unused part of 512 | M | |
 
@@ -791,7 +791,7 @@ That is too few to show that the hang is gone.
 - **Cold pages are counted by change**, but the change is noticed in the walk over protected pages that already runs. That walk visits visible pages, not all.
 - Pinned groups that find no memory wait and are tried again.
 - Up to 16 mapping jobs share one fence wait.
-- Only empty slabs go back, after 600 ticks. Each page class in use holds at least one slab of 16 MiB.
+- Only empty slabs go back, after 600 ticks. Each page class in use holds at least one slab of 16 MiB, or of 4 since 2026-12-30 for pages up to 48 KiB ([clod-memory.md](clod-memory.md), "Page classes").
 
 ### Who keeps a page address
 

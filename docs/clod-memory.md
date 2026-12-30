@@ -118,7 +118,7 @@ Path traced, after the moves:
 ### Page classes since 2026-12-30
 
 The tables above are from before. A page takes the smallest class that holds it, and the classes are now half steps: 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192 and 256 KiB, once in
-`CLodPageClasses.h`. The files don't change, since a stored page has its own size. **Pinned pages use all twelve.**
+`CLodPageClasses.h`. The files don't change, since a stored page has its own size. **Streaming slabs of classes up to 48 KiB are 4 MiB**, the others 16.
 
 The pinned pages of the whole Skyrim cache, put through the real pool in a test (`pclod_streaming_random pack`), MiB:
 
@@ -127,8 +127,17 @@ The pinned pages of the whole Skyrim cache, put through the real pool in a test 
 | Powers of two | 1,536.1 | 1,560 |
 | Half steps | 1,322.1 | 1,372 |
 
-At the saved view 717 are in use, so about 90 less is expected there. **Not measured in the game yet.** `ORGCLOD_PAGE_CLASSES=0` brings the old classes back for that comparison.
-A class is found in a table by the page's size, so more classes cost no search.
+At the saved view 717 are in use, so about 90 less is expected there. A sixteenth of the streaming pages takes 565.8 MiB in slabs of 608 with the old classes, 522.1 in 640 with half steps and large
+slabs only, and 522.1 in **584** with small slabs too. **None of it is measured in the game yet.** `ORGCLOD_PAGE_CLASSES=0` brings the old classes and slabs back for that comparison, `=1` has
+half steps for pinned pages only.
+
+- **One buffer for both kinds of slab.** The unit of the streaming buffers is 4 MiB, and a large slab is a run of four with one heap. A second buffer for small slabs has no place: the limit of
+  2,304 MiB takes three of the four buffers that an address can name. So addresses, views, declared resources and shaders are the same as before, and a page read does the same work.
+- **At the limit** small slabs that stand in the place of a large one can go together, one after the other. With room for as many large slabs as there are classes (192 MiB; the least the
+  setting allows is 256) every class gets a slab, and then nothing moves (`pclod_streaming_random fullpool`).
+- **Cost.** A class is found in a table by the page's size, and a page is taken from its class's first open slab, however many classes there are. A service pass at rest takes 1.0 us
+  instead of 0.8 with 2,600 pages, and 2.3 instead of 1.9 with 24,400. A tick of the full pool, with the search for a slab to move, takes 5 us instead of 2 in a test with 704 units instead of 272 (the defaults have 832 and 400).
+  The search runs at most once a tick for a class that found none.
 
 ## What meshes that nobody uses take
 

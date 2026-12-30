@@ -165,7 +165,8 @@ In this order. Steps 1 and 2 are independent of stage 9 and of any cache.
 - *Done when* they pass, and the pool filled with the pack's base pages takes 1,322 MiB plus part-filled slabs. Then one live launch: base about 90 MiB smaller, same image.
 
 **Step 2. Small slabs and half steps for streaming pages** (S to M, a few hours).
-- 4 MiB slabs for classes up to 48 KiB, as section 7 of gpu-memory-on-demand.md designed and the code does not have. That needs a second streaming buffer, since a buffer has one slab size.
+- 4 MiB slabs for classes up to 48 KiB, as section 7 of gpu-memory-on-demand.md designed.
+- **Built 2026-12-30**, without the live launch, and without the second buffer that this study first asked for: large slabs are runs of four small ones in the same buffers.
 - Tests as in step 1, plus a random run in which both kinds of slab run out.
 - *Done when* they pass, and one live launch at the saved view holds fewer slabs than 672 raster and 688 path traced, with no more missed pages. Between 0 and 144 / 128 MiB is possible; if
   it is below 30, undo it.
