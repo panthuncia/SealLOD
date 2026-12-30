@@ -533,7 +533,8 @@ left open.
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
-| 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is next. Results below |
+| 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
+| 8b | **Built without a GPU (2026-12-30), not run live.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. One pool is left. Results below |
 
 #### Stage 0 results
 

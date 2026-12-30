@@ -50,7 +50,7 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | Micromaps | 5 | 197, and 64 shared | 12 of the array pool, from an earlier run | limit: 128 of arrays, 131 thousand index units | **now grows and shrinks**, 36 path traced |
 | Draw table and other ray tracing | 76 | 76 | none | constants | fixed |
 | Geometry tables (groups, nodes, segments) | **gone** | **gone** | none | nothing: since stage 7b of the parts plan all of it is in the pages. Persistent buffers fell by 220 MiB in raster and 116 path traced, one launch each | |
-| Templates, and a row of 64 bytes for each part | not measured | not measured | none | content | grow with the scene |
+| Templates, and a row of 64 bytes for each part | not measured | not measured | none | content | grow with the scene. Rows and part numbers of released meshes are **used again** since stage 8b, with the option below |
 | Root page addresses (`CLod::RootPages`) | 0.5 | 0.5 | a word for each part | constant, `kMaxCLodParts` | fixed: written in place, so it never grows |
 | Readback and staging (host memory) | 200 to 265 | 220 to 320 | none | frames in flight times fixed sizes; staging by need | staging grows and shrinks |
 
@@ -114,6 +114,14 @@ Path traced, after the moves:
 - **After the moves two thirds of the streaming slabs hold idle pages in raster,** a third when path tracing.
 - **Rounding inside pages:** 1023 MiB of content were read into 1379 MiB of pages, so 26% of a page is empty on average.
 - **The buffers' own rest** (2816 less the slabs) was 220 in raster and 52 when path tracing; at the saved view about 410 in raster.
+
+## What meshes that nobody uses take
+
+With SARP's `SARP_STATIC_STREAM_LET_GO_OF_UNUSED_MESHES=1` (off by default) a mesh gives everything back once its last template went: its pages, base included, its rows and its
+part number (stage 8b of `clod-unified-parts-plan.md`). Without it the bases of every mesh that was ever loaded stay in the pool. The log line "MeshManager: released"
+tells how many parts are registered and named, and how many numbers are in use. Not measured in the game yet.
+
+Kept pages, the bases, have slabs of 4 MiB in a buffer of their own, without a limit. A slab goes when its last page does.
 
 ## What the numbers of single runs hide
 
