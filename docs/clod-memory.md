@@ -50,6 +50,7 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | Micromaps | 5 | 197, and 64 shared | 12 of the array pool, from an earlier run | limit: 128 of arrays, 131 thousand index units | **now grows and shrinks**, 36 path traced |
 | Draw table and other ray tracing | 76 | 76 | none | constants | fixed |
 | Geometry tables (groups, nodes, segments, templates) | 95 to 170 | about 130 | full, as published. Old versions stay until frames that read them are done | content | grow with the scene |
+| Root page addresses (`CLod::RootPages`) | 0.5 | 0.5 | a word for each part | constant, `kMaxCLodParts` | fixed: written in place, so it never grows |
 | Readback and staging (host memory) | 200 to 265 | 220 to 320 | none | frames in flight times fixed sizes; staging by need | staging grows and shrinks |
 
 ## The page pool by page size

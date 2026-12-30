@@ -249,7 +249,7 @@ struct CullingFixture {
     {
         auto& b = bindings;
         using br::tests::ModulePipelineOf;
-        b.programs = {ModulePipelineOf(Pipeline(1)), ModulePipelineOf(Pipeline(2)), ModulePipelineOf(Pipeline(3)),
+        b.programs[0] = org::clod::ComputeCullingPrograms{ModulePipelineOf(Pipeline(1)), ModulePipelineOf(Pipeline(2)), ModulePipelineOf(Pipeline(3)),
             ModulePipelineOf(Pipeline(4)), ModulePipelineOf(Pipeline(5)), ModulePipelineOf(Pipeline(6)),
             ModulePipelineOf(Pipeline(7)), ModulePipelineOf(Pipeline(8)), ModulePipelineOf(Pipeline(9)),
             ModulePipelineOf(Pipeline(10)), ModulePipelineOf(Pipeline(11)),

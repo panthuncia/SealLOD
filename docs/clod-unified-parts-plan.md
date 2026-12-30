@@ -532,6 +532,7 @@ left open.
 | 5 | **Done (2026-12-29).** Everything after culling finds a cluster by its page. Results below |
 | 8a | **Host side built (2026-12-30), not run live.** Root handles, their holders, and the letting go, off by default. CLod does not release roots yet. Results below |
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
+| 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 
 #### Stage 0 results
 
@@ -1440,6 +1441,80 @@ happens only when the view mode changes what branches are drawn, on a full reset
 - CLAS hold the address that hits decode, so a moved page's CLAS is built again. Avoiding that needs hits that carry a page name.
 - The old place is free when the batch with the new word has **arrived** and the frames before it are done (`Retire`).
 
+#### Stage 7a results
+
+**Done (2026-12-30).** Pure-compute culling (objects, nodes, leaves, clusters, phase 2; raster, voxels, rays, shadows) reads the hierarchy, links and runs from the pages.
+The old walk over the tables is still built, for comparison. Everything after culling, the work graph and the ray tracing scene still use the tables: stage 7b.
+
+**How it walks.** `clodPageWalk.hlsli` has the decisions, `clodPartPages.hlsli` finds the pages.
+
+- **A part is entered once,** by number and root slot. That checks the owner and gives the *name of its directory* (root page and place in it), good for one frame. After that, whether a page is in is one load.
+- **Another part is reached by a row in front of the directory** (`CLodPartReference`: number and root slot), which the CPU writes when it loads the root page. Files name the row. Pages are never patched,
+  so a part gets its number and root slot when it is first named (a *stand-in*), and keeps them when it is loaded.
+- **One rule:** clusters hide, and what they refine into draws, when their link is wanted and all its targets are in. Leaf, portal and cluster read the same link.
+- **A part that is not in has no hierarchy.** Its portal stays shut, its stand-in draws, and the portal asks for the part. "Request only" is gone, and "replay source" too: phase 2 is all replay.
+- **The record's flags** are bounds tested, raster is done, rays are done. "Allow refine" went as well, since nothing cleared it any more. The names of a node (29 bits) and of an instance (30) fill the rest.
+
+**Schema 89** (one bump, one preprocess, for 7a and 7b):
+
+- Nodes have flags (`CLOD_PAGE_NODE_FLAG_*`), the group's level, and links to what refines them and to the member set. "Traced" says that a CLAS can be built; runs have it too. `CLodEval validate` checks it against the clusters.
+- Portals name what stands for them in each branch. Instances are behind the nodes, on 64 bytes. The root page has the reference rows, then the directory, on 64 bytes.
+- **Hierarchy pages on the way to a portal are in the base.** Found in Skyrim as holes: clusters hide behind a portal's part, which waits for no page of the part that the portal is in, so the way to the portal
+  has to be there always. 254 of 37,274 parts had it wrong. It costs 10 MiB of base (1,529 to 1,539 over all parts). The validator has the rule.
+
+**`CLod::RootPages` has its full size from the start** (131,072 words, 512 KiB). It is written in place, and a table that grows is replaced: writes to the old one were lost.
+
+**The comparison** (`ORGCLOD_WALK=compare`) runs both walks on the same frame and compares the lists by an order-free hash of part, page, run, cluster, transform and material. `split` runs the walk over pages twice,
+the second time with rays and raster apart from the top, which tests "raster is done" and "rays are done". One launch each; "same" is no difference in any run:
+
+| | Runs | Result |
+|---|---:|---|
+| Branch assembly, moving: hardware, software, voxels, voxel shadows | 1,560 | same |
+| Branch assembly, unified, compared and split | 4,440 | same |
+| Branch assembly, path traced | 18,600 | same |
+| Skyrim, raster and separate ray pass | 3,120 | same once streaming rests, in motion too |
+| Skyrim, raster, shadow maps | 3,240 | same once streaming rests, shadow lists too |
+| Skyrim, unified, compared | 3,000 | same once streaming rests |
+| Skyrim, unified, split | 3,000 | same from the first frame |
+| Skyrim, path traced | 2,880 | same once streaming rests |
+| Control: the pages' threshold moved by 1% | 1,800 | 1,507 differ |
+
+**While pages arrive the two walks differ, and that is right.** On an orbit the first round differs in a few clusters a frame, the later rounds in none. The tables are published a little after the pages.
+They also open a portal only after its part was *asked for* and attached, while a page sees a part as soon as a host has loaded it for itself.
+
+**Cost.** Both walks in one launch, in turns of 64 frames, median of about 750 frames each, Skyrim's saved view, ms:
+
+| | Pages | Tables | |
+|---|---:|---:|---:|
+| Raster, pass 1 | 0.634 | 0.632 | +0.3% |
+| of it: nodes / leaves / clusters | 0.169 / 0.101 / 0.138 | 0.160 / 0.111 / 0.140 | |
+| Raster, pass 2 | 0.272 | 0.279 | -2.7% |
+| Separate ray pass | 0.648 | 0.699 | -7.3% |
+
+At another place, one launch: +0.0%, -2.5%, -13.3%. **In a sampling session pass 1 is slower: 0.91 against 0.87 ms, +4%,** in two launches a side and within one launch too; pass 2 is 2% and the ray pass 12% faster there, and
+the three together 3% faster. The same view costs 1.4 times as much in such a session. Why is not known: stages can't be timed there, because it turns kept recordings off.
+
+**Streaming is as before.** Quick moves runs, two launches a walk: the same reads, jumps settle in 0.1 to 0.9 s with either. A full run evicted 619 MiB in the flight and read 473 again, against 344 and 180 with the tables and
+418 and 249 before the stage, one launch each. That follows from when the 60 s of the idle rule run out: with an idle age of 8 s, so that both walks are under the same pressure, it is 1,182 and 823 against 1,198 and 811.
+
+**Traps in measuring**
+
+- **A sampling session stops streaming feedback once the view has settled,** so a camera that moves afterwards never loads anything. Send `renderer.deterministic {"enabled": false}` first, as `clod_parts_moves.py` does.
+- Stages are timed in kept recordings only: `BASICRENDERER_GPU_TIMELINE_PATH` in a plain scene run, not in a sampling session.
+- Editing the encoder makes the deployed caches stale (converter fingerprint).
+
+**What stage 7b must know**
+
+- Set `CLOD_PAGE_WALK` to 1 everywhere and delete the other side. With it go `ORGCLOD_WALK`, `CLodWalkComparison.*`, `clodWalkCompare.*`, `comparedReplay`, `CLOD_WG_FLAG_NO_COARSE_CUT`, `CLOD_WG_FLAG_SPLIT_RAYS_AND_RASTER`,
+  and `clodWalkCompare` in `CLodPartAccessAudit.cmake`.
+- The published traversal depth still comes from the tables' registration.
+- The page walk writes 0 as a visible cluster's group. Only `clodSourceGroupValidation.hlsli` (debug) read it. The voxel root counters of the telemetry are not counted in the page walk.
+- A forced level draws the leaves whose stored `level` is that one. A leaf that is not in no longer asks for what it refines into; the clusters or portals in front of it ask for its page.
+- Requests carry the error over distance of what is wanted. Pages that are only passed through (hierarchy) are asked for, but not marked as used: what is behind them waits for them, and keeps them.
+- A part that a host loaded for itself counts as in for the portals of others, but nothing holds it there. If the host drops it, its pages go, the portals shut and ask, and the store loads it: a short step back in detail.
+  Holding named parts belongs to stage 8's handles.
+- Links have at most `CLOD_LINK_MAX_TARGETS` targets, which bounds the shader's loop. The most in Skyrim is 9.
+
 #### Stage 8a results
 
 The host's side of root handles, built without a GPU beside stage 7. SARP's `docs/static_streaming.md`, "Who Keeps a Mesh", describes how it works;
@@ -1656,6 +1731,7 @@ the combined phase clearly cheaper than both run separately.
   traversal record, in place of "replay source" and "request only"; a stored "CLAS can be built" bit in leaves, portals and runs (links have `allTriangles`).
 - Compute path first, then the work graph, which only has to keep compiling and drawing correctly.
 - Both paths can be built at once for comparison, within this stage only.
+- Split in two: 7a, the walk beside the old one ([results](#stage-7a-results)); 7b, all other readers, and deleting the tables.
 - Delete `g_clodRequestOnly`, since a part that is not in has no hierarchy to walk. Check that settling does not get slower.
 - Then remove the tables, the group range index, global index rebasing and the tables' publication in the hosts.
 - *Done when* counts match exactly, images match, and culling is within 2%.
