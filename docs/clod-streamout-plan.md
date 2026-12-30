@@ -195,7 +195,7 @@ New domain event kinds beside `ActiveRangeAdded` and the others: `RangeRetiring`
 - After step 1 no new frame can draw the mesh. Older frames read older table versions, plus the page map and bits in place, which
   is why step 7 waits for frames and not only for uploads.
 - Between steps 2 and 8 the range is owned by the retirement. It cannot be allocated, so late feedback finds a retiring mesh and is
-  dropped. `TryQueuePendingLoadRequest` (`CLodStreamingAdmission.cpp:62`) does not check that a group is active; it must.
+  dropped: `CLodPageStreamer::Request` ignores parts that are not there or are leaving.
 - The non-resident bits of a free range stay **set**. New meshes rely on that: a mesh can be drawn before its event is handled.
 - Lock order stays `AuthoringMutex`, then `m_clodResidencyMutex`. The worker posts a reply and does not call into the store.
 

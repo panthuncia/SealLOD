@@ -180,7 +180,7 @@ drawn". There are two concrete cases where it would not:**
 1. **Geometry in, leaf out.** The parent is hidden because the finer group's bit is set, but the hierarchy page with that group's
    leaf is absent, so traversal never reaches it. Nothing draws. *Fix:* a group counts as resident only when its geometry pages
    **and the hierarchy pages on the way to its leaf** are in. Install in that order and evict in reverse. Commit already holds a group
-   back until its parent is resident, and eviction already takes descendants along (`CLodStreamingResidencyCommit.cpp`, about 405).
+   back until its parent is resident, and eviction already takes descendants along (`CLodPageResidency`).
 2. **Page-less groups count as resident without a test** (3017: `if (group.pageCount == 0u) return true`). A merged node's
    clusters refine into exactly such a group, whose job is to open the portals. Today this is safe because parts register before the
    root and their coarsest groups are pinned. If a portal may lead to an absent part, the merged geometry would hide and nothing would

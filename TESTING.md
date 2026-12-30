@@ -204,45 +204,13 @@ by `--clod-streaming-stress-test`.
 
 ### Request tracing
 
-Add `-RequestTrace` to capture the lifetime of every CLOD upload request from
-decoded readback through CPU scheduling, disk I/O, upload queueing, residency
-commit, and final promotion. Each run writes `request-trace.json` with stage
-percentiles, full bounded request traces, the 100 worst completed requests,
-and the oldest requests still active at shutdown.
+Set `ORGCLOD_REQUEST_TRACE_OUTPUT` to a JSON path to record every CLod page load, from the decoded request through the
+read and the upload until the GPU may use the page. The report (`schema_version` 3) is written when streaming stops. It names pages by part and entry and has
+percentiles per stage, the 100 slowest completed loads, those still under way, and up to 100,000 records with a count of what
+was dropped.
 
-The request trace separates I/O admission, task-queue, active-read, and
-result-service latency, and reports the subset that was still live when
-admitted. Use `-IoAdmissionDepth` to sweep the bounded I/O window. The retained
-large-scene default is derived as 48 jobs per I/O worker (1,536 with the
-demo's 32 workers). `-SchedulerAging On` and `-LiveBackgroundLanes On` enable
-the experimental fairness policies; they remain off by default because the
-reference workload showed lower throughput and worse p99 latency.
-
-Use `-IoWorkerCount` to sweep the process-wide I/O pool and
-`-IoTaskBatchSize` to sweep CLOD request grouping independently. CLOD mapped
-reads default to batches of eight requests per scheduler task; results from a
-task are published under one lock and generate one streaming-owner wake.
-The renderer uses 32 I/O workers by default. Late-allocation mapped-view
-requests warm cache ranges on those workers, so the retained large-scene
-configuration benefits from the additional concurrency.
-`SARP_CLOD_IO_WORKER_COUNT` and `ORGCLOD_IO_TASK_BATCH_SIZE` expose the same
-controls for normal launches.
-
-Ordinary CLOD requests use late physical-page allocation by default. Their
-payloads are represented by stable shared mapped-container views, so up to
-1,536 admitted/staged groups retain only compact metadata rather than copied
-page blobs. Each shared mesh acquires its mapped-container lease once during
-registration. I/O workers lock-free deduplicate warming by exact mesh page
-and submit all newly cold ranges in one OS prefetch call per request batch.
-`SARP_CLOD_LATE_CPU_PAGE_ALLOCATION`,
-`ORGCLOD_STAGED_PAYLOAD_GROUP_LIMIT`, and
-`ORGCLOD_PAGE_CREDIT_RETRY_BUDGET` control this path. Pinned groups and GPU
-DirectStorage destinations continue to reserve their required physical pages
-before submission.
-
-The same mode can be enabled for a normal demo launch by setting
-`ORGCLOD_REQUEST_TRACE_OUTPUT` to the desired JSON path. Tracing is disabled
-when the variable is unset. Completed traces are capped at 100,000 records;
-the report includes a dropped-record count if that bound is reached.
+`ORGCLOD_IO_TASK_BATCH_SIZE` sets how many page reads one scheduler task takes, `ORGCLOD_STAGED_PAYLOAD_GROUP_LIMIT` how many
+pages may be read or wait for room at once (1,536), and `ORGCLOD_STREAMING_PASS_REQUESTS` how many reads one pass may start.
+`ORGCLOD_STREAMING_VALIDATE=1` compares streaming's state with the tables that traversal reads, in every pass.
 
 [Back to the BasicRenderer overview](README.md)

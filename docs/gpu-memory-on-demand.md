@@ -388,7 +388,7 @@ I recommend rebuilding over the cluster move operation for draining CLAS slabs. 
 
 ### Idle pages
 
-The rule today: a page idle for 60 ticks may go when its class needs room, but only after 3,600 ticks while the pool can still grow (`CLodStreamingSystem.h:545-546`). Nothing goes without need.
+The rule today: a page idle for 0.5 s may go when its class needs room, but only after 60 s while the pool can still grow (`CLodPageStreamer.cpp`, `kColdMs` and `kStaleMs`). Nothing goes without need.
 That keeps rereads low and memory high. Proposed:
 
 - **Plenty of memory** (below target): keep idle pages for 60 s, then let slabs drain, a few a second. Memory falls slowly after a move.
@@ -402,7 +402,7 @@ A longer age costs memory, a shorter one costs reads when the camera returns. Th
 
 A page can move when its place is written in **one** entry. Today it is in the page map, groups and segments, and in work that is under way. After stages 6 and 7 the directory entry is the only place.
 Then a move is: copy on the GPU, wait, switch the entry with a new content stamp, retire the old place. CLAS built from the page stay valid if they are found by
-part and page, and not by address. **Stage 6 should make sure of that.** Page moves built before then would be written twice.
+part and page, and not by address. Since stage 6 they are found so, but a CLAS still holds the address that hits decode, so a moved page needs its CLAS built again.
 
 ## 7. Content
 
@@ -650,6 +650,8 @@ Measured in the full moves runs with timers that are not in the code. All run in
 | `LogPagePoolUse` | all 28 thousand pages | every 300 ticks; now only with `ORGCLOD_PAGE_POOL_USE=1` | 0.28 / 0.07 ms |
 | `RequestSlabRebalance` | all pages | at most every 8 ticks when the pool is at its cap | never ran in these runs; the same walk as above |
 | `RebuildStreamingDomainFromSnapshot`, `ApplyActiveBranches` | all groups | at the start, and when the view mode changes | not measured |
+
+**Stage 6 of the parts plan removed all of them** but the last row and `LogPagePoolUse`, which is off by default. What is left is listed in its results.
 
 The first one is the surprise: it follows what is visible, not what changed, and costs more than all others together. A culling without frustum makes it larger. Part C should take it along with the counters per slab.
 The search covered CLod's streaming and geometry storage, not its ray tracing.

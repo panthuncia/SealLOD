@@ -120,7 +120,7 @@ Each root page contains the part's **directory**: one 32-bit word per entry.
 
 | Entry | Word when usable |
 |---|---|
-| 0: the root page itself | (its address is in the part record) |
+| 0: the root page itself | (its address is in `CLod::RootPages`, one word per part) |
 | A geometry or hierarchy page | pool address, 20 bits, and flags |
 
 - Zero means not usable. A further flag marks an entry that can never load, so shadows do not wait for it, as today.
@@ -530,6 +530,7 @@ left open.
 | 3b | **Done 2026-12-28. ORG-ClusterLOD `9202207`.** Materials are stored once and named by part references; one builder makes merged regions and USD assemblies; tools read parts from their pages, and payloads name them. Same clusters and errors in all 37,274 parts. Path tracing varies too much between launches to compare. Results below |
 | 4 | **Done 2026-12-28. ORG-ClusterLOD `f0e0c72`; the second merge level `3873a46`, which works but stays off.** Loading a root opens no other part's file. CLod loads the parts behind its portals when a view asks, and a missing or wrong part keeps its stand-in. No holes in Tamriel or the Soul Cairn. Loading is about 1 s faster than before the stage, after a follow-up; pass times are the same. Results below |
 | 5 | **Done (2026-12-29).** Everything after culling finds a cluster by its page. Results below |
+| 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 
 #### Stage 0 results
 
@@ -1357,6 +1358,86 @@ The memory itself is not back at stage 4's level. [clod-memory.md](clod-memory.m
   keep it until the last table is gone. `rayTracedVisibility` keeps its one read of the draw's part record.
 - **An index by part number must have small chunks** (`CLodGroupRangeIndex`, see above).
 - **Resource lists cost.** The large buffers took the submission thread from about 8.8 to 6.9 ms a frame. A list of many buffers per pass would bring it back.
+
+#### Stage 6 results
+
+**Done (2026-12-29).** The CPU streams pages of parts: requests, reads, use, eviction and residency all go by part and page entry. No global group number is left in
+streaming but in one function, `CLodStreamingSystem::WriteOldTables`.
+
+- **`CLodPageResidency`** holds which pages are in, usable, held and idle, as plain CPU state with no storage behind it. **`CLodPageStreamer`** loads, places and evicts
+  them and writes what the GPU is told. Both replace the group state machine.
+- **Requests** name a page (`CLodPackEntryName`: entry and part). All requesters write the same list as before, sorted by the same pass.
+- **Use** comes from the GPU as changes (`clodUsedPages.hlsl`): a page is reported when it is first used, and again when a stretch of 8 frames passed without use. What
+  does not fit in a report stays unreported and comes in the next. A lost report shows as a gap in the numbers, and the GPU then starts over.
+- **A page's place is written in one word** of its part's directory, in the root page, in place. The contents and the owner go in an earlier upload batch than the word.
+- **The CLAS cache and the micromaps find a page by its name,** not its address.
+
+**Deviation from 3.1: the root page's address is not in the part's record.** The metadata table is published as whole versions, so nothing may write into it in place.
+`CLod::RootPages`, one word per part, belongs to streaming; `CLodMeshMetadata::rootPageSlot` names the word. `CLodFindPage` checks the owner, the entry and the directory's length, because
+a frame can still hold a row that has been given away.
+
+**CPU time of streaming's task**, a temporary timer, no validation, no DRED, one launch a side. The raster launch after had an idle age of 45 s, not 60:
+
+| | Raster before | after | Path traced before | after |
+|---|---:|---:|---:|---:|
+| At rest, mean of a tick, ms | 2.04 | 0.044 | 2.28 | 0.070 |
+| At rest, ms a second | 242 | 6 | 152 | 6 |
+| In the flight, mean of a tick, ms | 1.90 | 0.073 | 2.54 | 0.094 |
+| In the flight, 95th percentile, ms | 3.4 | 0.24 | 4.6 | 0.30 |
+| Ticks a second in the flight | 173 | 302 | 101 | 170 |
+
+`pclod_streaming_random tickcost` holds this: 0.8 us with 2,600 pages in use, 1.3 us with 24,400, and nothing changing. It also loads a deep part with two parents for each group, which must not
+take a pass more than 250 ms (it takes 8).
+
+**The moves runs**, one launch each, MiB. "Checked" runs had `ORGCLOD_STREAMING_VALIDATE=1`, the slab checks and DRED on, and 0 violations. No run had a hole. Detail is within 0.4 % everywhere.
+
+| | Evicted, read, read again in the flight | Device, last two samples |
+|---|---|---:|
+| Raster before, checked and not | 176, 150, 77 and 178, 149, 78 | 6,828, 7,227 and 6,843, 6,895 |
+| Raster, checked | 54, 74, 1 | 7,025, 7,434 |
+| Path traced before, checked and not | 123, 104, 31 and 66, 77, 2 | 6,590, 6,643 and 6,715, 6,737 |
+| Path traced, checked (idle age still in ticks) | 72, 74, 0 | 6,604, 6,648 |
+| Path traced | 74, 76, 0 | 6,608, 6,620 |
+| Raster, limit 768, before, checked | 1,597, 1,226, 1,138 | 6,079, 6,602 |
+| Raster, limit 768, checked (idle age still in ticks) | 1,555, 1,191, 1,108 | 5,788, 6,032 |
+
+**Raster reads half as much and holds more: 180 to 200 MiB in the sample before the last, one launch.** 64 MiB of that is one more buffer, not traced; about 96 are slabs (1,728 before, 1,824 after). Path tracing holds no more.
+The reads and the slabs follow how long an idle page stays while the pool can grow. That was 3,600 ticks, so about 21 to 54 s
+depending on the frame rate; now it is 60 s. The flight's figures follow this number, path traced: 277, 244, 174 with 20 s, 171, 142, 72 with 45 s, 74, 76, 0 with 60 s. Step 10 decides it anew.
+
+**Culling costs the same.** Pass 1 at the saved view without DRED: 0.899 ms before, 0.89 to 0.94 in three launches after; pass 2 0.292 and 0.28 to 0.29. The 0.97 against 0.87 ms measured with DRED was not real.
+The GPU time of the new use pass was not measured by itself.
+
+**Faults that the tests did not see at first, and Skyrim did.** The first three have a random case now that fails without the fix.
+
+- The root page can be the first page of a group on several. What was behind it was skipped, and its other pages got no word.
+- `IsUnloadable` followed every way to a page, not every page. In a deep part that is more than can be counted: one pass took 21 s while loading.
+- A page that many loads wait for asked the pool for room once for each. The pool grew to its limit with empty slabs.
+- Idle ages counted ticks. Ticks became cheaper and so more frequent, and pages went sooner. Ages are milliseconds now: 60,000 while the pool can grow, else 500, and 130 rather than refusing a load. This one was found by measuring; no test covers it.
+
+**Loops that are left in a tick, and why.** The page size classes (7). The slabs (about 200). Loads under way: queued, being read, ready, uploading; pages whose place is not free yet. A walk over all pages, parts or groups
+happens only when the view mode changes what branches are drawn, on a full reset, and in checks that are off by default (`ORGCLOD_STREAMING_VALIDATE`, `ORGCLOD_PAGE_SLAB_VALIDATE=2`, `ORGCLOD_PAGE_POOL_USE`).
+
+**What stage 7 must know**
+
+- Delete `WriteOldTables` with what it calls (`WriteCLodPageMap`, `SetGroupResidentBit`), `GroupPageMap` and the bitset. The random test compares old and new until then (`LookAtTables`).
+- A group without pages has no entry, so its old bit is never cleared. Links to one test pages of the parts behind it.
+- Read pages with `CLodFindPage` only. The slot, the owner, the entry and the length are all needed: older frames can hold a stale row.
+- The word of entry 0 stays 0; the root's address is in `RootPages`. The other pages of the root's own set do have words.
+- `Regression_pclod_directory` reads directories in a shader while they are written in place. Extend it before traversal reads them.
+
+**What step 10 (idle pages) must know**
+
+- The idle lists are per size class, oldest first, so a policy takes from the front and walks nothing. `kStaleMs`, `kColdMs` and `kWarmMs` in `CLodPageStreamer.cpp` are the whole policy.
+- `CLodPageStreamer` evicts only when a load misses a page. Letting pages go without need is one more caller of `EvictIdle`, with a budget.
+- The GPU's age limit is `CLOD_USE_EPOCH_FRAMES`. A longer stretch makes it report later; the CPU's clock then starts at the report.
+- Evicting a page also evicts what waits for it.
+
+**What step 11 (moving pages) must know**
+
+- A page's place is its directory word and, for a root page, its `RootPages` word. `MoveSlabs` lists the pages of a slab that leaves; today they are evicted and read again.
+- CLAS hold the address that hits decode, so a moved page's CLAS is built again. Avoiding that needs hits that carry a page name.
+- The old place is free when the batch with the new word has **arrived** and the frames before it are done (`Retire`).
 
 ### Content
 
