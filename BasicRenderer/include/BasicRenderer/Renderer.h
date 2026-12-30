@@ -62,7 +62,7 @@
 #include <BasicRenderer/Streaming/LightStateArtifacts.h>
 #include <BasicRenderer/Diagnostics/SamplingReadinessSnapshot.h>
 #include <ORGModuleServices/Memory/BlockTrim.h>
-#include <ORGModuleServices/Memory/BudgetTarget.h>
+#include <BasicRenderer/Runtime/VideoMemory.h>
 
 struct ID3D12Resource;
 class Scene;
@@ -893,8 +893,7 @@ private:
     // Video memory is nearly used up (FollowVideoMemory); the frame placement then closes its gaps sooner.
     bool m_videoMemoryShort = false;
     // Gives the allocator's empty blocks back, over the target and after a peak (FollowVideoMemory).
-    org::services::memory::BudgetTarget m_memoryTarget;
-    org::services::memory::BlockTrim m_blockTrim{ m_memoryTarget };
+    org::services::memory::BlockTrim m_blockTrim{ br::VideoMemoryTarget() };
     // The consolidation point, with nothing else to build: takes the host's proposed frame placement, if there is one, and
     // requests the build that adopts it.
     void AdoptFramePlacement();

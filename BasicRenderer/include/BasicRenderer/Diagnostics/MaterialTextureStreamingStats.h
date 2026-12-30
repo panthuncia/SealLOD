@@ -27,10 +27,9 @@ struct MaterialTextureStreamingRecord {
 // The residency policy's budget controller, from its last tick (TextureStreamingManager::RunResidencyPolicyTick).
 struct TextureStreamingBudgetStats {
 	bool measured = false;
-	uint64_t driverBudgetBytes = 0;    // what the OS offers this process of local VRAM
 	uint64_t budgetBytes = 0;          // what applies: the setting, or the driver's
 	uint64_t usageBytes = 0;           // the process's local VRAM use
-	uint64_t nonWindowBytes = 0;       // of it, what is not a streamed window, smoothed
+	uint64_t nonWindowBytes = 0;       // of it, what is neither a streamed window nor idle in a cache, smoothed
 	uint64_t allowanceBytes = 0;       // what the windows are fitted to
 	uint64_t residentBytes = 0;        // the windows' bytes
 	uint64_t committedBytes = 0;       // with the windows on their way

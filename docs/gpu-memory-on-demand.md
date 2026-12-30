@@ -1,6 +1,6 @@
 # GPU memory on demand
 
-A design, 2026-12-29. The owner accepted it the same day, with the order and the two rules under [Owner's decisions](#owners-decisions). What is built, with results, is in [section 11](#11-part-a-results). It answers one question: how do our large GPU buffers take video memory only when they need it and give it
+A design, 2026-12-29. The owner accepted it the same day, with the order and the two rules under [Owner's decisions](#owners-decisions). What is built, with results, is in sections [11](#11-part-a-results) to [14](#14-part-d-results). It answers one question: how do our large GPU buffers take video memory only when they need it and give it
 back, with one system and not one copy of the code per buffer?
 
 ## Summary
@@ -340,6 +340,8 @@ Today texture streaming measures what everything else uses and takes the rest up
 (`RendererGraphConstruction.cpp:394-402`). The CLAS cache took a sixth at start. Nobody can ask anybody for memory back. In one run textures lost up to 12 % of their fine detail
 that way, while other parts held memory they did not use (`clod-unified-parts-plan.md`, "Texture memory"). The 2 % ended the worst of it, but not the cause.
 
+*Built, simpler than this: section 14 says where it departs.*
+
 `MemoryShares` follows one `BudgetTarget`. Above the limit it asks for bytes back in this order, and stops when the frees on their way are enough:
 
 | Level | What | Who |
@@ -388,8 +390,8 @@ I recommend rebuilding over the cluster move operation for draining CLAS slabs. 
 
 ### Idle pages
 
-The rule today: a page idle for 0.5 s may go when its class needs room, but only after 60 s while the pool can still grow (`CLodPageStreamer.cpp`, `kColdMs` and `kStaleMs`). Nothing goes without need.
-That keeps rereads low and memory high. Proposed:
+Built as proposed, except that the age falls to 5 s and not to 1 (section 14). Until part D a page idle for 0.5 s went when its class needed room, but only after 60 s while the pool could still grow, and nothing went without need.
+That kept rereads low and memory high. The proposal:
 
 - **Plenty of memory** (below target): keep idle pages for 60 s, then let slabs drain, a few a second. Memory falls slowly after a move.
 - **Who finds them:** the GPU, which reports pages as they cross the age limit or come back (rule 3 of the owner's decisions). The CPU never walks all pages.
@@ -490,10 +492,10 @@ Savings are estimates from the measured use, "raster / path traced", after the m
 | 5 | BLAS cache and micromaps onto it | the same | about 235 / 350 | S | low |
 | 6 | `MeasuredCapacity`: shadows and unused features first, then the coarser repeat, culling, ray tracing list, Reyes with its fallback | a tiny capacity shows no holes; image equal when nothing overflows; same frame time | 450 to 500 / 200 to 270 | L | **highest: correctness** |
 | 7 | Page pool over `SlabBuffer`s; no other behaviour changes | same image, load time and frame time | 220 / 52; at the saved view about 410 in raster | M | medium: DirectStorage |
-| 8 | `MemoryShares`, texture streaming as client | a run with a small test budget: order as in section 5, no lost fine detail while idle memory exists | none itself; makes shortage harmless | M | medium |
+| 8 | **Done** (section 14). `MemoryShares`, texture streaming as client | a run with a small test budget: order as in section 5, no lost fine detail while idle memory exists | none itself; makes shortage harmless | M | medium |
 | 9 | One table class in place of five state machines | existing tests, same images | little; about 1,600 lines | L | medium; one class at a time |
 | **After stage 6** | | | | | |
-| 10 | Idle rule for pages, slabs drained | rereads in the moves run against age | up to 1,256 / 701 at age 1 s; part of that at 60 s | S | low |
+| 10 | **Done** (section 14). Idle rule for pages, slabs drained | rereads in the moves run against age | up to 1,256 / 701 at age 1 s; part of that at 60 s | S | low |
 | **After stage 7** | | | | | |
 | 11 | Moving pages out of thin slabs | random moves under a fixed camera: same image | part of the free 137 / 188 | M | medium |
 | **With stage 8** | | | | | |
@@ -538,7 +540,7 @@ buffers, or step 7 waits until after stage 6, the patch is a fair stopgap for Sk
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | May a frame that runs out of queue space be drawn coarser for a moment, in place of today's holes? | **Yes.** Without it most working buffers stay at their limits, and 200 to 500 MiB are not saved |
-| 2 | How long may unused geometry stay in memory when there is plenty? | **60 s**, to be checked with one run each at 10 and 300 s |
+| 2 | How long may unused geometry stay in memory when there is plenty? | **60 s**, checked with one run each at 10 and 300 s (section 14) |
 | 3 | When memory is short, who loses first? | The order in section 5: empty, idle, unseen, then textures and geometry together |
 | 4 | Keep today's sizes as limits? | **Yes.** Page pool 2,304 for streaming, CLAS a sixth of the budget, 4 million clusters |
 | 5 | May Vulkan hold the full limit for now? | **Yes**, until that backend is worked on |
@@ -802,6 +804,114 @@ final code: 105 and 64 slabs left, no entry pointed into one. The debug layer's 
 
 The debug layer reports it for the pool between the queue that maps tiles and the one that uploads. It looks at the whole resource (a guess). The tiles being mapped are used by
 nobody until the mapping fence has passed, and uploads and DirectStorage write only pages that are taken, each with one writer. By that reading it is a false alarm. It is not silenced.
+
+## 14. Part D results
+
+Two things: idle pages go although the pool could grow (step 10), and one place decides who gives memory back first (step 8).
+
+### Idle pages, by age
+
+Path traced, `clod_parts_moves.py run --view skyrim-pt --quick --rest 75`, one launch each, checks and DRED on, MiB. "Way back" repeats the jumps and the flight after the rest.
+
+| | 10 s | 60 s | 300 s |
+|---|---:|---:|---:|
+| Streaming slabs, start and end of the rest | 1,664, 1,424 | 1,920, 704 | 1,920, 1,920 |
+| Pages resident at the end, 717 of them pinned | 1,280 | 1,280 | 2,571 |
+| Device late in the rest | 5,782 to 6,040 | 4,754 | 6,275 |
+| Flight: evicted, read, read again | 1,137, 752, 599 | 0, 153, 0 | 0, 153, 0 |
+| Way back, jumps: read, read again | 831, 798 | 829, 797 | 33, 0 |
+| Way back, flight: read, read again | 1,041, 1,041 | 80, 80 | 0, 0 |
+
+**60 s stays.** 10 s reads 599 MiB again while the camera flies, and in 75 s it did not even free more: its pages left slabs thin, and thin slabs stay until pages can move (step 11). In 75 s the
+rule never acts at 300 s, so that column is what the renderer did without it.
+
+**In a full moves run the rule costs rereads.** The flight comes 60 to 80 s after the load, and passes things last used then. Path traced, two launches: 350 and 534 evicted, 237 and 432 read again, against 72 and 0 in
+stage 6. Of those, 214 and 397 were read again within 10 s of leaving. That the timing is the reason follows from the run's clock; it was not traced page by page. A longer age moves that point, it does not remove it. No picture showed it.
+
+### Memory at rest, by page class
+
+Full moves runs of the final code with 75 s of rest, one launch a view, checks and DRED on, MiB:
+
+| | Raster, stage 6 | Raster | Path traced, stage 6 | Path traced |
+|---|---:|---:|---:|---:|
+| Device after the moves | 6,908 | 6,906 | 6,637 | 6,626 |
+| Device after 75 s of rest | not measured | 5,066 | not measured | 4,834 |
+| Streaming slabs after the moves, after the rest | 1,824 | 1,824, 672 | 1,840 | 1,840, 688 |
+| Flight: evicted, read, read again | 54, 74, 1 | 418, 324, 249 | 72, 75, 0 | 534, 510, 432 |
+| Way back, jumps: read, read again | | 886, 886 | | 829, 829 |
+| Way back, flight: read, read again | | 80, 79 | | 80, 79 |
+
+Nothing went by itself before part D, so without the rule the device stays where the moves left it. The streaming slabs after the rest:
+
+| Page size | Raster: slabs | Used | Idle | Free | Path traced: slabs | Used | Idle | Free |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 KiB | 16 | 2 | 0 | 14 | 16 | 3 | 0 | 14 |
+| 8 KiB | 16 | 5 | 0 | 11 | 16 | 6 | 0 | 10 |
+| 16 KiB | 16 | 9 | 0 | 7 | 16 | 9 | 0 | 7 |
+| 32 KiB | 32 | 21 | 1 | 11 | 32 | 23 | 0 | 9 |
+| 64 KiB | 64 | 47 | 1 | 16 | 80 | 52 | 0 | 28 |
+| 128 KiB | 160 | 110 | 3 | 47 | 160 | 128 | 0 | 32 |
+| 256 KiB | 368 | 302 | 23 | 44 | 368 | 345 | 0 | 23 |
+| All | 672 | 495 | 27 | 150 | 688 | 565 | 0 | 123 |
+
+What is free there is room in slabs that still hold a used page. Moving pages (step 11) is what could give it back.
+
+### How idle pages leave
+
+- `CLodPageStreamer::LetIdleGo`, once a tick: from the front of each class's idle list, oldest first, while the page is older than the age. 128 MiB a second and at most 32 pages a tick; 1 GiB a second when memory
+  is short. Nothing looks at pages that stay: 0.8 us a tick with 2,600 pages and 1.3 us with 24,400 (`pclod_streaming_random tickcost`).
+- A page used in the last 60 ticks stays whatever the age says, and so does one that a resident page waits for.
+- `ORGCLOD_PAGE_IDLE_SECONDS` sets the age.
+
+### MemoryShares
+
+What it does is in ORGModuleServices `docs/memory-budget.md`. Clients: the page pool, the CLAS cache, the BLAS cache, the micromaps, and texture streaming as the one that is flexible.
+
+| Raster, `--quick --rest 20`, texture demand raised to 697 MiB (`SARP_TEXTURE_FEEDBACK_FORCE_MIP=1`) | 9,200 MiB budget | 7,300 MiB budget |
+|---|---|---|
+| Room for all that is in use | yes | no |
+| Texture detail held back | 0 throughout | 1 mip after 5 s, 2 from the first jump on; never back up |
+| Allowance, lowest | 1,151 | 145 (its 2 %) |
+| Idle age | 60 s, down to 5 in 2 s of shortage, up again after calm: between 5 and 20 with the moves | 5 s |
+| Rest: read per second once settled | about 2 | about 5 |
+| Holes, violations, GPU events | 0, 0, 0 | 0, 0, 0 |
+
+So idle geometry goes and textures keep all their detail, as long as what is in use fits. Skyrim's own demand is 30 to 110 MiB, below the 2 % that textures always get, so without the raised demand the test would show nothing.
+With 7,300 the scene did not come to rest within the script's 120 s after loading; the cause was not looked for, pages still coming and going is a guess.
+
+**The least age is 5 s, not 1.** With 1 s and the 7,300 budget a still camera read about 20 MiB a second for as long as it was watched: some pages are used only every few seconds, were dropped and read again. With 5 s it is about 5.
+
+### Time
+
+CPU time of a streaming tick, a temporary timer, no DRED, one launch a side, the flight from full moves runs and the rest from quick ones; stage 6's figures from its own table:
+
+| Mean of a tick, ms | Raster, stage 6 | now | Path traced, stage 6 | now |
+|---|---:|---:|---:|---:|
+| At rest | 0.044 | 0.020 | 0.070 | 0.027 |
+| In the flight | 0.073 | 0.084 | 0.094 | 0.124 |
+
+The flight's ticks cost more because they evict and read about four times as much (above); by second it is 16 ms in both views now. Load without DRED: 10.9 and 11.3 s raster, 11.1 twice path traced; stage 6 had 10.9 path traced, and the build before it 11.3 raster and 11.8 path traced.
+
+### Checks
+
+- No holes, 0 residency violations, 0 GPU events and no texture detail held back in either final run; `compare` passes against stage 6's runs, fine detail within 0.2 %. The full test suite passes.
+- With the normal budget of 11,202 MiB memory is never short, and the age stays 60 s throughout.
+- `MemorySharesTests` runs pretend clients against a falling budget, and catches each of nine faults put into the code on purpose.
+
+### Where it departs from the proposal
+
+- **Clients are asked by polling, not by callback.** Each reports numbers and reads one age or one allowance. No lock is held across systems and nobody is asked twice.
+- **No `MayTake`.** The limits of the pools hold as before; a client that is short of memory for this frame still takes it.
+- **One age for all caches** in place of a cost for bringing back. The CLAS cache follows it in steps of 64 frames, 128 at least.
+- **Geometry is not drawn coarser when memory is short** (level 4). Only textures give up detail. After that the pool's own limit decides.
+- **Frame placement keeps its own marks**, short above 96 % and until 92 %.
+- **The CLAS cache keeps about 176 MiB of free slabs ahead**, also when memory is short.
+- **`SARP_TEXTURE_STREAMING_BUDGET_MB` is the test budget of the whole process** and can only lower the driver's.
+
+### The extra 64 MiB of raster after stage 6
+
+`Module::Materials::Surface::RecordPool`, not stage 6's. It grows by doubling, and the demand differs by launch: at 17.7 million words it takes 128 MiB, below 16.8 million 64. SARP `docs/open-defects.md` has the entry.
+Stage 6's own tables are about 4.5 MiB.
 
 ## Not known
 

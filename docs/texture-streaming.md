@@ -70,12 +70,14 @@ The demo sampler, `WaitUntilStable` and SARP's readiness all read it. From a pro
 
 ## The budget
 
-The windows fit an **allowance**: 92% of the budget, less everything that is not a window, and at least 2% of it
-(`Allowance`). The minimum keeps a full GPU from blurring every texture to free almost nothing: once a scene has loaded, its
-windows often take a few dozen MiB. The budget is
-`materialTextureStreamingBudgetMB`, or the OS's local-memory budget for the process when that is 0
-(`QueryVideoMemoryInfo`). What is not a window is the process's local usage less the windows' bytes, smoothed: a rise
-counts within a second, a fall takes tens, because a replaced window stays allocated until its last frame retires.
+The windows fit an **allowance**, which the process's memory shares give (`br::VideoMemoryShares()`, ORGModuleServices
+`docs/memory-budget.md`): 92% of the budget, less everything that is neither a window nor idle in one of CLod's caches, and at
+least 2% of it. Idle geometry therefore goes before a texture loses detail. The minimum keeps a full GPU from blurring every
+texture to free almost nothing: once a scene has loaded, its windows often take a few dozen MiB. The budget is the OS's
+local-memory budget for the process, or `materialTextureStreamingBudgetMB` where that is smaller. That setting is the budget of
+everything that follows the shares, not of textures alone. What others take is smoothed: a rise counts within a second, a fall
+takes tens, because a replaced window stays allocated until its last frame retires. The policy reports the windows' bytes, and
+what demand would take on top without any pull-back.
 
 Each tick the controller (`StepPullback`) sums what the windows would take at the current pull-back, from each texture's
 computed window sizes, with no VRAM reading involved, so it does not wind up while the windows catch up:
@@ -117,7 +119,7 @@ table in Materials_Cutover.md stage 14e.
 
 | Name | Default | Purpose |
 | --- | --- | --- |
-| `materialTextureStreamingBudgetMB` / `SARP_TEXTURE_STREAMING_BUDGET_MB` | 0 | The budget in MiB; 0 for the OS's |
+| `materialTextureStreamingBudgetMB` / `SARP_TEXTURE_STREAMING_BUDGET_MB` | 0 | The process's budget in MiB, for tests; it only lowers the OS's, and 0 leaves that |
 | `materialTextureStreamingVisibleOffset` / `SARP_TEXTURE_STREAMING_VISIBLE_OFFSET` | 16 | How many mips what is on screen may step down over the budget |
 | `materialTextureStreamingRateMB` / `SARP_TEXTURE_STREAMING_RATE_MB` | 1024 | Upgrades started per second, in MiB |
 | `SARP_TEXTURE_FEEDBACK_FORCE_MIP=<n>` | | Every texture at mip n (within its caps), still held to the budget |
@@ -127,6 +129,6 @@ table in Materials_Cutover.md stage 14e.
 The policy's last tick is in `MaterialTextureStreamingStats::budget`, and in the log:
 
 ```
-Texture streaming: budget B MiB (driver D MiB), VRAM use U MiB, not windows N MiB, allowance A MiB; windows R MiB
+Texture streaming: budget B MiB, VRAM use U MiB, not windows or idle N MiB, allowance A MiB; windows R MiB
 resident, C MiB committed, W MiB wanted (V MiB on screen, X MiB unconstrained); pull-back held h on screen v; ...
 ```

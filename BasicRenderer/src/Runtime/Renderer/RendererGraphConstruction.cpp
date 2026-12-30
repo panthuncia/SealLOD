@@ -392,10 +392,16 @@ void Renderer::DropFramePlacement(std::string_view why, bool refused) {
 void Renderer::FollowVideoMemory() {
     m_blockTrim.AtFrameEnd();  // Looks once a second.
     if (m_totalFramesRendered % 1200 == 0) org::services::memory::BlockTrim::LogCensus("every 1200 frames");
-    if (m_totalFramesRendered % 30 != 0) return;
+    if (m_totalFramesRendered % 8 != 0) return;
+    // A budget set for tests holds for everything that follows the target.
+    br::VideoMemoryTarget().SetTestBudget(SettingsManager::GetInstance().getSettingGetter<uint32_t>(MaterialTextureStreamingBudgetMBSettingName)());
     rhi::VideoMemoryInfo local{};
     if (rhi::Failed(DeviceManager::GetInstance().GetDevice().QueryVideoMemoryInfo(0, rhi::MemorySegmentGroup::Local, local)) || !local.budgetBytes) return;
-    // Short above 96% of the budget, until below 92% (what texture streaming fits its windows to, kBudgetTarget).
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto& shares = *br::VideoMemoryShares();
+    shares.Update(local.currentUsageBytes, local.budgetBytes, seconds);
+    if (const auto line = shares.Report(seconds)) spdlog::info("Memory shares: {}", *line);
+    // Short above 96% of the budget, until below 92% (the target).
     const double used = static_cast<double>(local.currentUsageBytes) / static_cast<double>(local.budgetBytes);
     m_videoMemoryShort = used > (m_videoMemoryShort ? 0.92 : 0.96);
     m_frameHost->SetFramePlacementMemoryShort(m_videoMemoryShort);

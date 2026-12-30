@@ -163,6 +163,7 @@ namespace {
 TextureStreamingManager::TextureStreamingManager()
 {
 	m_readbackCallbackState->owner = this;
+	m_memoryClient = br::VideoMemoryShares()->Register({ .name = "textures", .flexible = true, .minimumShare = br::texturestreaming::kMinimumAllowance });
 	TextureStreamingGPUInfo fallback{};
 	m_textureImageTableJournal.Initialize(
 		std::as_bytes(std::span{ &fallback, std::size_t{ 1 } }), 1, 1);
@@ -846,30 +847,17 @@ void TextureStreamingManager::RefreshPolicyBytes(TexturePolicyState& policy, con
 	}
 }
 
-bool TextureStreamingManager::MeasureTextureStreamingAllowance(uint64_t residentBytes, uint64_t& allowance)
+bool TextureStreamingManager::ReadTextureStreamingAllowance(uint64_t& allowance)
 {
-	rhi::VideoMemoryInfo local{};
-	auto device = DeviceManager::GetInstance().GetDevice();
-	if (rhi::Failed(device.QueryVideoMemoryInfo(0, rhi::MemorySegmentGroup::Local, local)) || local.budgetBytes == 0u) {
-		return false;
-	}
-	// Everything that is not a window comes off the budget first. A rise counts within a second, a fall takes tens:
-	// a window just replaced stays allocated until its last frame retires, and a load's spike passes.
-	const uint64_t other = local.currentUsageBytes > residentBytes ? local.currentUsageBytes - residentBytes : 0u;
-	if (!m_budgetMeasured) m_nonWindowBytes = other;
-	else if (other > m_nonWindowBytes) m_nonWindowBytes += (other - m_nonWindowBytes) / 4u;
-	else m_nonWindowBytes -= (m_nonWindowBytes - other) / 20u;
-	m_budgetMeasured = true;
-
-	const uint64_t configured = uint64_t{ SettingUint(MaterialTextureStreamingBudgetMBSettingName) } << 20u;
-	const uint64_t budget = configured != 0u ? configured : local.budgetBytes;
-	allowance = br::texturestreaming::Allowance(budget, m_nonWindowBytes);
-
+	const auto& shares = *br::VideoMemoryShares();
+	const auto allowed = shares.Allowance();
+	if (!allowed) return false;
+	allowance = *allowed;
+	const auto last = shares.Last();
 	m_budgetStats.measured = true;
-	m_budgetStats.driverBudgetBytes = local.budgetBytes;
-	m_budgetStats.budgetBytes = budget;
-	m_budgetStats.usageBytes = local.currentUsageBytes;
-	m_budgetStats.nonWindowBytes = m_nonWindowBytes;
+	m_budgetStats.budgetBytes = last.budget;
+	m_budgetStats.usageBytes = last.usage;
+	m_budgetStats.nonWindowBytes = last.others;
 	m_budgetStats.allowanceBytes = allowance;
 	return true;
 }
@@ -1026,7 +1014,7 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		if (entry.resident != ts::kNoWindow) residentBytes += bytesAt(entry, entry.resident);
 	}
 	uint64_t allowance = std::numeric_limits<uint64_t>::max();
-	const bool bounded = MeasureTextureStreamingAllowance(residentBytes, allowance);
+	const bool bounded = ReadTextureStreamingAllowance(allowance);
 	if (!bounded) {
 		m_pullback = {};
 	}
@@ -1171,6 +1159,8 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		post(candidate, "policy_upgrade");
 	}
 
+	// What demand would take on top with no pull-back: idle contents of others go for it.
+	m_memoryClient->Report({ .held = residentBytes, .missing = unconstrainedBytes > residentBytes ? unconstrainedBytes - residentBytes : 0u });
 	m_budgetStats.residentBytes = residentBytes;
 	m_budgetStats.committedBytes = committed;
 	m_budgetStats.wantedBytes = wantedBytes;
@@ -1191,10 +1181,10 @@ void TextureStreamingManager::RunResidencyPolicyTick(uint64_t frameIndex)
 		lastLog = now;
 		const auto mib = [](uint64_t bytes) { return bytes >> 20u; };
 		spdlog::info(
-			"Texture streaming: budget {} MiB (driver {} MiB), VRAM use {} MiB, not windows {} MiB, allowance {} MiB; windows {} MiB "
+			"Texture streaming: budget {} MiB, VRAM use {} MiB, not windows or idle {} MiB, allowance {} MiB; windows {} MiB "
 			"resident, {} MiB committed, {} MiB wanted ({} MiB on screen, {} MiB unconstrained); pull-back held {:.2f} on screen {:.2f}; "
 			"textures {} ({} on screen, {} held); upgrades {} downgrades {} pressure {}",
-			mib(m_budgetStats.budgetBytes), mib(m_budgetStats.driverBudgetBytes), mib(m_budgetStats.usageBytes),
+			mib(m_budgetStats.budgetBytes), mib(m_budgetStats.usageBytes),
 			mib(m_budgetStats.nonWindowBytes), mib(m_budgetStats.allowanceBytes), mib(residentBytes), mib(committed), mib(wantedBytes),
 			mib(visibleWantedBytes), mib(unconstrainedBytes), m_pullback.held, m_pullback.visible, entries.size(), visibleTextures,
 			heldTextures, m_budgetStats.upgrades, m_budgetStats.downgrades, m_budgetStats.pressureDowngrades);

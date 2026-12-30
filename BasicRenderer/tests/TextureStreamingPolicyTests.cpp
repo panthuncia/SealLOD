@@ -99,11 +99,9 @@ namespace {
 
 	void AllowanceCases() {
 		constexpr std::uint64_t kMiB = 1ull << 20u;
-		Expect(ts::Allowance(10000u * kMiB, 8000u * kMiB) / kMiB == 1200u, "the target less the rest");
 		// The rest fills the budget: windows that take little are left alone, those that take much still give way.
-		for (const std::uint64_t other : { 9200u * kMiB, 10000u * kMiB, 20000u * kMiB }) {
-			const std::uint64_t allowance = ts::Allowance(10000u * kMiB, other);
-			Expect(allowance / kMiB >= 199u && allowance / kMiB <= 200u, "a full budget leaves the minimum");
+		for (const std::uint64_t budget : { 8000u * kMiB, 10000u * kMiB, 20000u * kMiB }) {
+			const auto allowance = static_cast<std::uint64_t>(static_cast<double>(budget) * ts::kMinimumAllowance);
 			ts::Pullback pullback{};
 			for (int tick = 0; tick < 40; ++tick) ts::StepPullback(pullback, allowance, 16.0f, Scene{ 14u * kMiB, 8u * kMiB });
 			Expect(pullback.held == 0.0f && pullback.visible == 0.0f, "small windows are not blurred to free almost nothing");

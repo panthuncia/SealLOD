@@ -18,6 +18,7 @@
 #include <Render/Runtime/IDescriptorService.h>
 
 #include "BasicRenderer/Modules/BrModuleHost.h"
+#include "BasicRenderer/Runtime/VideoMemory.h"
 #include "Integrations/BrModuleShaderRoots.h"
 #include "Integrations/CLod/BrCLodBindings.h"
 #include "Integrations/Materials/Programs/BrProviderResources.h"
@@ -110,6 +111,7 @@ namespace br::render {
 		services.rasterBucketGeometryFlags = BrCLodRasterBucketGeometryFlags;
 		// The renderer's graphs bind ORG's global heaps, which the default service allocates from.
 		services.descriptors = org::runtime::CreateDefaultDescriptorService();
+		services.memoryShares = br::VideoMemoryShares();
 		services.pipelineDebugDefines = BrPipelineDebugDefines;
 		// An NVPerf capture holds streaming whole; deterministic sampling holds only new feedback.
 		services.streamingHold = [] {

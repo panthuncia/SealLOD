@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BasicRenderer/Runtime/VideoMemory.h>
 #include <chrono>
 #include <cstddef>
 #include <atomic>
@@ -189,7 +190,7 @@ private:
 	struct TexturePolicyState;
 	uint32_t CoarsestAllowedTopMip(uint32_t streamingTextureID, const TextureAsset& texture, uint32_t totalMipCount) const;
 	void RefreshPolicyBytes(TexturePolicyState& policy, const TextureAsset& texture, const TextureStreamingState& state) const;
-	bool MeasureTextureStreamingAllowance(uint64_t residentBytes, uint64_t& allowance);
+	bool ReadTextureStreamingAllowance(uint64_t& allowance);
 	bool UpdateTextureStreamingMetadata(const std::shared_ptr<TextureAsset>& texture);
 	void NotifyBindingChanged(TextureAsset& texture);
 	void TrackTexture(const std::shared_ptr<TextureAsset>& texture);
@@ -285,8 +286,7 @@ private:
 	};
 	std::unordered_map<uint32_t, TexturePolicyState> m_texturePolicy;
 	br::texturestreaming::Pullback m_pullback{};
-	uint64_t m_nonWindowBytes = 0;  // VRAM that is not a streamed window, smoothed
-	bool m_budgetMeasured = false;
+	std::shared_ptr<org::services::memory::MemoryShares::Client> m_memoryClient; // of br::VideoMemoryShares()
 	std::chrono::steady_clock::time_point m_lastPolicyTick{};
 	TextureStreamingBudgetStats m_budgetStats{};  // the last tick's, published with the stats
 	std::vector<uint32_t> m_dirtyTextureStreamingIDs;
