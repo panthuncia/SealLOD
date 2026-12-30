@@ -30,7 +30,17 @@ target_include_directories(Regression_life_SkeletonManagerThreads PRIVATE "${BR_
     $<TARGET_PROPERTY:BasicRenderer,INCLUDE_DIRECTORIES>)
 add_test(NAME Regression_life_3_SkeletonManagerThreads COMMAND Regression_life_SkeletonManagerThreads)
 
-set(_regression_life_tests Regression_life_1_StaticImportShutdownWaitsForBuilds Regression_life_2_StaticRootsAreLetGo Regression_life_3_SkeletonManagerThreads)
+# Compiles its own SortedUnsignedIntBuffer.cpp without a device.
+add_executable(Regression_life_ActiveListFlush "${_regression_life_dir}/life_ActiveListFlush.cpp")
+target_link_libraries(Regression_life_ActiveListFlush PRIVATE BasicRenderer)
+target_compile_features(Regression_life_ActiveListFlush PRIVATE cxx_std_23)
+target_compile_definitions(Regression_life_ActiveListFlush PRIVATE NOMINMAX)
+target_include_directories(Regression_life_ActiveListFlush PRIVATE "${BR_REGRESSION_ROOT}/BasicRenderer/src"
+    $<TARGET_PROPERTY:BasicRenderer,INCLUDE_DIRECTORIES>)
+add_test(NAME Regression_life_4_ActiveListFlush COMMAND Regression_life_ActiveListFlush)
+
+set(_regression_life_tests Regression_life_1_StaticImportShutdownWaitsForBuilds Regression_life_2_StaticRootsAreLetGo Regression_life_3_SkeletonManagerThreads
+    Regression_life_4_ActiveListFlush)
 set_tests_properties(${_regression_life_tests} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 if(WIN32)
     set_tests_properties(${_regression_life_tests} PROPERTIES

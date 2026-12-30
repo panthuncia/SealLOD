@@ -145,11 +145,13 @@ private:
     }
 
     void OnUploadPolicyBeginFrame() override {
+        std::lock_guard lock(m_activeStateMutex);
         SyncUploadPolicyState();
         m_uploadPolicyState.BeginFrame();
     }
 
     void OnUploadPolicyFlush() override {
+        std::lock_guard lock(m_activeStateMutex);
         SyncUploadPolicyState();
         m_uploadPolicyState.FlushToUploadService(
             *RetainBufferUploadService(),
@@ -163,6 +165,7 @@ private:
     }
 
     bool HasPendingUploadPolicyWork() const override {
+        std::lock_guard lock(m_activeStateMutex);
         return m_uploadPolicyState.HasPendingWork();
     }
 
@@ -184,7 +187,10 @@ private:
     // and other extensions may snapshot them on the render thread. The owning
     // ObjectManager mutex orders writers but cannot protect those external
     // readers, so active-list state has its own narrow synchronization domain.
-    mutable std::mutex m_activeStateMutex;
+    // It covers the CPU shadow and the staged ranges too: the render thread flushes them and replays them into a new
+    // backing while a worker appends. Recursive: a first write registers the buffer, and the policy service then asks
+    // for pending work on the same thread.
+    mutable std::recursive_mutex m_activeStateMutex;
     std::vector<ActiveDrawSetEntry> m_activeEntries;
     std::vector<std::byte> m_cpuShadowData;
 

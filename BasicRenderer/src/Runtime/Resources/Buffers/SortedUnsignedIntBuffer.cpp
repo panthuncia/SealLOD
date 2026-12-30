@@ -164,6 +164,8 @@ bool SortedUnsignedIntBuffer::PublishReadyAsyncResize(bool wait) {
         return false;
     }
 
+    // Not while waiting above: a worker that needs the lock may be what the resize waits for.
+    std::lock_guard lock(m_activeStateMutex);
     if (resizeResult->exception) {
         try {
             std::rethrow_exception(resizeResult->exception);
