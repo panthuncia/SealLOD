@@ -62,8 +62,10 @@ public:
 	void ReleaseRasterBucket(MaterialRasterFlags rasterFlags);
 	// The material row a hierarchy root's bounds read its displacement from: the largest of these rows' (each palette row that may
 	// displace, with the largest scale its clusters are placed with), as each goes live. One unscaled row is its own; otherwise a
-	// row of no material, which roots with the same rows share and which, like their palettes, lives as long as the manager.
+	// row of no material, which roots with the same rows share until each has released it.
 	unsigned int AcquirePaletteDisplacementRow(const std::vector<std::pair<uint32_t, float>>& rowScales);
+	// Gives back what AcquirePaletteDisplacementRow returned. A material's own row is left to its usage count.
+	void ReleasePaletteDisplacementRow(unsigned int row);
 
 	unsigned int IncrementMaterialUsageCount(Material& material,
 		bool refreshTextureBindings = false, unsigned int count = 1u);
@@ -370,7 +372,12 @@ private:
 		std::optional<MaterialData> data = std::nullopt);
 	// Registry lock already held. A freed slot, or a new one.
 	unsigned int AllocateMaterialSlotLocked();
-	std::map<br::render::PaletteRowScales, unsigned int> m_paletteDisplacementRows; // under m_registryMutex
+	struct PaletteDisplacementRow {
+		unsigned int slot = 0;
+		unsigned int uses = 0;
+	};
+	std::map<br::render::PaletteRowScales, PaletteDisplacementRow> m_paletteDisplacementRows; // under m_registryMutex
+	std::unordered_map<unsigned int, br::render::PaletteRowScales> m_paletteDisplacementRowKeys; // by slot, under m_registryMutex
 	// Registry lock already held.
 	unsigned int GetRasterBucketForFlagsLocked(MaterialRasterFlags rasterFlags) const;
 	// Registry lock already held. The usage reservation's commit applies rows
