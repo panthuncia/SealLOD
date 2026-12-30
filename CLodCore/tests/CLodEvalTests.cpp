@@ -12,6 +12,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,7 @@
 #include "Core/Image.h"
 #include "Transition.h"
 #include "Core/PartDigest.h"
+#include "Core/SharingCensus.h"
 #include "Core/PartsCensus.h"
 #include "Core/Results.h"
 #include "Core/SourceTextures.h"
@@ -631,6 +633,59 @@ void TestPartDigest(const fs::path& root)
 	CHECK(differing(errorChanged, vertexChanged, &GroupDigest::record) == 0u);
 	CHECK(differing(errorChanged, vertexChanged, &GroupDigest::clusters) == 1u);
 	CHECK(errorChanged.hierarchy == vertexChanged.hierarchy);
+}
+
+// The census of what parts share finds a part's clusters in another entry, tells a changed attribute from a changed shape, and gives each page's bytes away once.
+void TestSharingCensus(const fs::path& root)
+{
+	const SourceMesh source = MakeSheet(96u, 0.0f);
+	org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODArtifactsFromGeometry(
+		source.vertices, MeshVertexLayout::BaseVertexSize, nullptr, 0u, source.indices, {}, VertexFlags::VERTEX_NORMALS, StagesOffSettings());
+	const auto census = [&](const std::string& primPath) -> SharingRow {
+		CHECK(org::clod::CLodCacheLoader::SavePrebuilt({ "clod_eval_test.source", primPath, "", false }, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload()));
+		for (const fs::path& path : FindCacheMetadata(root)) {
+			std::string error;
+			const auto mesh = CachedMesh::Open(path, error);
+			if (!mesh || mesh->Prebuilt().cacheSource.primPath != primPath) continue;
+			const std::optional<SharingRow> found = CountSharing(*mesh, 7u, error);
+			CHECK(found.has_value());
+			return found.value_or(SharingRow{});
+		}
+		CHECK(false);
+		return {};
+	};
+	const auto differing = [](const SharingRow& a, const SharingRow& b, uint64_t SharedClusterRow::* key) {
+		std::multiset<uint64_t> left;
+		for (const SharedClusterRow& cluster : a.clusters) left.insert(cluster.*key);
+		size_t count = 0;
+		for (const SharedClusterRow& cluster : b.clusters) {
+			if (const auto it = left.find(cluster.*key); it != left.end()) left.erase(it);
+			else ++count;
+		}
+		return count;
+	};
+	const SharingRow first = census("/sharing-first");
+	const SharingRow second = census("/sharing-second");
+	CHECK(!first.clusters.empty() && first.clusters.size() == second.clusters.size());
+	CHECK(differing(first, second, &SharedClusterRow::content) == 0u);
+	CHECK(first.portals == 0u && first.portalsAlone == 0u && first.copies == 0u && first.fileParts == 0u);
+	uint64_t shares = 0;
+	for (const SharedClusterRow& cluster : first.clusters) {
+		CHECK(cluster.part == 7u);
+		shares += cluster.bytes;
+	}
+	CHECK(shares <= first.pageBytes + first.clusters.size() && shares + first.clusters.size() + 65536u >= first.pageBytes);
+
+	std::vector<std::byte>& page = artifacts.cacheBuildData.meshPageBlobs.front();
+	org::clod::CLodPageHeader header{};
+	std::memcpy(&header, page.data(), sizeof(header));
+	page[header.normalArrayOffset] ^= std::byte{ 0x10 };
+	const SharingRow normal = census("/sharing-normal");
+	CHECK(differing(first, normal, &SharedClusterRow::content) == 1u);
+	CHECK(differing(first, normal, &SharedClusterRow::shape) == 0u);
+	page[header.positionArrayOffset] ^= std::byte{ 1 };
+	const SharingRow moved = census("/sharing-moved");
+	CHECK(differing(normal, moved, &SharedClusterRow::shape) == 1u);
 }
 
 // A source in any vertex layout, built with any builder settings.
@@ -3344,6 +3399,7 @@ const NamedTest kTests[] = {
 	{ "TestVoxelFork", [](const fs::path& root) { TestVoxelFork(root); }, true },
 	{ "TestLeafGeometryHash", [](const fs::path& root) { TestLeafGeometryHash(root); }, true },
 	{ "TestPartDigest", [](const fs::path& root) { TestPartDigest(root); }, true },
+	{ "TestSharingCensus", [](const fs::path& root) { TestSharingCensus(root); }, true },
 	{ "TestValidationFlags", [](const fs::path& root) { TestValidationFlags(root); }, true },
 	{ "TestReplacementVerticesOffAndDeterminism", [](const fs::path& root) { TestReplacementVerticesOffAndDeterminism(root); }, true },
 	{ "TestReplacementVerticesOnPlane", [](const fs::path& root) { TestReplacementVerticesOnPlane(root); }, true },

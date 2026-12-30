@@ -499,7 +499,7 @@ Savings are estimates from the measured use, "raster / path traced", after the m
 | **After stage 7** | | | | | |
 | 11 | Moving pages out of thin slabs | random moves under a fixed camera: same image | part of the free 137 / 188 | M | medium |
 | **With stage 8** | | | | | |
-| 12 | Page classes in half steps; no pinned pool | the preprocessor's own figure | about 150 | S | format change |
+| 12 | Page classes in half steps; no pinned pool | the preprocessor's own figure | about 150 | S | no format change: the pool rounds, not the file. See [the study](clod-stage-9-study.md) |
 | Later | Shadow atlas as a reserved texture | | the unused part of 512 | M | |
 
 The savings of steps 4 and 5 are limit minus peak. With a spare slab and part-filled slabs, expect 10 to 15 % less than that. Steps 4 to 7 together are about 1.8 GiB raster and

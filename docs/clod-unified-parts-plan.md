@@ -1959,7 +1959,7 @@ the combined phase clearly cheaper than both run separately.
 - Remove the pinned pool. Return empty slabs. Only the bases of held roots are kept, and the pool grows by what this frees.
 - *Done when* walking a long loop through the world and back returns memory to where it started.
 
-**Stage 9. Portals within portals.**
+**Stage 9. Portals within portals.** Studied 2026-12-30, recommendation: do not build. See [the study](clod-stage-9-study.md).
 - Composed transforms at run time; the builder stops copying merged parts; USD libraries become parts in one file.
 - Merged parts meant for nesting are built without an error cap.
 
