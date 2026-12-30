@@ -56,6 +56,7 @@
 #include <BasicRenderer/Assets/Import/ImportProfile.h>
 #include <BasicRenderer/Assets/DefaultCLodSettings.h>
 
+#include "BoneMergeStudy.h"
 #include "GltfSceneBuild.h"
 
 #include <pxr/usd/sdf/layer.h>
@@ -1240,7 +1241,18 @@ static bool WriteBuildManifest(const fs::path& manifestPath, const std::vector<M
     return !renameError;
 }
 
+// --bone-merge-study=<assembly.clodmeta>: runs that and nothing else.
+static fs::path g_boneMergeStudy;
+static BoneMergeStudyOptions g_boneMergeStudyOptions;
+
 static bool TryConsumeOption(const std::string& arg) {
+    constexpr std::string_view study = "--bone-merge-study=", studyShare = "--bone-merge-share=", studyAngle = "--bone-merge-angle=", studyLimit = "--bone-merge-limit=", studyNodes = "--bone-merge-nodes=";
+    if (arg.starts_with(study)) { g_boneMergeStudy = arg.substr(study.size()); return true; }
+    if (arg.starts_with(studyShare)) { g_boneMergeStudyOptions.jointErrorShare = std::stof(arg.substr(studyShare.size())); return true; }
+    if (arg.starts_with(studyAngle)) { g_boneMergeStudyOptions.unboundedAngle = std::stof(arg.substr(studyAngle.size())); return true; }
+    if (arg.starts_with(studyLimit)) { g_boneMergeStudyOptions.nodeBoneLimit = static_cast<unsigned>(std::stoul(arg.substr(studyLimit.size()))); return true; }
+    if (constexpr std::string_view entry = "--bone-merge-entry="; arg.starts_with(entry)) { g_boneMergeStudyOptions.entryErrorRadiusFraction = std::stof(arg.substr(entry.size())); return true; }
+    if (arg.starts_with(studyNodes)) { g_boneMergeStudyOptions.nodes = arg.substr(studyNodes.size()); return true; }
     if (arg == "--debug") {
         spdlog::set_level(spdlog::level::debug);
         spdlog::flush_on(spdlog::level::debug);
@@ -1672,6 +1684,12 @@ int main(int argc, char* argv[]) {
         } else {
             files.push_back(p);
         }
+        }
+
+        if (!g_boneMergeStudy.empty() && inputsValid) {
+            const int result = RunBoneMergeStudy(g_boneMergeStudy, g_boneMergeStudyOptions);
+            scheduler.Cleanup();
+            return result;
         }
 
         if (!g_assetOverridesConfig.empty()) {

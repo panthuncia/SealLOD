@@ -1063,6 +1063,75 @@ void TestJoinedMesh(const char* name, bool skinned)
 	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &many }, "more groups"));
 }
 
+// Placements with bones that merge: far nodes stand for them, name joints of the mesh's skeleton, and give up those whose motion is small there.
+void TestMergedBones()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case merged bones\n");
+	const std::array parts{ SavedPart("/merged bones 0", BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, true)) };
+	// A root, and two joints for each ball: its two halves, both under the root.
+	constexpr uint32_t kBalls = 64u;
+	std::vector<ClusterLODMergeJoint> joints(1u + 2u * kBalls);
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(kBalls);
+	for (uint32_t i = 0; i < kBalls; ++i) {
+		instances[i].transform.row0.w = 2.5f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 2.5f * static_cast<float>(i / 8u);
+		instances[i].boneRemapIndices = { 1u + 2u * i, 2u + 2u * i };
+		for (const uint32_t j : instances[i].boneRemapIndices) {
+			joints[j].parent = 0u;
+			joints[j].pivot = { instances[i].transform.row0.w, 0.0f, instances[i].transform.row2.w };
+		}
+	}
+	const auto build = [&](float angle, ClusterLODMergeStats& stats, std::vector<ClusterLODMergeNodeView>& nodes) {
+		for (ClusterLODMergeJoint& joint : std::span(joints).subspan(1u)) joint.maxAngle = angle;
+		ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+		settings.joints = joints;
+		settings.jointErrorShare = 0.5f;
+		settings.onNode = [&](const ClusterLODMergeNodeView& node) { nodes.push_back(node); };
+		return BuildClusterLODAssembly(parts, instances, settings, &stats);
+	};
+	const auto jointsOf = [](const ClusterLODMergeNodeView& node) {
+		std::set<uint32_t> of;
+		for (const ClusterLODMergeInfluences& influences : node.node.influences) {
+			float sum = 0.0f;
+			for (uint32_t k = 0; k < 8u; ++k) {
+				if (influences.weights[k] <= 0.0f) continue;
+				of.insert(influences.joints[k]);
+				sum += influences.weights[k];
+			}
+			CHECK(std::fabs(sum - 1.0f) < 1e-3f);
+		}
+		return of;
+	};
+	ClusterLODMergeStats still{}, moving{}, bending{}, unbounded{}, open{};
+	std::vector<ClusterLODMergeNodeView> stillNodes, movingNodes, bendingNodes, unboundedNodes;
+	const ClusterLODPrebuildArtifacts atRest = build(0.0f, still, stillNodes);
+	const ClusterLODPrebuildArtifacts moved = build(0.05f, moving, movingNodes);
+	(void)build(1.0f, bending, bendingNodes);
+	(void)build(std::numeric_limits<float>::infinity(), unbounded, unboundedNodes);
+	(void)BuildClusterLODAssembly(parts, instances, ClusterLODAssemblySettings(), &open);
+	CHECK(open.nodes == 0u && open.topPortals == kBalls); // without joints, as ever
+	CHECK(still.nodes != 0u && still.topPortals == 0u && still.skinnedNodes == still.nodes);
+	for (const ClusterLODMergeNodeView& node : stillNodes) CHECK(jointsOf(node) == std::set<uint32_t>{ 0u }); // joints that never move are the root
+	CHECK(moving.collapsedJoints != 0u && moving.topPortals == 0u);
+	CHECK(unbounded.nodes != 0u && unbounded.collapsedJoints == 0u);
+	// A ball's surface is about 1.1 from its joints: they move it by 0.055 against the root, less than any node's error, or by 1.05, more than all.
+	for (const ClusterLODMergeNodeView& node : movingNodes) CHECK(jointsOf(node) == std::set<uint32_t>{ 0u });
+	for (const ClusterLODMergeNodeView& node : bendingNodes) CHECK(!jointsOf(node).contains(0u) && jointsOf(node).size() > 1u);
+	CHECK(bending.collapsedJoints == 0u);
+	for (const ClusterLODMergeNodeView& node : unboundedNodes) CHECK(!jointsOf(node).contains(0u));
+	for (const ClusterLODPrebuildArtifacts* built : { &atRest, &moved }) {
+		CheckPagesRefineInside(*built);
+		const ClusterLODMergeCut top = ExtractClusterLODMergeCut(*built, CLOD_BRANCH_ALL, std::numeric_limits<float>::infinity());
+		CHECK(top.valid && !top.geometry.indices.empty() && top.geometry.influences.size() == top.geometry.positions.size());
+		for (const ClusterLODMergeInfluences& of : top.geometry.influences) {
+			for (uint32_t k = 0; k < 8u; ++k) CHECK(of.weights[k] <= 0.0f || of.joints[k] < joints.size());
+		}
+	}
+	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_bones", "/assembly", "", false }, moved.prebuiltData, moved.cacheBuildData.AsPayload()));
+	CHECK(CLodCacheLoader::TryLoadPrebuilt({ "merge_test.merged_bones", "/assembly", "", false }).has_value());
+}
+
 // Placements of a part with several material slots in an assembly whose host gives the palette: each has its own first slot.
 void TestAssemblyPalette()
 {
@@ -1467,6 +1536,7 @@ int main()
 		TestJoinedMesh("rigid", false);
 		TestJoinedMesh("skinned", true);
 		TestAssemblyPalette();
+	TestMergedBones();
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
 		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
 		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });
