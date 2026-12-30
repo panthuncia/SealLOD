@@ -1,6 +1,7 @@
 // BasicRenderer's services for CLod (CLodHost.h): its module host, frame source, task scheduler, device, lighting defines and
 // moved shadow caster query, installed with org::clod::InstallCLodHostServices.
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodHost.h"
+#include "Runtime/Renderer/FrameClock.h"
 
 #include <algorithm>
 #include <array>
@@ -105,6 +106,12 @@ namespace br::render {
 		services.taskRunner = MakeBrCLodTaskRunner();
 		services.device = [] { return DeviceManager::GetInstance().GetDevice(); };
 		services.publishedState = MakeBrCLodPublishedState();
+		services.frameProgress = [] {
+			const auto& clock = RendererFrameClock();
+			// finished first: it is never above a count of submitted read later.
+			const uint64_t finished = clock.Finished();
+			return org::clod::CLodFrameProgress{ clock.Submitted(), finished };
+		};
 		services.shadingDefines = BrShadingDefines;
 		services.rasterBucketTraits = BrCLodRasterBucketTraits;
 		services.rasterBucketDefines = BrCLodRasterBucketDefines;

@@ -23,6 +23,8 @@ public:
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) override { m_owner.SetCLodStreamingWakeFunction(std::move(fn)); }
 	void RequestCLodPart(uint32_t standInPart, uint32_t priority) override { m_owner.RequestCLodPart(standInPart, priority); }
 	void ServiceCLodParts() override { m_owner.ServiceCLodParts(); }
+	void SetCLodPartGone(uint32_t part) override { m_owner.SetCLodPartGone(part); }
+	void SetCLodPartBaseIn(uint32_t part, uint32_t activation, bool in) override { m_owner.SetCLodPartBaseIn(part, activation, in); }
 
 private:
 	MeshManager& m_owner;

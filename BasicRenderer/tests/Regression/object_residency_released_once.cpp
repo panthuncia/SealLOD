@@ -16,6 +16,7 @@
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
+#include "Runtime/Renderer/FrameClock.h"
 #include "Scene/Ingestion/MeshMaterialUse.h"
 #include "Scene/Ingestion/SceneRetirementQueue.h"
 
@@ -42,7 +43,42 @@ void Expect(const char* what, int expected, int actual) {
 	++failures;
 }
 
+// The clock the renderer gives the queue: a frame is finished once every submission made until its end is, and not by anything else.
+void RunFrameClock() {
+	br::render::FrameClock clock;
+	const auto expect = [&](const char* what, int submitted, int finished) {
+		Expect(what, submitted, static_cast<int>(clock.Submitted()));
+		Expect(what, finished, static_cast<int>(clock.Finished()));
+	};
+	clock.NoteRetired(3); // without a frame
+	expect("frames before the first one", 0, 0);
+	clock.NoteSubmitted(4);
+	clock.NoteSubmitted(9);
+	clock.NoteRetired(3);
+	expect("frames while the first one runs", 2, 0);
+	clock.NoteRetired(8);
+	clock.NoteRetired(8);
+	expect("frames while the second one runs", 2, 1);
+	clock.NoteSubmitted(9); // one without work of its own
+	clock.NoteRetired(9);
+	expect("frames when all have run", 3, 3);
+	clock.NoteSubmitted(9); // another one without, when the host has nothing left to report
+	expect("frames when one submitted nothing", 4, 4);
+	clock.NoteRetired(11);
+	clock.NoteSubmitted(11); // seen by the host before its end
+	expect("frames when one had run before it was counted", 5, 5);
+	clock.NoteSubmitted(12);
+	clock.NoteIdle();
+	expect("frames when the renderer is gone", 6, 6);
+	clock.NoteSubmitted(2); // the next one's graph host counts from the start
+	clock.NoteRetired(1);
+	expect("frames while the next renderer's first one runs", 7, 6);
+	clock.NoteRetired(2);
+	expect("frames after the next renderer's first one", 7, 7);
+}
+
 int Run() {
+	RunFrameClock();
 	const auto mesh = SphereMesh(NamedMaterial("material"));
 	const auto queue = std::make_shared<br::render::SceneRetirementQueue>();
 	int held = 0, releases = 0;

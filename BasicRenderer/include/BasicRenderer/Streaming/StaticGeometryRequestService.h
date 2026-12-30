@@ -33,8 +33,11 @@ public:
     // by now (SceneRetirementQueue). Any thread. When the renderer is gone it does not run.
     void RetireAfterFrames(std::function<void()> release) const;
     // Forgets templates whose roots their owner let go of (RootRecord::TryLetGo), after RetireAfterFrames: their rows are
-    // given to others at once. CLod keeps its own rows and bases of them until it can release a root.
+    // given to others at once. A mesh goes with its last template, and is added again like a new one (AddMeshesBulk).
     void ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) const;
+    // Whether a frame that draws the template finds geometry everywhere. It loads for as long as this is asked, but need not come: a
+    // template can be drawn without. Of a registered template, on the lane that adds and releases them.
+    [[nodiscard]] bool IsStaticMeshTemplateReady(uint32_t meshTemplateIndex) const;
 	std::uint64_t PublishDesiredBufferState() const;
 	std::optional<ArtifactRequirement> DesiredBufferStateRequirement() const;
 	std::optional<ArtifactRequirement> DesiredBufferStateRequirement(std::uint64_t& coverage) const;

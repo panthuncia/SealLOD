@@ -25,8 +25,8 @@ public:
 
     // Render thread, once per frame. writtenDrawSet(): the draw set's authoring sequence. It is read here, after the releases
     // that came in were taken: read before, it could miss the removal that a release followed. publishedDrawSet: the sequence
-    // the published draw set covers, or nullopt while none is published. completed and safeAt: the retirement clock, and the clock
-    // point at which nothing superseded now is in use any more (VersionedBufferRuntime::SupersededSafeAt).
+    // the published draw set covers, or nullopt while none is published. completed and safeAt: the frames that have finished
+    // (FrameClock), and the last one that may use what the published draw set lacks now.
     // The caller runs what this returns.
     template <class WrittenDrawSet>
     [[nodiscard]] std::vector<Release> TakeReady(WrittenDrawSet&& writtenDrawSet, std::optional<std::uint64_t> publishedDrawSet,

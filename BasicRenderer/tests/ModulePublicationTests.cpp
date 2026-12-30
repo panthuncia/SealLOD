@@ -4,6 +4,7 @@
 // commits frames as the renderer does; every committed state must hold one post's versions for the group, whatever their
 // capacities. Then the posting rules (Post on a grouped family, a group post missing a family, an image of the wrong size).
 #include "Runtime/Publication/BrModulePublicationService.h"
+#include "Runtime/Renderer/FrameClock.h"
 #include "Runtime/StateGraph/AsyncStateGraph.h"
 #include <BasicRenderer/Streaming/PublishedRendererState.h>
 #include <BasicRenderer/Streaming/RendererStateRequestService.h>
@@ -212,6 +213,12 @@ int main() {
 		CHECK(capacityChanges > 0);           // and versions of more than one capacity
 		CHECK(stats.posts == 2 * kPosts);
 		CHECK(stats.acknowledged != 0);
+		// Roots are completed by finished frames, and not by published states that are let go of.
+		CHECK(service.CompletedRootRevision() == 0);
+		for (std::uint64_t frame = 1; frame <= 2; ++frame) RendererFrameClock().NoteSubmitted(frame);
+		CHECK(service.CompletedRootRevision() == 0);
+		RendererFrameClock().NoteRetired(2);
+		CHECK(service.CompletedRootRevision() == stats.acknowledged);
 		CHECK(service.Ready(publisher.Active().get()));
 
 		// The same contents again change no version: no root.

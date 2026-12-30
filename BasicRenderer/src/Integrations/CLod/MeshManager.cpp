@@ -187,12 +187,12 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 		return true;
 	}
 	const std::shared_ptr<org::clod::CLodMeshAsset>& asset = mesh->GetCLodAsset();
-	// A CLod mesh is uploaded once: the upload releases the CPU hierarchy it is built from, so another would publish its
-	// groups empty, and leak the first's buffer ranges and global indices.
 	if (m_store->IsMeshRegistered(asset.get())) {
-		spdlog::error("MeshManager::AddMesh: mesh {} was removed after its CLod upload and can't be added again", mesh->GetGlobalID());
+		spdlog::error("MeshManager::AddMesh: mesh {} was removed without being forgotten and can't be added again", mesh->GetGlobalID());
 		return false;
 	}
+	// The registration of a mesh that was forgotten has released its hierarchy.
+	asset->EnsureApplied();
 	mesh->SetCurrentMeshManager(this);
 
 	const MeshGeometryInfo& meshData = mesh->GetGeometryInfo();
@@ -469,9 +469,11 @@ void MeshManager::ReleaseTemplateResources(const StaticTemplateResources& resour
 
 void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) {
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
+	std::unordered_map<uint64_t, std::weak_ptr<Mesh>> meshes; // by asset
 	for (const uint32_t meshTemplateIndex : meshTemplateIndices) {
 		const auto resources = m_staticTemplateResources.find(meshTemplateIndex);
 		if (resources == m_staticTemplateResources.end()) continue;
+		meshes.try_emplace(resources->second.asset, resources->second.mesh);
 		{
 			std::lock_guard displacementLock(m_templateDisplacementMutex);
 			m_templateDisplacement.RemoveTemplate(meshTemplateIndex);
@@ -480,7 +482,21 @@ void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTe
 		ReleaseTemplateResources(resources->second);
 		m_staticTemplateResources.erase(resources);
 	}
-	spdlog::info("MeshManager: released {} static templates, {} are left; CLod keeps their rows.", meshTemplateIndices.size(), m_staticTemplateResources.size());
+	m_store->ReleaseStaticTemplates(meshTemplateIndices);
+	size_t forgotten = 0;
+	for (const auto& [asset, mesh] : meshes) {
+		if (!m_store->ForgetMesh(asset)) continue;
+		++forgotten;
+		RemoveMesh(mesh.lock().get());
+	}
+	const org::clod::CLodGeometryStore::Counts counts = m_store->GetCounts();
+	spdlog::info("MeshManager: released {} static templates, {} are left. Forgot {} meshes; {} parts are registered, {} named, {} of {} part numbers in use.",
+		meshTemplateIndices.size(), m_staticTemplateResources.size(), forgotten, counts.registered, counts.named, counts.numbersInUse, counts.numbers);
+}
+
+bool MeshManager::IsStaticMeshTemplateReady(uint32_t meshTemplateIndex) {
+	std::lock_guard publicationLock(m_store->AuthoringMutex());
+	return m_store->IsTemplateReady(meshTemplateIndex);
 }
 
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
@@ -555,6 +571,8 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			}
 
 			auto& taken = resources.emplace_back();
+			taken.mesh = request.mesh;
+			taken.asset = request.mesh->GetCLodAsset()->Id();
 			PerMeshInstanceCB row{};
 			row.boundingSphere = request.mesh->GetGeometryInfo().boundingSphere;
 			row.skinningInstanceSlot = 0xFFFFFFFFu;
@@ -652,7 +670,6 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 		registration.skinnedAssemblyBounds = descs[rowIndex].row.boundingSphere;
 		registration.skinnedBoundsScale = descs[rowIndex].row.deformedBoundsScale;
 		registration.valid = true;
-		m_store->AddActiveMeshlets(requests[requestIndex].mesh->GetCLodMeshletCount());
 	}
 
 	return registrations;
@@ -677,10 +694,8 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	mesh->SetCurrentMeshManager(this, m_lifetime);
 	(void)useMeshletReorderedVertices;
 
-	// The row carries the mesh's CLod metadata row, so the mesh is activated first.
 	const org::clod::CLodMeshAsset* asset = mesh->GetMesh()->GetCLodAsset().get();
-	const org::clod::CLodMeshActivation activation = m_store->ActivateMesh(asset);
-	mesh->SetClodMeshMetadataIndex(activation.clodMeshMetadataIndex);
+	mesh->SetClodMeshMetadataIndex(m_store->PartOf(asset).value_or(0u));
 
 	auto perMeshInstanceBufferView = m_store->AddTemplateRow(mesh->GetPerMeshInstanceBufferData());
 	if (!perMeshInstanceBufferView) {
@@ -689,7 +704,6 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 	}
 	mesh->SetBufferViewUsingBaseMesh(std::move(perMeshInstanceBufferView));
 
-	m_store->AddActiveMeshlets(mesh->GetMesh()->GetCLodMeshletCount());
 
 	// A renderer's copy shares the scene instance's use, so it draws with the same override row.
 	const auto& materialUse = mesh->GetMaterialUse();
@@ -705,7 +719,7 @@ bool MeshManager::AddMeshInstance(MeshInstance* mesh, bool useMeshletReorderedVe
 			? materialUse->materialRow : mesh->GetMesh()->GetPerMeshCBData().materialDataIndex;
 		NoteMeshStreams(meshTemplateIndex, *mesh->GetMesh(), std::span<const uint32_t>(&materialRow, 1u));
 	}
-	if (activation.registered && m_store->TrackInstance(meshTemplateIndex, asset, activation.wasInactive)) {
+	if (m_store->TrackInstance(meshTemplateIndex, asset)) {
 		m_clodStreamingInstanceIndexByPtr[mesh] = meshTemplateIndex;
 	}
 	return true;
@@ -723,7 +737,6 @@ void MeshManager::RemoveMeshInstance(MeshInstance* mesh) {
 	}
 	m_store->ReleaseTemplateRow(mesh->GetPerMeshInstanceBufferView());
 	mesh->SetBufferViews(nullptr);
-	m_store->AddActiveMeshlets(-static_cast<int64_t>(mesh->GetMesh()->GetCLodMeshletCount()));
 
 	auto itLookup = m_clodStreamingInstanceIndexByPtr.find(mesh);
 	if (itLookup != m_clodStreamingInstanceIndexByPtr.end()) {
@@ -1034,6 +1047,8 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 	case org::clod::CLodStreamingDomainEventKind::PartNamed:
 	case org::clod::CLodStreamingDomainEventKind::PartLoaded:
 	case org::clod::CLodStreamingDomainEventKind::PartFailed:
+	case org::clod::CLodStreamingDomainEventKind::PartForgotten:
+	case org::clod::CLodStreamingDomainEventKind::PartWanted:
 		return;
 	}
 	delta.part = { event.streamed.part, event.maxTraversalDepth };

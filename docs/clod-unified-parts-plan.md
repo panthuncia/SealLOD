@@ -533,7 +533,8 @@ left open.
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
-| 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is next. Results below |
+| 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
+| 8b | **Built without a GPU (2026-12-30), not run live.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. One pool is left. Results below |
 
 #### Stage 0 results
 
@@ -1746,6 +1747,99 @@ palettes are full (older than this stage).
    missing on return, the final image equals the one without the option, no group stays pending, memory does not grow from the second return on but for CLod's rows.
 4. The same with grass on, and with validation on, for rows that are freed too early.
 5. The same with a grace period of 0: slower on return, nothing else different, and no material that flickers or belongs to another object.
+
+#### Stage 8b results
+
+CLod lets go of roots. With `StaticImportSettings::letGoOfUnusedRoots` on, a mesh costs nothing once its last template went: its base, its pages, its
+rows, CLod's records of it and the host's mesh row all go, and it can come back like a new one. Built without a GPU beside the culling work. The option
+stays off by default; nothing here was run live.
+
+**What was built**, by the points above
+
+1. *Counts apart.* A state counts the templates that draw it (`templates`) and the portals of drawn roots that lead to it (`portalUses`). Only
+   the first brings its base in; it then stays until nothing uses the mesh (`keepsBase`). `PublishUses` tells the streamer when either changes. The meshlet count is kept with the row and goes with it.
+2. *Rows.* `CLodGeometryStore::ReleaseStaticTemplates` frees the template rows one by one, so a batch need not go as one.
+3. *Forgetting.* `ForgetMesh` gives up the host's claim. `UnregisterUnused` then drops the state when nothing else has it: no template, no portal
+   in use, no root that opens it (`openingRoots`), no `PortalPart` that names it (`namedParts`). Its root link goes too, and with it the parts that only
+   this root named. A release costs what the mesh holds.
+4. *Numbers.* A part number goes through the streamer: `PartForgotten`, eviction, the wait for reads, then the queue in which the streamer's
+   pages already wait for their frames, then `SetCLodPartGone`. Free numbers are used oldest first.
+5. *The host's row.* `MeshManager::ReleaseStaticMeshTemplates` forgets each mesh whose last template went and gives its row back. `AddMesh` applies
+   the kept hierarchy again, so the same `Mesh` can be added anew.
+6. *The base before the draw.* `IsTemplateReady` is the third answer: the template is registered, and not ready. Only the option asks for it.
+   `docs/static_streaming.md` of SARP has the host's wait and its end after 5 s. The registration is not held back itself: the part must be active
+   for its base to load.
+
+**Who names a part, and why it is finished before the number is used again**
+
+| Names it | Finished because |
+|---|---|
+| Draws in frames under way | The host releases rows only after the frames (`SceneRetirementQueue`). A part behind a portal is reached only by drawing its root, which went the same way |
+| The root page references of a loaded root | The root counts in `openingRoots` until it is forgotten itself |
+| The word in `CLod::RootPages` | Written 0 first. The number waits until that upload has arrived and the frames submitted until then, and one more, have finished |
+| Page requests on their way back | Nothing waits for them. One that comes after the number is used again loads a page of the new part, or names no page at all |
+| Reads under way | The streamer keeps the part until none is left (`Leave`, `FinishLeaving`). The read holds its file itself |
+| Pages waiting to be used again | In the same queue, before the number |
+| `PageOwners` | Taken back when the page is unpublished, while the state is still there |
+| Events from the store to the streamer | They keep their order. None names the number between `PartForgotten` and `SetCLodPartGone` |
+| The streamer's stand-ins | Erased by `ForgetPart` |
+| Shadow map dependencies | The streaming system drops the part's buckets with `PartForgotten` |
+| Micromaps | Their key has the content's stamp and identity beside the number (`OmmKey`). A build that lags has another key than the new part's, or the same content |
+| CLAS and BLAS caches | They go by page address and its stamp, not by number |
+| `MeshMetadata` row | Read only by those above |
+
+A cluster page also names its owner, and the shaders compare it.
+
+**Tests.** `clod_parts_by_name life` and `lifemissing` run the real store and the real streamer against a model of the GPU, at random: roots that share parts through
+portals, registered, drawn, released and returned; frames in flight that read the root words and the pages; page requests that come late; reads in flight; missing parts;
+resets in between. Checked all along: every page a frame reaches belongs to the part it meant, a template that is ready shows no hole, and each template that waits
+is ready in the end. After the last release nothing is left: no page, row, number or record.
+
+Faults were planted one at a time, 200 cases a mode each. Noticed: a number given back at once; its root word not cleared; a stand-in kept; `openingRoots` not counted
+down; a part forgotten although a portal part names it; a base told of before its upload has arrived; an activation that stays the same; `openingRoots` ignored when forgetting (rare: 2 cases of 400).
+
+**The wait for frames** (added after this stage). Pages and numbers waited for ten ticks of the service, which can pass within one frame. They now wait for the frames
+(`CLodFrameProgress`; `docs/open-defects.md` of SARP says what was found). In the model, ticks and frames go at rates of their own: up to 16 ticks at once, frames that take long,
+none for a while. A frame holds the addresses it read until it is over. No such page may be given out again or lose its memory, and no number may go before the frames are over that
+were begun when its word was cleared. The old rule fails in the third case. Also noticed: no wait for a page, or for a number (only with missing parts: elsewhere its pages stand
+before it in the same queue); the frame that is being recorded not counted. Without faults 400 cases pass.
+
+Without faults no case failed: 600 with the step for the base, 800 before it. Under ASan 150 more ran clean (a Clang tree with `-fsanitize=address`, without annotations of the standard containers). A case ends with a fresh pool, but no case fills the pool (256 MiB is its smallest limit); full pools are
+tested on the streamer alone (`pclod_streaming`). `all` builds, the audits pass, and of the 681 tests without the label GPU all pass that this stage can reach. Those that do not:
+eight that `all` does not build, `MaterialsCompileTool`, `LensCoreTests` (this tree was checked out with CRLF, which changes the hash of the lens file), and four tests of material shaders that ran on the software device for too long.
+`Regression_clodrt_F3` failed there without this stage too; the main line had mended it already.
+
+**Review (2026-12-30), by reading and CPU tests.** Fixed, each with a test that failed before:
+
+- A mesh whose last template went while a portal in view still opened it lost its base, and the view had a hole if that portal has no stand-in. This also
+  came with the option off, through the last dynamic instance.
+- Page requests of a mesh were ignored for good when a load by name under its number had failed before (`CLodPageStreamer::IsUnloadable`). Older than this stage.
+- `FrameClock` missed a count of the graph host that came before the frame was noted, and frames that submitted nothing: they stayed unfinished until a later count.
+- Rows of material instances were freed by the old clock, which runs ahead of the frames (`BrModulePublicationService`). They follow `FrameClock` now.
+
+**Left**
+
+- A request for micromaps that comes back late looks its number up without a check of the stamp, so it can store micromaps of the new part under the old one's key. They are only
+  used if the old content gets that same number again. Read in the code, not seen.
+- A mesh whose template registration fails for good is not forgotten.
+- *One pool.* Kept pages still have the fourth buffer with slabs of 4 MiB and no limit (`PagePool::Role::Pinned`). Taking it out is small in the pool, and shaders do not
+  tell the two apart. What it needs first: a kept page can not be evicted, so it can hold a slab that wants to change class or to go (`MoveSlabTo`). The pool must
+  then move kept pages, or keep them together by some other means; a page whose part becomes kept or unkept must no longer be read again; and the limit of 2,304 MiB must
+  make room for bases. That is a change of the pool's policy with live measurements, not a removal, so it was not done here.
+- *Meshes with dynamic instances* stay registered when their last static template goes, until the process ends. The last dynamic instance does not forget the mesh.
+- `g_clodMeshSources` and `m_voxelRowsByPart` keep small entries for parts that never load.
+- *The caches of `AssetBridge`* keep materials, textures and override payloads for good. `SARP_LOG_ASSET_MEMORY=1` says what they hold; nobody has read its numbers yet.
+- Without a running streaming system no number comes back, because nobody answers `PartForgotten`.
+
+**Live checks**
+
+1. Option off: `GetBenchmarkSnapshot` counts and the picture equal the build before.
+2. Option on, `SARP_STATIC_STREAM_UNUSED_MESH_GRACE_MS=2000`: `scripts/clod_parts_flight.py` as in stage 8a. The log line "MeshManager: released" now ends with
+   "Forgot … meshes; … parts are registered, … named, … of … part numbers in use": the last three must be as large at home 2 as at home 1.
+   CLod's memory must not grow from home 1 to home 2 (it grew by 25 MiB). No warning "templates are drawn before their geometry is in".
+3. The same with a grace period of 0, and path traced.
+4. The same with `SARP_LOG_ASSET_MEMORY=1`: note the lines "Asset memory" at the end.
+5. Look for holes and foreign geometry at each return, in motion, not only at rest.
 
 ### Content
 
