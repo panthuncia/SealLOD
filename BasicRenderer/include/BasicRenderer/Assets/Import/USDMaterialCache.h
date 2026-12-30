@@ -68,8 +68,6 @@ bool SaveAssemblyMaterialManifest(
 	const std::vector<AssemblyMaterialEntry>& entries,
 	const std::vector<org::clod::CLodCacheLoader::SourceFile>& sourceFiles = {});
 
-void RemoveAssemblyMaterialManifest(const std::string& sourceIdentifier);
-
 std::optional<std::vector<AssemblyMaterialEntry>> LoadAssemblyMaterialManifest(
 	const std::string& sourceIdentifier);
 

@@ -67,7 +67,6 @@ struct ExtractOptions {
 	// A part of an assembly: its cache entry is named by what it is built from (the extracted geometry and the builder's settings), so that
 	// all scenes with the same part share one entry. The scene's path and the material are not in the name. Reads the geometry on a hit too.
 	bool nameByContent = false;
-	bool buildWholeAssetAssemblyCaches = false;
 	bool importSkinningAsRigidBindPose = false;
 	bool enableDoubleSidedNameHeuristic = true;
 	// Extract the faces that no materialBind subset of the mesh holds; they keep the mesh's own material. Goes with no subsets.
@@ -146,16 +145,6 @@ StageExtractionResult ExtractAllFromStage(
 	const std::string& sourceIdentifier = {},
 	std::uint32_t tessellationFactor = 1,
 	const ExtractOptions& options = {});
-
-// Build and persist the CLod assembly of the supplied submeshes, one material's, over a stage with
-// PointInstancers. The submeshes must retain their transient CLod artifacts. An import finds it through
-// the assembly material manifest, which stores its identity.
-std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
-	const pxr::UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	pxr::UsdTimeCode geomTimeCode,
-	const std::vector<const MeshPreprocessResult*>& preprocessedSubmeshes,
-	const std::string& identitySuffix);
 
 std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAssemblyIdentity(
 	const pxr::UsdStageRefPtr& stage,

@@ -1508,7 +1508,6 @@ static bool ProcessFile(const fs::path& path) {
             spdlog::info("  NIF/USD source geometry: triangles={} (scene instances included)", sourceTriangles);
             WriteUsdAssemblyReport(canonical, "NIF/USD source", stage);
             USDGeometryExtractor::ExtractOptions extractOptions{};
-            extractOptions.buildWholeAssetAssemblyCaches = true;
             extractOptions.importSkinningAsRigidBindPose = true;
             USDGeometryExtractor::StageExtractionResult result;
             {

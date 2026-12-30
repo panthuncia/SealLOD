@@ -20,8 +20,6 @@ struct MeshPreprocessResult {
 	MeshIngestBuilder ingest;
 	org::clod::CLodCacheLoader::MeshCacheIdentity cacheIdentity;
 	std::string sourcePrimPath;
-	std::string materialPath;
-	MaterialDescription cachedMaterial;
 	std::optional<org::clod::ClusterLODPrebuiltData> prebuiltData;
 	br::import::RenderablePrototypeGeometry prototypeGeometry;
 	bool forceDoubleSidedPreview = false;

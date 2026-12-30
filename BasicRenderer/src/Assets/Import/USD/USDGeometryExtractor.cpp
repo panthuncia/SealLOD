@@ -66,14 +66,6 @@ using namespace pxr;
 
 namespace {
 
-// BRNifly's metadata on the material and the shape (textures in the NIF's slots, shader and alpha properties), applied to the
-// stored row as the uncached load applies it (USDGeometryConversion); before OP11.4a (D187) the cached row was the preview surface's.
-void ApplyCachedBrniflyMetadata(MaterialDescription& desc, const UsdShadeMaterial& material, const UsdGeomMesh& mesh)
-{
-	if (material) USDLoader::ApplyBrniflyMaterialMetadata(desc, material.GetPrim());
-	if (mesh) USDLoader::ApplyBrniflyMaterialMetadata(desc, mesh.GetPrim());
-}
-
 constexpr size_t kMaxSkinInfluences = 8u;
 constexpr const char* kSkinningPayloadAbiSuffix = "#skinning_payloads=4";
 
@@ -2318,18 +2310,6 @@ org::clod::ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
 	return transform;
 }
 
-static GfMatrix4d GetAssemblyStageUpAxisCorrection(const UsdStageRefPtr& stage)
-{
-	const TfToken upAxis = UsdGeomGetStageUpAxis(stage);
-	if (upAxis == UsdGeomTokens->z) {
-		return GfMatrix4d(GfRotation(GfVec3d(1.0, 0.0, 0.0), -90.0), GfVec3d(0.0));
-	}
-	if (upAxis == UsdGeomTokens->x) {
-		return GfMatrix4d(GfRotation(GfVec3d(0.0, 1.0, 0.0), -90.0), GfVec3d(0.0));
-	}
-	return GfMatrix4d(1.0);
-}
-
 std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	const UsdStageRefPtr& stage,
 	UsdTimeCode geomTimeCode)
@@ -2602,235 +2582,17 @@ void AppendWholeAssetAssemblyBucketIdentity(
 	identity.sourceIdentifier += BuildWholeAssetAssemblyBucketIdentitySuffix(skinned, skinDomain, materialPath);
 }
 
-std::optional<MeshPreprocessResult> BuildInstancedAssemblyCache(
-	const UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	UsdTimeCode geomTimeCode,
-	const std::vector<const MeshPreprocessResult*>& preprocessedSubmeshes,
-	const std::string& identitySuffix)
-{
-	std::vector<UsdGeomPointInstancer> pointInstancers;
-
-	auto primRange = UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
-	for (auto primIt = primRange.begin(); primIt != primRange.end(); ++primIt) {
-		UsdGeomPointInstancer pointInstancer(*primIt);
-		if (!pointInstancer) {
-			continue;
-		}
-
-		pointInstancers.push_back(pointInstancer);
-	}
-
-	if (pointInstancers.empty()) {
-		return std::nullopt;
-	}
-
-	std::unordered_map<std::string, std::vector<size_t>> resultsBySourcePrim;
-	for (size_t resultIndex = 0; resultIndex < preprocessedSubmeshes.size(); ++resultIndex) {
-		const MeshPreprocessResult* submeshPtr = preprocessedSubmeshes[resultIndex];
-		if (!submeshPtr) {
-			continue;
-		}
-		const MeshPreprocessResult& submesh = *submeshPtr;
-		if (!submesh.HasPartEntry()) {
-			continue;
-		}
-		resultsBySourcePrim[submesh.sourcePrimPath].push_back(resultIndex);
-	}
-	if (resultsBySourcePrim.empty()) {
-		spdlog::warn("USD point-instancer assembly requested, but no part has a CLod cache entry.");
-		return std::nullopt;
-	}
-
-	std::vector<org::clod::ClusterLODExternalPart> parts;
-	std::unordered_map<size_t, uint32_t> partByResultIndex;
-	auto addPart = [&](size_t resultIndex) -> uint32_t {
-		const auto existing = partByResultIndex.find(resultIndex);
-		if (existing != partByResultIndex.end()) {
-			return existing->second;
-		}
-
-		const MeshPreprocessResult& submesh = *preprocessedSubmeshes[resultIndex];
-		const uint32_t partIndex = AddAssemblyPart(parts, *submesh.prebuiltData);
-		partByResultIndex.emplace(resultIndex, partIndex);
-		return partIndex;
-	};
-
-	std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
-	UsdGeomMesh firstRootMesh;
-	const double metersPerUnit = UsdGeomGetStageMetersPerUnit(stage);
-	const GfMatrix4d upAxisCorrection = GetAssemblyStageUpAxisCorrection(stage);
-	for (const AssemblyMeshInstance& meshInstance : EnumerateAssemblyMeshInstances(stage, geomTimeCode)) {
-		const auto found = resultsBySourcePrim.find(meshInstance.mesh.GetPrim().GetPath().GetString());
-		if (found == resultsBySourcePrim.end()) {
-			continue;
-		}
-		if (!firstRootMesh) {
-			firstRootMesh = meshInstance.mesh;
-		}
-		const org::clod::ClusterLODAssemblyTransform transform =
-			AssemblyTransformFromUsdMatrix(meshInstance.localToStage * upAxisCorrection, metersPerUnit);
-		for (size_t resultIndex : found->second) {
-			instances.push_back(org::clod::ClusterLODAssemblyInstanceSpec{
-				.partIndex = addPart(resultIndex),
-				.rootNode = 0u,
-				.transform = transform,
-				.flags = 0u,
-			});
-		}
-	}
-
-	if (parts.empty() || instances.empty()) {
-		spdlog::warn("USD point-instancer assembly requested, but no assembly parts or instances were produced.");
-		return std::nullopt;
-	}
-
-	try {
-		org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
-		settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
-		org::clod::ClusterLODPrebuildArtifacts assemblyArtifacts = org::clod::BuildClusterLODAssembly(parts, instances, settings);
-		org::clod::CLodCacheLoader::MeshCacheIdentity assemblyIdentity{};
-		if (firstRootMesh) {
-			assemblyIdentity = org::clod::CLodCacheLoader::BuildIdentity(firstRootMesh, stage, "CLodAssembly", geomTimeCode, sourceIdentifier);
-		}
-		else {
-			assemblyIdentity.sourceIdentifier = sourceIdentifier;
-			if (assemblyIdentity.sourceIdentifier.empty() && stage && stage->GetRootLayer()) {
-				assemblyIdentity.sourceIdentifier = stage->GetRootLayer()->GetIdentifier();
-			}
-			assemblyIdentity.subsetName = "CLodAssembly";
-		}
-		const UsdPrim defaultPrim = stage->GetDefaultPrim();
-		assemblyIdentity.primPath = defaultPrim ? defaultPrim.GetPath().GetString() + "/__CLodAssembly" : "/__CLodAssembly";
-		assemblyIdentity.sourceIdentifier += org::clod::CLodCacheLoader::StageRevisionSuffix(stage);
-		assemblyIdentity.sourceIdentifier += "#usd_point_instancer_clod_assembly=12#authored_up_axis_baked=1";
-		assemblyIdentity.sourceIdentifier += identitySuffix;
-		assemblyIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
-
-		org::clod::ClusterLODPrebuiltData savedPrebuiltData;
-		if (org::clod::CLodCacheLoader::SavePrebuiltLocked(
-			assemblyIdentity,
-			assemblyArtifacts.prebuiltData,
-			assemblyArtifacts.cacheBuildData.AsPayload(),
-			&savedPrebuiltData)) {
-			auto diskBackedPrebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(assemblyIdentity);
-			if (diskBackedPrebuilt.has_value()) {
-				savedPrebuiltData = std::move(*diskBackedPrebuilt);
-			}
-
-			MeshIngestBuilder dummyIngest(0u, 0u, 0u, org::clod::GetDefaultBuilderSettings());
-			MeshPreprocessResult assemblyResult(
-				std::move(dummyIngest),
-				std::move(assemblyIdentity),
-				std::make_optional(std::move(savedPrebuiltData)));
-			assemblyResult.sourcePrimPath = assemblyResult.cacheIdentity.primPath;
-			return assemblyResult;
-		}
-		else {
-			spdlog::warn("  USD CLod assembly cache save failed.");
-		}
-	}
-	catch (const std::exception& e) {
-		spdlog::warn("  USD CLod assembly cache build failed: {}", e.what());
-	}
-	return std::nullopt;
-}
-
-void AppendWholeAssetAssemblyCaches(
-	const UsdStageRefPtr& stage,
-	const std::string& sourceIdentifier,
-	UsdTimeCode geomTimeCode,
-	StageExtractionResult& result)
-{
-	ZoneScopedN("USDGeometryExtractor::AppendWholeAssetAssemblyCaches");
-	std::map<std::string, std::vector<const MeshPreprocessResult*>> materialBuckets;
-	std::map<std::string, MaterialDescription> materials;
-	const std::size_t sourceSubmeshCount = result.submeshes.size();
-	for (std::size_t index = 0; index < sourceSubmeshCount; ++index) {
-		const MeshPreprocessResult& submesh = result.submeshes[index];
-		if (!submesh.HasPartEntry()) continue;
-		materialBuckets[submesh.materialPath].push_back(&submesh);
-		materials.try_emplace(submesh.materialPath, submesh.cachedMaterial);
-	}
-
-	std::vector<USDMaterialCache::AssemblyMaterialEntry> manifest;
-	std::vector<MeshPreprocessResult> completedAssemblies;
-	completedAssemblies.reserve(materialBuckets.size());
-	for (const auto& [materialPath, submeshes] : materialBuckets) {
-		const std::string suffix = BuildWholeAssetAssemblyBucketIdentitySuffix(false, 0u, materialPath);
-		auto assembly = BuildInstancedAssemblyCache(stage, sourceIdentifier, geomTimeCode, submeshes, suffix);
-		if (!assembly) {
-			spdlog::warn("USD material assembly cache build failed for material '{}'.", materialPath);
-			continue;
-		}
-		// A network or document material's source (OP9.6, manifest version 13), read again from the stage.
-		std::optional<MaterialGraphSource> source;
-		if (!materialPath.empty()) {
-			source = USDMaterialCache::ExtractMaterialGraphSource(UsdShadeMaterial(stage->GetPrimAtPath(SdfPath(materialPath))));
-			// Rendered from its description: the importer stores none either.
-			if (source && GraphSourceRendersFromRow(*source, materials.at(materialPath))) source.reset();
-		}
-		// A converted NIF's shape (BRNifly's metadata, OP11.4a, D187): a Skyrim source, its shader part the first shape's, before the
-		// preview surface, as the uncached load makes it (USDGeometryConversion). The cached load makes it from the stored row and
-		// shader part.
-		if (!submeshes.empty()) {
-			if (const UsdPrim meshPrim = stage->GetPrimAtPath(SdfPath(submeshes.front()->sourcePrimPath))) {
-				if (auto shader = USDLoader::ReadBrniflySkyrimShader(meshPrim)) {
-					MaterialGraphSource skyrimSource;
-					skyrimSource.kind = MaterialGraphSourceKind::Skyrim;
-					skyrimSource.skyrim.shader = std::move(*shader);
-					if (auto pbr = USDLoader::ReadBrniflyCommunityShadersPbr(meshPrim)) skyrimSource.skyrim.pbr = std::move(*pbr); // OP11.5b
-					source = std::move(skyrimSource);
-				}
-			}
-		}
-		manifest.push_back(USDMaterialCache::AssemblyMaterialEntry{
-			.identity = assembly->cacheIdentity,
-			.material = materials.at(materialPath),
-			.source = std::move(source),
-		});
-		completedAssemblies.push_back(std::move(*assembly));
-	}
-	// materialBuckets contains pointers into result.submeshes. Appending while
-	// building buckets can reallocate that vector and invalidate every pointer
-	// still needed by subsequent assembly builds.
-	result.submeshes.reserve(result.submeshes.size() + completedAssemblies.size());
-	for (MeshPreprocessResult& assembly : completedAssemblies) {
-		result.submeshes.push_back(std::move(assembly));
-		result.cachesBuilt++;
-	}
-	if (manifest.size() != materialBuckets.size()) {
-		USDMaterialCache::RemoveAssemblyMaterialManifest(sourceIdentifier);
-		spdlog::warn(
-			"USD assembly material manifest not published for '{}': completed {} of {} buckets.",
-			sourceIdentifier,
-			manifest.size(),
-			materialBuckets.size());
-	}
-	else if (manifest.empty() || !USDMaterialCache::SaveAssemblyMaterialManifest(sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage))) {
-		spdlog::warn("USD assembly material manifest save failed for '{}'.", sourceIdentifier);
-	}
-	else {
-		spdlog::info("USD assembly material manifest saved: source='{}' buckets={}", sourceIdentifier, manifest.size());
-	}
-}
-
 StageExtractionResult ExtractAllFromStage(
 	const UsdStageRefPtr& stage,
 	const std::string& sourceIdentifier,
 	std::uint32_t tessellationFactor,
-	const ExtractOptions& stageOptions) {
+	const ExtractOptions& options) {
 	StageExtractionResult result;
 
 	if (!stage) {
 		spdlog::error("  USD stage extraction received a null stage.");
 		return result;
 	}
-	// Without point instancers the stage gets no assembly: its meshes are looked up by their own paths.
-	ExtractOptions options = stageOptions;
-	const UsdPrimRange allPrims(stage->GetPseudoRoot(), UsdTraverseInstanceProxies());
-	options.nameByContent = options.buildWholeAssetAssemblyCaches &&
-		std::ranges::any_of(allPrims.begin(), allPrims.end(), [](const UsdPrim& prim) { return prim.IsA<UsdGeomPointInstancer>(); });
 	spdlog::info("  USD stage ready for extraction. sourceIdentifier='{}'", sourceIdentifier);
 
 	double metersPerUnit = UsdGeomGetStageMetersPerUnit(stage);
@@ -2942,10 +2704,6 @@ StageExtractionResult ExtractAllFromStage(
 				requiredUvSetNamesFor(material), workItem.skinQ, workItem.skelJointOrderRaw, workItem.skelJointOrderMapped,
 				workItem.doubleSided || ShouldForceDoubleSidedByName(material, subset, partOptions),
 				sourceIdentifier, tessellationFactor, partOptions);
-			submesh.materialPath = material ? material.GetPrim().GetPath().GetString() : std::string{};
-			submesh.cachedMaterial = USDMaterialCache::ExtractMaterialDescription(material);
-			ApplyCachedBrniflyMetadata(submesh.cachedMaterial, material, workItem.mesh);
-			submesh.cachedMaterial.forceDoubleSided = submesh.forceDoubleSidedPreview;
 			std::lock_guard lock(resultMutex);
 			result.submeshes.push_back(std::move(submesh));
 		};
@@ -2973,10 +2731,6 @@ StageExtractionResult ExtractAllFromStage(
 		[](const MeshPreprocessResult& submesh) {
 			return submesh.clodCacheBuilt;
 		}));
-	if (options.buildWholeAssetAssemblyCaches) {
-		AppendWholeAssetAssemblyCaches(stage, sourceIdentifier, geomTimeCode, result);
-	}
-
 	return result;
 }
 
