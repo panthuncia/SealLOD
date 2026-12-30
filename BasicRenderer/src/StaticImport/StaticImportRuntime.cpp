@@ -952,6 +952,9 @@ namespace br::staticimport
 			}
 			if (context.stopRequested && context.stopRequested())
 				return br::render::ArtifactBuildResult::Cancelled();
+			// Without a pending group the version was released: loading for it would bring back what is let go of.
+			const auto released = [&] { return _staticImportSettings.letGoOfUnusedRoots && input->hold->IsClosed(); };
+			if (released()) return br::render::ArtifactBuildResult::Cancelled();
 
 			const auto templateRefs = std::atomic_load_explicit(
 				std::addressof(_importState.staticTemplateGraphSnapshot), std::memory_order_acquire);
@@ -960,6 +963,7 @@ namespace br::staticimport
 			job.inputs.push_back({ .groupID = input->gateID, .record = input->representative, .assetRoot = input->assetRoot });
 			job.templateRefs = templateRefs;
 			auto prepared = PrepareStaticImportGroupJob(std::move(job));
+			if (released()) return br::render::ArtifactBuildResult::Cancelled();
 			if (!prepared.blockedGroups.empty()) {
 				// A shader dependency blocks after every template was found; the binding is kept by the next build.
 				if (auto& found = prepared.blockedGroups.front().foundRoots) input->hold->Keep(std::move(found));
@@ -1333,6 +1337,7 @@ namespace br::staticimport
 					return br::render::ArtifactBuildResult::Failure(
 						"conflicting static template source fingerprint");
 				}
+				if (context.revision < completion.revision) return br::render::ArtifactBuildResult::Cancelled();
 				completion.sourceFingerprint = input->sourceFingerprint;
 				if (completion.status == StaticTemplateExternalCompletion::Status::Ready) {
 					auto published = std::make_shared<PublishedStaticTemplateArtifact>();
@@ -2048,26 +2053,6 @@ namespace br::staticimport
 			return true;
 		}
 
-		bool ProcessStaticImportRemovalCleanupForWorker()
-		{
-			std::vector<br::render::StaticObjectRemovalPayload> removalPayloads;
-			{
-				std::lock_guard lock(_importState.staticImportServiceMutex);
-				if (_importState.staticImportRemovalPayloadCleanupBacklog.empty()) {
-					return false;
-				}
-				removalPayloads.swap(_importState.staticImportRemovalPayloadCleanupBacklog);
-			}
-
-			{
-				BT_ZONE_SCOPE("SARP::LiveSceneBridge::StaticImportServiceWorker::RemovalCleanup");
-				BT_ZONE_VALUE(static_cast<int64_t>(removalPayloads.size()));
-				BT_PLOT("SARP.StaticDirect.RemovalPayloadCleanup", static_cast<int64_t>(removalPayloads.size()));
-				removalPayloads.clear();
-			}
-			return true;
-		}
-
 		bool TryAdmitStaticImportPublicationCut(StaticImportPublicationResult& result)
 		{
 			if (!_shared.hasSceneIngestionServices || !_shared.sceneIngestionServices.objects) return false;
@@ -2625,8 +2610,6 @@ namespace br::staticimport
 				return ProcessStaticRetirementCommitForWorker();
 			case StaticImportWorkSource::MaterializedDecisionCleanup:
 				return ProcessStaticImportMaterializedDecisionCleanupForWorker();
-			case StaticImportWorkSource::RemovalCleanup:
-				return ProcessStaticImportRemovalCleanupForWorker();
 			case StaticImportWorkSource::GroupArtifactRelease:
 				return ProcessStaticImportGroupArtifactReleaseForWorker();
 			case StaticImportWorkSource::GroupAssembly:

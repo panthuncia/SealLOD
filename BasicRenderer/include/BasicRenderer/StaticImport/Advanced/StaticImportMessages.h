@@ -634,6 +634,8 @@ namespace br::staticimport
 		br::render::StaticMeshTemplateRef ref;
 		std::string error;
 		bool requestQueued{ false };
+		// The request this belongs to; a build of an earlier one leaves it alone.
+		std::uint64_t revision{ 0 };
 	};
 
 	struct StaticImportServiceStats

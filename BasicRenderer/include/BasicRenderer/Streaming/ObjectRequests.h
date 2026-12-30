@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "BasicRenderer/Scene/Components.h"
 #include "BasicRenderer/Scene/RendererComponents.h"
 #include <BasicRenderer/Pipeline/DrawWorkload.h>
+#include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include <BasicRenderer/Streaming/RootHandle.h>
 
@@ -31,6 +33,14 @@ struct ObjectBuildInfo {
 	const Components::InstanceTransforms* instanceTransforms = nullptr;
 };
 
+// What a template's registration took from the material tables, to be given back as it was taken: a material's raster flags may
+// change while the template lives.
+struct StaticTemplateMaterialUse {
+	std::vector<MaterialRasterFlags> rasterBuckets;
+	// Of a palette (StaticMeshTemplateRequest::paletteDisplacementRow).
+	std::optional<std::uint32_t> paletteDisplacementRow;
+};
+
 struct StaticMeshTemplateRef {
 	std::uint32_t meshTemplateIndex = 0;
 	std::uint64_t meshIdentity = 0;
@@ -42,8 +52,7 @@ struct StaticMeshTemplateRef {
 	float skinnedBoundsScale = 1.0f;
 	// Who draws the template uses this root (RootHandle.h).
 	std::shared_ptr<RootRecord> root;
-	// The displacement row of the template's palette (StaticMeshTemplateRequest::paletteDisplacementRow).
-	std::uint32_t paletteDisplacementRow = 0;
+	std::shared_ptr<const StaticTemplateMaterialUse> materialUse;
 };
 
 struct StaticGroupBuildInfo {

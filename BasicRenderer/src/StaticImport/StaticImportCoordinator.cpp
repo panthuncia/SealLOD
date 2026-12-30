@@ -107,9 +107,17 @@ namespace br::staticimport
 			}
 			blocks.blockedKeys.erase(blockedIt);
 		}
+		blocks.holds.erase(hostKey);
 	}
 
-	StaticHostKeyBlockResult StaticImportCoordinator::BlockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey, std::vector<StaticImportDependencyRequest> dependencies)
+	void StaticImportCoordinator::HoldResolvedTemplate(const StaticImportDependencyRequest& dependency, StaticVariantHold* hold) const
+	{
+		if (!hold || dependency.key.kind != StaticImportDependencyKind::Template) return;
+		const auto* ref = LiveTemplate(DirectStaticTemplateKeyFromDependency(dependency.key));
+		if (ref && ref->root) hold->Add(br::render::RootHandle::Acquire(ref->root));
+	}
+
+	StaticHostKeyBlockResult StaticImportCoordinator::BlockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey, std::vector<StaticImportDependencyRequest> dependencies, std::shared_ptr<StaticVariantHold> hold)
 	{
 		const auto index = ExtensionIndex(owner);
 		if (index >= _state.hostKeyBlocks.size()) {
@@ -121,6 +129,7 @@ namespace br::staticimport
 		remaining.reserve(dependencies.size());
 		for (auto& dependency : dependencies) {
 			if (IsDependencyResolved(dependency)) {
+				HoldResolvedTemplate(dependency, hold.get());
 				continue;
 			}
 			if (IsDependencyFailed(dependency)) {
@@ -139,6 +148,7 @@ namespace br::staticimport
 			return StaticHostKeyBlockResult::Ready;
 		}
 		_state.hostKeyBlocks[index].blockedKeys.insert_or_assign(hostKey, std::move(remaining));
+		if (hold) _state.hostKeyBlocks[index].holds.insert_or_assign(hostKey, std::move(hold));
 		return StaticHostKeyBlockResult::Blocked;
 	}
 
@@ -435,6 +445,16 @@ namespace br::staticimport
 		record.countedVariant = gateID;
 	}
 
+	void StaticImportCoordinator::NotePacketOfVariant(std::uint64_t gateID, std::uint64_t packetID)
+	{
+		auto& packets = _state.variantStates.at(gateID).packets;
+		if (!packets.empty() && packets.back() == packetID) return;
+		// The list only needs the packets that still run: it is trimmed each time it has doubled.
+		if (packets.size() == packets.capacity())
+			std::erase_if(packets, [&](const auto known) { return !_state.packetArtifactVersions.contains(known); });
+		packets.push_back(packetID);
+	}
+
 	void StaticImportCoordinator::UncountPendingGroup(StaticGroupLifecycleRecord& record)
 	{
 		const auto found = _state.variantStates.find(std::exchange(record.countedVariant, 0));
@@ -442,10 +462,15 @@ namespace br::staticimport
 		auto& variant = found->second;
 		if (_settings->letGoOfUnusedRoots && _state.variantArtifactVersions.erase(variant.address) != 0) {
 			// Its result names templates that nothing holds from here on. The next group of the variant has it built again.
+			// A packet that requires this version and has other groups would fail with it.
+			for (const auto packetID : variant.packets) {
+				if (_state.packetArtifactVersions.contains(packetID)) _state.packetsOfReleasedVariants.push_back(packetID);
+			}
 			ClearGroupBlockers(found->first);
 			++_state.artifactRequestRevision;
 			_shared->sceneIngestionServices.execution.stateRequests->ReleaseBatch({ std::addressof(variant.address), 1u });
 		}
+		variant.packets.clear();
 		variant.hold->Close();
 		variant.hold.reset();
 		variant.pendingUse.Release();
@@ -486,7 +511,7 @@ namespace br::staticimport
 		spdlog::info("Static import: {} templates and {} assets were unused for {} ms{}", templates, assets, _settings->unusedRootGraceMs,
 			_settings->letGoOfUnusedRoots ? "; they are let go" : "");
 		if (!_settings->letGoOfUnusedRoots) return false;
-		if (!_bus->staticTemplateReleases.Empty()) _shared->staticImportWorkScheduler.Signal(StaticImportWorkSource::TemplatePublication);
+
 		if (!_bus->staticReleasedAssets.Empty()) _shared->staticImportWorkScheduler.Signal(StaticImportWorkSource::GroupArtifactRelease);
 		// A copy costs as much as all templates, so it waits for a published template, or for a share of them to be gone.
 		constexpr std::size_t kCopyShare = 16;
@@ -497,13 +522,18 @@ namespace br::staticimport
 
 	void StaticImportCoordinator::LetGoOfTemplate(const std::shared_ptr<br::render::RootRecord>& root)
 	{
-		const auto known = _state.templateKeysByRoot.find(root.get());
-		if (known == _state.templateKeysByRoot.end()) return;
-		const auto key = known->second;
-		_state.templateKeysByRoot.erase(known);
-		const auto ref = _state.templateRefs->find(key);
-		if (ref == _state.templateRefs->end() || ref->second->root != root) return;
-		(void)_bus->staticTemplateReleases.TryPush(StaticTemplateRef(ref->second));
+		const auto known = _state.templatesByRoot.find(root.get());
+		if (known == _state.templatesByRoot.end()) return;
+		const auto [key, ref] = std::move(known->second);
+		_state.templatesByRoot.erase(known);
+		// The groups that drew it have left the draw set's authoring state, but frames may still draw them. Nothing of the
+		// template is given back before those are done; the grace period says nothing about them.
+		_shared->sceneIngestionServices.meshes->RetireAfterFrames(
+			[ref, releases = std::weak_ptr(_bus->staticTemplateReleases)] {
+				if (const auto queue = releases.lock()) (void)queue->TryPush(StaticTemplateRef(ref));
+			});
+		// The key may name a later registration already.
+		if (const auto listed = _state.templateRefs->find(key); listed == _state.templateRefs->end() || listed->second->root != root) return;
 		_state.goneTemplateKeys.push_back(key);
 		_state.templateArtifactAwaiters.erase(key);
 		_state.templateArtifactVersions.erase(key);
@@ -529,7 +559,7 @@ namespace br::staticimport
 		for (auto& asset : released) (void)_bus->staticReleasedAssets.TryPush(std::move(asset));
 		if (!done) {
 			variant.assetRoot = std::make_shared<br::render::RootRecord>(found->first, _importState->returnedAssetRoots);
-			_unusedAssets.Note(variant.assetRoot, std::chrono::steady_clock::now());
+			_unusedAssets.NoteRefused(variant.assetRoot, std::chrono::steady_clock::now());
 			return false;
 		}
 		{
@@ -777,6 +807,7 @@ namespace br::staticimport
 					continue;
 				}
 				blocks.blockedKeys.erase(blockedIt);
+				blocks.holds.erase(hostKey); // The extension has it too, for the next job.
 				unblocked.push_back(hostKey);
 			}
 			_extensions[index]->OnHostKeysUnblocked(unblocked);
@@ -1252,7 +1283,7 @@ namespace br::staticimport
 			wakeStats.delayedArmed ? int64_t{ 1 } : int64_t{ 0 });
 		static constexpr std::array<std::string_view, StaticImportWorkScheduler::SourceCount> sourceNames{
 			"Publication", "TemplatePublication", "RetirementApply", "RetirementCommit",
-			"MaterializedDecisionCleanup", "RemovalCleanup",
+			"MaterializedDecisionCleanup",
 			"GroupArtifactRelease", "GroupAssembly", "TransactionMaterialize",
 			"AssetPublish", "MaterialVariant", "ShaderVariant", "HostDependency",
 			"HostPrepare", "RecipeCompile", "SpeculativeAssetPublish"
@@ -1314,8 +1345,16 @@ namespace br::staticimport
 						.numericKey2 = key.materialID,
 						.numericKey3 = key.rasterFlags
 					};
-					if (ref->root && _state.templateKeysByRoot.try_emplace(ref->root.get(), key).second) {
+					if (ref->root && _state.templatesByRoot.try_emplace(ref->root.get(), key, ref).second) {
 						_unusedTemplates.Note(ref->root, std::chrono::steady_clock::now());
+						for (auto& blocks : _state.hostKeyBlocks) {
+							const auto waiters = blocks.dependencyWaiters.find(dependency);
+							if (waiters == blocks.dependencyWaiters.end()) continue;
+							for (const auto hostKey : waiters->second) {
+								if (const auto hold = blocks.holds.find(hostKey); hold != blocks.holds.end())
+									hold->second->Add(br::render::RootHandle::Acquire(ref->root));
+							}
+						}
 						if (const auto waiters = _state.graphDependencyWaiters.find(dependency); waiters != _state.graphDependencyWaiters.end()) {
 							for (const auto waiter : waiters->second) {
 								const auto variant = _state.variantStates.find(waiter);
@@ -2389,6 +2428,7 @@ namespace br::staticimport
 		{
 			std::lock_guard lock(_importState->staticTemplateGraphMutex);
 			_importState->staticTemplateGraphSources.insert_or_assign(key, request);
+			_importState->staticTemplateGraphCompletions[key].revision = _state.artifactRequestRevision;
 		}
 		auto input = std::make_shared<StaticTemplateArtifactBuildInput>();
 		input->key = key;
@@ -2564,8 +2604,50 @@ namespace br::staticimport
 		return true;
 	}
 
+	void StaticImportCoordinator::ReschedulePacket(std::uint64_t packetID, const std::vector<std::uint64_t>& members)
+	{
+		if (auto* requests = _shared->hasSceneIngestionServices
+			? _shared->sceneIngestionServices.execution.stateRequests : nullptr)
+			requests->Cancel({ br::render::ArtifactKind::StaticGroup, packetID, 0 });
+		_state.packetArtifactVersions.erase(packetID);
+		_state.packetLiveMemberCounts.erase(packetID);
+		if (const auto credits = _state.packetPreparationCredits.find(packetID);
+			credits != _state.packetPreparationCredits.end()) {
+			_state.activePreparationCredits -= (std::min)(_state.activePreparationCredits, credits->second);
+			_state.packetPreparationCredits.erase(credits);
+		}
+		for (const auto groupID : members) {
+			_state.groupPacketIDs.erase(groupID);
+			_state.workerInFlightGroups.erase(groupID);
+			_state.producerActiveGroups.erase(groupID);
+			if (const auto token = _state.groupIntentTokens.find(groupID);
+				token != _state.groupIntentTokens.end()) {
+				token->second->valid.store(false, std::memory_order_release);
+				_state.groupIntentTokens.erase(token);
+			}
+			(void)QueueGroupIfRunnable(groupID);
+		}
+	}
+
+	bool StaticImportCoordinator::ReschedulePacketsOfReleasedVariants()
+	{
+		if (_state.packetsOfReleasedVariants.empty()) return false;
+		std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> packets;
+		for (const auto packetID : std::exchange(_state.packetsOfReleasedVariants, {})) {
+			if (_state.packetArtifactVersions.contains(packetID)) packets.try_emplace(packetID);
+		}
+		if (packets.empty()) return false;
+		for (const auto& [groupID, packetID] : _state.groupPacketIDs) {
+			if (const auto packet = packets.find(packetID); packet != packets.end()) packet->second.push_back(groupID);
+		}
+		for (const auto& [packetID, members] : packets) ReschedulePacket(packetID, members);
+		return true;
+	}
+
 	bool StaticImportCoordinator::DrainGroupResults()
 	{
+		// Before the results are read: a packet whose variant was released ends as failed, and takes its groups with it.
+		const bool rescheduled = ReschedulePacketsOfReleasedVariants();
 		std::vector<br::render::ArtifactSnapshot> readySnapshots;
 		std::vector<std::uint64_t> terminalPacketIDs;
 		std::vector<br::render::ArtifactAddress> terminalVariantAddresses;
@@ -2628,27 +2710,7 @@ namespace br::staticimport
 					if (memberPacketID == packetID) survivors.push_back(groupID);
 				spdlog::warn("SARP mixed static packet fallback: packet={} terminal_variant_groups_in_batch={} surviving_groups={} action=reschedule",
 					packetID, failedGroups.size(), survivors.size());
-				if (auto* requests = _shared->hasSceneIngestionServices
-					? _shared->sceneIngestionServices.execution.stateRequests : nullptr)
-					requests->Cancel({ br::render::ArtifactKind::StaticGroup, packetID, 0 });
-				_state.packetArtifactVersions.erase(packetID);
-				_state.packetLiveMemberCounts.erase(packetID);
-				if (const auto credits = _state.packetPreparationCredits.find(packetID);
-					credits != _state.packetPreparationCredits.end()) {
-					_state.activePreparationCredits -= (std::min)(_state.activePreparationCredits, credits->second);
-					_state.packetPreparationCredits.erase(credits);
-				}
-				for (const auto groupID : survivors) {
-					_state.groupPacketIDs.erase(groupID);
-					_state.workerInFlightGroups.erase(groupID);
-					_state.producerActiveGroups.erase(groupID);
-					if (const auto token = _state.groupIntentTokens.find(groupID);
-						token != _state.groupIntentTokens.end()) {
-						token->second->valid.store(false, std::memory_order_release);
-						_state.groupIntentTokens.erase(token);
-					}
-					(void)QueueGroupIfRunnable(groupID);
-				}
+				ReschedulePacket(packetID, survivors);
 			}
 			if (_importState->benchmarkDiagnosticsEnabled) {
 				spdlog::info(
@@ -2677,7 +2739,7 @@ namespace br::staticimport
 			BT_PLOT("SARP.StaticImportCoordinator.GraphDependencyFailedGroups",
 				static_cast<int64_t>(failedGroups.size()));
 		}
-		if (readySnapshots.empty()) return !terminalPacketIDs.empty() || !terminalVariantAddresses.empty();
+		if (readySnapshots.empty()) return rescheduled || !terminalPacketIDs.empty() || !terminalVariantAddresses.empty();
 
 		// Admission validates each logical member independently. A packet may contain
 		// unrelated models and material variants, so blocked or stale members cannot
@@ -2721,6 +2783,9 @@ namespace br::staticimport
 			BT_ZONE_SCOPE("SARP::LiveSceneBridge::StaticImportCoordinator::AdmitPreparedPackets::ReleasePacketMembers");
 			for (const auto& token : artifact->intentTokens) {
 				if (!token) continue;
+				// A group that was rescheduled may be in another packet by now.
+				if (const auto packet = _state.groupPacketIDs.find(token->groupID);
+					packet != _state.groupPacketIDs.end() && packet->second != artifact->packetID) continue;
 				_state.producerActiveGroups.erase(token->groupID);
 				_state.workerInFlightGroups.erase(token->groupID);
 				_state.groupPacketIDs.erase(token->groupID);
@@ -3282,6 +3347,7 @@ namespace br::staticimport
 			for (std::size_t member = 0; member < submission.groupIDs.size(); ++member) {
 				const auto groupID = submission.groupIDs[member];
 				_state.groupPacketIDs.insert_or_assign(groupID, submission.packetID);
+				if (_settings->letGoOfUnusedRoots) NotePacketOfVariant(_state.pendingGroups.at(groupID)->countedVariant, submission.packetID);
 				_state.groupCheckpoints.erase(groupID);
 				_state.workerInFlightGroups.insert(groupID);
 				_state.producerActiveGroups.insert(groupID);
@@ -3362,6 +3428,18 @@ namespace br::staticimport
 				if (_importState->staticGroupSuspensionNotifier) _importState->staticGroupSuspensionNotifier(request.identity);
 				continue;
 			}
+			StaticVariantHold* hold = nullptr;
+			if (request.externalGraphGate && _settings->letGoOfUnusedRoots) {
+				// A build of a version that was released must not take the place of the version that is wanted now.
+				const auto variant = _state.variantStates.find(request.groupID);
+				const auto current = variant == _state.variantStates.end()
+					? _state.variantArtifactVersions.end() : _state.variantArtifactVersions.find(variant->second.address);
+				if (current == _state.variantArtifactVersions.end() || current->second.version.revision != request.revision) {
+					if (_importState->staticGroupSuspensionNotifier) _importState->staticGroupSuspensionNotifier(request.identity);
+					continue;
+				}
+				hold = variant->second.hold.get();
+			}
 			ClearGroupBlockers(request.groupID);
 			StaticGroupSuspensionState suspension{
 				.revision = request.revision,
@@ -3369,7 +3447,10 @@ namespace br::staticimport
 			};
 			bool failed = false;
 			for (auto& dependency : request.dependencies) {
-				if (IsDependencyResolved(dependency)) continue;
+				if (IsDependencyResolved(dependency)) {
+					HoldResolvedTemplate(dependency, hold);
+					continue;
+				}
 				if (IsDependencyFailed(dependency)) {
 					failed = true;
 					continue;
@@ -3395,6 +3476,7 @@ namespace br::staticimport
 
 	bool StaticImportCoordinator::HasReadyWork() const
 	{
+		if (!_state.packetsOfReleasedVariants.empty()) return true;
 		// Exclude coordinator-owned admission backlogs. Those can remain
 		// non-empty while bounded worker queues are saturated; treating them as
 		// an immediate wake source spins the serialized control domain until a

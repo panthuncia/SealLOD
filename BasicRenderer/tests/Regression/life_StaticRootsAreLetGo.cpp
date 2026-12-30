@@ -5,22 +5,30 @@
 // when it is not there, hold it while they are published, share it through a cached binding, and drop it later. One owner thread
 // makes the templates, publishes the snapshots and lets go of what stayed unused. The model beside it is a plain count of users
 // per root, taken after the handle and given back before it.
+//
+// Each template names a row, and rows are used again. One thread renders: it publishes the draw set now and then, its frames name
+// the rows of the set that was published when they began, and they end a few frames later. A row goes back through the
+// renderer's own queue (SceneRetirementQueue); a frame that finds another template in a row it names is a failure. The grace
+// period has no part in that, so the cells run without one too.
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <BasicRenderer/StaticImport/Advanced/StaticRootUses.h>
 #include <BasicRenderer/Streaming/RootHandle.h>
 
+#include "Scene/Ingestion/SceneRetirementQueue.h"
 #include "StaticImport/UnusedRoots.h"
 
 using namespace br::render;
@@ -37,17 +45,117 @@ void Check(bool holds, const char* what) {
 	std::fflush(stdout);
 }
 
+// Rows that templates take and give back. The last one given back is taken first.
+class Rows {
+public:
+	std::uint32_t Take(std::uint64_t serial) {
+		std::scoped_lock lock(m_mutex);
+		if (m_free.empty()) {
+			m_free.push_back(static_cast<std::uint32_t>(m_holders.size()));
+			m_holders.push_back(0u);
+		} else {
+			++m_reused;
+		}
+		const auto row = m_free.back();
+		m_free.pop_back();
+		m_holders[row] = serial;
+		return row;
+	}
+	void Give(std::uint32_t row) {
+		std::scoped_lock lock(m_mutex);
+		Check(m_holders[row] != 0u, "a row is given back once");
+		m_holders[row] = 0u;
+		m_free.push_back(row);
+	}
+	bool Holds(std::uint32_t row, std::uint64_t serial) const {
+		std::scoped_lock lock(m_mutex);
+		return m_holders[row] == serial;
+	}
+	std::size_t Taken() const { return m_holders.size() - m_free.size(); }
+	std::uint64_t Reused() const { return m_reused; }
+
+private:
+	mutable std::mutex m_mutex;
+	std::vector<std::uint64_t> m_holders;
+	std::vector<std::uint32_t> m_free;
+	std::uint64_t m_reused = 0;
+};
+
 // One made template: what a root names.
 struct Template {
 	std::shared_ptr<RootRecord> root;
+	std::uint64_t serial = 0;
+	std::uint32_t row = 0;
 	std::atomic<int> users{ 0 };
 	std::atomic<bool> gone{ false };
 };
 using Snapshot = std::unordered_map<std::uint32_t, std::shared_ptr<Template>>;
 
+// The draw set and the frames that draw it.
+class Renderer {
+public:
+	explicit Renderer(const Rows& rows) : m_rows(rows) {}
+
+	// Any thread: the authoring state.
+	void Add(const Template& used) {
+		std::scoped_lock lock(m_mutex);
+		++m_drawn[&used];
+		++m_written;
+	}
+	void Remove(const Template& used) {
+		std::scoped_lock lock(m_mutex);
+		const auto found = m_drawn.find(&used);
+		if (--found->second == 0) m_drawn.erase(found);
+		++m_written;
+	}
+
+	// The render thread.
+	void Frame(bool publish) {
+		if (publish) {
+			std::scoped_lock lock(m_mutex);
+			auto next = std::make_shared<DrawSet>();
+			for (const auto& [used, count] : m_drawn) next->push_back({ used->row, used->serial });
+			m_published = std::move(next);
+			m_publishedSequence = m_written;
+		}
+		const auto written = [this] {
+			std::scoped_lock lock(m_mutex);
+			return m_written;
+		};
+		if (m_alive.size() == kFramesInFlight) EndOldest();
+		for (const auto& release : retirements->TakeReady(written, m_publishedSequence, m_ended, m_begun)) release();
+		m_alive.push_back(m_published);
+		++m_begun;
+	}
+	void Finish() {
+		while (!m_alive.empty()) EndOldest();
+	}
+
+	const std::shared_ptr<SceneRetirementQueue> retirements = std::make_shared<SceneRetirementQueue>();
+
+private:
+	static constexpr std::size_t kFramesInFlight = 3u;
+	using DrawSet = std::vector<std::pair<std::uint32_t, std::uint64_t>>;
+	void EndOldest() {
+		for (const auto& [row, serial] : *m_alive.front()) Check(m_rows.Holds(row, serial), "no row is reused while a frame names it");
+		m_alive.pop_front();
+		++m_ended;
+	}
+
+	const Rows& m_rows;
+	std::mutex m_mutex;
+	std::unordered_map<const Template*, int> m_drawn;
+	std::uint64_t m_written = 0;
+	std::shared_ptr<const DrawSet> m_published = std::make_shared<DrawSet>();
+	std::uint64_t m_publishedSequence = 0;
+	std::deque<std::shared_ptr<const DrawSet>> m_alive;
+	std::uint64_t m_begun = 0, m_ended = 0;
+};
+
 class Owner {
 public:
-	explicit Owner(std::chrono::microseconds grace) : m_unused(grace) {}
+	Owner(std::chrono::microseconds grace, Rows& rows, std::weak_ptr<SceneRetirementQueue> retirements)
+		: m_unused(grace), m_rows(rows), m_retirements(std::move(retirements)) {}
 
 	std::shared_ptr<const Snapshot> Load() const {
 		std::scoped_lock lock(m_mutex);
@@ -63,15 +171,18 @@ public:
 			std::scoped_lock lock(m_mutex);
 			requests.swap(m_requests);
 		}
+		std::shared_ptr<const Template> ripe;
+		while (m_ripe->try_pop(ripe)) m_rows.Give(ripe->row);
 		auto next = std::make_shared<Snapshot>(*m_snapshot);
 		for (const auto& [key, hold] : requests) {
 			auto& entry = (*next)[key];
 			if (!entry || entry->gone.load()) {
 				entry = std::make_shared<Template>();
 				entry->root = std::make_shared<RootRecord>(key, m_returned);
+				entry->serial = ++made;
+				entry->row = m_rows.Take(entry->serial);
 				m_templates.emplace(entry->root.get(), entry);
 				m_unused.Note(entry->root, now);
-				++made;
 			}
 			hold->Add(RootHandle::Acquire(entry->root));
 		}
@@ -83,6 +194,12 @@ public:
 			if (found == m_templates.end()) return;
 			Check(found->second->users.load() == 0, "a root in use is not let go of");
 			found->second->gone.store(true);
+			// As StaticImportCoordinator::LetGoOfTemplate does.
+			if (const auto retirements = m_retirements.lock()) {
+				retirements->Retire([gone = std::shared_ptr<const Template>(found->second), ripeRows = std::weak_ptr(m_ripe)] {
+					if (const auto queue = ripeRows.lock()) queue->push(gone);
+				});
+			}
 			m_templates.erase(found);
 			++letGo;
 		});
@@ -91,7 +208,10 @@ public:
 	}
 	std::size_t Live() const { return m_templates.size(); }
 	std::size_t Waiting() const { return m_unused.Size(); }
-	void Close() { m_returned.reset(); }
+	void Close() {
+		m_returned.reset();
+		m_ripe.reset();
+	}
 
 	std::uint64_t made = 0, letGo = 0;
 
@@ -102,6 +222,9 @@ private:
 	};
 	std::shared_ptr<ReturnedRoots> m_returned = std::make_shared<ReturnedRoots>();
 	UnusedRoots m_unused;
+	Rows& m_rows;
+	const std::weak_ptr<SceneRetirementQueue> m_retirements;
+	std::shared_ptr<tbb::concurrent_queue<std::shared_ptr<const Template>>> m_ripe = std::make_shared<tbb::concurrent_queue<std::shared_ptr<const Template>>>();
 	std::unordered_map<const RootRecord*, std::shared_ptr<Template>> m_templates;
 	mutable std::mutex m_mutex;
 	std::shared_ptr<const Snapshot> m_snapshot = std::make_shared<Snapshot>();
@@ -123,18 +246,21 @@ struct Variant {
 struct Cell {
 	std::shared_ptr<const Binding> binding;
 	std::shared_ptr<const StaticRootUses> uses;
-	bool Empty() const { return !binding; }
-	void Admit(std::shared_ptr<const Binding> with, std::shared_ptr<const StaticRootUses> roots) {
+	Renderer* renderer = nullptr;
+	void Admit(Renderer& draws, std::shared_ptr<const Binding> with, std::shared_ptr<const StaticRootUses> roots) {
+		renderer = &draws;
 		binding = std::move(with);
 		uses = std::move(roots);
 		for (const auto& used : binding->templates) {
 			used->users.fetch_add(1);
 			Check(!used->gone.load(), "an admitted cell draws with what is there");
+			renderer->Add(*used);
 		}
 	}
 	void Retire() {
 		for (const auto& used : binding->templates) {
 			Check(!used->gone.load(), "a template stays while a cell draws with it");
+			renderer->Remove(*used);
 			used->users.fetch_sub(1);
 		}
 		uses.reset();
@@ -149,10 +275,10 @@ struct Pending {
 };
 
 // One preparation of the pending cell: admits it, or requests what is missing.
-bool Prepare(Pending& pending, Owner& owner, std::vector<Cell>& cells) {
+bool Prepare(Pending& pending, Owner& owner, Renderer& renderer, std::vector<Cell>& cells) {
 	if (const auto cached = pending.variant->binding.load()) {
 		if (auto uses = cached->roots.Acquire()) {
-			cells.emplace_back().Admit(cached, std::move(uses));
+			cells.emplace_back().Admit(renderer, cached, std::move(uses));
 			return true;
 		}
 	}
@@ -174,11 +300,11 @@ bool Prepare(Pending& pending, Owner& owner, std::vector<Cell>& cells) {
 	binding->roots.Assign(uses);
 	pending.hold->Keep(uses, binding);
 	pending.variant->binding.store(binding);
-	cells.emplace_back().Admit(binding, std::move(uses));
+	cells.emplace_back().Admit(renderer, binding, std::move(uses));
 	return true;
 }
 
-void Cells(Owner& owner, std::vector<std::unique_ptr<Variant>>& variants, std::uint32_t seed, std::atomic<bool>& stop, std::vector<Cell>& cells) {
+void Cells(Owner& owner, Renderer& renderer, std::vector<std::unique_ptr<Variant>>& variants, std::uint32_t seed, std::atomic<bool>& stop, std::vector<Cell>& cells) {
 	std::mt19937 random(seed);
 	std::vector<Pending> pending;
 	while (!stop.load(std::memory_order_relaxed)) {
@@ -190,7 +316,7 @@ void Cells(Owner& owner, std::vector<std::unique_ptr<Variant>>& variants, std::u
 		} else if (action < 5u && !pending.empty()) {
 			const auto index = random() % pending.size();
 			const bool leaves = random() % 16u == 0u;
-			if (!leaves && !Prepare(pending[index], owner, cells)) {
+			if (!leaves && !Prepare(pending[index], owner, renderer, cells)) {
 				pending[index].requested = pending[index].requested && random() % 64u != 0u; // asks again now and then, as a retry does
 				std::this_thread::yield();
 				continue;
@@ -208,8 +334,10 @@ void Cells(Owner& owner, std::vector<std::unique_ptr<Variant>>& variants, std::u
 	for (auto& waiting : pending) waiting.hold->Close();
 }
 
-void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, bool closeFirst) {
-	Owner owner(200us);
+void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, std::chrono::microseconds grace, bool closeFirst) {
+	Rows rows;
+	Renderer renderer(rows);
+	Owner owner(grace, rows, renderer.retirements);
 	std::mt19937 random(seed);
 	std::vector<std::unique_ptr<Variant>> variants;
 	for (std::uint32_t index = 0; index < 40u; ++index) {
@@ -222,8 +350,19 @@ void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, bool clos
 	std::vector<std::vector<Cell>> cells(kThreads);
 	std::vector<std::thread> threads;
 	for (std::uint32_t index = 0; index < kThreads; ++index) {
-		threads.emplace_back([&, index] { Cells(owner, variants, seed * 100u + index, stop, cells[index]); });
+		threads.emplace_back([&, index] { Cells(owner, renderer, variants, seed * 100u + index, stop, cells[index]); });
 	}
+	threads.emplace_back([&] {
+		std::mt19937 choice(seed * 100u + 99u);
+		std::uint32_t held = 0; // frames for which nothing is published, as when a load blocks the publication
+		while (!stop.load(std::memory_order_relaxed)) {
+			if (held == 0u && choice() % 64u == 0u) held = choice() % 40u;
+			renderer.Frame(held == 0u && choice() % 3u != 0u);
+			if (held != 0u) --held;
+			if (choice() % 256u == 0u) std::this_thread::sleep_for(3ms); // a hitch: longer than the grace period
+			else std::this_thread::yield();
+		}
+	});
 	const auto end = UnusedRoots::Clock::now() + length;
 	while (UnusedRoots::Clock::now() < end) owner.Tick(UnusedRoots::Clock::now());
 	stop.store(true);
@@ -239,7 +378,12 @@ void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, bool clos
 	owner.Tick(later + 2s);
 	Check(owner.Live() == distinct, "every root without a user is let go of, and only those");
 
-	if (closeFirst) owner.Close(); // The owner goes first: the handles just end.
+	if (closeFirst) {
+		// The owner goes first: the handles just end, and the renderer's queue finds nobody to give rows to.
+		owner.Close();
+		renderer.Finish();
+		for (const auto& release : renderer.retirements->TakeAll()) release();
+	}
 	std::thread([&] {
 		for (auto& kept : cells) for (auto& cell : kept) cell.Retire();
 	}).join();
@@ -249,10 +393,16 @@ void RandomCells(std::uint32_t seed, std::chrono::milliseconds length, bool clos
 		Check(owner.Live() == 0u, "nothing is left at the end");
 		Check(owner.made == owner.letGo, "every root that was made is let go of once");
 		Check(owner.Waiting() == 0u, "no root still waits for its grace period");
+		for (int frame = 0; frame < 8; ++frame) renderer.Frame(true);
+		owner.Tick(later + 6s);
+		Check(rows.Taken() == 0u, "every row is given back");
 	}
+	renderer.Finish();
+	Check(rows.Reused() > 50u, "the run used rows again");
 	Check(owner.letGo > 50u && owner.made > 50u, "the run let go of roots and made them again");
-	std::printf("seed %u: made %llu, let go %llu, %zu in use at the end\n", seed, static_cast<unsigned long long>(owner.made),
-		static_cast<unsigned long long>(owner.letGo), distinct);
+	std::printf("seed %u, grace %lld us: made %llu, let go %llu, rows used again %llu, %zu in use at the end\n", seed,
+		static_cast<long long>(grace.count()), static_cast<unsigned long long>(owner.made),
+		static_cast<unsigned long long>(owner.letGo), static_cast<unsigned long long>(rows.Reused()), distinct);
 }
 
 void Rules() {
@@ -291,6 +441,43 @@ void Rules() {
 	Check(root->TryLetGo() && root->IsLetGo(), "an unused root is let go of");
 	Check(!RootHandle::Acquire(root) && !root->TryLetGo(), "a root that is gone is not used again");
 
+	UnusedRoots eager(0s);
+	const auto refused = std::make_shared<RootRecord>(5u, returned);
+	eager.Note(refused, start);
+	int tries = 0;
+	auto clock = start;
+	const auto refuse = [&](const std::shared_ptr<RootRecord>& again) {
+		if (++tries < 10) eager.NoteRefused(again, clock);
+	};
+	(void)eager.TakeDue(clock, refuse);
+	Check(tries == 1 && eager.NextDue() == start + UnusedRoots::kRefusedWait, "a refused root waits before it is tried again, also without a grace period");
+	clock += UnusedRoots::kRefusedWait;
+	(void)eager.TakeDue(clock, refuse);
+	Check(tries == 2, "a refused root is tried again");
+
+	// Another thread takes an object out of the draw set and retires what it held, just when the queue reads the sequence.
+	SceneRetirementQueue queue;
+	std::uint64_t written = 1u;
+	int ran = 0;
+	bool raced = false;
+	queue.Retire([] {});
+	const auto readWritten = [&] {
+		const auto before = written;
+		if (!std::exchange(raced, true)) {
+			++written;
+			queue.Retire([&] { ++ran; });
+		}
+		return before;
+	};
+	const auto frame = [&](std::uint64_t published) {
+		for (const auto& release : queue.TakeReady(readWritten, published, 0u, 0u)) release();
+	};
+	frame(1u);
+	frame(1u);
+	Check(raced && ran == 0, "a release waits for the publication of its own removal");
+	frame(2u);
+	Check(ran == 1, "a release runs once its removal is published");
+
 	StaticRootSet set;
 	const auto kept = std::make_shared<RootRecord>(8u, returned);
 	auto uses = std::make_shared<StaticRootUses>();
@@ -304,6 +491,7 @@ void Rules() {
 
 	const auto held = std::make_shared<RootRecord>(9u, returned);
 	StaticVariantHold hold;
+	Check(!hold.IsClosed(), "a hold is open at first");
 	hold.Add(RootHandle::Acquire(held));
 	Check(held->Uses() == 1u, "a hold keeps what arrived");
 	auto found = std::make_shared<StaticRootUses>();
@@ -315,14 +503,14 @@ void Rules() {
 	auto more = std::make_shared<StaticRootUses>();
 	(void)more->Acquire(held);
 	hold.Keep(std::move(more));
-	Check(held->Uses() == 0u, "a closed hold keeps nothing");
+	Check(held->Uses() == 0u && hold.IsClosed(), "a closed hold keeps nothing");
 }
 
 }
 
 int main() {
 	Rules();
-	for (std::uint32_t seed = 1u; seed <= 6u; ++seed) RandomCells(seed, 1500ms, seed % 3u == 0u);
+	for (std::uint32_t seed = 1u; seed <= 8u; ++seed) RandomCells(seed, 1200ms, seed % 2u == 0u ? 0us : 200us, seed % 4u >= 2u && seed > 4u);
 	if (g_failures.load() != 0) {
 		std::printf("%d checks failed\n", g_failures.load());
 		return 1;

@@ -62,8 +62,8 @@ namespace br::staticimport
 		mutable std::atomic<std::weak_ptr<const StaticRootUses>> _uses;
 	};
 
-	// What the pending groups of a variant keep in use while no group owns it yet. The coordinator closes it when none is
-	// pending; variant builds that still run after that keep nothing through it.
+	// What the pending groups of a variant, or a blocked host key, keep in use while nobody owns it yet. The coordinator closes a
+	// variant's when no group is pending; builds that still run after that keep nothing through it. A host key's ends with it.
 	class StaticVariantHold
 	{
 	public:
@@ -84,6 +84,13 @@ namespace br::staticimport
 		{
 			std::lock_guard lock(_mutex);
 			if (!_closed) _arrived.push_back(std::move(root));
+		}
+
+		// Nobody waits for the variant any more: a build that still runs for it is not needed.
+		[[nodiscard]] bool IsClosed()
+		{
+			std::lock_guard lock(_mutex);
+			return _closed;
 		}
 
 		void Close()

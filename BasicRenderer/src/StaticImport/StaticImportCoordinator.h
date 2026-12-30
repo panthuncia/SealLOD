@@ -57,7 +57,7 @@ namespace br::staticimport
 
 		[[nodiscard]] StaticTemplateRefSnapshot TemplateSnapshot() const { return _state.templateSnapshot; }
 
-		StaticHostKeyBlockResult BlockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey, std::vector<StaticImportDependencyRequest> dependencies);
+		StaticHostKeyBlockResult BlockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey, std::vector<StaticImportDependencyRequest> dependencies, std::shared_ptr<StaticVariantHold> hold);
 
 		void UnblockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey);
 
@@ -122,6 +122,18 @@ namespace br::staticimport
 
 		void UncountPendingGroup(StaticGroupLifecycleRecord& record);
 
+		// Packet `packetID` requires the variant's current version.
+		void NotePacketOfVariant(std::uint64_t gateID, std::uint64_t packetID);
+
+		// Cancels a packet and queues its `members` for another.
+		void ReschedulePacket(std::uint64_t packetID, const std::vector<std::uint64_t>& members);
+
+		// Those that UncountPendingGroup left in packetsOfReleasedVariants.
+		bool ReschedulePacketsOfReleasedVariants();
+
+		// A template that arrived after the job that looked for it: who waits for the rest keeps it.
+		void HoldResolvedTemplate(const StaticImportDependencyRequest& dependency, StaticVariantHold* hold) const;
+
 		// The template that is registered under `key`, or null: none, or its root was let go.
 		[[nodiscard]] const br::render::StaticMeshTemplateRef* LiveTemplate(const DirectStaticTemplateKey& key) const;
 
@@ -136,7 +148,7 @@ namespace br::staticimport
 
 		void LetGoOfTemplate(const std::shared_ptr<br::render::RootRecord>& root);
 
-		// Returns false when somebody outside the pipeline still uses the asset; it is noted as unused again.
+		// Returns false when somebody outside the pipeline still uses the asset; it is tried again later.
 		bool LetGoOfAsset(const std::shared_ptr<br::render::RootRecord>& root);
 
 		bool RemoveGroup(std::uint64_t groupID, StaticGroupLifecycleStage terminalStage = StaticGroupLifecycleStage::Cancelled, std::vector<std::shared_ptr<StaticGroupLifecycleRecord>>* deferredReleases = nullptr);

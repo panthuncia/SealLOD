@@ -1,5 +1,6 @@
 #include <BasicRenderer/Streaming/StaticGeometryRequestService.h>
 #include "Integrations/CLod/MeshManager.h"
+#include "Scene/Ingestion/SceneRetirementQueue.h"
 #include <stdexcept>
 
 namespace br::render {
@@ -8,6 +9,9 @@ bool StaticGeometryRequestService::AddMeshesBulk(const std::vector<std::shared_p
 std::vector<StaticMeshTemplateRegistration> StaticGeometryRequestService::AddStaticMeshTemplatesBulk(const std::vector<StaticMeshTemplateRequest>& requests) const { return Storage(m_meshes).AddStaticMeshTemplatesBulk(requests); }
 void StaticGeometryRequestService::PrepareStaticMeshTemplateResourcesAsync(const std::vector<StaticMeshTemplateRequest>& requests) const { Storage(m_meshes).PrepareStaticMeshTemplateResourcesAsync(requests); }
 ReturnedRoots& StaticGeometryRequestService::ReturnedTemplateRoots() const { return Storage(m_meshes).ReturnedTemplateRoots(); }
+void StaticGeometryRequestService::RetireAfterFrames(std::function<void()> release) const {
+    if (const auto retirements = m_retirements.lock()) retirements->Retire(std::move(release));
+}
 void StaticGeometryRequestService::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) const { Storage(m_meshes).ReleaseStaticMeshTemplates(meshTemplateIndices); }
 std::uint64_t StaticGeometryRequestService::PublishDesiredBufferState() const { return Storage(m_meshes).PublishDesiredBufferState(); }
 std::optional<ArtifactRequirement> StaticGeometryRequestService::DesiredBufferStateRequirement() const { return Storage(m_meshes).DesiredBufferStateRequirement(); }

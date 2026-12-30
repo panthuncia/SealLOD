@@ -144,6 +144,8 @@ namespace br::staticimport
 		{
 			std::unordered_map<std::uint64_t, std::unordered_set<StaticImportDependencyKey, StaticImportDependencyKeyHash>> blockedKeys;
 			std::unordered_map<StaticImportDependencyKey, std::unordered_set<std::uint64_t>, StaticImportDependencyKeyHash> dependencyWaiters;
+			// Of the blocked keys: what arrives for them goes in here.
+			std::unordered_map<std::uint64_t, std::shared_ptr<StaticVariantHold>> holds;
 		};
 		// Indexed like the registered extensions.
 		std::vector<HostKeyBlocks> hostKeyBlocks;
@@ -161,11 +163,20 @@ namespace br::staticimport
 			br::render::RootHandle pendingUse;
 			std::shared_ptr<StaticVariantHold> hold;
 			std::size_t pendingGroups{ 0 };
+			// The packets that require the variant's current version; some may have ended.
+			std::vector<std::uint64_t> packets;
 		};
 		std::unordered_map<std::uint64_t, StaticVariantState> variantStates;
+		// They required a variant version that was released.
+		std::vector<std::uint64_t> packetsOfReleasedVariants;
 		// How many variantStates name each model: its base asset goes with the last of them.
 		std::unordered_map<std::string, std::size_t> variantsByModel;
-		std::unordered_map<const br::render::RootRecord*, DirectStaticTemplateKey> templateKeysByRoot;
+		struct RegisteredTemplate
+		{
+			DirectStaticTemplateKey key;
+			StaticTemplateRef ref;
+		};
+		std::unordered_map<const br::render::RootRecord*, RegisteredTemplate> templatesByRoot;
 		// Let go of, but still listed in templateRefs until the map is copied next.
 		std::vector<DirectStaticTemplateKey> goneTemplateKeys;
 		// The revision for new requests of templates and variants. It rises when a finished one is released, so that a request

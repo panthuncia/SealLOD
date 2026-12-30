@@ -13,6 +13,7 @@
 // drains).
 
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -40,10 +41,13 @@ namespace br::staticimport
 		// replacing any block it had. Resolved dependencies are skipped and the others
 		// requested. The first failed one is failed for all of its waiters and ends the
 		// call with Failed.
+		// Templates among them go into `hold` as they arrive. The extension keeps `hold` until its next job for the key
+		// has taken them into use: a template that nobody holds may be let go of before that.
 		virtual StaticHostKeyBlockResult BlockHostKey(
 			br::staticimport::IStaticImportExtension& owner,
 			std::uint64_t hostKey,
-			std::vector<StaticImportDependencyRequest> dependencies) = 0;
+			std::vector<StaticImportDependencyRequest> dependencies,
+			std::shared_ptr<StaticVariantHold> hold) = 0;
 
 		// Drops `owner`'s block on `hostKey`, if it has one; no hook runs for it.
 		virtual void UnblockHostKey(const br::staticimport::IStaticImportExtension& owner, std::uint64_t hostKey) = 0;

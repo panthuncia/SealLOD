@@ -163,7 +163,6 @@ namespace br::staticimport
 		std::list<StaticImportMaterializedPublishDecision> staticImportMaterializedDecisionBacklog;
 		std::list<StaticImportMaterializedPublishDecision> staticImportMaterialGraphPendingDecisions;
 		std::list<StaticImportMaterializedPublishDecision> staticImportMaterializedDecisionCleanupBacklog;
-		std::vector<br::render::StaticObjectRemovalPayload> staticImportRemovalPayloadCleanupBacklog;
 
 		// Import service: worker scheduling and liveness.
 		mutable std::mutex staticImportServiceMutex;
