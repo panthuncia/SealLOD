@@ -1767,7 +1767,7 @@ palettes are full (older than this stage).
 | 9 | Portals within portals; assets split into parts | L | Medium |
 
 **Beside the stages** (owner, 2026-12-29): the page pool, CLAS, BLAS and micromaps take memory on demand since parts A to C of [gpu-memory-on-demand.md](gpu-memory-on-demand.md). Since part D, after stage 6, idle pages go after 60 s and one place decides who gives memory back first.
-**A study of combined raster and ray tracing culling** (part 1 done 2026-12-29: [clod-combined-culling.md](clod-combined-culling.md)) goes around stage 7: before it, measure why one walk for both saves so little against two, since stage 7 rewrites traversal and its node record; after it, make
+**One culling walk for raster and ray tracing** (done 2026-12-30: [clod-combined-culling.md](clod-combined-culling.md)) runs in Skyrim, voxels on, with the same lists as two walks. Culling costs 37% less than before still and 32% less moving; against two walks with the same cheaper levels, 21 and 23%. The study before it went around stage 7: before it, measure why one walk for both saves so little against two, since stage 7 rewrites traversal and its node record; after it, make
 the combined phase clearly cheaper than both run separately.
 
 **Stage 0. Measure and decide.**

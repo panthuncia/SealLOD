@@ -815,6 +815,9 @@ void Renderer::SetSettings() {
 		m_occlusionCulling = newValue;
 		RequestGraphRebuild(std::string("setting ") + "enableOcclusionCulling", VisibilityShadingEpochs());
 		}));
+    m_settingsSubscriptions.push_back(settingsManager.addObserver<bool>(org::clod::CLodUnifiedCullingSettingName, [this](const bool&) {
+        RequestGraphRebuild(std::string("setting ") + org::clod::CLodUnifiedCullingSettingName, VisibilityShadingEpochs());
+        }));
     m_settingsSubscriptions.push_back(settingsManager.addObserver<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName, [this](const org::clod::CLodCullingBackend& newValue) {
         if (newValue == org::clod::CLodCullingBackend::WorkGraph && !DeviceManager::GetInstance().GetWorkGraphsSupported()) {
             // Its graph could not be built. The setting goes back before the next frame, so every reader and the menu see what runs.

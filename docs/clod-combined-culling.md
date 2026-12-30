@@ -9,8 +9,12 @@ shared walk gave up a shortcut the ray walk has, and every leaf runs a costly te
 experiment, it is 29% cheaper than both walks and gives the same lists. What is left is close to raster's own cost plus about 0.15 ms, so
 further savings must come from raster's walk and from the fixed cost of the levels, not from more sharing.
 
-**It never runs in Skyrim today.** Unified culling needs raster on the triangle branch, and SARP's pipeline turns voxels on. Skyrim runs two
-walks, and `SARP_CLOD_UNIFIED_CULLING` changes nothing there. All unified results below force the branch (`ORGCLOD_FORCE_BRANCH=triangle`).
+**As built, culling costs 37% less than before, still, and 32% less moving** (1.81 to 1.13 ms, 1.92 to 1.30; "What it saves"). Part of that is a
+change that helps two walks as well. Against two walks that have it too, one walk saves 20 to 21% still and 11 to 23% moving.
+
+**It did not run in Skyrim when the study was measured** (it does now: "What is built"). Unified culling needs raster on the triangle branch, and
+SARP's pipeline turns voxels on. Skyrim runs two walks, and `SARP_CLOD_UNIFIED_CULLING` changes nothing there. All unified results below force
+the branch (`ORGCLOD_FORCE_BRANCH=triangle`).
 
 ## Setup
 
@@ -123,6 +127,96 @@ Skyrim, still. *Measured* is from the experiments, *bound* is what the stage cos
 | Coarser cut for off-screen rays | at most 0.02 ms of culling (not what it saves in BLAS builds) | the same: **drop**, for culling |
 
 The two "drop" ideas for off-screen work hold in Soul Cairn too, where half of what is visited is off screen, but only 15,400 clusters.
+
+## What is built
+
+The walk below, on the paged hierarchy, for raster with and without voxels (2026-12-30). It is the default wherever raster and ray tracing both cull.
+Except for this section and the next, the numbers in this document are those of the study's experiments on the code before it.
+
+- **Marks.** A node's and a run's word carry "bounds tested", "raster is done" and "rays are done" above the address (`CLOD_WALK_*`, `clodPageWalk.hlsli`).
+- **Purposes.** `CLodWalkFor` is a question's or an answer's two halves. Nodes, links, portals, leaves and clusters are decided for each half by its
+  own branch, metric and tests, so either list is that of a walk of its own. A link, a boundary or a portal's source that differs between the
+  branches is read for each; anything else once.
+- **Occluded nodes and objects** go to phase 2 themselves, whether or not rays go on below them.
+- **Shortcut.** Every covered instance may take it, as in the separate ray view, not only one that raster is done with. Raster then goes on alone.
+- **Pages.** Only raster asks (`CLodWalkAsks`). Before, the walk for both also asked for what rays wanted, at any distance behind voxels. This may
+  be the study's 1.5% more ray clusters: a guess from reading the code. What is in counts as used for either (`CLodWalkKeeps`), so
+  what rays use off screen does not go after 60 s ("What rays keep in").
+  - Rays mark what their own view marks where it streams: the page of each leaf that they want, the pages that have to be in together with it, a
+    portal's page and what its link needs. Coarser pages, the hierarchy above and a part's base need no mark: the CPU holds what a used page waits
+    for, and the base of a part that is drawn. Instances that take the shortcut have the pages of the one that is walked.
+  - The marks have to be made in the walk: `clodUsedPages.hlsl` only reports the bits that culling set, and never sees a cluster list.
+  - A used page is never evicted. So rays' marks stop for 10 s whenever a load finds no page in a full pool with nothing cold in it
+    (`CLodPageStreamer::IsShortOfPages`), and while the host is short of memory (`MemoryShares::Short`). Pages of rays alone are idle then: they go
+    after what was idle before, and never before raster's go, which stay in use. Rays do not ask for them again.
+  - The setting `clodRaysKeepPages` (on) switches the marks while running.
+  - A page that rays keep stays though another that it is only used together with is missing: nobody asks for that one until raster does.
+- **Phase 2** compiles as plain raster.
+- **Levels.** In every view and both phases a level is two dispatches (its arguments and its nodes), where it was six. The leaves and cluster runs of
+  all levels are culled once, after the last. Nothing depends on what another level drew: phase 1 tests against the last frame's depth, phase 2
+  against phase 1's. The second leaf list is gone (46 MiB a pass before the frame graph shares memory).
+  The number of levels is still that of the deepest hierarchy: an object that is occluded as a whole is replayed from its root, so nothing shorter is
+  safe without reading counts back.
+- **Overflow** is counted in `CLodReplayBufferState::nodeDropped`: records that fit no list, and what is still listed after the last level, in both
+  phases. It is in the log's replay-state line. Shadow pages drawn in such a frame are not taken as complete.
+- **Not built:** split cluster kernels, and what the study says to drop. **Dropped:** judging leaves by branch and error in their parent. It changed the
+  sum by at most 0.03 ms in either direction, in three views.
+
+### What it saves
+
+Pass times in ms, phase 1 + phase 2 [+ the rays' own pass], one launch with every variant (2026-12-30, two profiles each unless noted, nothing else running).
+*Joined* is the change to the levels above.
+
+| Skyrim, saved view | Still | Frame | Moving | Frame |
+|---|---|---|---|---|
+| Two walks, before | 0.95 + 0.18 + 0.68 = **1.81** | 12.75 | 0.89 + 0.31 + 0.72 = **1.92** | 13.21 |
+| One walk | 1.17 + 0.18 = **1.34** (-26%) | 12.32 | 1.16 + 0.30 = **1.46** (-24%) | 12.68 |
+| Two walks, joined (one profile) | 0.74 + 0.19 + 0.49 = **1.42** (-22%) | 12.55 | 0.68 + 0.28 + 0.49 = **1.45** (-24%) | 12.76 |
+| **One walk, joined: as built** | 0.95 + 0.18 = **1.13** (-37%) | 12.12 | 0.99 + 0.31 = **1.30** (-32%) | 12.50 |
+
+- One walk itself saves 20% against two joined walks still, and 11% moving. The study's 29% was against two walks as they were then.
+- The BVH build's passes took about 0.1 ms more beside one walk (1.0 to 1.1 ms). A guess: they overlap with other work differently. The frame time has it in.
+- Dragonsreach hall: 0.27 to 0.20 (-26%). Joined levels change nothing there. Soul Cairn, before joining: 0.95 to 0.72 still, 1.01 to 0.75 moving (-25%).
+
+NVPerf, one launch, serialized. Two walks 2.13, one walk 1.94, one walk joined 1.34. The leaves of all levels take 0.07 ms in one dispatch.
+Level by level they took 0.15, and 0.53 in one walk, 0.39 of it in the first level that has leaves (not explained; the pass times do not show that much).
+Objects 0.15, nodes 0.33, clusters 0.41, phase 2 0.25, clears and arguments 0.10.
+
+The final code, one more launch, two profiles a side (two walks have joined levels too, and there is no switch back):
+
+| | Still | Moving |
+|---|---|---|
+| Skyrim, two walks | 1.48, 1.49 | 1.58, 1.60 |
+| Skyrim, one walk | 1.17, 1.16 (**-21%**) | 1.24, 1.22 (**-23%**) |
+| Dragonsreach hall, two walks | 0.23, 0.24 | 0.26, 0.27 |
+| Dragonsreach hall, one walk | 0.19, 0.22 (-13%) | 0.20, 0.19 (-26%) |
+
+The frame gets about 0.1 ms shorter still (12.48 against 12.56, within noise) and 0.35 ms moving.
+
+**The lists are the same.** `clod_culling_compare.py` on the final code, voxels on: raster, voxels and rays have equal counts and hashes with one walk and
+two, at the saved view (163,209, 105 and 467,995 clusters) and at three more places. Moving, counts agree within what two runs of one side differ by.
+
+**How full the lists get** (highest seen, saved view, moves and an orbit). Phase 1: 387 thousand leaves, 127 thousand runs. Phase 2: 4,745 leaves, 10,723 runs,
+17,566 nodes, 114,661 clusters and 75,914 nodes replayed. The lists hold 4 million; nothing was dropped.
+
+### What rays keep in
+
+- The marks cost no time that can be measured (phase 1 0.99 to 1.02 ms with, 1.04 without). They hold 7,661 pages in use at the saved view, 6,751 without.
+- **They do not save the reads of a turn of the camera.** 70 s one way, 70 s turned round, back: 305 MiB read with the marks, 311 without. Off screen, rays take detail as
+  if it were 8 times as far away (`CLOD_RT_OFFSCREEN_LOD_SCALE`), so they never use the fine pages that raster drew there.
+- What they do keep is that coarse geometry for the rays themselves: 136 MiB more were in after 70 s turned away. Without the marks it goes, and since rays ask for nothing,
+  what rays see off screen should get coarser still (from the code, not looked at in a picture). That is why they stay on.
+- **A full pool.** Held to 768 MiB, a turn runs short: the rays' marks stop (8,016 pages in use), come back after 10 s (10,040), and nothing is read, evicted
+  or drawn differently then. At first they did not stop, because the pass was never told; one launch that logs the marked pages every 2 s showed it.
+- Held to 448 MiB, what raster wants does not fit. The marks stay off, and the pool reads and evicts about 35 MiB a second at rest. Two walks do the same: see "A page pool that
+  is far too small" in SARP's `docs/open-defects.md`.
+
+`Regression_clodwalk_agree` runs the shaders, turned into C++, over random hierarchies: one walk has to give the lists, replays, page requests and page
+marks of two (rays' marks against a view of theirs that streams), ask raster's camera as often, and read no more nodes. `Regression_clodwalk_faults` puts faults into the shaders, which have to be
+noticed. Neither knows how fast a GPU is, how waves of many lanes behave, or what the rest of the cluster kernel does with a decision.
+
+To measure, in SARP: `python scripts/clod_culling_compare.py <folder>`. One launch profiles both sides, still and moving, then compares counts and
+hashes of their lists, and fails when both sides are the same walk or the lists differ.
 
 ## Recommended design
 

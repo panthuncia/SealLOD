@@ -2556,13 +2556,13 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             // PrepareFrameRayTracing made the BVH if anything traces it.
             const bool pathTraced = m_pipelineRecipe.Contains<br::pipeline::PathTracingTechnique>();
             const auto rayTracingSystem = in.rayTracingReady ? m_clodRayTracingSystem : nullptr;
-            // One culling for raster and the BVH (docs/clod_raytracing.md, "Unified culling"), where raster takes the
-            // triangle branch with the pure compute backend and nothing replaces raster. SARP_CLOD_UNIFIED_CULLING=0 keeps
-            // the separate ray tracing view.
+            // One walk for raster and the BVH (docs/clod-combined-culling.md), with the pure compute backend and where nothing
+            // replaces raster. The walk judges each purpose by its own branch, so raster may draw voxels. A forced voxel branch
+            // keeps the separate view: it would force the rays onto voxels too. So do the setting and SARP_CLOD_UNIFIED_CULLING=0.
             const bool unifiedCulling = [&] {
                 if (!rayTracingSystem || id != br::pipeline::TechniqueId::ClusterLod || pathTraced || m_rayTracedPrimaryVisibilityMode != 0u) return false;
-                const uint32_t forced = org::clod::GetClusterLODForcedViewBranch();
-                if (forced == 2u || (forced == 0u && voxelRasterizationEnabled)) return false;
+                if (org::clod::GetClusterLODForcedViewBranch() == 2u) return false;
+                if (!SettingsManager::GetInstance().getSettingGetter<bool>(org::clod::CLodUnifiedCullingSettingName)()) return false;
                 if (SettingsManager::GetInstance().getSettingGetter<org::clod::CLodCullingBackend>(org::clod::CLodCullingBackendSettingName)() != org::clod::CLodCullingBackend::PureCompute) return false;
                 const char* env = std::getenv("SARP_CLOD_UNIFIED_CULLING");
                 return !(env && env[0] == '0');

@@ -239,8 +239,9 @@ template<class Exception, class F> bool Rejects(F&& record)
     return false;
 }
 
-// Compute culling: the culling programs are 1..12 in ComputeCullingPrograms
-// order, the dispatch signature 40.
+// Compute culling: the culling programs are 1..3 and 5..12 in ComputeCullingPrograms
+// order but for beginLevel (13) and noteUnfinished (14), the dispatch
+// signature 40.
 struct CullingFixture {
     DeclaredFrame declared;
     org::clod::ComputeCullingBindings bindings;
@@ -250,7 +251,8 @@ struct CullingFixture {
         auto& b = bindings;
         using br::tests::ModulePipelineOf;
         b.programs = org::clod::ComputeCullingPrograms{ModulePipelineOf(Pipeline(1)), ModulePipelineOf(Pipeline(2)), ModulePipelineOf(Pipeline(3)),
-            ModulePipelineOf(Pipeline(4)), ModulePipelineOf(Pipeline(5)), ModulePipelineOf(Pipeline(6)),
+            ModulePipelineOf(Pipeline(5)), ModulePipelineOf(Pipeline(6)),
+            ModulePipelineOf(Pipeline(13)), ModulePipelineOf(Pipeline(14)),
             ModulePipelineOf(Pipeline(7)), ModulePipelineOf(Pipeline(8)), ModulePipelineOf(Pipeline(9)),
             ModulePipelineOf(Pipeline(10)), ModulePipelineOf(Pipeline(11)),
             {} /* skinnedVoxelLeaves: no voxel output */, ModulePipelineOf(Pipeline(12)),
@@ -264,8 +266,8 @@ struct CullingFixture {
         b.replay = declared.Declare();
         b.replayState = declared.Declare();
         auto& f = b.frontiers;
-        for (auto* token : {&f.currentNodes, &f.nextNodes, &f.currentLeaves, &f.nextLeaves, &f.clusters,
-                 &f.currentNodeCounter, &f.nextNodeCounter, &f.currentLeafCounter, &f.nextLeafCounter, &f.clusterCounter,
+        for (auto* token : {&f.currentNodes, &f.nextNodes, &f.leaves, &f.clusters,
+                 &f.currentNodeCounter, &f.nextNodeCounter, &f.leafCounter, &f.clusterCounter,
                  &f.nodeDispatchArgs, &f.leafDispatchArgs, &f.clusterDispatchArgs})
             *token = declared.Declare();
         if (windCache) {
@@ -301,13 +303,13 @@ void TestComputeCullingRecording()
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
         org::clod::ComputeCullingPass::Record(b, frame, context);
-        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 7, 6, 4, 10, 11, 3, 12, 2},
+        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 7, 13, 10, 14, 3, 11, 3, 12, 2},
             "phase-1 culling stages changed order");
-        Require(trace.Handles(Trace::Kind::Layout) == std::vector<uint32_t>{51, 51, 51, 51, 51, 57, 56, 54, 60, 61, 53, 62, 52},
+        Require(trace.Handles(Trace::Kind::Layout) == std::vector<uint32_t>{51, 51, 51, 51, 57, 63, 60, 64, 53, 61, 53, 62, 52},
             "culling programs were bound without their layouts");
 
         const std::vector<org::DeclaredViewToken> counters{b.frontiers.currentNodeCounter, b.frontiers.nextNodeCounter,
-            b.frontiers.currentLeafCounter, b.frontiers.nextLeafCounter, b.frontiers.clusterCounter};
+            b.frontiers.leafCounter, b.frontiers.clusterCounter};
         const auto clears = trace.MiscPushes(1);
         Require(clears.size() == counters.size(), "culling did not clear every frontier counter");
         for (size_t index = 0; index < counters.size(); ++index)
@@ -340,7 +342,7 @@ void TestComputeCullingRecording()
 
         // Every stage reading the shared block sees this frame's values and the
         // declared views.
-        for (const uint32_t program : {7u, 6u, 4u, 10u, 11u, 3u, 12u}) {
+        for (const uint32_t program : {7u, 13u, 10u, 11u, 3u, 12u, 14u}) {
             for (const auto& constants : trace.MiscPushes(program)) {
                 Require(constants[CLOD_WG_DYNAMIC_WIND_BOUNDS_CACHE_GENERATION] == 77u
                     && constants[CLOD_WG_DYNAMIC_WIND_BOUNDS_CACHE_ENTRY_COUNT] == 123u
@@ -355,7 +357,7 @@ void TestComputeCullingRecording()
                     "shared culling constants lost frame values or declared views");
             }
         }
-        Require(trace.MiscPushes(3).front()[CLOD_PC_DISPATCH_THREADS_PER_GROUP] == 64u / frame.expansionFactor,
+        Require(trace.MiscPushes(3).back()[CLOD_PC_DISPATCH_THREADS_PER_GROUP] == 64u / frame.expansionFactor,
             "dense cluster culling ignored the expansion factor");
 
         const auto indirect = trace.Of(Trace::Kind::Indirect);
@@ -390,7 +392,7 @@ void TestComputeCullingRecording()
         Trace trace;
         auto context = fixture.declared.Context(TraceList(trace));
         org::clod::ComputeCullingPass::Record(fixture.bindings, frame, context);
-        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 4, 10, 11, 3, 12, 2},
+        Require(trace.Pipelines() == std::vector<uint32_t>{1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 13, 10, 14, 3, 11, 3, 12, 2},
             "phase-2 culling stages changed order");
         Require(trace.Of(Trace::Kind::Indirect).size() == 6, "phase-2 culling lost an indirect dispatch");
         for (const auto& constants : trace.MiscPushes(8))
@@ -400,6 +402,53 @@ void TestComputeCullingRecording()
         const auto replay = trace.MiscPushes(5);
         Require(replay.size() == 2 && replay[0][CLOD_PC_REPLAY_SOURCE_INDEX] == 0u && replay[1][CLOD_PC_REPLAY_SOURCE_INDEX] == 1u,
             "occlusion replay seeded its sources out of order");
+    }
+
+    // The levels of both phases: arguments and nodes, by turns in the two lists. The leaves and clusters of all of them come once.
+    for (const bool firstPass : {true, false}) {
+        CullingFixture fixture(firstPass, false);
+        const auto& f = fixture.bindings.frontiers;
+        auto deeper = frame;
+        deeper.traversalDepth = 3u;
+        Trace trace;
+        auto context = fixture.declared.Context(TraceList(trace));
+        org::clod::ComputeCullingPass::Record(fixture.bindings, deeper, context);
+        Require(trace.Pipelines() == (firstPass ? std::vector<uint32_t>{1, 1, 1, 1, 7, 13, 10, 13, 10, 13, 10, 14, 3, 11, 3, 12, 2}
+                : std::vector<uint32_t>{1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 6, 13, 10, 13, 10, 13, 10, 14, 3, 11, 3, 12, 2}),
+            "a level is more than its arguments and its nodes");
+        const auto begin = trace.MiscPushes(13);
+        const auto nodes = trace.MiscPushes(10);
+        const auto rest = trace.MiscPushes(14);
+        Require(begin.size() == 3 && nodes.size() == 3 && rest.size() == 1, "culling lost a level");
+        const org::DeclaredViewToken lists[] = {f.currentNodes, f.nextNodes};
+        const org::DeclaredViewToken counters[] = {f.currentNodeCounter, f.nextNodeCounter};
+        for (size_t level = 0; level < 3; ++level) {
+            const auto& in = counters[level % 2];
+            const auto& out = counters[1 - level % 2];
+            Require(begin[level][CLOD_PC_DISPATCH_COUNTER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(in)
+                && begin[level][CLOD_PC_FRONTIER_OUTPUT_COUNT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(out)
+                && nodes[level][CLOD_PC_FRONTIER_INPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(lists[level % 2])
+                && nodes[level][CLOD_PC_FRONTIER_INPUT_COUNT_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(in)
+                && nodes[level][CLOD_PC_FRONTIER_OUTPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(lists[1 - level % 2])
+                && nodes[level][CLOD_PC_FRONTIER_OUTPUT_COUNT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(out)
+                && nodes[level][CLOD_PC_LEAF_OUTPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Uav(f.leaves),
+                "a level does not go on from the one before");
+        }
+        Require(rest[0][CLOD_PC_DISPATCH_COUNTER_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(f.nextNodeCounter), "what the last level left is not counted");
+        Require(trace.MiscPushes(11).size() == 1
+            && trace.MiscPushes(11)[0][CLOD_PC_FRONTIER_INPUT_DESCRIPTOR_INDEX] == DeclaredFrame::Srv(f.leaves), "culling lost its leaves");
+    }
+
+    // Without levels nothing is traversed: only the clusters that phase 1 replayed are culled.
+    for (const bool firstPass : {true, false}) {
+        CullingFixture fixture(firstPass, false);
+        auto flat = frame;
+        flat.traversalDepth = 0u;
+        Trace trace;
+        auto context = fixture.declared.Context(TraceList(trace));
+        org::clod::ComputeCullingPass::Record(fixture.bindings, flat, context);
+        Require(trace.Pipelines() == (firstPass ? std::vector<uint32_t>{1, 1, 1, 1, 7, 2} : std::vector<uint32_t>{1, 1, 1, 1, 5, 8, 5, 9, 3, 12, 2}),
+            "culling traversed a scene without levels");
     }
 
     // A frame without a render snapshot records nothing.
