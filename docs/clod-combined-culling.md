@@ -9,8 +9,9 @@ shared walk gave up a shortcut the ray walk has, and every leaf runs a costly te
 experiment, it is 29% cheaper than both walks and gives the same lists. What is left is close to raster's own cost plus about 0.15 ms, so
 further savings must come from raster's walk and from the fixed cost of the levels, not from more sharing.
 
-**It never runs in Skyrim today.** Unified culling needs raster on the triangle branch, and SARP's pipeline turns voxels on. Skyrim runs two
-walks, and `SARP_CLOD_UNIFIED_CULLING` changes nothing there. All unified results below force the branch (`ORGCLOD_FORCE_BRANCH=triangle`).
+**It did not run in Skyrim when this was measured** (it does now: "What is built"). Unified culling needs raster on the triangle branch, and
+SARP's pipeline turns voxels on. Skyrim runs two walks, and `SARP_CLOD_UNIFIED_CULLING` changes nothing there. All unified results below force
+the branch (`ORGCLOD_FORCE_BRANCH=triangle`).
 
 ## Setup
 
@@ -123,6 +124,34 @@ Skyrim, still. *Measured* is from the experiments, *bound* is what the stage cos
 | Coarser cut for off-screen rays | at most 0.02 ms of culling (not what it saves in BLAS builds) | the same: **drop**, for culling |
 
 The two "drop" ideas for off-screen work hold in Soul Cairn too, where half of what is visited is off screen, but only 15,400 clusters.
+
+## What is built
+
+The walk below, on the paged hierarchy, for raster with and without voxels (2026-12-30). **No time was measured with it, and no list was compared on
+a GPU.** The savings in this document are those of the study's experiments on the code before it.
+
+- **Marks.** A node's and a run's word carry "bounds tested", "raster is done" and "rays are done" above the address (`CLOD_WALK_*`, `clodPageWalk.hlsli`).
+- **Purposes.** `CLodWalkFor` is a question's or an answer's two halves. Nodes, links, portals, leaves and clusters are decided for each half by its
+  own branch, metric and tests, so either list is that of a walk of its own. A link, a boundary or a portal's source that differs between the
+  branches is read for each; anything else once.
+- **Occluded nodes and objects** go to phase 2 themselves, whether or not rays go on below them.
+- **Shortcut.** Every covered instance may take it, as in the separate ray view, not only one that raster is done with. Raster then goes on alone.
+- **Pages.** Only raster asks. Before, the walk for both also asked for what rays wanted, at any distance behind voxels. This may be the study's 1.5%
+  more ray clusters: a guess from reading the code.
+- **Phase 2** compiles as plain raster. A level is two dispatches (its arguments and its nodes); the leaves and clusters of all levels are culled
+  once, after the last. The number of levels is still that of the deepest hierarchy: an object that is occluded as a whole is replayed from its
+  root, so nothing shorter is safe without reading counts back.
+- **Overflow** is counted in `CLodReplayBufferState::nodeDropped`: records that fit no list, and what is still listed after the last level, in both
+  phases. It is in the log's replay-state line. Shadow pages drawn in such a frame are not taken as complete.
+- **Leaves** are judged by branch and error in their parent's child loop. Not those that raster has a boundary of its own for: it is another record.
+- **Not built:** split cluster kernels, and what the study says to drop.
+
+`Regression_clodwalk_agree` runs the shaders, turned into C++, over random hierarchies: one walk has to give the lists, replays, page requests and page
+marks of two, ask raster's camera as often, and read no more nodes. `Regression_clodwalk_faults` puts faults into the shaders, which have to be
+noticed. Neither knows how fast a GPU is, how waves of many lanes behave, or what the rest of the cluster kernel does with a decision.
+
+To measure, in SARP: `python scripts/clod_culling_compare.py <folder>`. One launch profiles both sides, still and moving, then compares counts and
+hashes of their lists, and fails when both sides are the same walk or the lists differ.
 
 ## Recommended design
 
