@@ -194,9 +194,8 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
         "PathTrace.ClearWatch.PSO"));
     builder.ConstantBuffer(Builtin::PerFrameBuffer);
     builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
-    builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::CLod::AssemblyPlacements, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::InstanceDrawRecordBuffer,
+    builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::InstanceDrawRecordBuffer,
         Builtin::PerMeshInstanceBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
-        Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemapIndices,
         Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo,
         Builtin::NormalMatrixBuffer,
         Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer,

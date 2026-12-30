@@ -404,7 +404,6 @@ set(SOURCES
     "src/Runtime/StateGraph/RendererGraphTrace.cpp"
     "src/Runtime/StateGraph/RendererGraphTraceFormat.h"
     "src/Runtime/StateGraph/RendererGraphTraceReport.cpp"
-    "src/Integrations/CLod/Publication/CLodResidencyStorageArtifacts.cpp"
     "src/Runtime/StateGraph/CapacityProvider.cpp"
     "src/Diagnostics/Scene/DebugSceneSnapshotService.cpp"
     "src/Integrations/CLod/GeometryBufferStateArtifacts.cpp"

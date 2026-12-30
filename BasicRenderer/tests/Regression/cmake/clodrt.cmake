@@ -4,7 +4,7 @@ set(_clodrt_br "${BR_REGRESSION_ROOT}")
 set(_clodrt_clod "${_clodrt_br}/Plugins/ClusterLOD")
 set(_clodrt_tests "${_clodrt_clod}/tests/Regression")
 
-# F1, F2, F4, F5, grow, cost. Modelled on GraphJobTests (a WARP device over the renderer library) and AsyncStateGraphTests (CLod's private
+# F1, F2, F4, grow, cost. Modelled on GraphJobTests (a WARP device over the renderer library) and AsyncStateGraphTests (CLod's private
 # headers), BasicRenderer/BasicRenderer/CMakeLists.txt.
 add_executable(Regression_clodrt_streaming "${_clodrt_tests}/clodrt_streaming_tests.cpp")
 target_link_libraries(Regression_clodrt_streaming PRIVATE BasicRenderer ORGModuleServices::ORGModuleServices d3d12 dxgi)
@@ -13,7 +13,7 @@ target_include_directories(Regression_clodrt_streaming PRIVATE "${_clodrt_clod}/
 target_compile_features(Regression_clodrt_streaming PRIVATE cxx_std_23)
 target_compile_definitions(Regression_clodrt_streaming PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set(_clodrt_cases)
-foreach(_id F1 F2 F4 F5 grow cost)
+foreach(_id F1 F2 F4 grow cost)
     add_test(NAME Regression_clodrt_${_id} COMMAND Regression_clodrt_streaming ${_id})
     list(APPEND _clodrt_cases Regression_clodrt_${_id})
 endforeach()
@@ -105,5 +105,5 @@ if(BASICRENDERER_TEST_RUNTIME_DIR)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_TEST_RUNTIME_DIR}")
 endif()
 # The renderer's DLLs.
-set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F5 Regression_clodrt_F3 Regression_clodrt_run_identity Regression_clodrt_slab_pages Regression_clodrt_blas_blocks PROPERTIES
+set_tests_properties(Regression_clodrt_F1 Regression_clodrt_F2 Regression_clodrt_F4 Regression_clodrt_F3 Regression_clodrt_run_identity Regression_clodrt_slab_pages Regression_clodrt_blas_blocks PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${BASICRENDERER_OUTPUT_ROOT}")

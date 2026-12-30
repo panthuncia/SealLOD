@@ -13,7 +13,6 @@
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodCommon.h"
-#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include <BasicTelemetry/Telemetry.h>
 #include <algorithm>
 #include <array>
@@ -99,19 +98,7 @@ MeshManager::MeshManager() {
 	addStoreResource(org::clod::res::Frame);
 
 	addStoreResource(org::clod::res::MeshMetadata);
-	addStoreResource(org::clod::res::LevelInfos);
-	addStoreResource(org::clod::res::Groups);
-	addStoreResource(org::clod::res::Segments);
-	addStoreResource(org::clod::res::Nodes);
-	addStoreResource(org::clod::res::NodeSkinningInfos);
-	addStoreResource(org::clod::res::NodeBoneIndices);
-	addStoreResource(org::clod::res::AssemblyTransforms);
-	addStoreResource(org::clod::res::AssemblyInstances);
-	addStoreResource(org::clod::res::AssemblyBoneRemapIndices);
-	addStoreResource(org::clod::res::GroupPageMap);
 	addStoreResource(org::clod::res::RootPages);
-	addStoreResource(org::clod::res::AssemblyPlacements);
-	addStoreResource(org::clod::res::LinkTargets);
 	// Slab buffers are registered dynamically as they're allocated.
 	// The PagePoolSlabBase descriptor is resolved per-pass from the first slab.
 }
@@ -303,14 +290,10 @@ bool MeshManager::AddMeshesBulk(const std::vector<std::shared_ptr<Mesh>>& meshes
 				continue;
 			}
 			++meshRowsToAdd;
-			clodBytes.Add(*mesh->GetCLodAsset(), IsSkinned(*mesh));
+			clodBytes.AddMesh();
 		}
 	}
 	TracyPlot("MeshManager.AddMeshesBulk.MeshRows", static_cast<int64_t>(meshRowsToAdd));
-	TracyPlot("MeshManager.AddMeshesBulk.GroupsBytes", static_cast<int64_t>(clodBytes.groups));
-	TracyPlot("MeshManager.AddMeshesBulk.SegmentsBytes", static_cast<int64_t>(clodBytes.segments));
-	TracyPlot("MeshManager.AddMeshesBulk.NodesBytes", static_cast<int64_t>(clodBytes.nodes));
-	TracyPlot("MeshManager.AddMeshesBulk.PageMapBytes", static_cast<int64_t>(clodBytes.pageMap));
 	TracyPlot(
 		"MeshManager.AddMeshesBulk.TotalMeasuredBytes",
 		static_cast<int64_t>(meshRowsToAdd * sizeof(PerMeshCB) + clodBytes.Total()));
@@ -414,7 +397,7 @@ void MeshManager::PrepareStaticMeshTemplateResources(const std::vector<br::rende
 			if (uniqueMeshes.insert(mesh.get()).second && !mesh->GetPerMeshBufferView()) {
 				assetsToPrepare.push_back(mesh->GetCLodAsset());
 				++meshRowsToAdd;
-				clodBytes.Add(*mesh->GetCLodAsset(), IsSkinned(*mesh));
+				clodBytes.AddMesh();
 			}
 			if (request.material) {
 				++templateRowsToAdd;
@@ -774,12 +757,6 @@ void MeshManager::SetRendererStateRequestService(br::render::RendererStateReques
 	}
 	m_geometryResidencyPublication = nullptr;
 	m_rendererStateRequests = service;
-	{
-		std::lock_guard graphLock(m_geometryBufferGraphMutex);
-		m_clodResidencyStorages = service
-			? std::make_shared<br::render::CLodResidencyStorageDirectory>(*service) : nullptr;
-		m_clodResidencyGates.clear();
-	}
 	if (service == nullptr) return;
 
 	m_geometryResidencyPublication = std::make_shared<br::render::GeometryResidencyPublication>();
@@ -860,14 +837,13 @@ bool MeshManager::RetireFailedBufferStateLocked() {
 		return m_geometryBufferRetry.WaitOver(now);
 	}
 
-	// The state may have failed because a version or a gate it depends on did.
+	// The state may have failed because a version it depends on did.
 	for (auto& binding : m_graphBufferBindings) {
 		if (!ended(binding.submittedHandle)) continue;
 		++binding.failedBuilds;
 		binding.submittedVersion = {};
 		binding.submittedHandle = {};
 	}
-	if (std::erase_if(m_clodResidencyGates, [&](const auto& gate) { return ended(gate.second); }) != 0) ++m_clodResidencyGateRevision;
 	const auto delay = m_geometryBufferRetry.Failed(now);
 	spdlog::warn("Geometry buffer state revision {} failed to build ({} in a row); building it again in {} ms",
 		m_geometryBufferStateRevision, m_geometryBufferRetry.Failures(), delay.count());
@@ -880,12 +856,11 @@ bool MeshManager::RetireFailedBufferStateLocked() {
 
 std::uint64_t MeshManager::PublishDesiredBufferState() {
 	if (!m_rendererStateRequests || !m_geometryUploadService || m_graphBufferBindings.empty()) return 0;
-	// A GeometryBufferState is one publication cut, not fourteen independently
+	// A GeometryBufferState is one publication cut, not several independently
 	// meaningful buffer snapshots. Static-template acceptance appends related
 	// rows to several journals under this serialized acceptance lock. Capturing
-	// between those appends can pair new indices with old group/segment tables
-	// (or vice versa), which presents as valid pages rendering another asset's
-	// geometry. This lock is confined to the off-thread authoring/publication
+	// between those appends can pair a template with a part's row that is not
+	// there yet. This lock is confined to the off-thread authoring/publication
 	// lane; render-side manager access remains lock-free and consumes only the
 	// immutable published state.
 	std::lock_guard publicationLock(m_store->AuthoringMutex());
@@ -942,40 +917,12 @@ std::uint64_t MeshManager::PublishDesiredBufferState() {
 	auto rootInput = std::make_shared<br::render::GeometryBufferStateBuildInput>();
 	rootInput->coveredMutationSequence = coverage;
 	std::vector<br::render::ArtifactRequirement> requirements;
-	std::uint32_t clodGroupCount = 0;
 	for (std::size_t i = 0; i < m_graphBufferBindings.size(); ++i) {
 		const auto& binding = m_graphBufferBindings[i];
 		const auto revision = binding.Revision(captures[i].writeSequence);
 		rootInput->buffers.push_back({ binding.key, revision, binding.elementStride, binding.catalogVariant });
 		requirements.push_back(br::render::Exact(binding.submittedVersion,
 			br::render::ArtifactReadiness::GpuReady));
-		if (binding.identifier == org::ResourceIdentifier{ org::clod::res::Groups }) {
-			clodGroupCount = static_cast<std::uint32_t>(captures[i].elementCount);
-		}
-	}
-	// Every group this cut's table references needs a published non-resident
-	// bitset that covers it: the cut, and so every draw of those groups, waits for
-	// a filled storage of sufficient capacity instead of reading past or into an
-	// unfilled bitset. One gate per power-of-two capacity; each is immutable.
-	if (clodGroupCount != 0u && m_clodResidencyStorages && m_clodResidencyStorages->HasProducer()) {
-		const auto capacity = org::clod::CLodRoundUpCapacity(clodGroupCount);
-		auto& gate = m_clodResidencyGates[capacity];
-		if (!gate) {
-			auto gateInput = std::make_shared<br::render::CLodResidencyCapacityGateInput>();
-			gateInput->capacity = capacity;
-			gateInput->directory = m_clodResidencyStorages;
-			const auto gateResult = m_rendererStateRequests->Request(
-				br::render::CLodResidencyCapacityGateAddress(capacity), m_clodResidencyGateRevision, {},
-				br::render::ArtifactPayload::Make<br::render::CLodResidencyCapacityGateInput>(std::move(gateInput)),
-				capacity);
-			if (!gateResult) {
-				m_clodResidencyGates.erase(capacity);
-				m_geometryBufferGraphDirty.store(true, std::memory_order_release);
-				return m_geometryBufferStateRevision;
-			}
-			gate = gateResult.Handle();
-		}
-		requirements.push_back(br::render::Exact(gate, br::render::ArtifactReadiness::CpuReady));
 	}
 	const auto result = m_rendererStateRequests->SubmitLatest({
 		{ br::render::ArtifactKind::GeometryBufferState, 0, 0 }, ++m_geometryBufferStateRevision,
@@ -1027,10 +974,10 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 
 	br::render::GeometryResidencyDelta delta;
 	switch (event.kind) {
-	case org::clod::CLodStreamingDomainEventKind::ActiveRangeAdded:
+	case org::clod::CLodStreamingDomainEventKind::PartActivated:
 		delta.kind = br::render::GeometryResidencyDeltaKind::AddOrReplace;
 		break;
-	case org::clod::CLodStreamingDomainEventKind::ActiveRangeRemoved:
+	case org::clod::CLodStreamingDomainEventKind::PartDeactivated:
 		delta.kind = br::render::GeometryResidencyDeltaKind::Remove;
 		break;
 	case org::clod::CLodStreamingDomainEventKind::FullReset:
@@ -1042,15 +989,7 @@ void MeshManager::PublishGeometryResidencyDelta(const org::clod::CLodStreamingDo
 	case org::clod::CLodStreamingDomainEventKind::PartFailed:
 		return;
 	}
-	delta.range.groupsBase = event.groupsBase;
-	delta.range.groupCount = event.groupCount;
-	delta.range.maxTraversalDepth = event.maxTraversalDepth;
-	auto baseRanges = std::make_shared<std::vector<std::pair<std::uint32_t, std::uint32_t>>>();
-	baseRanges->reserve(event.baseRanges.size());
-	for (const auto& range : event.baseRanges) {
-		baseRanges->emplace_back(range.groupsBase, range.groupCount);
-	}
-	delta.range.baseRanges = std::move(baseRanges);
+	delta.part = { event.streamed.part, event.maxTraversalDepth };
 	EnqueueGeometryResidencyDelta(std::move(delta));
 }
 

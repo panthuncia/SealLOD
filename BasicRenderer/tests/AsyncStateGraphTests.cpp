@@ -3157,12 +3157,12 @@ int main() {
             return graph.Request(key, revision, std::move(requirements),
                 ArtifactPayload::Make<GeometryResidencyDeltaInput>(std::move(input)), revision);
         };
-        auto first = request(1, { { { GeometryResidencyDeltaKind::AddOrReplace, { 10, 4, 3, {} } } } });
+        auto first = request(1, { { { GeometryResidencyDeltaKind::AddOrReplace, { 10, 3 } } } });
         Check(first);
         graph.WaitIdle();
         graph.MarkPublished(first.version);
         graph.WaitIdle();
-        auto second = request(2, { { { GeometryResidencyDeltaKind::AddOrReplace, { 20, 8, 7, {} } } } }, first.Handle());
+        auto second = request(2, { { { GeometryResidencyDeltaKind::AddOrReplace, { 20, 7 } } } }, first.Handle());
         Check(second);
         graph.WaitIdle();
         graph.MarkPublished(second.version);
@@ -3171,29 +3171,29 @@ int main() {
         auto root = snapshot.payload.Get<RendererStateFragmentArtifact>();
         auto state = root
             ? root->fragment.payload.Get<PublishedGeometryResidencyState>() : nullptr;
-        Check(state && state->activeRanges.size() == 2);
-        Check(state->maxTraversalDepth == 7 && state->maxGroupIndex == 28);
+        Check(state && state->activeParts.size() == 2);
+        Check(state->maxTraversalDepth == 7);
 
-        auto third = request(3, { { { GeometryResidencyDeltaKind::Remove, { 20, 8, 7, {} } } } }, second.Handle());
+        auto third = request(3, { { { GeometryResidencyDeltaKind::Remove, { 20, 7 } } } }, second.Handle());
         Check(third);
         graph.WaitIdle();
         snapshot = graph.Snapshot(third.version);
         root = snapshot.payload.Get<RendererStateFragmentArtifact>();
         state = root ? root->fragment.payload.Get<PublishedGeometryResidencyState>() : nullptr;
-        Check(state && state->activeRanges.size() == 1);
-        Check(state->activeRanges.front().groupsBase == 10);
-        Check(state->maxTraversalDepth == 3 && state->maxGroupIndex == 14);
+        Check(state && state->activeParts.size() == 1);
+        Check(state->activeParts.front().part == 10);
+        Check(state->maxTraversalDepth == 3);
 
         // The exact predecessor remains immutable while a successor is live.
         snapshot = graph.Snapshot(second.version);
         root = snapshot.payload.Get<RendererStateFragmentArtifact>();
         state = root ? root->fragment.payload.Get<PublishedGeometryResidencyState>() : nullptr;
-        Check(state && state->activeRanges.size() == 2 && state->maxTraversalDepth == 7);
+        Check(state && state->activeParts.size() == 2 && state->maxTraversalDepth == 7);
 
         // Queue multiple deltas before their predecessors publish. Promotion
         // must resolve each exact archived predecessor without losing history.
-        auto fourth = request(4, { { { GeometryResidencyDeltaKind::AddOrReplace, { 30, 2, 5, {} } } } }, third.Handle());
-        auto fifth = request(5, { { { GeometryResidencyDeltaKind::AddOrReplace, { 40, 3, 9, {} } } } }, fourth.Handle());
+        auto fourth = request(4, { { { GeometryResidencyDeltaKind::AddOrReplace, { 30, 5 } } } }, third.Handle());
+        auto fifth = request(5, { { { GeometryResidencyDeltaKind::AddOrReplace, { 40, 9 } } } }, fourth.Handle());
         Check(fourth && fifth);
         graph.MarkPublished(third.version);
         graph.WaitIdle();
@@ -3204,8 +3204,8 @@ int main() {
         snapshot = graph.Snapshot(fifth.version);
         root = snapshot.payload.Get<RendererStateFragmentArtifact>();
         state = root ? root->fragment.payload.Get<PublishedGeometryResidencyState>() : nullptr;
-        Check(state && state->activeRanges.size() == 3);
-        Check(state->maxTraversalDepth == 9 && state->maxGroupIndex == 43);
+        Check(state && state->activeParts.size() == 3);
+        Check(state->maxTraversalDepth == 9);
 
         // A residency publication owns the geometry storage version whose
         // physical page indices it exposes. Use an aliasing shared pointer so
@@ -3215,7 +3215,7 @@ int main() {
         std::shared_ptr<org::clod::PagePool> pagePoolLease(
             storageSentinel, reinterpret_cast<org::clod::PagePool*>(storageSentinel.get()));
         GeometryResidencyDeltaInput retainedInput{
-            { { GeometryResidencyDeltaKind::AddOrReplace, { 50, 1, 4, {} } } } };
+            { { GeometryResidencyDeltaKind::AddOrReplace, { 50, 4 } } } };
         retainedInput.pagePool = pagePoolLease;
         retainedInput.storageGeneration = 77;
         auto retained = request(6, std::move(retainedInput), fifth.Handle());
@@ -3231,29 +3231,29 @@ int main() {
 
         // One version applies a burst of deltas in order.
         auto burst = request(7, { {
-            { GeometryResidencyDeltaKind::AddOrReplace, { 60, 1, 11, {} } },
-            { GeometryResidencyDeltaKind::Remove, { 60, 1, 11, {} } },
-            { GeometryResidencyDeltaKind::AddOrReplace, { 70, 2, 6, {} } },
-            { GeometryResidencyDeltaKind::AddOrReplace, { 70, 5, 8, {} } } } }, retained.Handle());
+            { GeometryResidencyDeltaKind::AddOrReplace, { 60, 11 } },
+            { GeometryResidencyDeltaKind::Remove, { 60, 11 } },
+            { GeometryResidencyDeltaKind::AddOrReplace, { 70, 6 } },
+            { GeometryResidencyDeltaKind::AddOrReplace, { 70, 8 } } } }, retained.Handle());
         Check(burst);
         graph.WaitIdle();
         snapshot = graph.Snapshot(burst.version);
         root = snapshot.payload.Get<RendererStateFragmentArtifact>();
         state = root ? root->fragment.payload.Get<PublishedGeometryResidencyState>() : nullptr;
-        Check(state && state->activeRanges.size() == 5);
-        Check(state->activeRanges.back().groupsBase == 70 && state->activeRanges.back().groupCount == 5);
-        Check(state->maxTraversalDepth == 9 && state->maxGroupIndex == 75);
+        Check(state && state->activeParts.size() == 5);
+        Check(state->activeParts.back().part == 70 && state->activeParts.back().maxTraversalDepth == 8);
+        Check(state->maxTraversalDepth == 9);
 
         // A reset discards the predecessor's ranges before later deltas apply.
         auto reset = request(8, { {
             { GeometryResidencyDeltaKind::Reset, {} },
-            { GeometryResidencyDeltaKind::AddOrReplace, { 80, 1, 2, {} } } } }, burst.Handle());
+            { GeometryResidencyDeltaKind::AddOrReplace, { 80, 2 } } } }, burst.Handle());
         Check(reset);
         graph.WaitIdle();
         snapshot = graph.Snapshot(reset.version);
         root = snapshot.payload.Get<RendererStateFragmentArtifact>();
         state = root ? root->fragment.payload.Get<PublishedGeometryResidencyState>() : nullptr;
-        Check(state && state->activeRanges.size() == 1 && state->maxGroupIndex == 81);
+        Check(state && state->activeParts.size() == 1);
     }
 
     {

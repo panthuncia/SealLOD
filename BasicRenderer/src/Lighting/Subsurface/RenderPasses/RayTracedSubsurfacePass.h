@@ -102,9 +102,8 @@ public:
 		::org::materials::DeclareClosureLighting(builder, { .naming = br::render::BrSurfaceHostNaming() });
 		builder.ShaderResource(Builtin::PrimaryCamera::VisibilityTexture, Builtin::CameraBuffer, Builtin::Light::InfoBuffer,
 			Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer, Builtin::Environment::IrradianceSHBuffer,
-			Builtin::PerMeshBuffer, Builtin::CLod::AssemblyPlacements, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
+			Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
 			Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
-			Builtin::CLod::AssemblyTransforms, Builtin::CLod::AssemblyBoneRemapIndices,
 			Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
 		builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
 		org::clod::DeclareCLodRayTracing(builder);

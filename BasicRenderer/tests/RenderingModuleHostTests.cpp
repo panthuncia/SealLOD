@@ -191,7 +191,6 @@ public:
 
 class NoPublishedState final : public org::clod::ICLodPublishedState {
 public:
-	std::shared_ptr<org::clod::ICLodNonResidentBitsBinding> BindNonResidentBits(std::shared_ptr<org::Buffer>) const override { return nullptr; }
 	void DeclareCullingInputs(org::RenderPassBuilder&, const org::clod::CLodPhase&, bool) const override {}
 };
 

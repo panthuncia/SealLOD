@@ -417,7 +417,7 @@ slot coloured by its part, and indexes only those caches. Presets frame the regi
 **Merge** overlay colours node geometry by merge level and parts opened through portals white; the selected group
 names its merge node or, for a part, the root that opens it; the Hierarchy window shows the root's report.
 
-Pixels are joined to hierarchies by global group index, through each registered mesh's `groupsBase`, so clusters a
+Pixels are joined to hierarchies by the page a cluster is in and its owner, so clusters a
 portal opened resolve to their part rather than to the drawn root.
 
 ## Rendering a cache

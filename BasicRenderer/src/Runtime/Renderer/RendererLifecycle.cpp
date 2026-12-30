@@ -66,7 +66,6 @@
 #include "BasicRenderer/Extensions/VirtualGeometry/CLodModule.h"
 #include "Integrations/CLod/GeometryBufferStateArtifacts.h"
 #include "Integrations/Materials/Programs/BrMaterialPrograms.h"
-#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include "Integrations/CLod/Publication/GeometryResidencyStateArtifacts.h"
 #include "Runtime/Publication/StaticStateArtifacts.h"
 #include <BasicRenderer/Streaming/StaticSceneArtifacts.h>
@@ -816,7 +815,6 @@ void Renderer::Initialize(
 	br::render::RegisterTextureImageTableProducer(*m_asyncStateGraph);
     br::render::RegisterObjectBufferStateProducer(*m_asyncStateGraph);
     br::render::RegisterGeometryCoverageGateProducer(*m_asyncStateGraph);
-    br::render::RegisterCLodResidencyStorageProducers(*m_asyncStateGraph);
     br::render::RegisterGeometryBufferStateProducer(*m_asyncStateGraph);
     br::render::RegisterStaticStateProducers(*m_asyncStateGraph);
     br::render::RegisterGeometryResidencyStateProducer(*m_asyncStateGraph);

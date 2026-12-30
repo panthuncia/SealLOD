@@ -1,6 +1,5 @@
 #pragma once
 #include "Integrations/CLod/MeshManager.h"
-#include "Integrations/CLod/Publication/CLodResidencyStorageArtifacts.h"
 #include <ORGClusterLOD/Runtime/CLodGeometryStorage.h>
 
 class MeshManagerCLodGeometryStorage final : public org::clod::ICLodGeometryStorage {
@@ -8,7 +7,6 @@ public:
 	explicit MeshManagerCLodGeometryStorage(MeshManager& owner) : m_owner(owner) {}
 	void GetCLodStreamingDomainSnapshot(org::clod::CLodStreamingDomainSnapshot& value) const override { m_owner.GetCLodStreamingDomainSnapshot(value); }
 	void DrainCLodStreamingDomainEvents(std::vector<org::clod::CLodStreamingDomainEvent>& value, uint64_t& generation) override { m_owner.DrainCLodStreamingDomainEvents(value, generation); }
-	void GetCLodParentGroups(uint32_t group, std::vector<uint32_t>& parents) const override { m_owner.GetCLodParentGroups(group, parents); }
 	void SetCLodActiveBranches(uint32_t branches) override { m_owner.SetCLodActiveBranches(branches); }
 	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const override { return m_owner.GetCLodStreamingDebugStats(); }
 	void ProcessCLodDiskStreamingIO() override { m_owner.ProcessCLodDiskStreamingIO(); }
@@ -25,7 +23,6 @@ public:
 	void SetCLodStreamingWakeFunction(std::function<void()> fn) override { m_owner.SetCLodStreamingWakeFunction(std::move(fn)); }
 	void RequestCLodPart(uint32_t standInPart, uint32_t priority) override { m_owner.RequestCLodPart(standInPart, priority); }
 	void ServiceCLodParts() override { m_owner.ServiceCLodParts(); }
-	std::shared_ptr<org::clod::ICLodResidencyPublisher> GetCLodResidencyStorages() const override { return m_owner.GetCLodResidencyStorages(); }
 
 private:
 	MeshManager& m_owner;

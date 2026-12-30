@@ -11,14 +11,10 @@ namespace org { class ResourceGroup; }
 
 namespace br::render {
 
-struct GeometryResidencyRange {
-    std::uint32_t groupsBase = 0;
-    std::uint32_t groupCount = 0;
+// A part that something draws, or can reach.
+struct GeometryResidencyPart {
+    std::uint32_t part = 0; // its CLodMeshMetadata row
     std::uint32_t maxTraversalDepth = 0;
-    // Immutable and shared: every residency delta copies all active ranges into
-    // a self-contained successor state, so an owned vector per range turned each
-    // delta into thousands of allocations.
-    std::shared_ptr<const std::vector<std::pair<std::uint32_t, std::uint32_t>>> baseRanges;
 };
 
 enum class GeometryResidencyDeltaKind : std::uint8_t {
@@ -29,7 +25,7 @@ enum class GeometryResidencyDeltaKind : std::uint8_t {
 
 struct GeometryResidencyDelta {
     GeometryResidencyDeltaKind kind = GeometryResidencyDeltaKind::Reset;
-    GeometryResidencyRange range;
+    GeometryResidencyPart part;
 };
 
 // The changes since the predecessor version, in order. A burst of mesh registrations
@@ -44,8 +40,7 @@ struct GeometryResidencyDeltaInput {
 struct PublishedGeometryResidencyState {
     std::uint64_t revision = 0;
     std::uint32_t maxTraversalDepth = 0;
-    std::uint32_t maxGroupIndex = 0;
-    std::vector<GeometryResidencyRange> activeRanges;
+    std::vector<GeometryResidencyPart> activeParts; // sorted by part
     // These retained owners make the publication self-contained. A frame that
     // selected this artifact remains valid even after a successor residency
     // generation is published or the manager facade is torn down.

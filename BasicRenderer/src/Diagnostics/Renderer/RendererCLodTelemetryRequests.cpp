@@ -285,11 +285,11 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
         const bool hasDepth = row.depthSamples != 0u;
         spdlog::info(
             "SARP CLOD cluster attribution: frame={} rank={} mesh={} name=\"{}\" sw_clusters={} hw_clusters={} instances={} "
-            "alpha={} double_sided={} groups={} lod_levels={} max_depth={} selected_depth_min={} selected_depth_avg={:.2f} "
+            "alpha={} double_sided={} lod_levels={} max_depth={} selected_depth_min={} selected_depth_avg={:.2f} "
             "selected_depth_max={} selected_at_depth0={}",
             frame, rank, row.metadataIndex, row.source.name.empty() ? "unregistered" : row.source.name.c_str(),
             row.sw, row.hw, row.instances, alpha, doubleSided,
-            row.metadata.groupChunkTableCount, row.metadata.lodLevelCount, row.metadata.maxDepth,
+            row.metadata.lodLevelCount, row.metadata.maxDepth,
             hasDepth ? static_cast<std::int64_t>(row.depthMin) : -1,
             hasDepth ? static_cast<double>(row.depthSum) / static_cast<double>(row.depthSamples) : -1.0,
             hasDepth ? static_cast<std::int64_t>(row.depthMax) : -1,

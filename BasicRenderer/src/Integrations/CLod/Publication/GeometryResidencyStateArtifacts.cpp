@@ -25,22 +25,21 @@ ArtifactBuildResult BuildGeometryResidencyState(const ArtifactBuildContext& cont
         }
     }
 
-    // Every published state keeps activeRanges sorted by groupsBase, so a delta
+    // Every published state keeps activeParts sorted by part, so a delta
     // edits the predecessor in place instead of scanning and re-sorting it.
     for (const auto& delta : input->deltas) {
         if (delta.kind == GeometryResidencyDeltaKind::Reset) {
-            state->activeRanges.clear();
+            state->activeParts.clear();
             continue;
         }
-        auto existing = std::ranges::lower_bound(state->activeRanges,
-            delta.range.groupsBase, {}, &GeometryResidencyRange::groupsBase);
-        const bool found = existing != state->activeRanges.end() &&
-            existing->groupsBase == delta.range.groupsBase;
+        auto existing = std::ranges::lower_bound(state->activeParts,
+            delta.part.part, {}, &GeometryResidencyPart::part);
+        const bool found = existing != state->activeParts.end() && existing->part == delta.part.part;
         if (delta.kind == GeometryResidencyDeltaKind::Remove) {
-            if (found) state->activeRanges.erase(existing);
-        } else if (delta.range.groupCount != 0) {
-            if (found) *existing = delta.range;
-            else state->activeRanges.insert(existing, delta.range);
+            if (found) state->activeParts.erase(existing);
+        } else {
+            if (found) *existing = delta.part;
+            else state->activeParts.insert(existing, delta.part);
         }
     }
 
@@ -50,12 +49,7 @@ ArtifactBuildResult BuildGeometryResidencyState(const ArtifactBuildContext& cont
 
     state->revision = context.revision;
     state->maxTraversalDepth = 0;
-    state->maxGroupIndex = 0;
-    for (const auto& range : state->activeRanges) {
-        state->maxTraversalDepth = std::max(state->maxTraversalDepth, range.maxTraversalDepth);
-        state->maxGroupIndex = std::max(state->maxGroupIndex,
-            range.groupsBase + range.groupCount);
-    }
+    for (const auto& part : state->activeParts) state->maxTraversalDepth = std::max(state->maxTraversalDepth, part.maxTraversalDepth);
 
     auto root = std::make_shared<RendererStateFragmentArtifact>();
     root->kind = PublishedFragmentKind::GeometryResidency;

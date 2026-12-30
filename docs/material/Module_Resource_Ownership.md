@@ -42,7 +42,7 @@ The owner's goals, in order:
 | Module | Frame-sized | Kept across builds | Content-sized, changing while frames run |
 |---|---|---|---|
 | Transparency (AVBOIT) | `OitAvboitExtension` makes its targets per build from the render size read once; a resize is a new graph. | `OitAvboitPersistentState` (the adaptive fit), held by the host in `ProducerPersistentState::oitAvboit` (`BasicRenderer/include/BasicRenderer/Extensions/ProducerPersistentState.h`) and handed to each new instance. | None. |
-| CLod | Per build, inside the extension. | `CLodStreamingSystem` in `ProducerPersistentState::clodStreaming`. | The residency bitset: streaming fills a new buffer, then hands it to `ICLodResidencyPublisher::PublishStorage(capacity, buffer)`; frames bind through `ICLodNonResidentBitsBinding::Resolver()` (`CLod/Runtime/CLodPublishedState.h`). "A storage never grows in place." The host implements both interfaces over its state graph. |
+| CLod | Per build, inside the extension. | `CLodStreamingSystem` in `ProducerPersistentState::clodStreaming`. | None. Pages, directories and root page addresses are written in place, in batches that later frames wait for, and a place is used again only once the frames that could read it are done. |
 | Terrain | — | `terrain::Persistent` in `ProducerPersistentState::terrain`, dropped on device loss by `InvalidateTerrainRvt()`. | Through BasicRenderer's terrain artifacts. |
 | VSM | — | `ProducerPersistentState::directionalVsm`, `virtualShadowInvalidations`. | — |
 | Materials | Surface targets: the module describes them (`surface::CreateTargets`), the host registers them. | Lookup tables: the host makes them (`SlabLookupResources.cpp`). | Everything else, made by the host by name: 10 classification buffers twice, record pool and cursor, 14 program buffers. |
@@ -92,7 +92,7 @@ Every app reimplements the same 35 resources, and BasicRenderer's implementation
 ### B. Bespoke per module (Transparency, CLod and Terrain today)
 
 Each module makes Frame resources in its extension, asks the host to hold a typed persistent object across builds, and
-defines its own publisher interface for content-sized resources (as `ICLodResidencyPublisher`). It works and keeps the
+defines its own publisher interface for content-sized resources (as CLod's residency bitset had until it went). It works and keeps the
 state model, but each module invents its own publisher, the host implements each one, and `ProducerPersistentState` grows
 a field per module. Partly fails goal 1 (per-module host work), and the app interface grows with the module count.
 
@@ -199,7 +199,7 @@ After OP6b.3, BasicRenderer makes no resource under a `Materials::` name and no 
 - It is the state model, generalised: Frame and Persistent stay in the render graph's domain, Published in the state
   graph's. No module touches a frame-boundary resize hook.
 - It retires two bespoke mechanisms over time: `ProducerPersistentState`'s typed fields, and per-module publishers such as
-  `ICLodResidencyPublisher` (CLod may move later; the plan does not require it).
+  the one CLod had (gone since: CLod writes in place).
 
 Order: C1 and C2 with tests in ORG and ORGModuleServices; Transparency's kept state as the first real user (small, already
 clean); then Materials (OP6b.3).

@@ -25,30 +25,16 @@ namespace br::render {
 
 	namespace {
 		// Every CLod resource name with the renderer's graph name for it: X(constant, host name). The constant's qualified name is
-		// its logical name. Two names have no generated Builtin entry and were always literals in the renderer: they are
-		// spelled out here.
+		// its logical name. A name without a generated Builtin entry is spelled out here.
 #define BR_CLOD_RESOURCE_NAMES(X) \
 	X(org::clod::res::MeshTemplates, Builtin::PerMeshInstanceBuffer) \
 	X(org::clod::res::Frame, kBrCLodFrameResource) \
-	X(org::clod::res::Groups, Builtin::CLod::Groups) \
-	X(org::clod::res::GroupPageMap, Builtin::CLod::GroupPageMap) \
 	X(org::clod::res::RootPages, Builtin::CLod::RootPages) \
-	X(org::clod::res::Segments, Builtin::CLod::Segments) \
 	X(org::clod::res::MeshMetadata, Builtin::CLod::MeshMetadata) \
-	X(org::clod::res::Nodes, Builtin::CLod::Nodes) \
-	X(org::clod::res::NodeSkinningInfos, Builtin::CLod::NodeSkinningInfos) \
-	X(org::clod::res::NodeBoneIndices, Builtin::CLod::NodeBoneIndices) \
-	X(org::clod::res::AssemblyTransforms, Builtin::CLod::AssemblyTransforms) \
-	X(org::clod::res::AssemblyInstances, Builtin::CLod::AssemblyInstances) \
-	X(org::clod::res::AssemblyPlacements, Builtin::CLod::AssemblyPlacements) \
-	X(org::clod::res::LinkTargets, Builtin::CLod::LinkTargets) \
-	X(org::clod::res::AssemblyBoneRemapIndices, Builtin::CLod::AssemblyBoneRemapIndices) \
-	X(org::clod::res::LevelInfos, std::string_view{ "Builtin::CLod::LevelInfos" }) \
 	X(org::clod::res::StreamingLoadCounter, Builtin::CLod::StreamingLoadCounter) \
 	X(org::clod::res::StreamingLoadRequestKeys, Builtin::CLod::StreamingLoadRequestKeys) \
 	X(org::clod::res::StreamingLoadRequests, Builtin::CLod::StreamingLoadRequests) \
 	X(org::clod::res::StreamingUsedPageBits, Builtin::CLod::StreamingUsedPageBits) \
-	X(org::clod::res::StreamingNonResidentBits, Builtin::CLod::StreamingNonResidentBits) \
 	X(org::clod::res::StreamingRuntimeState, Builtin::CLod::StreamingRuntimeState) \
 	X(org::vsm::res::ClipmapInfo, Builtin::Shadows::VsmClipmapInfo) \
 	X(org::vsm::res::PhysicalPages, Builtin::Shadows::VsmPhysicalPages) \

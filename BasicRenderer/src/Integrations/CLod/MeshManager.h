@@ -41,7 +41,7 @@ namespace org { class BufferView; }
 class ViewManager;
 namespace org::clod { class ICLodGeometryStorage; }
 class MeshManagerCLodGeometryStorage;
-namespace br::render { class RendererStateRequestService; class CLodResidencyStorageDirectory; struct GeometryResidencyDelta; struct GeometryResidencyPublication; }
+namespace br::render { class RendererStateRequestService; struct GeometryResidencyDelta; struct GeometryResidencyPublication; }
 namespace org::services { class BackingPool; struct PublishedBufferVersion; }
 namespace br::render {
 struct PublishedRendererState;
@@ -95,14 +95,11 @@ public:
 
 	// CLod streaming: the store's (CLodGeometryStore.h has their contracts).
 	uint32_t GetCLodMaxTraversalDepth() const { return m_store->GetCLodMaxTraversalDepth(); }
-	void GetCLodActiveUniqueAssetGroupRanges(std::vector<org::clod::CLodActiveGroupRange>& outRanges, uint32_t& outMaxGroupIndex) const { m_store->GetCLodActiveUniqueAssetGroupRanges(outRanges, outMaxGroupIndex); }
 	// Slow fallback snapshot for registry/device reset recovery. Normal CLod
 	// streaming consumes incremental domain events instead.
 	void GetCLodStreamingDomainSnapshot(org::clod::CLodStreamingDomainSnapshot& outSnapshot) const { m_store->GetCLodStreamingDomainSnapshot(outSnapshot); }
 	void DrainCLodStreamingDomainEvents(std::vector<org::clod::CLodStreamingDomainEvent>& outEvents, uint64_t& outGeneration) { m_store->DrainCLodStreamingDomainEvents(outEvents, outGeneration); }
-	void GetCLodParentGroups(uint32_t groupGlobalIndex, std::vector<uint32_t>& outParentGroups) const { m_store->GetCLodParentGroups(groupGlobalIndex, outParentGroups); }
-	// The CLOD_BRANCH_* the frame's views take (forked DAGs). With the voxel branch active, parents and children follow
-	// it; otherwise the triangle branch's. The streaming system sets this (CLodStreamingSystem::SetActiveBranches).
+	// The CLOD_BRANCH_* the frame's views take (forked DAGs). The streaming system sets this (CLodStreamingSystem::SetActiveBranches).
 	void SetCLodActiveBranches(uint32_t branches) noexcept { m_store->SetCLodActiveBranches(branches); }
 	uint32_t GetCLodActiveBranches() const noexcept { return m_store->GetCLodActiveBranches(); }
 	org::clod::CLodStreamingDebugStats GetCLodStreamingDebugStats() const { return m_store->GetCLodStreamingDebugStats(); }
@@ -147,14 +144,6 @@ public:
 	void NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow);
 	void ReleasePerMeshOverrideBuffer(std::unique_ptr<org::BufferView>& view);
 	void SetViewManager(ViewManager* viewManager) { m_pViewManager = viewManager; }
-
-	// Published CLod residency bitsets: built by CLod streaming, required by every
-	// geometry cut for the groups its table references. Null until the renderer
-	// state services are installed.
-	std::shared_ptr<br::render::CLodResidencyStorageDirectory> GetCLodResidencyStorages() const {
-		std::lock_guard lock(m_geometryBufferGraphMutex);
-		return m_clodResidencyStorages;
-	}
 
 	std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
 	std::vector<org::ResourceIdentifier> GetSupportedKeys() override;
@@ -226,10 +215,6 @@ private:
 	br::render::StateBuildRetry m_geometryBufferRetry;
 	// After the newest state failed to build, drops what failed so that it is posted again. False while the retry waits.
 	bool RetireFailedBufferStateLocked();
-	std::shared_ptr<br::render::CLodResidencyStorageDirectory> m_clodResidencyStorages;
-	// Capacity gate per required group capacity (powers of two), geometry graph mutex.
-	std::unordered_map<std::uint32_t, br::render::ArtifactVersionHandle> m_clodResidencyGates;
-	std::uint64_t m_clodResidencyGateRevision = 1;
 	std::uint32_t m_geometryFramesInFlight = 1;
 	SkeletonManager* m_skeletonManager = nullptr;
 	std::unordered_map<const Skeleton*, std::shared_ptr<Skeleton>> m_windTypeSkeletons;

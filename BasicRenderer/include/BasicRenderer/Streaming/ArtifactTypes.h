@@ -68,8 +68,6 @@ enum class ArtifactKind : std::uint16_t {
     LightTable,
     GeometryCoverageGate,
     TextureDisplayGate,
-    CLodResidencyStorage,
-    CLodResidencyCapacityGate,
     TextureProcessed,
     TextureCacheWrite,
     TextureResidency,
