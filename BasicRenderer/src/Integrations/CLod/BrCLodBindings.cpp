@@ -32,6 +32,7 @@ namespace br::render {
 	X(org::clod::res::Frame, kBrCLodFrameResource) \
 	X(org::clod::res::Groups, Builtin::CLod::Groups) \
 	X(org::clod::res::GroupPageMap, Builtin::CLod::GroupPageMap) \
+	X(org::clod::res::RootPages, Builtin::CLod::RootPages) \
 	X(org::clod::res::Segments, Builtin::CLod::Segments) \
 	X(org::clod::res::MeshMetadata, Builtin::CLod::MeshMetadata) \
 	X(org::clod::res::Nodes, Builtin::CLod::Nodes) \
@@ -46,9 +47,7 @@ namespace br::render {
 	X(org::clod::res::StreamingLoadCounter, Builtin::CLod::StreamingLoadCounter) \
 	X(org::clod::res::StreamingLoadRequestKeys, Builtin::CLod::StreamingLoadRequestKeys) \
 	X(org::clod::res::StreamingLoadRequests, Builtin::CLod::StreamingLoadRequests) \
-	X(org::clod::res::StreamingTouchedGroups, Builtin::CLod::StreamingTouchedGroups) \
 	X(org::clod::res::StreamingTouchedGroupsBits, Builtin::CLod::StreamingTouchedGroupsBits) \
-	X(org::clod::res::StreamingTouchedGroupsCounter, Builtin::CLod::StreamingTouchedGroupsCounter) \
 	X(org::clod::res::StreamingNonResidentBits, Builtin::CLod::StreamingNonResidentBits) \
 	X(org::clod::res::StreamingRuntimeState, Builtin::CLod::StreamingRuntimeState) \
 	X(org::vsm::res::ClipmapInfo, Builtin::Shadows::VsmClipmapInfo) \

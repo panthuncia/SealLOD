@@ -15,7 +15,7 @@ std::shared_ptr<org::clod::CLodUploadBatch> MakeBatch(uint64_t id) {
     batch->ticket = std::make_shared<org::clod::CLodUploadTicket>();
     batch->ticket->batchId = id;
     batch->ticket->generation = 7;
-    batch->affectedGroups.push_back(static_cast<uint32_t>(id));
+    batch->copies.push_back({ .size = static_cast<size_t>(id) });
     return batch;
 }
 }
@@ -44,7 +44,7 @@ int main() {
         batch->ticket->state.store(org::clod::CLodUploadTicketState::Completed, std::memory_order_release);
     }
 
-    // A compile-cancelled claim is replayed intact; affected groups and staging
+    // A compile-cancelled claim is replayed intact; copies and staging
     // ownership remain attached to the same immutable batch.
     auto replay = MakeBatch(9);
     CHECK(queue.TryPush(replay));
@@ -59,7 +59,7 @@ int main() {
     std::shared_ptr<org::clod::CLodUploadBatch> replayed;
     CHECK(queue.TryPop(replayed));
     CHECK(replayed == replay);
-    CHECK(replayed->affectedGroups == std::vector<uint32_t>{9});
+    CHECK(replayed->copies.size() == 1 && replayed->copies[0].size == 9);
 
     // Lossless bounded backpressure: a seventeenth batch is retained by the
     // producer and can be published after one consumer slot opens.

@@ -22,6 +22,7 @@ struct Builtin {
     inline static constexpr std::string_view Nodes = "Builtin::CLod::Nodes";
     inline static constexpr std::string_view Offsets = "Builtin::CLod::Offsets";
     inline static constexpr std::string_view PagePoolSlabBase = "Builtin::CLod::PagePoolSlabBase";
+    inline static constexpr std::string_view RootPages = "Builtin::CLod::RootPages";
     inline static constexpr std::string_view Segments = "Builtin::CLod::Segments";
     inline static constexpr std::string_view StreamingActiveGroupsBits = "Builtin::CLod::StreamingActiveGroupsBits";
     inline static constexpr std::string_view StreamingEvictionExemptBits = "Builtin::CLod::StreamingEvictionExemptBits";
@@ -31,9 +32,7 @@ struct Builtin {
     inline static constexpr std::string_view StreamingLoadRequests = "Builtin::CLod::StreamingLoadRequests";
     inline static constexpr std::string_view StreamingNonResidentBits = "Builtin::CLod::StreamingNonResidentBits";
     inline static constexpr std::string_view StreamingRuntimeState = "Builtin::CLod::StreamingRuntimeState";
-    inline static constexpr std::string_view StreamingTouchedGroups = "Builtin::CLod::StreamingTouchedGroups";
     inline static constexpr std::string_view StreamingTouchedGroupsBits = "Builtin::CLod::StreamingTouchedGroupsBits";
-    inline static constexpr std::string_view StreamingTouchedGroupsCounter = "Builtin::CLod::StreamingTouchedGroupsCounter";
     inline static constexpr std::string_view VoxelAttributeSamples = "Builtin::CLod::VoxelAttributeSamples";
     inline static constexpr std::string_view VoxelCubeRecords = "Builtin::CLod::VoxelCubeRecords";
   };

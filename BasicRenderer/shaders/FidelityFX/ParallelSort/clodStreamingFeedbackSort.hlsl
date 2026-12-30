@@ -44,7 +44,7 @@ struct ParallelSortConstants
 
 struct CLodStreamingRequest
 {
-    uint groupGlobalIndex;
+    uint page;
     uint drawRecordIndex;
     uint reserved;
     uint viewId;
@@ -53,7 +53,7 @@ struct CLodStreamingRequest
 CLodStreamingRequest EmptyStreamingRequest()
 {
     CLodStreamingRequest request;
-    request.groupGlobalIndex = 0u;
+    request.page = 0u;
     request.drawRecordIndex = 0u;
     request.reserved = 0u;
     request.viewId = 0u;

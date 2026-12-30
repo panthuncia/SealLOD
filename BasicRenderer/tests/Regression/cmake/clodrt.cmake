@@ -72,6 +72,17 @@ foreach(_case slab_pages blas_blocks)
     list(APPEND _clodrt_cases Regression_clodrt_${_case})
 endforeach()
 
+# Directories written in place while shaders read them, and the report of used pages. Same harness.
+add_executable(Regression_pclod_directory "${_clodrt_tests}/pclod_directory_gpu_test.cpp")
+target_link_libraries(Regression_pclod_directory PRIVATE ORGModuleServices::ORGModuleServices Microsoft::DirectX-Headers d3d12 dxgi)
+target_include_directories(Regression_pclod_directory PRIVATE "${_clodrt_br}/BasicRenderer/tests" "${_clodrt_br}/BasicRenderer/tests/Regression"
+    "${_clodrt_br}/BasicRenderer/include" "${_clodrt_clod}/include")
+target_compile_features(Regression_pclod_directory PRIVATE cxx_std_23)
+target_compile_definitions(Regression_pclod_directory PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN "CLOD_SHADERS=\"${_clodrt_clod}/shaders/\"")
+add_test(NAME Regression_pclod_directory COMMAND Regression_pclod_directory)
+set_tests_properties(Regression_pclod_directory PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
+list(APPEND _clodrt_cases Regression_pclod_directory)
+
 # UVs of pages past 512 MiB of a pool buffer. Same harness.
 add_executable(Regression_clodpages_high_offset_uv "${_clodrt_tests}/clodpages_high_offset_uv_gpu_test.cpp")
 target_link_libraries(Regression_clodpages_high_offset_uv PRIVATE ORGModuleServices::ORGModuleServices Microsoft::DirectX-Headers d3d12 dxgi)

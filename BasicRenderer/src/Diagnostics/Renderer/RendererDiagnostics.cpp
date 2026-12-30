@@ -4,6 +4,7 @@
 #include "Integrations/Materials/Store/MaterialManager.h"
 #include "Runtime/Resources/ResourceManager.h"
 #include "Integrations/CLod/MeshManager.h"
+#include <ORGClusterLOD/Runtime/CLodTelemetry.h>
 #include "Scene/Objects/ObjectManager.h"
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
@@ -152,12 +153,16 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
     }
     if (m_pMeshManager) {
         const auto clodStats = m_pMeshManager->GetCLodStreamingDebugStats();
-        snapshot.residentClodGroups = clodStats.residentGroups;
-        snapshot.residentClodAllocations = clodStats.residentAllocations;
-        snapshot.residentClodAllocationBytes = clodStats.residentAllocationBytes;
-        snapshot.totalClodStreamedBytes = clodStats.totalStreamedBytes;
+        // What is resident is the streaming system's to know: its last pass published it.
+        org::clod::CLodStreamingOperationStats operations;
+        uint64_t sequence = 0;
+        (void)org::clod::TryReadCLodStreamingOperationStats(sequence, operations);
+        snapshot.residentClodGroups = operations.residentGroups;
+        snapshot.residentClodAllocations = operations.residentAllocations;
+        snapshot.residentClodAllocationBytes = operations.residentAllocationBytes;
         if (const auto* pool = m_pMeshManager->GetCLodPagePool()) {
             const auto& traffic = pool->GetTraffic();
+            snapshot.totalClodStreamedBytes = traffic.readBytes.load(std::memory_order_relaxed);
             snapshot.clodPageTraffic = {
                 { "clod_page_read_bytes", traffic.readBytes.load(std::memory_order_relaxed) },
                 { "clod_page_read_page_bytes", traffic.readPageBytes.load(std::memory_order_relaxed) },
@@ -187,7 +192,7 @@ Renderer::SamplingReadinessSnapshot Renderer::GetSamplingReadinessSnapshot(bool 
             snapshot.clodPageTraffic.emplace_back(name, value);
         }
         snapshot.queuedClodRequests = clodStats.queuedRequests;
-        snapshot.inFlightClodGroups = clodStats.queuedOrInFlightGroups + clodStats.dispatchedOrInFlightGroups;
+        snapshot.inFlightClodGroups = clodStats.queuedOrInFlightReads + clodStats.dispatchedOrInFlightReads;
         snapshot.completedClodResults = clodStats.completedResults;
         snapshot.pendingDirectStorageLaunches = clodStats.pendingDirectStorageLaunches;
         snapshot.pendingDirectStorageUploads = clodStats.pendingDirectStorageUploads;

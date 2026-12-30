@@ -109,6 +109,7 @@ MeshManager::MeshManager() {
 	addStoreResource(org::clod::res::AssemblyInstances);
 	addStoreResource(org::clod::res::AssemblyBoneRemapIndices);
 	addStoreResource(org::clod::res::GroupPageMap);
+	addStoreResource(org::clod::res::RootPages);
 	addStoreResource(org::clod::res::AssemblyPlacements);
 	addStoreResource(org::clod::res::LinkTargets);
 	// Slab buffers are registered dynamically as they're allocated.

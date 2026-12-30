@@ -27,6 +27,7 @@
       "Offsets": {},
       "Groups": {},
       "GroupPageMap": {},
+      "RootPages": {},
       "Segments": {},
       "MeshMetadata": {},
       "Nodes": {},
@@ -45,9 +46,7 @@
       "StreamingLoadRequestBits": {},
       "StreamingLoadRequestKeys": {},
       "StreamingLoadRequests": {},
-      "StreamingTouchedGroups": {},
       "StreamingTouchedGroupsBits": {},
-      "StreamingTouchedGroupsCounter": {},
       "StreamingNonResidentBits": {},
       "StreamingEvictionExemptBits": {},
       "StreamingRuntimeState": {}

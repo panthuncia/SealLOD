@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -183,6 +184,16 @@ public:
 			list->Dispatch(groups.x, groups.y, groups.z);
 		});
 	}
+
+	// For lists of more than one step: the caller transitions the buffers, which are in the common state before and after.
+	ID3D12Resource* Buffer(uint32_t index) const { return m_buffers[index].Get(); }
+	ID3D12Device* Device() const { return m_device; }
+	void Bind(ID3D12GraphicsCommandList* list) const {
+		ID3D12DescriptorHeap* heaps[] = { m_heap.Get() };
+		list->SetDescriptorHeaps(1, heaps);
+		list->SetComputeRootSignature(m_root.Get());
+	}
+	void Execute(const std::function<void(ID3D12GraphicsCommandList*)>& record) { Submit(record); }
 
 private:
 	template <class Record>

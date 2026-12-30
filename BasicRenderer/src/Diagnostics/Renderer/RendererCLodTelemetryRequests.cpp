@@ -257,16 +257,15 @@ void LogVisibleClusterAttribution(std::uint64_t frame, const std::vector<std::by
         // The group id is global, of whichever part a portal reached; its depth is 0 at the finest level.
         const std::size_t globalGroup = org::clod::DecodePackedVisibleCluster(reinterpret_cast<const std::byte*>(words.data())).groupID;
         if (globalGroup < groupCount) {
-            std::int32_t storedDepth = 0;
-            std::memcpy(&storedDepth,
+            std::uint16_t depth = 0;
+            std::memcpy(&depth,
                 tables.groups.data() + globalGroup * sizeof(org::clod::CLodGpuGroup) + offsetof(org::clod::CLodGpuGroup, depth),
-                sizeof(storedDepth));
-            const auto depth = static_cast<std::uint32_t>((std::max)(storedDepth, 0));
+                sizeof(depth));
             row.depthSum += depth;
             ++row.depthSamples;
             if (depth == 0u) ++row.atDepth0;
-            row.depthMin = (std::min)(row.depthMin, depth);
-            row.depthMax = (std::max)(row.depthMax, depth);
+            row.depthMin = (std::min<std::uint32_t>)(row.depthMin, depth);
+            row.depthMax = (std::max<std::uint32_t>)(row.depthMax, depth);
         }
     };
     for (std::uint32_t i = 0; i < hwCount; ++i) visit(i, false);
