@@ -535,6 +535,7 @@ left open.
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
 | 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
+| 9a | **Built and tested on the CPU (2026-12-30); not yet drawn.** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 
 #### Stage 0 results
 
@@ -1879,6 +1880,99 @@ the leak held materials too, so more may be the caches' alone now. The caches do
 4. The same with `SARP_LOG_ASSET_MEMORY=1`: note the lines "Asset memory" at the end.
 5. Look for holes and foreign geometry at each return, in motion, not only at rest.
 
+### Stage 9: one assembly, many materials and skeletons
+
+Added by the owner on 2026-12-30. From reading the code and from the census; nothing here is built yet.
+
+**Today.** The importer puts the placements of an asset into one assembly per material and part skeleton (`AssetAssemblyBucketKey`: skinned,
+skin domain, material path). The pine becomes 23 assemblies, which are 13 branch types with 1 to 3 materials each, and 3,324 placements
+where 1,667 would do. The key is older than material slots. Merged regions already have slots in their parts, a material base per
+placement and a palette per root, but the USD path makes meshes of one material and splits a source mesh by its `GeomSubset`s.
+The skeleton in the key does nothing useful for the pine: the importer flattens all skeletons into one expanded skeleton, and every
+placement has a remap into it.
+
+**9A. One assembly for all materials and skeletons of an asset.** A source mesh with several subsets becomes one part with several material
+slots, and all placements go into one assembly with a palette. The host needs palettes for imported meshes, static and dynamic, read from
+the import cache too. No CLod shader change is expected. A part's identity then has to cover its slots; `kPartIdentityVersion` in the
+extractor is there to be raised.
+*Done when* the test branch is one assembly with material slots, every item is drawn once with the same surfaces and materials as before,
+and the census expects 1 assembly and 1,667 placements for the pine.
+
+**9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
+1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
+   Names in slot 0 are today's numbers.
+2. A placement adds a skin base as it adds a material base, in the 16 bits of `CLodPartInstanceRecord::boneRemapFlags`, which have no
+   meaning today. The remap comes first, then the base. In nested assemblies the bases add up.
+3. An object owns a run of skeleton rows, one per slot, instead of the one row found by its transform. A reader takes the object's first row
+   plus the slot, that row's level remap, and the matrix.
+4. Matrices are stored in root space: the slot's transform is applied when the pose is evaluated, so vertex code does not change.
+5. Each slot has its own skeleton level, static cutoff, phase and animation. A level renames a joint to an ancestor in the same slot, so
+   names stay valid.
+6. A joint that follows another belongs to the same skeleton and is flattened at import, as today (a branch on its trunk). Only rigs that
+   move independently get slots.
+
+*Done when* one asset with two skeletons of different types is drawn and moves right in raster, shadows and ray tracing, and an asset with one
+skeleton costs what it did.
+
+**9C. Merged geometry over several skeletons.** A vertex, a voxel cube or a node may name joints of several slots. Influences collapse within
+a slot only; across slots they stay separate or go by weight. It follows 9B, and only if 9c holds up in motion.
+*Done when* two trees with skeletons of their own merge into shared far geometry whose posed error stays within the node errors.
+
+**Checked against the code.**
+- Joints are 32 bits in vertices, in the bone lists of nodes and pages, and in voxel cubes. A cube without a bone has `0xFFFFFFFF`, so slot
+  1023 with joint 4,194,303 must never be a name.
+- `boneRemapFlags` has no meaning, but builder, encoder and validator carry it from `ClusterLODAssemblyBoneRemap::flags`.
+- Skin matrices of an expanded skeleton are in root space already, and the placement's transform is applied around them. That fits point 4.
+- Point 3 is more than the resolve function in `clodHostDeformation.hlsli`: the passes in `ProceduralWind.hlsl` that write the rows compute
+  the same `SKINNING_TRANSIENT_SLOT_BASE + instanceTransformIndex` and change with it.
+
+**Open.**
+- The wind skin cache's key (draw, placement, page) and ray tracing's (draw, transform): still unique with several rows for each object, but
+  their reuse must ask whether *any* row that the page reads has moved.
+- Bounds when some slots have no pose: they must count as at rest, not as missing.
+- Every visible slot is evaluated down to its static cutoff, so a far patch with many skeletons may cost more than its geometry.
+- A vertex with joints of several slots reads several rows. A flag for each cluster can keep the usual one-slot case at one read.
+
+### Stage 9a results
+
+**A part's name.** An assembly's part is an ordinary cache entry with the source `clod-parts` and, in place of a prim path, 128 bits of the SHA-256
+of what its build reads (`ContentIdentity` in `USDGeometryExtractor.cpp`). Two scenes, prims or files with the same part share one entry.
+
+| In the name | Not in the name |
+|---|---|
+| The extracted vertices, joints and weights, indices, UV sets (names, components, values), vertex layout. Units, up axis, tessellation, a mesh's bind transform and the choice of faces are in the extracted data | The scene's path, its layers and their times, the prim's path |
+| The builder's settings that the scene's asset rule gives (`BuilderSettingsCacheKey`), and double-sided normals for voxels | The material: the assembly draws all its parts with its own |
+| The build configuration, as for every entry: cache schema, page layout, the builder's revision, the defaults | |
+
+So a new entry is built when any of the left column changes. The old one stays until somebody deletes it: no assembly names it any more, and nothing
+counts who does.
+
+**What an assembly's entry holds:** placements with their bones, the merged geometry above them, and the names of the parts with the hash of the content
+they had. With only animated placements it has no page of clusters at all, only those of its hierarchy.
+
+**When a part's entry is missing, damaged, cut off or was built again with other content,** the assembly's entry is a miss (`CLodCacheLoader::TryLoadPrebuilt`
+logs it as STALE and removes it), so the import runs again and builds what is missing. In cache-only mode the entry stays and the lookup misses. If a part
+fails to load after that, the store logs an error, because nothing stands in for a placement that is open at every distance.
+
+**An interrupted import** goes on with the parts that are done: they are found by content. Before, an assembly's build built every part again, cached or not.
+
+**At run time** nothing is new: parts are loaded by name, shared between roots and released with the last one (stages 4 and 8b), and a portal without a stand-in
+asks for its part at once and holds back its root until the part's base is in.
+
+**Measured** with the test branch (`branch.usda`: 306,194 source triangles, 16 skinned placements of 2 parts, 2 materials), by CLodCacheTool without a GPU:
+
+| | Copied parts | Named parts |
+|---|---|---|
+| CLod files | 332.3 MiB | 166.2 MiB |
+| Of these, the two assemblies | all | 18 KB |
+| Peak memory of the import | 4.0 GB | 3.7 to 3.9 GB |
+
+- The builder makes the same assembly both ways (`MergeHierarchyTests`: the same nodes, groups, clusters, placements, bones and errors, with
+  rigid, forked and skinned parts), and `clod_parts_by_name` streams skinned parts: 960 random cases with lost parts and moving views, no failure.
+- A second scene with the same parts adds only its two assemblies. A lost or a cut part file is built again. An import that was stopped between
+  the two parts goes on and gives the same files. An import of a complete cache changes no file.
+- For the pine, the census expects 3,088.0 MiB of models to be all that is left of 6,175 MiB. That is an estimate: it was not imported.
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -1997,9 +2091,16 @@ the combined phase clearly cheaper than both run separately.
 - Remove the pinned pool. Return empty slabs. Only the bases of held roots are kept, and the pool grows by what this frees.
 - *Done when* walking a long loop through the world and back returns memory to where it started.
 
-**Stage 9. Portals within portals.**
-- Composed transforms at run time; the builder stops copying merged parts; USD libraries become parts in one file.
-- Merged parts meant for nesting are built without an error cap.
+**Stage 9. Assemblies name their parts; portals within portals.** Split by the owner on 2026-12-30:
+- *9a, being built:* a USD assembly names its parts' cache entries, animated ones included, and no longer copies them ([results](#stage-9a-results)).
+  Culling does not change: such a portal is the one that merged regions have.
+- *9b, later:* portals within portals. Composed transforms at run time; the builder stops copying merged meshes into the mesh that embeds
+  them. Merged parts meant for nesting are built without an error cap.
+- *9c, studied:* placements with bones of their own that merge.
+- *9A, 9B, 9C, added the same day:* one assembly for all materials and skeletons of an asset, skeleton slots, and merged geometry over
+  several skeletons ([design](#stage-9-one-assembly-many-materials-and-skeletons)).
+
+The order is 9a, 9A, 9c, 9B, 9C, and 9b when it is needed.
 
 Stages 2 and 4 are useful without the rest. Stages 5 to 7 are one effort and should not be left half done.
 

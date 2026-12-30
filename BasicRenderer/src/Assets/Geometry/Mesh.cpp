@@ -245,7 +245,8 @@ namespace
 		}
 
 		const uint32_t expectedPageCount = prebuilt.voxelPageBase + prebuilt.voxelPageCount;
-		if (expectedPageCount == 0u || prebuilt.pageDiskLocators.size() != expectedPageCount) {
+		// An assembly without geometry of its own has no pages: the parts it names have them.
+		if ((expectedPageCount == 0u && prebuilt.externalParts.empty()) || prebuilt.pageDiskLocators.size() != expectedPageCount) {
 			outReason = "missing disk-backed ClusterLOD locators";
 			return false;
 		}

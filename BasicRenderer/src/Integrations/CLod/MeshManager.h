@@ -206,6 +206,8 @@ private:
 	void NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows);
 	// True when the part is loaded and has voxels. Of one that is not loaded, the row is noted when it is.
 	bool PartHasVoxels(const org::clod::ClusterLODExternalPart& part, uint32_t materialRow);
+	// Whether the mesh or a part that it names has voxels, as PartHasVoxels.
+	bool HasVoxels(const Mesh& mesh, uint32_t materialRow);
 	void OnPartsAttached(std::span<const org::clod::CLodAttachedPart> parts);
 	std::unordered_map<std::string, std::vector<uint32_t>> m_voxelRowsByPart;
 	void PrepareStaticMeshTemplateResources(const std::vector<br::render::StaticMeshTemplateRequest>& requests);

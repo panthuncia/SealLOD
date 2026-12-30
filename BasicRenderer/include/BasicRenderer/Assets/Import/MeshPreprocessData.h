@@ -47,6 +47,9 @@ struct MeshPreprocessResult {
 	std::vector<MaterialDescription> objectAtlasSourceMaterials;
 	std::shared_ptr<const Mesh::ObjectReyesAtlasBakeData> objectAtlasSharedBakeData;
 
+	// Whether an assembly can name the mesh as a part: its entry is in the cache.
+	[[nodiscard]] bool HasPartEntry() const { return prebuiltData && prebuiltData->cacheSource.contentHash != 0u; }
+
 	MeshPreprocessResult(
 		MeshIngestBuilder&& ingestData,
 		org::clod::CLodCacheLoader::MeshCacheIdentity&& identity,

@@ -891,7 +891,7 @@ namespace USDLoader {
 
 		struct BuildBucket {
 			const AssetAssemblyBucketInfo* info = nullptr;
-			std::vector<const org::clod::ClusterLODPrebuildArtifacts*> parts;
+			std::vector<org::clod::ClusterLODExternalPart> parts;
 			std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
 			std::unordered_map<const MeshPreprocessResult*, uint32_t> partByResult;
 			std::vector<MeshUvSetData> representativeUvSets;
@@ -910,8 +910,8 @@ namespace USDLoader {
 		}
 
 		auto addResultInstance = [&](BuildBucket& bucket, const MeshPreprocessResult& result, const GfMatrix4d& transform, std::string_view bindJoint) -> bool {
-			if (!result.transientArtifacts) {
-				return fail("missing retained CLod artifacts for '" + result.sourcePrimPath + "'");
+			if (!result.HasPartEntry()) {
+				return fail("no CLod cache entry for '" + result.sourcePrimPath + "'");
 			}
 			uint32_t partIndex = 0u;
 			const auto existing = bucket.partByResult.find(&result);
@@ -919,8 +919,7 @@ namespace USDLoader {
 				partIndex = existing->second;
 			}
 			else {
-				partIndex = static_cast<uint32_t>(bucket.parts.size());
-				bucket.parts.push_back(result.transientArtifacts.get());
+				partIndex = USDGeometryExtractor::AddAssemblyPart(bucket.parts, *result.prebuiltData);
 				bucket.partByResult.emplace(&result, partIndex);
 			}
 			bucket.instances.push_back(org::clod::ClusterLODAssemblyInstanceSpec{

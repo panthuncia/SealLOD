@@ -1505,7 +1505,7 @@ namespace USDLoader {
 		const ImportSettings& importSettings,
 		const InMemoryStageOptions& stageOptions,
 		const std::string& sourceIdentifierOverride,
-		bool retainArtifactsForAssetAssembly)
+		bool assemblyParts)
 	{
 		ZoneScopedN("USDLoader::PreprocessAllMeshes");
 		ZoneText(sourceIdentifierOverride.data(), sourceIdentifierOverride.size());
@@ -1538,6 +1538,7 @@ namespace USDLoader {
 				<< static_cast<int>(item.inferredDoubleSided) << '|'
 				<< static_cast<int>(item.skinQ.has_value()) << '|'
 				<< static_cast<int>(item.extractOptions.retainClusterLODArtifacts) << '|'
+				<< static_cast<int>(item.extractOptions.nameByContent) << '|'
 				<< static_cast<int>(item.extractOptions.importSkinningAsRigidBindPose) << '|'
 				<< static_cast<int>(item.extractOptions.objectSurfaceSamplingMode) << '|'
 				<< item.extractOptions.objectSurfaceSamplingConfigHash << '|'
@@ -1580,7 +1581,7 @@ namespace USDLoader {
 					return;
 				}
 
-				if (!retainArtifactsForAssetAssembly && IsUnsupportedBrNiflySkinnedMesh(mesh)) {
+				if (!assemblyParts && IsUnsupportedBrNiflySkinnedMesh(mesh)) {
 					spdlog::info(
 						"Skipping BRNifly skinned mesh '{}' until NIF skeleton pose updates are supported.",
 						meshPath);
@@ -1642,8 +1643,8 @@ namespace USDLoader {
 					auto mat = UsdShadeMaterialBindingAPI(mesh).ComputeBoundMaterial();
 					ProcessMaterial(mat, stage, stageOptions, isUSDZ, directory, importSettings.loadMaterialTextures);
 					auto extractOptions = BuildGeometryExtractOptions(mesh, mat, stageOptions);
+					extractOptions.nameByContent = assemblyParts;
 					extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
-						retainArtifactsForAssetAssembly ||
 						(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 					extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry && !extractOptions.retainClusterLODArtifacts &&
 						!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
@@ -1688,8 +1689,8 @@ namespace USDLoader {
 						ProcessMaterial(mat, stage, stageOptions, isUSDZ, directory, importSettings.loadMaterialTextures);
 						auto extractOptions = BuildGeometryExtractOptions(mesh, mat, stageOptions);
 						extractOptions.unassignedFacesOnly = !subset;
+						extractOptions.nameByContent = assemblyParts;
 						extractOptions.retainClusterLODArtifacts = extractOptions.retainClusterLODArtifacts ||
-							retainArtifactsForAssetAssembly ||
 							(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 						extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry && !extractOptions.retainClusterLODArtifacts &&
 							!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);

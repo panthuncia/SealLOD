@@ -500,13 +500,14 @@ bool MeshManager::IsStaticMeshTemplateReady(uint32_t meshTemplateIndex) {
 }
 
 // The material rows whose geometry in this template has voxels (a voxel's material is its root's palette entry): every row when
-// the root's hierarchy has voxel pages, else the palette slots whose portal part has them. The program table builds those rows'
+// the root's hierarchy has voxel pages, else the palette slots whose portal part has them (the one material of an assembly: any part). The program table builds those rows'
 // programs' voxel variants at bind (BrMaterialPrograms.h; docs/material/Materials_Cutover.md stage 5b).
 void MeshManager::NoteVoxelMaterialRows(const br::render::StaticMeshTemplateRequest& request, std::vector<uint32_t>& rows) {
 	const auto& asset = request.mesh->GetCLodAsset();
 	const bool rootVoxels = asset && asset->VoxelPageCount() != 0u;
 	if (request.palette.size() <= 1u) {
-		if (rootVoxels) rows.push_back(request.mesh->GetPerMeshCBData().materialDataIndex);
+		const uint32_t row = request.mesh->GetPerMeshCBData().materialDataIndex;
+		if (HasVoxels(*request.mesh, row)) rows.push_back(row);
 		return;
 	}
 	if (!asset) return;
@@ -1092,13 +1093,17 @@ std::shared_ptr<const std::vector<float>> MeshManager::SkinDisplacementBounds() 
 	return m_templateDisplacement.SkinBounds();
 }
 
-void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
+bool MeshManager::HasVoxels(const Mesh& mesh, uint32_t materialRow) {
 	const auto& asset = mesh.GetCLodAsset();
 	bool voxels = asset && asset->VoxelPageCount() != 0u;
 	if (asset && !voxels) {
 		for (const auto& part : asset->ExternalParts()) voxels = PartHasVoxels(part, materialRow) || voxels;
 	}
-	if (voxels) br::render::NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t>(&materialRow, 1u));
+	return voxels;
+}
+
+void MeshManager::NoteVoxelMaterialRow(const Mesh& mesh, uint32_t materialRow) {
+	if (HasVoxels(mesh, materialRow)) br::render::NoteBrMaterialVoxelGeometryRows(std::span<const uint32_t>(&materialRow, 1u));
 }
 
 std::unique_ptr<org::BufferView> MeshManager::AllocatePerMeshOverrideBuffer(const PerMeshCB& data) {

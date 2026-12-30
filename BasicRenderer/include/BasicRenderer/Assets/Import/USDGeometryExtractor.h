@@ -34,6 +34,9 @@ std::vector<AssemblyMeshInstance> EnumerateAssemblyMeshInstances(
 	const pxr::UsdStageRefPtr& stage,
 	pxr::UsdTimeCode geomTimeCode);
 
+// The place in parts of the name of a part's cache entry, added if it is new. The part has an entry (MeshPreprocessResult::HasPartEntry).
+std::uint32_t AddAssemblyPart(std::vector<org::clod::ClusterLODExternalPart>& parts, const org::clod::ClusterLODPrebuiltData& part);
+
 org::clod::ClusterLODAssemblyTransform AssemblyTransformFromUsdMatrix(
 	const pxr::GfMatrix4d& matrix,
 	double metersPerUnit);
@@ -62,6 +65,9 @@ struct ExtractOptions {
 	std::string objectSurfaceSamplingConfigHash;
 	bool retainClusterLODArtifacts = false;
 	bool skipCachedClusterLODMeshBuilds = false;
+	// A part of an assembly: its cache entry is named by what it is built from (the extracted geometry and the builder's settings), so that
+	// all scenes with the same part share one entry. The scene's path and the material are not in the name. Reads the geometry on a hit too.
+	bool nameByContent = false;
 	bool buildWholeAssetAssemblyCaches = false;
 	bool importSkinningAsRigidBindPose = false;
 	bool enableDoubleSidedNameHeuristic = true;
