@@ -309,6 +309,8 @@ set(SOURCES
     "src/Assets/Import/RenderableAsset.cpp"
     "src/Assets/Cache/Sha256.h"
     "src/Assets/Cache/Skeleton/SkeletonArtifactCache.cpp"
+    "src/Assets/Import/AlphaCoverage.cpp"
+    "src/Assets/Import/AlphaCoverage.h"
     "src/Assets/Import/USD/USDGeometryExtractor.cpp"
     "src/Assets/Import/USD/USDLoader.cpp"
     "src/Assets/Import/USD/USDStageEntryPoints.cpp"
@@ -574,6 +576,8 @@ include("${BASICRENDERER_REPO_ROOT}/cmake/SourceFingerprint.cmake")
 set(_br_import_dir "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Import")
 set(_br_import_shared_files
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/Cache/Sha256.h"
+    "${_br_import_dir}/AlphaCoverage.cpp"
+    "${_br_import_dir}/AlphaCoverage.h"
     "${_br_import_dir}/USD/USDAssetAssembly.cpp"
     "${_br_import_dir}/USD/USDAssetAssembly.h"
     "${_br_import_dir}/USD/USDGeometryConversion.cpp"

@@ -51,6 +51,7 @@
 #include <BasicRenderer/StaticImport/ImportedAssetLibrary.h>
 #include <BasicRenderer/Assets/Import/USDMaterialCache.h>
 #include <BasicRenderer/Assets/Import/BRNiflyClient.h>
+#include <BasicRenderer/Assets/Import/NifLoader.h>
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/Import/ImportProfile.h>
@@ -1245,7 +1246,11 @@ static bool WriteBuildManifest(const fs::path& manifestPath, const std::vector<M
 static fs::path g_boneMergeStudy;
 static BoneMergeStudyOptions g_boneMergeStudyOptions;
 
+// --game-data=<folder>: NIF files below its "meshes" are imported as the game host imports them (NifLoader), textures looked up in it.
+static fs::path g_gameData;
+
 static bool TryConsumeOption(const std::string& arg) {
+    if (constexpr std::string_view data = "--game-data="; arg.starts_with(data)) { g_gameData = arg.substr(data.size()); return true; }
     constexpr std::string_view study = "--bone-merge-study=", studyShare = "--bone-merge-share=", studyAngle = "--bone-merge-angle=", studyLimit = "--bone-merge-limit=", studyNodes = "--bone-merge-nodes=";
     if (arg.starts_with(study)) { g_boneMergeStudy = arg.substr(study.size()); return true; }
     if (arg.starts_with(studyShare)) { g_boneMergeStudyOptions.jointErrorShare = std::stof(arg.substr(studyShare.size())); return true; }
@@ -1484,6 +1489,16 @@ static bool ProcessFile(const fs::path& path) {
         }
         case AssetFormat::Nif: {
             ZoneScopedN("CLodCacheTool::ProcessFile::NIF");
+            if (!g_gameData.empty()) {
+                br::import::ImportSettings settings{};
+                settings.loadMaterialTextures = false;
+                settings.additionalTextureSearchRoots.push_back(g_gameData.string());
+                const auto result = NifLoader::PreprocessNifWithCacheKey(pathStr, fs::path(canonical).lexically_relative(fs::weakly_canonical(g_gameData)).string(), settings);
+                spdlog::info("  NIF result: submeshes={} payload='{}' source='{}'", result.submeshes, result.assetCachePath.string(), result.sourceIdentifier);
+                if (!result.success) spdlog::error("  NIF import failed: {}", result.failureReason);
+                if (!result.success) return false;
+                break;
+            }
             spdlog::info("  Converting NIF through BRNifly...");
             std::string errorMessage;
             std::optional<BRNiflyClient::UsdAssetPackage> package;

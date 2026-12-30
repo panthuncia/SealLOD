@@ -1,5 +1,6 @@
 #include <BasicRenderer/Assets/Import/USDGeometryExtractor.h>
 #include <BasicRenderer/Assets/Import/USDMaterialCache.h>
+#include "Assets/Import/AlphaCoverage.h"
 #include "Assets/Import/USD/USDMaterialConversion.h"
 #include "Assets/Import/USD/USDMaterialNetwork.h"
 #include <BasicRenderer/Assets/Material.h>
@@ -2079,6 +2080,10 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		cacheIdentity.sourceIdentifier += "#usd_geom_bind=" +
 			Hex64(StableHashString64(std::string(reinterpret_cast<const char*>(geomBind.GetArray()), 16u * sizeof(double))));
 	}
+	const bool cutsOut = options.alphaCoverage && options.alphaCoverage->CutsOut();
+	if (cutsOut) {
+		cacheIdentity.sourceIdentifier += options.alphaCoverage->CacheIdentitySuffix();
+	}
 	cacheIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	if (options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
 		cacheIdentity.sourceIdentifier += "#object_surface_sampling=" +
@@ -2235,7 +2240,10 @@ MeshPreprocessResult ExtractSubMeshGroup(
 
 	const bool buildEntry = !prebuiltData.has_value() && !options.deferClusterLODBuild;
 	if (buildEntry) {
-		prebuiltData = BuildEntry(cacheIdentity, subsetName, vertexCount, indices.size() / 3u, [&] { return ingest.BuildClusterLODArtifacts(); });
+		org::clod::VoxelCoverageMaterialSampler coverageSampler;
+		if (cutsOut) coverageSampler = options.alphaCoverage->MakeSampler();
+		prebuiltData = BuildEntry(cacheIdentity, subsetName, vertexCount, indices.size() / 3u,
+			[&] { return ingest.BuildClusterLODArtifacts(coverageSampler ? &coverageSampler : nullptr); });
 	}
 
 	TfToken subdivisionScheme = UsdGeomTokens->catmullClark;

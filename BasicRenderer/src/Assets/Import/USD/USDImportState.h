@@ -6,11 +6,13 @@
 #include <BasicRenderer/Scene/Animation/Animation.h>
 #include <BasicRenderer/Scene/Animation/DynamicWindMetadata.h>
 #include <BasicRenderer/Assets/Texture.h>
+#include <BasicRenderer/Assets/TexturePipeline.h>
 #include <BasicRenderer/Assets/Material.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdSkel/skinningQuery.h>
 #include <pxr/usd/usdShade/material.h>
+#include <array>
 #include <unordered_set>
 
 namespace USDLoader {
@@ -50,6 +52,15 @@ namespace USDLoader {
 		std::vector<PreprocessedMeshSubset> subsets;
 	};
 
+	// The texture an alpha tested material tests, and how it reads it (Assets/Import/AlphaCoverage.h).
+	struct CutOutTexture {
+		std::shared_ptr<const br::textures::TextureSource> texture;
+		std::uint8_t reference = 0;
+		std::uint8_t textureClampMode = 3;
+		std::array<float, 2> uvScale{ 1.0f, 1.0f };
+		std::array<float, 2> uvOffset{ 0.0f, 0.0f };
+	};
+
 	struct MeshPreprocessWorkItem {
 		std::string meshPath;
 		UsdGeomMesh mesh;
@@ -60,6 +71,7 @@ namespace USDLoader {
 		VtTokenArray skelJointOrderRaw;
 		VtTokenArray skelJointOrderMapped;
 		USDGeometryExtractor::ExtractOptions extractOptions;
+		std::optional<CutOutTexture> cutOut;
 		bool authoredDoubleSided = false;
 		bool inferredDoubleSided = false;
 	};
