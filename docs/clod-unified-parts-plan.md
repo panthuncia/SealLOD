@@ -532,6 +532,7 @@ left open.
 | 5 | **Done (2026-12-29).** Everything after culling finds a cluster by its page. Results below |
 | 6 | **Done (2026-12-29). ORG-ClusterLOD `c89bab1`.** Streaming goes by part and page. A tick costs 0.04 to 0.09 ms instead of 1.9 to 2.5, and no longer grows with what is visible. A page's place is one word in its part's directory; the old bits and page map are written from it. Culling costs the same. Results below |
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
+| 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
 
 #### Stage 0 results
 
@@ -1513,6 +1514,63 @@ the three together 3% faster. The same view costs 1.4 times as much in such a se
 - A part that a host loaded for itself counts as in for the portals of others, but nothing holds it there. If the host drops it, its pages go, the portals shut and ask, and the store loads it: a short step back in detail.
   Holding named parts belongs to stage 8's handles.
 - Links have at most `CLOD_LINK_MAX_TARGETS` targets, which bounds the shader's loop. The most in Skyrim is 9.
+
+#### Stage 7b results
+
+**Done (2026-12-30).** Nothing reads or publishes the global geometry tables any more, and they are gone: groups, segments, nodes, node skinning, part instances, assembly transforms and remaps, link targets, the page map and
+the residency bitset, with their publication in the host and the old walk. 5,000 lines went, 650 came. Work graphs, the ray tracing scene build, the CLAS cache, materials, tools and picks read the pages.
+What stays global: templates, a row for each part (`CLodMeshMetadata`, now 64 bytes instead of 144), root page addresses, and the frame's constants.
+
+**How it works now**
+
+- **A root's parts are numbers from the start.** When a root names a part, the part gets its row and its root slot (a *stand-in*), and the root's references hold both. When the part is loaded it takes them over, so nothing
+  is written again: no portal, no link, no row of the root. `LinkPortalParts` does it once, at registration. `AttachParts` and its queue are gone.
+- **Streaming hears `PartActivated` and `PartDeactivated`** with a part number, in place of group ranges. Groups are only counted.
+- **Work graphs walk the pages** with the compute path's own functions (`clodPageWalk.hlsli`), so there is one set of decisions.
+- **A visible cluster has no group number.** The page's group record has it. Diagnostics find a cluster's part and group from its page through `CLodClusterPlaces`, a list on the CPU of whose each page is. It can be some frames
+  newer than the drawn frame.
+- **The used-pages pass marks pages from the clusters' own addresses.**
+- **A geometry cut waits for nothing** but its buffers. The gate that held it until a residency bitset was large enough has no purpose now.
+
+**Two small changes in behaviour**
+
+- A root's *early pages* (read before a view asks) are only those that portals into meshes embedded in the root need. Pages of other parts are no longer among them; those parts ask for their own base once they are loaded.
+- The published traversal depth is not raised when a part arrives by name. It was not before either.
+
+**Results**, against stage 7a:
+
+| | Stage 7a | Stage 7b |
+|---|---:|---:|
+| Raster pass 1, plain run, ms | 0.648, 0.653 | 0.651, 0.645, 0.644, 0.641 |
+| Raster pass 2 | 0.267, 0.268 | 0.265, 0.266, 0.270, 0.264 |
+| Separate ray pass | 0.861, 0.859 | 0.859, 0.845, 0.839, 0.840 |
+| Used-pages pass | 0.014 | 0.007 |
+| Raster load, s (one launch) | 14.1 | 10.4 |
+| Device memory after the moves, raster / path traced, MiB (one launch) | 6,920 / 6,573 | 6,618 / 6,251 |
+| of it persistent buffers | 1,038 / 897 | 818 / 781 |
+| Settling after the four jumps, raster, s | | 0.33, 0.53, 0.37, 0.25 |
+
+- The passes cost the same. Each number is one launch (median of 1,500 frames, Skyrim's saved view), with 7a built and deployed again on the same day. **The ray pass's 0.648 ms in 7a's table is not comparable:** 7a's own build costs 0.86 now.
+  Why is not known, so compare only runs of one day.
+- The tables held between 116 and 220 MiB, old versions included. That is the difference in persistent buffers, not a count of the tables.
+- The moves in raster, path tracing and raster with a pool of 768 MiB give 7a's pictures: no different tiles, no holes, detail within 0.4%. The small pool settles in 1.3 to 1.6 s.
+- The demo's stress in raster and path traced has no residency violations. Its work graph draws the same depth and identity as compute with software raster off.
+- Load times and memory are one launch each, so read them as "no worse".
+
+**What the next stages must know**
+
+- **Shaders reach the pool only through** `clodPartAccess.hlsli` and `clodPartPages.hlsli`; `CLodPartAccessAudit` holds them to it. A pass that reads pages must declare the pool's slabs. The transform tables used to be declared
+  where slabs were not, so every pass that lost such a line was checked.
+- **`BuiltinResources.h` is generated.** Change `generators/templates/BuiltinResources.h.json`, not the header: the next build that runs the generator undoes an edit by hand. The reader step had one such edit (`StreamingUsedPageBits`).
+- **The first launch after a shader edit is not a comparison.** It compiled 233 shaders, and the terrain was drawn in plain white for the first minute, which `compare` reports as 80% different tiles. Warm first, with a quick moves run for each view.
+- `GetCLodRayTracingRun` (micromap files) still needs the store's CPU copy of groups and segments. The pages have the same, so stage 8 can drop the copy.
+- A part's CPU state is found by number in an array of `kMaxCLodParts` atomic pointers. The group range index is gone.
+
+**Kept on purpose**
+
+- `lodLevelRoots`, `CLodMeshAsset::RootNodeIndex()`, `LodNodeRanges()`, `CoarsestLodRootNodeIndex()` and `ClusterLODAssemblyInstanceSpec::rootNode`: `Mesh.h` and the USD importer name them, and those files are in the converter fingerprints.
+  Rename or remove them together with the next change that rebuilds payloads anyway.
+- `CLodForceTraversalDepthRoot*`, and the positions of the telemetry counters. The counters `rasterMeshShaderSourceGroupMismatch`, `WG_COUNTER_VOXEL_OBJECT_*` and `VOXEL_ROOT_*` are not counted by anything now.
 
 ### Content
 

@@ -14,7 +14,7 @@ the ray tracing caches, and `live memory` what the device holds.
 | CLod page pool | 1792 | 2816 | 1792 | 2816 |
 | CLod ray tracing (CLAS, BLAS, TLAS, micromaps, tables) | 2542 | 2542 | 2795 | 2795 |
 | Shared memory of the frame's working buffers | 871 | 871 | 505 | 505 |
-| CLod geometry tables | about 95 to 170 | about 95 to 170 | about 130 | about 130 |
+| CLod geometry tables (**gone since stage 7b**) | about 95 to 170 | about 95 to 170 | about 130 | about 130 |
 | Terrain | 332 | 332 | 332 | 332 |
 | The rest: surfaces, histories, scene tables, textures, environment | about 1300 | about 1300 | about 800 | about 800 |
 
@@ -23,7 +23,7 @@ The rows are records of single resources. The device holds 100 to 700 more: shar
 **Working buffers share memory.** Buffers that live only within a frame are placed over each other. In raster they are 3058 MiB by name and take 871, so
 making one smaller only helps if it is part of the peak. The table below marks them "shared".
 
-**Changed since.** Material textures have a block pool of their own, shared blocks are 16 MiB and empty ones go after 10 s. The device then held 7272, 8287, 6673 and 8033 in the four columns' order, 400 to 710 less than runs of the
+**Changed since.** Material textures have a block pool of their own, shared blocks are 16 MiB and empty ones go after 10 s. The device then held 7272, 8287, 6673 and 8033 in the four columns' order, 400 to 710 less than runs of the Without the geometry tables (stage 7b): 6,618 and 6,251.
 build before on the same day. After that the CLAS cache, the BLAS cache and the micromaps took memory by slab: 7,561 raster and 6,943 path traced after the moves (section 12). Then the page pool did: 6,828 and 6,643 (section 13). With streaming by page: 7,025 and 6,608; raster holds more because idle pages stay longer. Since part D idle pages go after 60 s: 5,066 raster and 4,834 path traced after 75 s of rest (section 14). Details and what forms the peak of the working buffers: section 11 of [gpu-memory-on-demand.md](gpu-memory-on-demand.md).
 
 ## By resource
@@ -49,7 +49,8 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | TLAS and scratch | 87, and 72 shared | 87, and 72 shared | 134 thousand and 217 thousand of 524 thousand instances | `maxInstances` | fixed |
 | Micromaps | 5 | 197, and 64 shared | 12 of the array pool, from an earlier run | limit: 128 of arrays, 131 thousand index units | **now grows and shrinks**, 36 path traced |
 | Draw table and other ray tracing | 76 | 76 | none | constants | fixed |
-| Geometry tables (groups, nodes, segments, templates) | 95 to 170 | about 130 | full, as published. Old versions stay until frames that read them are done | content | grow with the scene |
+| Geometry tables (groups, nodes, segments) | **gone** | **gone** | none | nothing: since stage 7b of the parts plan all of it is in the pages. Persistent buffers fell by 220 MiB in raster and 116 path traced, one launch each | |
+| Templates, and a row of 64 bytes for each part | not measured | not measured | none | content | grow with the scene |
 | Root page addresses (`CLod::RootPages`) | 0.5 | 0.5 | a word for each part | constant, `kMaxCLodParts` | fixed: written in place, so it never grows |
 | Readback and staging (host memory) | 200 to 265 | 220 to 320 | none | frames in flight times fixed sizes; staging by need | staging grows and shrinks |
 
