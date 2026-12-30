@@ -5,6 +5,7 @@
 #include <atomic>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -24,11 +25,14 @@ class Skeleton; // base skeleton asset or instance
 namespace org { class BufferView; }
 namespace org::runtime { class IUploadService; }
 
+// The template publication lane acquires and releases the instances of wind types while the render thread acquires, releases and
+// uploads those of posed objects. Every method takes m_mutex for the records and holds it only briefly: never across a ParallelFor,
+// whose caller may run a task that takes it as well.
 class SkeletonManager : public org::IResourceProvider, public br::render::IWindPaletteService {
 public:
 	using TransientWindRegion = br::render::TransientWindRegion;
 	struct ActiveInstanceView {
-		Skeleton* skeleton = nullptr;
+		std::shared_ptr<Skeleton> baseSkeleton;
 		uint32_t instanceSlot = 0xFFFFFFFFu;
 		uint32_t transformOffsetMatrices = 0u;
 		uint32_t inverseSkinOffsetMatrices = 0u;
@@ -48,7 +52,8 @@ public:
     ~SkeletonManager();
 
     // Called when a renderable becomes active/inactive and references a skinning instance.
-    // Multiple renderables may call Acquire/Release for the same instance.
+    // Multiple renderables may call Acquire/Release for the same instance. Any thread. Whoever acquired an instance keeps it alive
+    // until its release has returned.
     uint32_t AcquireSkinningInstance(const std::shared_ptr<Skeleton>& skinningInstance);
     void     ReleaseSkinningInstance(Skeleton* skinningInstance);
     std::weak_ptr<std::atomic_bool> GetLifetimeToken() const noexcept { return m_lifetimeToken; }
@@ -65,7 +70,7 @@ public:
     void UpdateInstanceTransforms(Skeleton& skinningInstance);
     void UpdateAllDirtyInstances();
 	std::vector<ActiveInstanceView> GetActiveInstanceViews() const;
-	uint64_t GetActiveInstanceRevision() const noexcept { return m_activeInstanceRevision; }
+	uint64_t GetActiveInstanceRevision() const noexcept { return m_activeInstanceRevision.load(std::memory_order_acquire); }
     std::vector<std::shared_ptr<const std::vector<std::byte>>> CapturePoseTableImages() const;
     // Journal capture of the immutable inverse-bind table for the posted pose
     // publication; no CPU copy and no hash.
@@ -117,6 +122,7 @@ private:
     };
 
 private:
+    // Each expects m_mutex to be held, as AcquireBase and what follows it.
     void RebuildIterationList();
 
     // Global packed buffers
@@ -129,13 +135,16 @@ private:
 	TransientWindRegion m_transientWindRegion{};
 	uint32_t m_transientWindAllocationBaseMatrices = 0;
 	uint64_t m_lastBegunFrame = std::numeric_limits<uint64_t>::max();
-	uint64_t m_activeInstanceRevision = 0;
+	std::atomic<uint64_t> m_activeInstanceRevision{ 0 };
 
     // Resource provider map
     std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::Resource>, org::ResourceIdentifier::Hasher> m_resources;
     std::unordered_map<org::ResourceIdentifier, std::shared_ptr<org::IResourceResolver>, org::ResourceIdentifier::Hasher> m_resolvers;
     std::shared_ptr<std::atomic_bool> m_lifetimeToken;
     std::shared_ptr<org::runtime::IUploadService> m_uploadService;
+
+    // The records, the lists and scratch below them that name instances, the slots, m_instanceInfo's rows and the wind region.
+    mutable std::mutex m_mutex;
 
     // Records
     std::unordered_map<const Skeleton*, BaseRecord>    m_bases;
@@ -151,7 +160,8 @@ private:
     // Instances whose palette was uploaded last frame: the only ones whose
     // previous/current offsets need resynchronising in BeginFrame.
     std::vector<const Skeleton*> m_uploadedLastFrame;
-    std::vector<Skeleton*> m_animatedScratch;
+    // Render thread only, like the matrix scratch.
+    std::vector<std::shared_ptr<Skeleton>> m_animatedScratch;
     std::vector<DirectX::XMMATRIX> m_skinScratch;
     std::vector<DirectX::XMMATRIX> m_inverseSkinScratch;
     std::vector<org::runtime::UploadRegion> m_uploadRegionScratch;

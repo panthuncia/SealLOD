@@ -183,11 +183,12 @@ void SkeletonManager::FreeInstanceSlot(uint32_t slot) {
 }
 
 std::vector<SkeletonManager::ActiveInstanceView> SkeletonManager::GetActiveInstanceViews() const {
+    std::scoped_lock lock(m_mutex);
     std::vector<ActiveInstanceView> result;
     result.reserve(m_instances.size());
     for (const auto& [skeleton, record] : m_instances) {
         result.push_back({
-            const_cast<Skeleton*>(skeleton),
+            skeleton->GetBaseSkeletonShared(),
             record.instanceSlot,
             record.transformOffsetMatrices,
             record.inverseSkinOffsetMatrices,
@@ -199,6 +200,7 @@ std::vector<SkeletonManager::ActiveInstanceView> SkeletonManager::GetActiveInsta
 }
 
 SkeletonManager::TransientWindRegion SkeletonManager::ReserveTransientWindRegion(uint32_t matrixCapacity) {
+	std::scoped_lock lock(m_mutex);
 	if (m_transientWindRegion.valid || matrixCapacity == 0u) {
 		return m_transientWindRegion;
 	}
@@ -227,6 +229,7 @@ SkeletonManager::TransientWindRegion SkeletonManager::ReserveTransientWindRegion
 }
 
 void SkeletonManager::BeginFrame(uint64_t frameNumber) {
+	std::scoped_lock lock(m_mutex);
 	if (m_lastBegunFrame == frameNumber) {
 		return;
 	}
@@ -269,6 +272,7 @@ void SkeletonManager::BeginFrame(uint64_t frameNumber) {
 }
 
 void SkeletonManager::EnsureTransientWindInstanceSlots(uint32_t drawRecordCapacity) {
+	std::scoped_lock lock(m_mutex);
 	const uint64_t required = static_cast<uint64_t>(kSkinningTransientSlotBase) + drawRecordCapacity;
 	if (required <= std::numeric_limits<uint32_t>::max()) {
 		m_instanceInfo->EnsureSize(static_cast<uint32_t>(required));
@@ -278,6 +282,7 @@ void SkeletonManager::EnsureTransientWindInstanceSlots(uint32_t drawRecordCapaci
 uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton>& skinningInstance) {
     // Expect: skinningInstance is NOT a base skeleton.
     // It should reference a base skeleton (see "Skeleton type changes" section below).
+    std::scoped_lock lock(m_mutex);
     auto it = m_instances.find(skinningInstance.get());
     if (it != m_instances.end()) {
         it->second.refCount++;
@@ -340,6 +345,7 @@ uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton
 }
 
 void SkeletonManager::ReleaseSkinningInstance(Skeleton* skinningInstance) {
+    std::scoped_lock lock(m_mutex);
     auto it = m_instances.find(skinningInstance);
     if (it == m_instances.end())
         return;
@@ -367,6 +373,7 @@ void SkeletonManager::ReleaseSkinningInstance(Skeleton* skinningInstance) {
 }
 
 void SkeletonManager::UpdateInstanceTransforms(Skeleton& inst) {
+    std::scoped_lock lock(m_mutex);
     auto it = m_instances.find(&inst);
     if (it == m_instances.end())
         return;
@@ -424,46 +431,52 @@ void SkeletonManager::RebuildIterationList() {
 
 void SkeletonManager::TickAnimations(float elapsedSeconds) {
     BT_ZONE_SCOPE("SkeletonManager::TickAnimations");
-    if (m_iterationListDirty) {
-        RebuildIterationList();
-    }
-
     // Externally posed skeletons (every SARP actor) are advanced by the scene
     // bridge; only clip-driven skeletons need a tick. Dirty state comes from
     // SetExternalPose / UpdateTransforms themselves, never from ticking.
     m_animatedScratch.clear();
-    for (auto& entry : m_iterationList) {
-        if (!entry.skeleton->HasExternalPose()) m_animatedScratch.push_back(entry.skeleton);
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_iterationListDirty) {
+            RebuildIterationList();
+        }
+        for (auto& entry : m_iterationList) {
+            if (!entry.skeleton->HasExternalPose()) m_animatedScratch.push_back(entry.skeleton->shared_from_this());
+        }
     }
     if (m_animatedScratch.empty()) return;
     TaskSchedulerManager::GetInstance().ParallelFor("SkeletonTick", m_animatedScratch.size(),
         [this, elapsedSeconds](size_t i) {
             m_animatedScratch[i]->UpdateTransforms(elapsedSeconds);
         });
+    m_animatedScratch.clear();
 }
 
 void SkeletonManager::UpdateAllDirtyInstances() {
     BT_ZONE_SCOPE("SkeletonManager::UpdateAllDirtyInstances");
-    if (m_iterationListDirty) {
-        RebuildIterationList();
-    }
-
+    // An instance may be released while its palette is built below: the skeleton is held, and the record is looked up again.
     struct PendingSkeletonUpload {
-        Skeleton* skeleton = nullptr;
-        InstanceRecord* record = nullptr;
+        std::shared_ptr<Skeleton> skeleton;
+        InstanceRecord* record = nullptr; // under m_mutex; null when the instance is gone
+        uint32_t boneCount = 0;
         size_t scratchOffset = 0; // into m_skinScratch / m_inverseSkinScratch
     };
 
     std::vector<PendingSkeletonUpload> pending;
-    pending.reserve(m_iterationList.size());
     size_t totalBones = 0;
-    for (auto& entry : m_iterationList) {
-        if (!entry.record->transformsView) {
-            continue;
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_iterationListDirty) {
+            RebuildIterationList();
         }
-        if (entry.record->dirty || entry.skeleton->IsPoseDirty()) {
-            pending.push_back({ entry.skeleton, entry.record, totalBones });
-            totalBones += entry.record->boneCount;
+        for (auto& entry : m_iterationList) {
+            if (!entry.record->transformsView) {
+                continue;
+            }
+            if (entry.record->dirty || entry.skeleton->IsPoseDirty()) {
+                pending.push_back({ entry.skeleton->shared_from_this(), nullptr, entry.record->boneCount, totalBones });
+                totalBones += entry.record->boneCount;
+            }
         }
     }
 
@@ -485,13 +498,12 @@ void SkeletonManager::UpdateAllDirtyInstances() {
     TaskSchedulerManager::GetInstance().ParallelFor("SkeletonUpload", pending.size(),
         [&pending, skinScratch, inverseSkinScratch](size_t i) {
             auto& upload = pending[i];
-            auto& rec = *upload.record;
             auto* skinMatrices = skinScratch + upload.scratchOffset;
             auto* inverseSkinMatrices = inverseSkinScratch + upload.scratchOffset;
 
             const auto boneMatrices = upload.skeleton->GetBoneMatrices();
-            const auto inverseBindMatrices = rec.base->GetInverseBindMatrices();
-            for (uint32_t boneIndex = 0; boneIndex < rec.boneCount; ++boneIndex) {
+            const auto inverseBindMatrices = upload.skeleton->GetInverseBindMatrices();
+            for (uint32_t boneIndex = 0; boneIndex < upload.boneCount; ++boneIndex) {
                 // Row-vector skinning is: bindPosition * inverseBind * animatedGlobal.
                 const DirectX::XMMATRIX skinMatrix =
                     DirectX::XMMatrixMultiply(inverseBindMatrices[boneIndex], boneMatrices[boneIndex]);
@@ -502,6 +514,13 @@ void SkeletonManager::UpdateAllDirtyInstances() {
                     DirectX::XMMatrixInverse(nullptr, skinMatrix));
             }
         });
+
+    std::scoped_lock lock(m_mutex);
+    for (auto& upload : pending) {
+        const auto found = m_instances.find(upload.skeleton.get());
+        if (found != m_instances.end() && found->second.transformsView) upload.record = &found->second;
+    }
+    std::erase_if(pending, [](const PendingSkeletonUpload& upload) { return upload.record == nullptr; });
 
     std::vector<MatrixUploadSpan> boneMatrixSpans;
     std::vector<MatrixUploadSpan> inverseSkinSpans;
@@ -543,7 +562,7 @@ void SkeletonManager::UpdateAllDirtyInstances() {
 		rec.hasTransformHistory = true;
         upload.record->dirty = false;
         upload.skeleton->ClearPoseDirty();
-        m_uploadedLastFrame.push_back(upload.skeleton);
+        m_uploadedLastFrame.push_back(upload.skeleton.get());
     }
 }
 
