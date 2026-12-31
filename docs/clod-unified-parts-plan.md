@@ -539,6 +539,7 @@ left open.
 | 9a | **Done and drawn (2026-12-30).** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 | 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
 | 9c | **Prototype studied on the CPU (2026-12-30); off everywhere.** Placements with bones merge and move right: 390 of them cost 8 portals instead of 390 at 200 m, in 7 MiB. Four things are needed before imports can use it. [Results](#stage-9c-results) |
+| Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
 
@@ -1913,7 +1914,7 @@ extractor is there to be raised.
 *Done when* the test branch is one assembly with material slots, every item is drawn once with the same surfaces and materials as before,
 and the census expects 1 assembly and 1,667 placements for the pine.
 
-**Before 9R: voxels of cut-out materials.** Approved by the owner on 2026-12-30. The NIF import gives the voxel builder no material sampler, so by reading the
+**Before 9R: voxels of cut-out materials. Done (2026-12-30).** The shrubs have their leaves' color. It took a second fix: far voxel pixels read a cell that holds nothing (`docs/open-defects.md` of SARP). Approved by the owner on 2026-12-30. The NIF import gives the voxel builder no material sampler, so by reading the
 code, voxels take the color of transparent texels, and plants with a black texture background turn into black clumps at a distance. The import gets the sampler
 that other imports have, and the voxels of alpha tested Skyrim meshes are built again once. It follows the merge of 9A, so that caches are rebuilt for
 both before routes are measured. *Done when* the black shrubs near the reference view have their leaves' color, and distant plants keep their coverage.
