@@ -37,6 +37,7 @@
 //                                                                     CLOD_RASTER_FLAG_RAY_TRANSLUCENT one: translucent, false,
 //                                                                     and its opacity and what its covered share lets through
 //                                                                     (per face; thick: absorption between faces)
+//   bool ClodHostRayDoubleSided(uint rasterMaterial)                  rays that cull back faces see both faces of its triangles
 //   uint ClodHostOmmIdentity(uint rasterMaterial)                     the micromaps baked for the material (0: none)
 //   uint ClodHostRayHitGroupContribution(uint rasterMaterial)         what a ray tracing instance drawing the material adds to
 //                                                                     a ray's hit group index (0: the pipeline's first groups)

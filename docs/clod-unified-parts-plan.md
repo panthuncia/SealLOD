@@ -538,7 +538,7 @@ left open.
 | 9b | **Studied (2026-12-30), not built.** No merged region in the Skyrim cache holds a cluster copied from a model or another region, so there is nothing for portals within portals to share. USD assemblies do hold copies, but those cost disk and import time, not GPU memory. **What would reopen it:** content that places the same group of parts many times (building kits, copied forest patches), or USD as shipping content. The format bits and the refusal stay. [The study](clod-stage-9-study.md) led to finer page classes instead, which need no new format |
 | 9a | **Done and drawn (2026-12-30).** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 | 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
-| 9R | **Built and tested on the CPU (2026-12-30); never drawn.** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
+| 9R | **Done (2026-12-30).** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Prototype studied on the CPU (2026-12-30); off everywhere.** Placements with bones merge and move right: 390 of them cost 8 portals instead of 390 at 200 m, in 7 MiB. Four things are needed before imports can use it. [Results](#stage-9c-results) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
@@ -1920,8 +1920,8 @@ code, voxels take the color of transparent texels, and plants with a black textu
 that other imports have, and the voxels of alpha tested Skyrim meshes are built again once. It follows the merge of 9A, so that caches are rebuilt for
 both before routes are measured. *Done when* the black shrubs near the reference view have their leaves' color, and distant plants keep their coverage.
 
-**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. Built on branch `clod-routes`,
-not yet run on a GPU; the design as built is below the plan.
+**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. Merged on the same day;
+the design as built and what the GPU showed are below the plan.
 
 *Today.* A mesh goes into the draw lists of its phases on the CPU (`ForEachMeshDrawWorkload`), and each phase walks the hierarchy and emits every cluster.
 The cluster's material is known where it is emitted (`clodClusterCull.hlsli`, `clusterPaletteIndex`) but only picks a raster bucket. So blended materials
@@ -1992,7 +1992,8 @@ camera-facing sprites** stay outside the hierarchy; they may share the late list
 8. **Shadows** keep their own walk. A blended cluster casts as today; bit 8 leaves a cluster out, which a mixed mesh could not say before.
 9. **Rays.** The BVH has blended clusters as today: the unified walk lists them for rays, and the separate view culls both phases' lists. Where rays replace primary visibility, late
    clusters are treated as displaced ones are: raster keeps them, the ray tracing view leaves them out, cluster by cluster. Instances stay as they are: a part with
-   a translucent material is not forced opaque. An instance for each kind is not built; its cost has to be measured first.
+   a translucent material is not forced opaque. An instance for each kind is not built; its cost has to be measured first. Such an instance shows both faces
+   to rays, so the hit test itself drops back faces of opaque, single sided clusters (`culledFace` in `clodRayTracingHits.hlsli`).
 10. **Voxels** of a late slot are dropped where the walk would queue them. Today the transparent variant queues them and nothing draws them.
 11. **Import.** One assembly for all materials. Blended and other materials of one USD mesh stay separate *parts* of it, so no part's geometry, and no voxel, changes.
     Merged regions take models with blended materials when the region has no voxels. This replaces fix 1 above.
@@ -2000,7 +2001,7 @@ camera-facing sprites** stay outside the hierarchy; they may share the late list
 *Where this differs from the plan:* the late list has one test pass instead of a second object-level walk, a mesh with mixed routes is listed under the transparent
 phase, and blended materials stay parts of their own.
 
-*As built* (2026-12-30). All eleven points. Nothing has run on a GPU, so there are no pictures and no times.
+*As built* (2026-12-30). All eleven points.
 
 - **Without blended materials** (554 kernels of the two culling backends, taken from the renderer's own compile lists): no route code is compiled in. 321
   kernels are the same bytes. In the others the record's stride went from 8 to 12 bytes, and the unified walk's object kernel lost 8 instructions, because
@@ -2018,6 +2019,28 @@ phase, and blended materials stay parts of their own.
   The late list is exactly what that walk draws when depth hides no cluster by itself. Rays, page requests and nodes read are the same. Three planted faults in the routes are noticed.
 - **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26, manifest version 30.
 - **Merged regions** (`MergeRegionTests`): a region that builds voxel nodes leaves out its blended placements when anything else in it forks, and always those that fork themselves.
+
+*On the GPU* (demo: small scenes; Skyrim: the saved view and a flight). Blended content draws right in raster, hybrid, ray traced primary visibility and path tracing.
+
+- **One asset against two:** an asset with opaque and blended parts looks like the same content split into two assets. Mean difference 0.03 to 0.07 of 255,
+  which is shadow noise. Occlusion on and off give the same picture, also while the camera turns, and with a skeleton posed far from its bind pose.
+- **Both backends** give the same picture.
+- **The late test** takes 0.014 to 0.05 ms, the last with 44,474 late clusters (branches of a pine, every second one blended). None were dropped.
+- **Found and fixed:** back faces of opaque clusters showed to rays when their merged instance also held blended ones (point 9). Before the fix the largest
+  16 by 16 pixel tile was off by 83 of 255.
+- **Skyrim has no blended statics, and nothing changed there:** pictures in raster and path tracing are the same but for noise. Times in ms, before and after:
+
+  | | Before | After |
+  |---|---|---|
+  | Combined walk, still, two readings | 1.121; 1.211 | 1.103; 1.123 |
+  | Combined walk, moving | 1.242; 1.421 | 1.230; 1.250 |
+  | Separate walks, still; moving | 1.435; 1.564 | 1.421; 1.541 |
+  | Flight: culling, raster, all passes | 0.128; 0.513; 2.386 | 0.123; 0.507; 2.301 |
+  | Path tracing | 12.95 | 12.41 |
+
+  One launch a side, so the small gains are not claimed. Loads took 4.0, 3.6 and 4.2 s, before 3.9 and 3.5 s. The pack grew by 3.3 GiB of rewritten files, whose old space it reuses later.
+- **Not shown:** the skeleton asset path traced. An asset with authored animation is not path traced at all, and that is older than routes
+  (`docs/open-defects.md` of SARP). In ray traced primary visibility, blended surfaces cast no ray shadows, in one asset or two; the old build was not compared.
 
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
 1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
