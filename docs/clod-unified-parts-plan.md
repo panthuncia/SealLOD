@@ -2018,20 +2018,35 @@ skeleton costs what it did.
 a slot only; across slots they stay separate or go by weight. It follows 9B, and only if 9c holds up in motion.
 *Done when* two trees with skeletons of their own merge into shared far geometry whose posed error stays within the node errors.
 
-**Checked against the code.**
+**Checked against the code** (2026-12-30, on `clod-bone-merge`, after routes and bone merges).
 - Joints are 32 bits in vertices, in the bone lists of nodes and pages, and in voxel cubes. A cube without a bone has `0xFFFFFFFF`, so slot
   1023 with joint 4,194,303 must never be a name.
-- `boneRemapFlags` has no meaning, but builder, encoder and validator carry it from `ClusterLODAssemblyBoneRemap::flags`.
+- `boneRemapFlags` had no meaning, but builder, encoder and validator carried it from `ClusterLODAssemblyBoneRemap::flags`. It becomes `skinBase`.
 - Skin matrices of an expanded skeleton are in root space already, and the placement's transform is applied around them. That fits point 4.
 - Point 3 is more than the resolve function in `clodHostDeformation.hlsli`: the passes in `ProceduralWind.hlsl` that write the rows compute
   the same `SKINNING_TRANSIENT_SLOT_BASE + instanceTransformIndex` and change with it.
+- Wind geometry is traced at rest and geometry with other skeletons is not traced, so ray tracing keeps no posed geometry and has no key to change.
+  Two caches hold posed data: the wind skin cache of the virtual shadows and the cache of posed cluster bounds.
 
-**Open.**
-- The wind skin cache's key (draw, placement, page) and ray tracing's (draw, transform): still unique with several rows for each object, but
-  their reuse must ask whether *any* row that the page reads has moved.
-- Bounds when some slots have no pose: they must count as at rest, not as missing.
+**Settled for 9B.**
+1. *One slot for each cluster.* The cluster's record has its slot in the upper bits of `boneListOffset`, and the encoder refuses a cluster that names
+   joints of two slots. A reader resolves the row once for each cluster and vertex code only drops the slot bits of a name. 9C needs a flag for
+   mixed clusters and a general path for them. Nodes may already mix slots: their loop loads the next row when the slot changes.
+2. *A remap's values are plain joints* of the placement's slot. A part whose vertices name several slots can be placed without a remap only.
+3. *A row is found by the object's placement record,* not by its transform: `SKINNING_TRANSIENT_SLOT_BASE + placement index + slot` for wind and
+   `the object's skinning slot + slot` for animated skeletons. An object's placement records are contiguous. Two skeletons under one transform
+   no longer write the same row, and rigid objects no longer have one.
+4. *The slot's transform* is in the placement record and is used where the pose is evaluated. Two trees of one type in a root therefore share the
+   skeleton type, which matters because the wind passes compare the types with each other.
+5. *A slot without a pose is at rest.* In a node's bounds its bones count with the bind sphere. Only a node none of whose slots has a row falls
+   back as before.
+6. *Both caches of posed data* have the resolved row in the key, which with one slot for each cluster is every row that the entry reads. Whether an
+   entry may stay is asked of that row, not of the object.
+7. *When the importer makes a slot:* a skeleton without a bind joint starts one when it is animated by itself or, under wind, when it has a
+   trunk of its own. Everything else follows a joint and is flattened, as before.
+
+**Still open.**
 - Every visible slot is evaluated down to its static cutoff, so a far patch with many skeletons may cost more than its geometry.
-- A vertex with joints of several slots reads several rows. A flag for each cluster can keep the usual one-slot case at one read.
 
 ### Stage 9a results
 
