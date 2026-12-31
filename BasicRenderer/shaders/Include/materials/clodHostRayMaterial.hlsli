@@ -136,6 +136,12 @@ float ClodHostRayRowCoverage(MaterialCoverageInfo coverage, float2 uv, float foo
     return alpha;
 }
 
+// Whether rays see both faces of the material's triangles.
+bool ClodHostRayDoubleSided(uint rasterMaterial)
+{
+    return (ClodHostLoadCoverage(rasterMaterial).rasterFlags & CLOD_RASTER_FLAG_DOUBLE_SIDED) != 0u;
+}
+
 // What a ray hit lets through, for the sample's uv (the set ClodHostCoverageUvSet names): one coverage, from the row's
 // program where the pass has the coverage dispatch and the program is a case of it (a programmable coverage), else the
 // row's (factor x its reads). footprintUv is the ray cone's footprint in the triangle's UV space.

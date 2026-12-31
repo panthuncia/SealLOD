@@ -212,7 +212,7 @@ two, at the saved view (163,209, 105 and 467,995 clusters) and at three more pla
   is far too small" in SARP's `docs/open-defects.md`.
 
 `Regression_clodwalk_agree` runs the shaders, turned into C++, over random hierarchies: one walk has to give the lists, replays, page requests and page
-marks of two (rays' marks against a view of theirs that streams), ask raster's camera as often, and read no more nodes. `Regression_clodwalk_faults` puts faults into the shaders, which have to be
+marks of two (rays' marks against a view of theirs that streams), ask raster's camera as often, and read no more nodes. `Regression_clodwalk_settles` checks that a view uses each page that it would ask for. `Regression_clodwalk_faults` puts faults into the shaders, which have to be
 noticed. Neither knows how fast a GPU is, how waves of many lanes behave, or what the rest of the cluster kernel does with a decision.
 
 To measure, in SARP: `python scripts/clod_culling_compare.py <folder>`. One launch profiles both sides, still and moving, then compares counts and

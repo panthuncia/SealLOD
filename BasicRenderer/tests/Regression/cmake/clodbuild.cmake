@@ -29,7 +29,7 @@ if(TARGET CLodBuildCore AND TARGET CLodCacheFormat)
   _regression_clodbuild_target(Regression_clodbuild_findings "${_regression_clodbuild_dir}/clodbuild_findings.cpp")
   target_link_libraries(Regression_clodbuild_findings PRIVATE CLodBuildCore CLodCacheFormat)
   target_include_directories(Regression_clodbuild_findings PRIVATE "${BR_REGRESSION_ROOT}/Plugins/ClusterLOD/include")
-  foreach(_finding assembly-bounds corrupt-replaced stale-skeleton tangent-uv merge-mirror merge-cutout shared-borders several-parents voxel-wrap corrupt-count
+  foreach(_finding assembly-bounds corrupt-replaced stale-skeleton tangent-uv merge-mirror merge-cutout merge-thinned merge-thinned-cutout shared-borders several-parents voxel-wrap corrupt-count
       piecewise-surface)
     add_test(NAME Regression_clodbuild_${_finding} COMMAND Regression_clodbuild_findings ${_finding})
     _regression_clodbuild_properties(Regression_clodbuild_${_finding})

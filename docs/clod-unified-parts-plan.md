@@ -536,12 +536,14 @@ left open.
 | 7a | **Done (2026-12-30). ORG-ClusterLOD `337fbe1`.** Culling walks nodes, links and runs in the pages, beside the old walk over the tables (`ORGCLOD_WALK`). Once streaming rests both give the same clusters, moving too. Schema 89 has all that stage 7b needs. Raster's passes cost the same, the ray pass 7% less. Results below |
 | 7b | **Done (2026-12-30). ORG-ClusterLOD `8c535e0`.** Everything reads the pages; the geometry tables, the residency bitset and the old walk are gone, about 5,000 lines. Culling costs the same, and the device holds about 300 MiB less after the moves. Results below |
 | 8a | **Host side done and run live (2026-12-30).** Root handles, their holders, and the letting go, off by default: it works, but saves nothing until CLod releases roots, which is stage 8b. Results below |
-| 8b | **Done and run in the game (2026-12-30), off by default.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
-| 9a | **Built and tested on the CPU (2026-12-30); not yet drawn.** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
-| 9A | **Built and tested on the CPU (2026-12-30); not yet drawn.** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles. Results below |
-| 9R | **Built and tested on the CPU (2026-12-30); never drawn.** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
-| 9c | **Built and tested on the CPU (2026-12-30); not yet drawn.** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
+| 8b | **Done and run in the game (2026-12-30), on by default in SARP since the loose ends were closed.** CLod lets go of roots: base, pages, rows, numbers and the host's mesh row. A new template waits for its base. Memory comes back and stays flat over laps, after a leak in the static import was fixed. One pool is left. Results below |
+| 9b | **Studied (2026-12-30), not built.** No merged region in the Skyrim cache holds a cluster copied from a model or another region, so there is nothing for portals within portals to share. USD assemblies do hold copies, but those cost disk and import time, not GPU memory. **What would reopen it:** content that places the same group of parts many times (building kits, copied forest patches), or USD as shipping content. The format bits and the refusal stay. [The study](clod-stage-9-study.md) led to finer page classes instead, which need no new format |
+| 9a | **Done and drawn (2026-12-30).** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
+| 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
+| 9R | **Done (2026-12-30).** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
+| 9c | **Done (2026-12-30).** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
 | 9B | **Built and tested on the CPU (2026-12-30); never drawn.** An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
+| Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
 
@@ -1519,7 +1521,7 @@ the three together 3% faster. The same view costs 1.4 times as much in such a se
 - The published traversal depth still comes from the tables' registration.
 - The page walk writes 0 as a visible cluster's group. Only `clodSourceGroupValidation.hlsli` (debug) read it. The voxel root counters of the telemetry are not counted in the page walk.
 - A forced level draws the leaves whose stored `level` is that one. A leaf that is not in no longer asks for what it refines into; the clusters or portals in front of it ask for its page.
-- Requests carry the error over distance of what is wanted. Pages that are only passed through (hierarchy) are asked for, but not marked as used: what is behind them waits for them, and keeps them.
+- Requests carry the error over distance of what is wanted. Whatever is asked for while it is missing counts as used while it is in, pages that are only passed through (hierarchy) included. Until 2026-12-30 those were not marked, and went when culling drew nothing behind them ([clod-memory.md](clod-memory.md), "Pages that were asked for and not kept").
 - A part that a host loaded for itself counts as in for the portals of others, but nothing holds it there. If the host drops it, its pages go, the portals shut and ask, and the store loads it: a short step back in detail.
   Holding named parts belongs to stage 8's handles.
 - Links have at most `CLOD_LINK_MAX_TARGETS` targets, which bounds the shader's loop. The most in Skyrim is 9.
@@ -1876,6 +1878,18 @@ the leak held materials too, so more may be the caches' alone now. The caches do
 
 *The streaming thread's long drains* in the small pool runs are the validation: `ORGCLOD_STREAMING_VALIDATE=1` walks all parts and pages in each tick (8,000 to 13,500 long drains a run; the log prints one line per 5 s and counts the others as suppressed). Without it a whole flight logs one or two lines.
 
+**Loose ends closed; on by default in SARP (2026-12-30).** Skyrim, static radius 5, grass on, grace period 2 s, single launches unless noted.
+
+- *The jump that read its last bytes 11 s late* is gone since ClusterLOD `6213f39` (missing use marks): seven jumps home of 40 cells in four launches with letting go, raster and path traced, read their last bytes after 0.42 to 0.93 s.
+- *Returning cells* are published later with letting go: raster 186 to 218 ms after the camera's step that asks for them against 71 to 96 without, path traced 368 to 468 against 89 to 186. Assets and materials are there after about
+  20 ms; then the cells wait for the bases of the new templates (read, upload, the GPU's fence), which takes a number of frames, so longer at the path tracer's frame rate. The wait was looked at every 50 ms, now every 5: raster took 246 to 268 ms before;
+  path tracing gains next to nothing.
+- *The bare terrain on return, path traced, is not from letting go.* Until its cells are published a block's far LOD stands there. Then it is hidden, but the path tracer shows the new cells only some 0.15 s later. Captures at rising delays after that step:
+  without letting go bare at 0.15 s and in at 0.3, with it bare at 0.45 and in at 0.6 to 0.9 (one capture for each delay). The flight's picture at step 22 comes about half a second after the step, so it fell into the gap only with letting go. SARP's `docs/open-defects.md` has the gap.
+- *Host memory on the short flight is not higher.* With the same steps on both sides, at home after it: 9,795 MiB with, 9,855 without, less the driver's system heaps. The 128 MiB were the system heaps (49) and the spread of launches.
+- *Memory after one long flight* (40 cells and back; pages and ray tracing data idle for 10 s, 20 s of rest), with and without: device 4,121 and 4,185 MiB, host less system heaps 9,784 and 9,876, bases in use 131 and 178, CLod 366 and 412.
+  **Within the 60 s that idle data stays there is no gain on the device** (4,485 and 4,457): the CLAS of released meshes stay as idle for that time (608 MiB mapped against 512). A buffer of the renderer is 64 MiB larger with letting go; which one is not known.
+
 **Live checks** (all done, see above)
 
 1. Option off: `GetBenchmarkSnapshot` counts and the picture equal the build before.
@@ -1904,20 +1918,29 @@ extractor is there to be raised.
 *Done when* the test branch is one assembly with material slots, every item is drawn once with the same surfaces and materials as before,
 and the census expects 1 assembly and 1,667 placements for the pine.
 
-**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. Built on branch `clod-routes`,
-not yet run on a GPU; the design as built is below the plan.
+**Before 9R: voxels of cut-out materials. Done (2026-12-30).** The shrubs have their leaves' color. It took a second fix: far voxel pixels read a cell that holds nothing (`docs/open-defects.md` of SARP). Approved by the owner on 2026-12-30. The NIF import gives the voxel builder no material sampler, so by reading the
+code, voxels take the color of transparent texels, and plants with a black texture background turn into black clumps at a distance. The import gets the sampler
+that other imports have, and the voxels of alpha tested Skyrim meshes are built again once. It follows the merge of 9A, so that caches are rebuilt for
+both before routes are measured. *Done when* the black shrubs near the reference view have their leaves' color, and distant plants keep their coverage.
+
+**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. Merged on the same day;
+the design as built and what the GPU showed are below the plan.
 
 *Today.* A mesh goes into the draw lists of its phases on the CPU (`ForEachMeshDrawWorkload`), and each phase walks the hierarchy and emits every cluster.
 The cluster's material is known where it is emitted (`clodClusterCull.hlsli`, `clusterPaletteIndex`) but only picks a raster bucket. So blended materials
 need an assembly of their own (9A).
 
-*First, two fixes that do not wait for routes* (found by reading, to be reproduced first):
-1. `MergeHierarchyStage` does not look at blending, and a merged mesh's phases come from its first palette slot (`StaticImportStreamingPump`). A blended part
-   among opaque ones would be drawn opaque, or the whole region blended. Until routes exist, a model with a blended material does not merge, and the
-   summary counts it as a reason of its own. An import whose palette mixes both is an error, not a silent choice.
-2. The transparent variant culls after the last depth pyramid, so against this frame's depth, but the shaders test last frame's bounds and camera there, as phase 1
-   of the opaque variant must. No replay corrects it. It has to test this frame's bounds, in both culling backends. The variant's place in the graph decides:
-   where it runs before the pyramid (path tracing, ray traced primary visibility) the pyramid is not this frame's.
+*First, two fixes that did not wait for routes* (done 2026-12-30; both went out again with the merge of routes: the walk of the transparent variant is gone, and a palette may mix):
+1. **Blended parts do not merge with others.** `MergeHierarchyStage` did not look at blending, and a merged mesh's phases come from its first palette slot
+   (`StaticImportStreamingPump`). A blended part among opaque ones would be drawn opaque, or the whole region blended. Until routes exist, a model with a
+   blended material does not merge, and the summary counts it as a reason of its own. A palette that mixes both is an error (`CreateClusterLODMergedMesh`).
+   *Today's Skyrim content does not run into it:* none of about 230,000 static meshes in the recipes has a blended technique. Shapes that ask for blending
+   without an alpha test (at least 850 uses: glow windows, Blackreach crystals and mushrooms, candle lamps, ash dunes, shop signs) are drawn **opaque**, because the NIF
+   import leaves their alpha policy open. The fix counts once they are blended.
+2. **The transparent variant tests this frame's bounds and camera.** It culls after the last depth pyramid, so against this frame's depth, but the shaders tested the last
+   frame's bounds there, as phase 1 of the opaque variant must, and no replay corrected it. Reproduced in the demo: a blended panel behind a gap lost a quarter of its
+   pixels in alternate frames while the camera turned. With the fix it loses none, by compute and by work graphs. The pass says whether its depth is this frame's (`CLOD_WG_FLAG_DEPTH_IS_CURRENT`), and
+   its place in the graph decides: where it runs before the pyramid (path tracing, ray traced primary visibility) the depth is the last frame's.
 
 *Then routes.*
 1. The host gives each material slot a route, in its table by slot as the raster bucket is. It says what the material *does*, and culling follows from it:
@@ -1972,7 +1995,8 @@ camera-facing sprites** stay outside the hierarchy; they may share the late list
 8. **Shadows** keep their own walk. A blended cluster casts as today; bit 8 leaves a cluster out, which a mixed mesh could not say before.
 9. **Rays.** The BVH has blended clusters as today: the unified walk lists them for rays, and the separate view culls both phases' lists. Where rays replace primary visibility, late
    clusters are treated as displaced ones are: raster keeps them, the ray tracing view leaves them out, cluster by cluster. Instances stay as they are: a part with
-   a translucent material is not forced opaque. An instance for each kind is not built; its cost has to be measured first.
+   a translucent material is not forced opaque. An instance for each kind is not built; its cost has to be measured first. Such an instance shows both faces
+   to rays, so the hit test itself drops back faces of opaque, single sided clusters (`culledFace` in `clodRayTracingHits.hlsli`).
 10. **Voxels** of a late slot are dropped where the walk would queue them. Today the transparent variant queues them and nothing draws them.
 11. **Import.** One assembly for all materials. Blended and other materials of one USD mesh stay separate *parts* of it, so no part's geometry, and no voxel, changes.
     Merged regions take models with blended materials when the region has no voxels. This replaces fix 1 above.
@@ -1980,7 +2004,7 @@ camera-facing sprites** stay outside the hierarchy; they may share the late list
 *Where this differs from the plan:* the late list has one test pass instead of a second object-level walk, a mesh with mixed routes is listed under the transparent
 phase, and blended materials stay parts of their own.
 
-*As built* (2026-12-30). All eleven points. Nothing has run on a GPU, so there are no pictures and no times.
+*As built* (2026-12-30). All eleven points.
 
 - **Without blended materials** (554 kernels of the two culling backends, taken from the renderer's own compile lists): no route code is compiled in. 321
   kernels are the same bytes. In the others the record's stride went from 8 to 12 bytes, and the unified walk's object kernel lost 8 instructions, because
@@ -1996,8 +2020,30 @@ phase, and blended materials stay parts of their own.
 
 - **The walk on the CPU** (`Regression_clodwalk_*`, compute backend): in 399 random scenes for each kind of view, raster's list with routes is that of the walk without them less the late clusters.
   The late list is exactly what that walk draws when depth hides no cluster by itself. Rays, page requests and nodes read are the same. Three planted faults in the routes are noticed.
-- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26 (27 since placements with bones merge), manifest version 30.
+- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26 (28 since placements with bones merge and large nodes thin their voxel source), manifest version 30.
 - **Merged regions** (`MergeRegionTests`): a region that builds voxel nodes leaves out its blended placements when anything else in it forks, and always those that fork themselves.
+
+*On the GPU* (demo: small scenes; Skyrim: the saved view and a flight). Blended content draws right in raster, hybrid, ray traced primary visibility and path tracing.
+
+- **One asset against two:** an asset with opaque and blended parts looks like the same content split into two assets. Mean difference 0.03 to 0.07 of 255,
+  which is shadow noise. Occlusion on and off give the same picture, also while the camera turns, and with a skeleton posed far from its bind pose.
+- **Both backends** give the same picture.
+- **The late test** takes 0.014 to 0.05 ms, the last with 44,474 late clusters (branches of a pine, every second one blended). None were dropped.
+- **Found and fixed:** back faces of opaque clusters showed to rays when their merged instance also held blended ones (point 9). Before the fix the largest
+  16 by 16 pixel tile was off by 83 of 255.
+- **Skyrim has no blended statics, and nothing changed there:** pictures in raster and path tracing are the same but for noise. Times in ms, before and after:
+
+  | | Before | After |
+  |---|---|---|
+  | Combined walk, still, two readings | 1.121; 1.211 | 1.103; 1.123 |
+  | Combined walk, moving | 1.242; 1.421 | 1.230; 1.250 |
+  | Separate walks, still; moving | 1.435; 1.564 | 1.421; 1.541 |
+  | Flight: culling, raster, all passes | 0.128; 0.513; 2.386 | 0.123; 0.507; 2.301 |
+  | Path tracing | 12.95 | 12.41 |
+
+  One launch a side, so the small gains are not claimed. Loads took 4.0, 3.6 and 4.2 s, before 3.9 and 3.5 s. The pack grew by 3.3 GiB of rewritten files, whose old space it reuses later.
+- **Not shown:** the skeleton asset path traced. An asset with authored animation is not path traced at all, and that is older than routes
+  (`docs/open-defects.md` of SARP). In ray traced primary visibility, blended surfaces cast no ray shadows, in one asset or two; the old build was not compared.
 
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
 1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
@@ -2096,7 +2142,7 @@ asks for its part at once and holds back its root until the part's base is in.
   rigid, forked and skinned parts), and `clod_parts_by_name` streams skinned parts: 960 random cases with lost parts and moving views, no failure.
 - A second scene with the same parts adds only its two assemblies. A lost or a cut part file is built again. An import that was stopped between
   the two parts goes on and gives the same files. An import of a complete cache changes no file.
-- For the pine, the census expects 3,088.0 MiB of models to be all that is left of 6,175 MiB. That is an estimate: it was not imported.
+- The pine was imported with 9A, [below](#stage-9a-results-1).
 
 ### Stage 9A results
 
@@ -2138,8 +2184,51 @@ half and a few skinned parts would pay for that.
 | 30,5,20 | 121,104 + 255,376; 2,944 + 4,720; 352 + 495 | 376,480; 7,664; 719 |
 | 400,20,50 | 24,048 + 255,376; 256 + 4,704; 96 + 448 | 279,424; 4,960; 448 |
 
-Portals are 16 instead of 32 at every eye. The files have the same size. The pine is expected to be 1 assembly with 1,667
-placements instead of 23 with 3,324, by the census. It was not imported.
+Portals are 16 instead of 32 at every eye. The files have the same size.
+
+**On the GPU (2026-12-30), old build against new.** The test branch, raster with shadows, no wind; milliseconds near / middle / far, one launch each:
+
+| | Two assemblies | One assembly |
+|---|---|---|
+| Culling, phase 1 | 0.280 / 0.266 / 0.198 | 0.260 / 0.227 / 0.216 |
+| Culling, phase 2 | 0.119 / 0.117 / 0.117 | 0.118 / 0.116 / 0.115 |
+| Hardware raster | 1.851 / 0.001 / 0.001 | 1.809 / 0.002 / 0.001 |
+| Software raster | 0.169 / 0.021 / 0.021 | 0.167 / 0.022 / 0.022 |
+| Voxels | 0.012 / 0.264 / 0.100 | 0.012 / 0.262 / 0.089 |
+| Shadow culling | 0.254 / 0.226 / 0.202 | 0.275 / 0.226 / 0.215 |
+| Roots walked; visible clusters | 32; 109,264 / 330 / 32 | 16; the same |
+
+**The pine** (one tree, imported once: 70 s, 41.8 GB of memory at four imports at a time). Its files take 2,611 MiB instead of about 5.4 GiB, and it is one assembly
+with 23 materials instead of 23 assemblies. The same table, near / middle / far:
+
+| | 23 assemblies | One assembly |
+|---|---|---|
+| Culling, phase 1 | 0.332 / 0.333 / 0.294 | 0.349 / 0.364 / 0.330 |
+| Culling, phase 2 | 0.145 / 0.138 / 0.141 | 0.169 / 0.149 / 0.170 |
+| Hardware raster | 0.159 / 0.003 / 0.003 | 0.159 / 0.003 / 0.003 |
+| Software raster | 0.217 / 0.057 / 0.056 | 0.223 / 0.060 / 0.059 |
+| Voxels | 1.463 / 0.349 / 0.174 | 1.451 / 0.347 / 0.173 |
+| Shadow culling | 0.356 / 0.293 / 0.319 | 0.378 / 0.344 / 0.312 |
+| Shadow raster, hardware and software | 0.057 / 0.052 / 0.052 | 0.053 / 0.052 / 0.063 |
+| Roots walked; visible clusters | 3,284 to 3,322; 12,644 / 3,341 / 3,324 | 1,666; 12,958 / 3,341 / 3,324 |
+
+- Half the roots save no culling time, for the branch or for the pine. The pine's culling even reads 0.02 to 0.06 ms higher; with one launch each, that may be noise.
+- What rigid parts beside skinned ones cost in the dynamic shadow layer is not measured: every part of the branch and of the pine is skinned.
+- For the branch, the differences are as large as those between launches. Path tracing costs the same (8.77 ms).
+- Pictures at three distances, still, after far jumps, in wind and path traced show the same branch. Mean difference in raster 0.49, 0.13 and 0.01 of 255.
+- A second launch from the cache, and a launch after one part's file was taken away, are complete. The lost part is built again, byte for byte the same.
+- Dropped for 15 s and made again, the branch and a dynamic object with a palette (three materials, voxels, displacement) come back complete.
+- Skyrim does not change: `check_all.py` passes in raster, path tracing and with a small pool; two flights with the grace period of 10 s miss nothing on return. The warm
+  load to visual stability takes 4.3 and 3.6 s (4.8 and 4.3 before), a flight 2.70 ms for each frame (2.68 before).
+
+**A defect found on the way, older than this work, fixed.** An object made after another was removed was not drawn until one more object came. A phase's active list
+keeps the entries of removed draws until it is compacted, but its length was cut to the number of draws that are left, so the newest entries
+fell off. The culling shader skips entries that are out of date by itself, so the list is now as long as its entries (`IndirectStateArtifacts.cpp`).
+
+**Found and left:**
+- The launch that *imports* the branch shades with other normals than every later launch, which reads the cache (mean difference 3.4 of 255; depth and base color are equal).
+  The old build does the same.
+- `material.set` on a material of the palette reports one change and shows none, in both builds.
 
 ### Stage 9c results
 
@@ -2208,9 +2297,28 @@ node's error grew from 0.96 to 2.53, so at 1600 m it drew 5,800 triangles instea
 - *Posed error:* at most 0.47 of the node's error for triangles, 0.54 for 95% of the voxel cells.
 - *Bones:* of 202 traversal nodes with a bone list, 9 have more than 64. 895 are above portals.
 
-**The whole pine** was not imported. It places 614 million triangles, 5.2 times as many, on 1,665 instances. At the same rate the merge would take 25 to 45 GB, and
-several minutes. The root's voxels are what needs it: they are made from the source triangles of everything below. If that is too much, items could enter
-high nodes as a coarser cut, chosen by the width of the node's voxels.
+**A large node's voxel source is thinned.** With voxels forced, as `config/asset_settings.json` does for the pine, a node's voxels are made from the finest triangles of
+everything below it: 119 million for the 390 placements, 614 million for the whole pine. The first version ran out of 40 GB after 10 minutes. (The import times
+above are for automatic voxels, whose source is about 18 million.) Now a node takes about a million triangles, some 100 for each cell of a usual node. The
+rest are left out at random, and each one that stays grows to keep the area, but not past half a voxel. The voxels of eight nodes are made side by side, and the ray tree of a node serves every
+width that is tried. No Skyrim region has that many triangles, so none is thinned.
+The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Foliage keeps its cover, closed surfaces lose up to a third (SARP's `docs/open-defects.md`).
+
+| 390 placements, voxels forced | Time | Largest memory |
+|---|---|---|
+| Without merges, parts cached | 3 s | 6.0 GB |
+| All triangles | stopped at 595 s, 40 GB cap reached | over 40 GB |
+| Thinned to 4 million, one node after another | 344 s | 12.5 GB |
+| Thinned to 1 million, eight nodes at once (as delivered), parts cached | 84 s | 16.4 GB |
+
+*What thinning does to a merged node* (16 branches, 4.9 million triangles, the merged voxel node drawn much too near and at its own distance, against fine triangles):
+covered pixels 1.28 times the fine picture's with thinning, 1.42 and 1.40 without; coverage in blocks of 16 pixels off by 0.195 and 0.203 near, 0.039 and 0.052 far. The
+two were taken at different moments of the animation. So thinned voxels are at least as close.
+
+**The whole pine** (614 million triangles) is imported and drawn: 1,666 placements of 13 parts, 190 merged nodes in 7 levels, none open at the top. The import took 1,254 s, with at most
+32.0 GB. The merge is all but about 70 s of that. The cache grew by 2.4 GiB, parts included. About 408 of its 598 voxel nodes hold a single placement, needed where placements and merged nodes come
+under one node, and these were made one after another. They are now made side by side too, with byte for byte the same result on three smaller assets; the whole pine was not imported again to time it.
+Drawn alone it goes from 0.319 to 0.486 ms of culling and from 0.174 to 0.113 ms of voxel raster at 400 m (before: a build of the same afternoon, without routes), with 991 clusters instead of 3,324. Its pictures have nothing missing.
 
 **Ordinary skinned voxels** keep one bone for a cube. In the pine every part with voxels has one joint, so of 78,747 cells none had another bone than its cube.
 A part with several joints and voxels could have the same error; there was none to measure.
@@ -2221,9 +2329,31 @@ of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws
 
 **For 9B and 9C:** joints are plain 32-bit names here, and giving up a joint only walks to its parents. So a slot in the high 10 bits fits, and joints never merge across slots.
 
+**Drawn (BasicRendererDemo, 2560 x 1600, voxels forced, ms).** Before is the build with routes, where every placement with bones is a portal.
+
+| | Clusters | Portals | Culling, pass 1 | Voxel raster | Shadow culling |
+|---|---|---|---|---|---|
+| 64 trees of 390 placements, at about 600 m | 49,856 to 1,344 | 24,960 to 1,024 | 0.616 to 0.450 | 0.999 to 0.200 | 0.697 to 0.232 |
+| The same at about 1,300 m | 49,856 to 1,344 | 24,960 to 512 | 0.527 to 0.408 | 0.885 to 0.116 | 0.415 to 0.238 |
+| One tree, 22 m | 5,986 | 390 to 780 | 0.247 to 0.381 | 0.371 to 0.366 | 0.286 to 0.470 |
+| One tree, 800 m | 779 to 21 | 390 to 16 | 0.243 to 0.605 | 0.070 to 0.099 | 0.265 to 0.278 |
+
+- **One tree alone is culled a little slower, many are culled much faster.** At 800 m one tree visits 160 nodes instead of 35,558, but the time goes up. Probably it is waiting,
+  not work: a merged node goes through up to 64 bones one after the other, and level waits for level. A third to a half of the increase is the GPU's clock, which falls when a frame has
+  little to do: passes without any work took 1.45 times as long in the same runs.
+- *Portals can double:* the triangle and the voxel branch each have their own.
+- *Triangles only* (one tree): shadow raster 7.23 to 0.46 at 22 m, 1.09 to 0.03 at 100 m, 0.38 to 0.03 at 200 m. Software raster has the same work at 100 and 200 m and takes longer
+  by about what the clock explains; at 800 m it goes from 1.26 to 0.21.
+- *Path traced:* 1.79 to 1.91 on both sides, ray culling 0.25 to 0.39 (one tree).
+- *Pictures.* Near, both sides cover the same pixels exactly. From where merged nodes take over, single pixels change; at 800 m the pine's trunk has more gaps, and its crown is a little lighter.
+- *In motion* with an authored animation on the same branches (wind does not reach the demo, see SARP's `docs/open-defects.md`): merged nodes follow the pose. At 1 px, blocks of 16 pixels differ from
+  fine triangles by 0.06 in coverage. Seen much too near, the voxels are coarse cubes at the right places.
+- *Skyrim* has no such assets. After rebuilding its caches (3 min) pictures differ by noise only, and culling, frame and load times are those of the routes build.
+- A mesh alone in a scene with one skeleton did not move at all in raster before this step (fixed: its first pose was taken for "no pose yet").
+
 ### Stage 9B results
 
-Built on branch `clod-skeleton-slots`. Never run on a GPU. Cache schema 90, assembly settings 28, USD material manifest 31.
+Built on branch `clod-skeleton-slots`. Never run on a GPU. Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), 30 since merged voxels follow the materials' cut-outs, USD material manifest 31.
 
 **The format.** `CLodJointName` is slot (10 bits) and joint (22 bits). A cluster record has the slot of its bones in the upper bits of its bone list offset, a
 placement has `skinBase`. No record grew. The decoder refuses a cluster that lists a bone of another slot, and the encoder never writes one.
@@ -2389,7 +2519,7 @@ the combined phase clearly cheaper than both run separately.
 **Stage 9. Assemblies name their parts; portals within portals.** Split by the owner on 2026-12-30:
 - *9a, being built:* a USD assembly names its parts' cache entries, animated ones included, and no longer copies them ([results](#stage-9a-results)).
   Culling does not change: such a portal is the one that merged regions have.
-- *9b, later:* portals within portals. Composed transforms at run time; the builder stops copying merged meshes into the mesh that embeds
+- *9b, [studied](clod-stage-9-study.md), not built:* portals within portals. Composed transforms at run time; the builder stops copying merged meshes into the mesh that embeds
   them. Merged parts meant for nesting are built without an error cap.
 - *9c, done:* placements with bones of their own that merge ([results](#stage-9c-results)).
 - *9A, 9B, 9C, added the same day:* one assembly for all materials and skeletons of an asset, skeleton slots, and merged geometry over

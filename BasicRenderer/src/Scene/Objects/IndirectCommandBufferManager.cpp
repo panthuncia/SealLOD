@@ -655,8 +655,8 @@ bool IndirectCommandBufferManager::BuildDesiredState(DesiredSnapshot snapshot) {
             activeListHandle.version, br::render::ArtifactReadiness::UploadSubmitted));
         dependencyHandles.push_back(std::move(activeListHandle));
 
-        const auto safeCount = static_cast<unsigned int>((std::min<std::uint64_t>)({
-            requestedCount, logicalEntryCount, dto.residentDrawRecordCount }));
+        const auto safeCount = dto.residentDrawRecordCount == 0u ? 0u
+            : static_cast<unsigned int>((std::min<std::uint64_t>)(requestedCount, logicalEntryCount));
         safeDrawCount += safeCount;
         nonEmptyWorkloads += safeCount != 0u ? 1u : 0u;
         auto& capacity = snapshot.capacities[key];

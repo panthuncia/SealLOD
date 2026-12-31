@@ -30,6 +30,8 @@ if(WIN32)
             "STAGED_SHADERS_DIR=L\"${_regression_vsm6_stage}\""
             "VOXEL_RASTER_SHADER=\"${_regression_vsm6_shaders}/voxelSoftwareRaster.hlsl\""
             "CLOD_SCENE_TYPES=\"${_regression_vsm6_shaders}/include/clodSceneTypes.hlsli\""
+            "CLOD_FETCH=\"${_regression_vsm6_shaders}/include/clodFetch.hlsli\""
+            "CLOD_FETCH_VOXEL=\"${_regression_vsm6_shaders}/include/clodFetchVoxel.hlsli\""
             "CLOD_STRUCTS=\"${_regression_vsm6_shaders}/include/clodStructs.hlsli\""
             "CLOD_RASTER_TYPES=\"${_regression_vsm6_shaders}/include/clodRasterTypes.hlsli\""
             "CLOD_RASTER_VIRTUAL_SHADOW=\"${_regression_vsm6_shaders}/include/clodRasterVirtualShadow.hlsli\"")
@@ -46,5 +48,6 @@ if(WIN32)
     endfunction()
 
     _regression_vsm6_test(voxel_ortho_trace "${_regression_vsm6_clod}/tests/Regression/vsm6_voxel_ortho_trace_gpu.cpp")
+    _regression_vsm6_test(voxel_hit_cell "${_regression_vsm6_clod}/tests/Regression/clodvox8_hit_cell_gpu.cpp")
     _regression_vsm6_test(moved_caster_triangle_pages "${_regression_vsm6_clod}/tests/Regression/vsm6_moved_caster_triangle_pages_gpu.cpp")
 endif()

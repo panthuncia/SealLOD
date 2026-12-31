@@ -98,8 +98,10 @@ ArtifactBuildResult BuildIndirectState(const ArtifactBuildContext& context) {
 
     for (const auto& workload : input->workloads) {
         const auto logicalCount = workload.logicalEntryCount;
-        const auto safeCount64 = (std::min)({ static_cast<std::uint64_t>(workload.requestedCount),
-            logicalCount, static_cast<std::uint64_t>(workload.residentDrawRecordCount) });
+        // Not bounded by the number of draw records: a list keeps the entries of removed draws until it is compacted, so it can
+        // hold more entries than there are records. Culling skips entries whose record or generation does not match.
+        const auto safeCount64 = workload.residentDrawRecordCount == 0u ? 0u
+            : (std::min)(static_cast<std::uint64_t>(workload.requestedCount), logicalCount);
         const auto safeCount = static_cast<std::uint32_t>(safeCount64);
         if (safeCount64 < logicalCount) state->activeListsComplete = false;
         if (safeCount == 0) continue;
