@@ -62,3 +62,31 @@ Every skinned caster went to the dynamic shadow layer whether anything moved it 
 Voxel clusters are tested against the frustum only, and nodes of skinned meshes are not tested against the depth pyramid. With both tests
 added (phase 1 against the last frame, replay in phase 2) the raster got 0.1% fewer clusters, also at ground level, and culling took 0.1 to
 0.3 ms more. The needles leave holes everywhere, so nearly every texel of the pyramid holds something far away.
+
+## Cubes around the camera (kept)
+
+A cube of more than 2,097,152 pixels was dropped, a limit taken over from the old kernel. A view of 2560 x 1600 has 4,096,000, so a coarse
+cube around the camera left a hole. The limit is now a whole 7680 x 4320 view. That alone cost 210 to 320 ms, because every box that crosses
+the camera's plane was given the whole view. Such a box has a true rectangle too: it is endless only on the sides that reach across the
+view's axis. With it, 48 to 55 ms where the cubes used to be missing, and 32 ms, as before, where none was. That is with level 3 forced on
+trees within arm's reach; no ordinary view has such cubes. In a shadow map, which is 16,384 texels wide, a cube over a page's worth of
+texels is walked page by page, and only pages that take it are traced.
+
+## Shadow pages are tested before the trace (kept)
+
+The page of a texel was looked at after its ray was traced. In wind, voxel shadow raster, ms, swapped in one session:
+
+| | aerial | high | ground |
+|---|---:|---:|---:|
+| Test after the trace | 1.34 | 0.40 | 12.5 |
+| Before, for every texel | 1.43 | 0.47 | 6.3 |
+| Before, once for a cube that lies in one page | 1.21 | 0.40 | 5.3 |
+| Both: once for a cube in one page, every texel for others | 1.26 | 0.41 | 3.8 |
+
+The last is what is built. The ground view's time depends on the pages the camera's path has left; compare only within a session.
+
+## Where the rest goes
+
+Without its pixels the new raster takes 0.74 of 3.3 ms (aerial) and 0.81 of 3.0 (ground). Not posing cubes by their bones saves 0.05. So
+2.2 to 2.6 ms are pixels: aerial 46.5 million projected, 25.4 million traced after the depth test, 7.2 million written, for 4.1 million on
+the screen; ground 52.6, 15.5 and 4.8 million.
