@@ -58,6 +58,32 @@ rigid-only culling variant chosen per scene was left out on purpose (user, 2026-
 streaming and occlusion tests). Composing it at those uses: node traversal 152 → 128 registers (occupancy 21.5 → 28%, ~10% faster
 by NVPerf), leaf traversal 160 → 144 (no occupancy step, ~3%).
 
+## Leaves and portals of other levels are not listed (kept, 2026-12-31)
+
+A mesh's hierarchy has a tree per level, and the trees of the two branches (triangles, voxels) hang under the same nodes. Traversal listed every leaf and portal below a node it opened, and nine of ten were of a level or branch
+the view does not draw. `CLodWalkWorthListing` (`clodPageWalk.hlsli`) now makes the first tests of `CLodWalkPrepareLeaf` and `CLodWalkOpenPortal` before listing. One whole pine, by distance:
+
+| | 15 m | 40 m | 100 m | 200 m | 400 m | 700 m |
+|---|---:|---:|---:|---:|---:|---:|
+| Leaves visited before | 83,279 | 168,873 | 75,785 | 4,705 | 2,067 | 736 |
+| Leaves visited now | 9,647 | 9,617 | 4,272 | 2,016 | 664 | 330 |
+| Clusters drawn, both | 14,808 | 11,306 | 2,095 | 1,391 | 506 | 254 |
+| Inner nodes visited, both | 20,977 | 41,448 | 19,501 | 717 | 355 | 134 |
+
+Clusters drawn, cubes and triangles are equal to the digit. Culling pass 1, the filter switched off and on twice in one session (one condition in the shader), ms:
+
+| | aerial | mid | ground | ground, moving |
+|---|---:|---:|---:|---:|
+| Branch part (`pine_4`), off | 1.78, 2.00 | 1.49, 1.91 | 2.70, 3.24 | 2.69, 3.28 |
+| on | 1.20, 1.11 | 1.30, 1.26 | 2.16, 1.82 | 2.20, 1.82 |
+| 72 x 72 whole pines, off | 11.9, 11.1 | 8.56, 8.03 | 13.3, 12.3 | not measured |
+| on | 6.58, 6.50 | 4.05, 3.99 | 7.18, 7.20 | not measured |
+
+With the filter off, the leaf list of the whole pines was at its limit and full in some views, so those rows do not do all the work. Shadow culling was not timed. The work graph path was not changed.
+
+**What is left.** Inner nodes: at 40 m 60% of the visited ones lead to no listed child, at 100 m 55%, since they are bounded over both branches. A mask of the branches below a node (and building
+the trees by branch) would end those visits. It changes the cache format, so every cache would be built again; proposed, not done. About a third of the leaves still listed are hidden by their refined groups.
+
 ## Expansion factor (not changed)
 
 `clod.phase2_expansion.set` (`CLodPureComputePhase2ExpansionFactorDefault`, 16): lanes per cluster run record in the dense cull.

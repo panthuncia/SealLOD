@@ -36,7 +36,7 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | Late list: clusters that write no depth, with its side band (step 9R), only when such materials are drawn | not measured | not made | not measured | a quarter of `clodVisibleClusterCapacity` (24 MB at 4 million) | fixed per graph |
 | Visible clusters and their sorted copies, opaque | 550, shared | not made | 67 thousand of 4 million clusters (99,791 by software raster) | setting `clodVisibleClusterCapacity` | fixed per graph |
 | Visible clusters, ray tracing | 96, shared | 96, shared | 527 thousand (raster) of 4.2 million listed | `CLodRayTracingLimits::maxClustersInBvh` | fixed |
-| Traversal and cluster queues | 791, shared | 272, shared | raster: 375 thousand clusters and 142 thousand leaves of 4 million | the same two capacities, once per phase and view | fixed per graph |
+| Traversal and cluster queues | 791, shared | 272, shared | raster: 375 thousand clusters and 142 thousand leaves of 4 million | the visible list's capacity at least, once per phase and view; nodes, leaves and runs grow apart (`CLodListDemand.h`) | grows and shrinks by graph build |
 | Occlusion replay | 120, shared | 60, shared | 33 thousand of 0.5 million nodes, 104 thousand of 1.3 million clusters (`CLodCommon.h`) | constants | fixed |
 | Reyes, opaque | 611, shared | not made | replay queues 0. For the rest none in the log; the debug panel has a capture | setting `clodReyesResourceBudgetBytes`, 512 a variant; asks for 2636 | fixed per graph |
 | Reyes, alpha | logs 512, had no memory in this run | not made | none | the same setting; asks for 1379 | fixed per graph |

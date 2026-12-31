@@ -111,6 +111,10 @@ The entry's size goes from the program to the shaders as `CLOD_VOXEL_RASTER_WORK
 as not finished, without a page fault. It never was in a commit. Two rules follow: the target `BasicRenderer` builds only the library, `BasicRendererDemo` the program; and shaders are swapped under a running program only
 when nothing they share with it has changed. To compare old with new, use two checkouts.
 
+## Depth test for all of a small cube's pixels before the trace (dropped)
+
+A mask of the pixels that pass the depth test, then a loop over its bits. Two readings each, ms: aerial 3.56, 3.48 without and 3.57, 3.56 with; ground 3.37, 3.23 and 3.18, 3.27. No gain.
+
 ## Where the rest goes
 
 Without its pixels the new raster takes 0.74 of 3.3 ms (aerial) and 0.81 of 3.0 (ground). Not posing cubes by their bones saves 0.05. So

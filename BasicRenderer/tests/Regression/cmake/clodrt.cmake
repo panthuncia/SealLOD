@@ -30,6 +30,13 @@ foreach(_id order missing content damaged life lifemissing)
 endforeach()
 
 # The end of the disk reads. No device.
+add_executable(Regression_clod_list_demand "${_clodrt_tests}/clod_list_demand.cpp")
+target_link_libraries(Regression_clod_list_demand PRIVATE BasicRenderer ORGModuleServices::ORGModuleServices)
+target_compile_features(Regression_clod_list_demand PRIVATE cxx_std_23)
+target_compile_definitions(Regression_clod_list_demand PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+add_test(NAME Regression_clod_list_demand COMMAND Regression_clod_list_demand)
+list(APPEND _clodrt_cases Regression_clod_list_demand)
+
 add_executable(Regression_disk_read_lifetime "${_clodrt_tests}/disk_read_lifetime.cpp")
 target_link_libraries(Regression_disk_read_lifetime PRIVATE BasicRenderer ORGModuleServices::ORGModuleServices)
 target_compile_features(Regression_disk_read_lifetime PRIVATE cxx_std_23)

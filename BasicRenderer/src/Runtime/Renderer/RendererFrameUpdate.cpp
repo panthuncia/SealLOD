@@ -96,6 +96,7 @@
 #include "Runtime/GraphIntegration/RenderGraphBuildHelper.h"
 #include "Runtime/Settings/RendererSettingsHelpers.h"
 #include <ORGClusterLOD/Runtime/CLodRayTracing.h>
+#include <ORGClusterLOD/Runtime/CLodListDemand.h>
 #include "PostProcessing/Upscaling/UpscalingManager.h"
 #include "PostProcessing/FidelityFX/FFXManager.h"
 #include "Runtime/IO/DirectStorageManager.h"
@@ -353,6 +354,15 @@ void Renderer::Update(float elapsedSeconds) {
         if (currentRenderGraph || FrameBuildInFlight()) {
             if (started) RequestGraphRebuild("first object with an overlay");
             else if (now && sourcesChanged) RequestGraphRebuild("overlay source registered");
+        }
+    }
+    // O(1) but for a change: the lists of CLod's culling were too short for a frame, or have been far too long for a while. The next graph
+    // has them at their new length.
+    {
+        static uint64_t listCapacities = 0u;
+        if (const uint64_t now = org::clod::CLodListCapacityRevision(); now != listCapacities && currentRenderGraph) {
+            listCapacities = now;
+            RequestGraphRebuild("CLod culling lists resized", br::render::HostEpochMaskOf({ br::render::kVisibilityEpoch, br::render::kShadingEpoch }));
         }
     }
     // A capture after a pass the graph has no copy for yet adds one: a structural change.

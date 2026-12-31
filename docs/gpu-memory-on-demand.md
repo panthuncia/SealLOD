@@ -329,6 +329,15 @@ I also considered letting full queues spill into one shared range. It needs a br
 
 **Expected jumps** do not wait for an overflow: a new view, a camera cut and a loading screen call `Expect` with the last session's peak.
 
+### Built: the lists of culling (2026-12-31)
+
+`CLodListDemand.h`. Compute culling's lists of nodes, leaves and cluster runs have lengths of their own, per kind of view (camera, shadow, ray tracing). The wanted counts travel behind the streaming request count, which comes
+back every frame anyway. A list that was too short grows to wanted + 50% with the next graph build, up to 16.8 million entries, and shrinks by the rule below. **Its floor is the visible list's capacity, today's length**: there is no safe
+answer to an overflow, so nothing starts shorter than before. It uses `FitCapacity` of `ElasticCapacity.h`; `MeasuredCapacity` as a class of its own was not needed for one client.
+
+72 x 72 whole pines: the camera's leaves went from 4.1 to 6.2 million places, 46.5 to 70.5 MiB for each of the two passes (aliased with other working buffers), one graph build, new length in use about 130 ms after the overflow. At the
+limit a list takes 192 MiB (nodes, and there are two; leaves) or 320 MiB (runs).
+
 ### Shrinking and unused features
 
 `ShrinkPolicy` waits until use stayed below 25 % for 10 s and then goes to the window's peak plus margin. With growth to 150 % this cannot swing back and forth quickly. A feature that is
