@@ -2575,7 +2575,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 
 	constexpr const char* kAssetAssemblySubsetName = "CLodAssetAssembly";
 	constexpr const char* kAssetAssemblyPrimName = "__CLodAssetAssembly";
-	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=25#authored_up_axis_baked=1";
+	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=26#authored_up_axis_baked=1";
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	(void)identityMesh;

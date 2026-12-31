@@ -500,8 +500,9 @@ void Mesh::SetMaterialDataIndex(unsigned int index) {
 	}
 }
 
-void Mesh::SetRasterBucketIndex(unsigned int index) {
+void Mesh::SetRasterBucketAndRoutes(unsigned int index, unsigned int routes) {
 	m_perMeshBufferData.rasterBucketIndex = index;
+	m_perMeshBufferData.routes = routes;
 	if (m_pCurrentMeshManager != nullptr) {
 		m_pCurrentMeshManager->UpdatePerMeshBuffer(m_perMeshBufferView, m_perMeshBufferData);
 	}

@@ -26,53 +26,47 @@ using namespace pxr;
 		std::shared_ptr<Material> resolved;
 	};
 
-	// How a mesh of the asset goes into the assemblies.
+	// How a mesh of the asset goes into the assembly.
 	struct AssetAssemblyMesh
 	{
 		bool skinned = false;
-		std::uint64_t skinDomain = 0u; // AssetAssemblies::skeletons
+		std::uint64_t skinDomain = 0u; // AssetAssembly::skeletons
 	};
 
-	// One mesh to draw, with all placements and material slots that can share a mesh. What cannot are blended and other materials: the
-	// culling passes choose whole meshes for the one or the other.
-	struct AssetAssemblyInfo
+	// The one mesh that draws the asset, with all its placements and material slots. Its blended materials have slots like the others: the
+	// culling passes give each cluster the route of its material (MaterialRoutes, MeshDrawWorkload.h).
+	struct AssetAssembly
 	{
-		bool blended = false;
 		UsdGeomMesh firstMesh;
-		std::vector<std::uint32_t> palette; // by material slot: AssetAssemblies::materials
-		// The first slot of a mesh, by the paths of its materials in this assembly, in their order.
+		std::vector<std::uint32_t> palette; // by material slot: an index into `materials`. Empty: there is no assembly
+		// The first slot of a part, by the paths of its materials in their order.
 		std::map<std::vector<std::string>, std::uint32_t> slotsByMaterials;
-	};
-
-	struct AssetAssemblies
-	{
-		std::vector<AssetAssemblyInfo> assemblies;
 		std::vector<AssetAssemblyMaterial> materials;
 		std::unordered_map<std::string, std::uint32_t> materialByPath;
 		std::unordered_map<std::string, AssetAssemblyMesh> meshes; // by path; the others are left out
 		std::unordered_map<std::uint64_t, std::shared_ptr<Skeleton>> skeletons;
+
+		bool Empty() const { return palette.empty(); }
 	};
 
 std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildAssetAssemblyIdentity(
     const UsdStageRefPtr& stage, const std::string& sourceIdentifier,
-    UsdTimeCode geomTimeCode, const AssetAssemblyInfo& assembly);
+    UsdTimeCode geomTimeCode, const AssetAssembly& assembly);
 // The assembly's mesh with its skeleton, if it has one. Null when that is missing or the palette does not fit.
 std::shared_ptr<Mesh> BuildMeshFromAssetAssemblyPrebuilt(
     std::optional<org::clod::ClusterLODPrebuiltData>&& prebuilt,
     std::vector<std::shared_ptr<Material>> palette);
 
-// The asset's meshes and materials, sorted into as few assemblies as can draw them. None, and the reason, when a mesh cannot be in one.
-AssetAssemblies DiscoverAssetAssemblies(
+// The asset's meshes and materials as one assembly. An empty one, and the reason, when a mesh cannot be in it.
+AssetAssembly DiscoverAssetAssembly(
     const UsdStageRefPtr& stage, UsdSkelCache& skelCache, const StageImportContext& stageContext,
     UsdTimeCode geomTimeCode, const InMemoryStageOptions& stageOptions,
     const ImportSettings& importSettings, std::string* fallbackReason = nullptr);
-bool TryLoadAssetAssemblyMeshes(
-    const UsdStageRefPtr& stage, const std::string& sourceIdentifier, UsdTimeCode geomTimeCode,
-    const AssetAssemblies& assemblies, std::vector<std::shared_ptr<Mesh>>& meshes);
-bool BuildAssetAssemblyMeshesFromPreprocessedData(
+std::shared_ptr<Mesh> TryLoadAssetAssemblyMesh(
+    const UsdStageRefPtr& stage, const std::string& sourceIdentifier, UsdTimeCode geomTimeCode, const AssetAssembly& assembly);
+std::shared_ptr<Mesh> BuildAssetAssemblyMeshFromPreprocessedData(
     const UsdStageRefPtr& stage, const StageImportContext& stageContext,
     const std::string& sourceIdentifier, UsdTimeCode geomTimeCode,
-    const AssetAssemblies& assemblies,
-    std::vector<std::shared_ptr<Mesh>>& meshes, std::string* outFailureReason = nullptr);
+    const AssetAssembly& assembly, std::string* outFailureReason = nullptr);
 
 }

@@ -382,16 +382,17 @@ namespace USDLoader {
 		return material ? material.GetPrim().GetPath().GetString() : std::string("<unbound>");
 	}
 
-	static bool AssetAssemblyMaterialIsBlended(const AssetAssemblies& assemblies, const std::string& path)
+	static bool AssetAssemblyMaterialIsBlended(const AssetAssembly& assembly, const std::string& path)
 	{
-		return assemblies.materials[assemblies.materialByPath.at(path)].resolved->Technique().alphaBlend;
+		return assembly.materials[assembly.materialByPath.at(path)].resolved->Technique().alphaBlend;
 	}
 
-	// Of a mesh's materials, those that the assembly of blended or of other materials draws, in their order.
-	static std::vector<std::string> AssetAssemblyMaterialPaths(const AssetAssemblies& assemblies, const std::vector<std::string>& paths, bool blended)
+	// Of a mesh's materials, the blended or the other ones, in their order. A mesh gives a part for each kind, so neither's triangles are
+	// simplified by what the other's allow.
+	static std::vector<std::string> AssetAssemblyMaterialPaths(const AssetAssembly& assembly, const std::vector<std::string>& paths, bool blended)
 	{
 		std::vector<std::string> drawn;
-		std::ranges::copy_if(paths, std::back_inserter(drawn), [&](const std::string& path) { return AssetAssemblyMaterialIsBlended(assemblies, path) == blended; });
+		std::ranges::copy_if(paths, std::back_inserter(drawn), [&](const std::string& path) { return AssetAssemblyMaterialIsBlended(assembly, path) == blended; });
 		return drawn;
 	}
 
@@ -445,17 +446,12 @@ namespace USDLoader {
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
-		const AssetAssemblyInfo& assembly)
+		const AssetAssembly& assembly)
 	{
 		if (!stage) {
 			return std::nullopt;
 		}
-		auto identity = USDGeometryExtractor::BuildWholeAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly.firstMesh);
-		if (!identity) {
-			return std::nullopt;
-		}
-		if (assembly.blended) identity->sourceIdentifier += "#blended=1";
-		return identity;
+		return USDGeometryExtractor::BuildWholeAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly.firstMesh);
 	}
 
 	// Nothing, without a reason, for a mesh that no assembly draws; with one, when it keeps the asset from having any.
@@ -528,7 +524,7 @@ namespace USDLoader {
 		return kind;
 	}
 
-	AssetAssemblies DiscoverAssetAssemblies(
+	AssetAssembly DiscoverAssetAssembly(
 		const UsdStageRefPtr& stage,
 		UsdSkelCache& skelCache,
 		const StageImportContext& stageContext,
@@ -538,7 +534,7 @@ namespace USDLoader {
 		std::string* fallbackReason)
 	{
 		ZoneScopedN("USDLoader::AssetAssembly::Discover");
-		AssetAssemblies result;
+		AssetAssembly result;
 		struct MeshMaterials
 		{
 			UsdGeomMesh mesh;
@@ -554,7 +550,7 @@ namespace USDLoader {
 			if (!kind) {
 				if (reason.empty()) continue;
 				if (fallbackReason) *fallbackReason = reason;
-				return {};
+				return AssetAssembly();
 			}
 			bool authoredDoubleSided = false;
 			if (UsdGeomGprim gprim(mesh.GetPrim()); gprim) gprim.GetDoubleSidedAttr().Get(&authoredDoubleSided, geomTimeCode);
@@ -591,16 +587,13 @@ namespace USDLoader {
 		}
 
 		for (const bool blended : { false, true }) {
-			AssetAssemblyInfo assembly;
-			assembly.blended = blended;
 			for (const MeshMaterials& mesh : meshes) {
 				const std::vector<std::string> paths = AssetAssemblyMaterialPaths(result, mesh.paths, blended);
 				if (paths.empty()) continue;
-				if (!assembly.firstMesh) assembly.firstMesh = mesh.mesh;
-				if (!assembly.slotsByMaterials.try_emplace(paths, static_cast<std::uint32_t>(assembly.palette.size())).second) continue;
-				for (const std::string& path : paths) assembly.palette.push_back(result.materialByPath.at(path));
+				if (!result.firstMesh) result.firstMesh = mesh.mesh;
+				if (!result.slotsByMaterials.try_emplace(paths, static_cast<std::uint32_t>(result.palette.size())).second) continue;
+				for (const std::string& path : paths) result.palette.push_back(result.materialByPath.at(path));
 			}
-			if (!assembly.palette.empty()) result.assemblies.push_back(std::move(assembly));
 		}
 		return result;
 	}
@@ -624,46 +617,34 @@ namespace USDLoader {
 		return mesh;
 	}
 
-	bool TryLoadAssetAssemblyMeshes(
+	std::shared_ptr<Mesh> TryLoadAssetAssemblyMesh(
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
-		const AssetAssemblies& assemblies,
-		std::vector<std::shared_ptr<Mesh>>& meshes)
+		const AssetAssembly& assembly)
 	{
 		ZoneScopedN("USDLoader::AssetAssembly::TryLoadCache");
-		meshes.clear();
-		for (const AssetAssemblyInfo& assembly : assemblies.assemblies) {
-			auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);
-			auto prebuilt = identity ? org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity) : std::nullopt;
-			std::vector<std::shared_ptr<Material>> palette;
-			for (const std::uint32_t material : assembly.palette) palette.push_back(assemblies.materials[material].resolved);
-			auto mesh = prebuilt && !prebuilt->groups.empty() ? BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette)) : nullptr;
-			if (!mesh) {
-				meshes.clear();
-				return false;
-			}
-			meshes.push_back(std::move(mesh));
-		}
-		return !meshes.empty();
+		auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);
+		auto prebuilt = identity ? org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity) : std::nullopt;
+		if (!prebuilt || prebuilt->groups.empty()) return nullptr;
+		std::vector<std::shared_ptr<Material>> palette;
+		for (const std::uint32_t material : assembly.palette) palette.push_back(assembly.materials[material].resolved);
+		return BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
 	}
 
-	bool BuildAssetAssemblyMeshesFromPreprocessedData(
+	std::shared_ptr<Mesh> BuildAssetAssemblyMeshFromPreprocessedData(
 		const UsdStageRefPtr& stage,
 		const StageImportContext& stageContext,
 		const std::string& sourceIdentifier,
 		UsdTimeCode geomTimeCode,
-		const AssetAssemblies& assemblies,
-		std::vector<std::shared_ptr<Mesh>>& meshes,
+		const AssetAssembly& assembly,
 		std::string* outFailureReason)
 	{
 		ZoneScopedN("USDLoader::AssetAssembly::BuildCache");
-		meshes.clear();
 		if (outFailureReason) outFailureReason->clear();
-		auto fail = [&](std::string reason) {
+		auto fail = [&](std::string reason) -> std::shared_ptr<Mesh> {
 			if (outFailureReason) *outFailureReason = std::move(reason);
-			meshes.clear();
-			return false;
+			return nullptr;
 		};
 
 		struct Placement
@@ -672,15 +653,9 @@ namespace USDLoader {
 			GfMatrix4d transform;
 			std::string bindJoint;
 		};
-		struct BuildAssembly
-		{
-			const AssetAssemblyInfo* info = nullptr;
-			std::vector<org::clod::ClusterLODExternalPart> parts;
-			std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
-			std::vector<Placement> placements; // of the instances
-		};
-		std::vector<BuildAssembly> builds;
-		for (const AssetAssemblyInfo& assembly : assemblies.assemblies) builds.push_back({ .info = &assembly });
+		std::vector<org::clod::ClusterLODExternalPart> externalParts;
+		std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
+		std::vector<Placement> placements; // of the instances
 
 		// What the geometry adds to a material: its UV sets, and a reason to draw both sides.
 		struct MaterialGeometry
@@ -688,12 +663,11 @@ namespace USDLoader {
 			const std::vector<MeshUvSetData>* uvSets = nullptr;
 			bool forceDoubleSided = false;
 		};
-		std::vector<MaterialGeometry> materialGeometry(assemblies.materials.size());
+		std::vector<MaterialGeometry> materialGeometry(assembly.materials.size());
 
-		// The materials of a mesh that one assembly draws are one part, with a slot for each.
+		// A mesh's blended materials are one part and its others are one, with a slot for each material.
 		struct MeshPart
 		{
-			std::size_t build = 0;
 			std::uint32_t firstSlot = 0;
 			std::vector<const MeshPreprocessResult*> materials;
 			std::vector<std::optional<org::clod::ClusterLODPrebuiltData>> entries; // the part's, or one for each material
@@ -704,7 +678,7 @@ namespace USDLoader {
 		const auto instancesOfStage = USDGeometryExtractor::EnumerateAssemblyMeshInstances(stage, geomTimeCode);
 		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance : instancesOfStage) {
 			const std::string meshPath = meshInstance.mesh.GetPrim().GetPath().GetString();
-			if (!assemblies.meshes.contains(meshPath)) continue;
+			if (!assembly.meshes.contains(meshPath)) continue;
 			const auto [meshParts, added] = partsByMesh.try_emplace(meshPath);
 			if (!added) continue;
 			const auto recordIt = loadingCache.preprocessedMeshCache.find(meshPath);
@@ -720,20 +694,20 @@ namespace USDLoader {
 			std::vector<std::string> paths;
 			for (const PreprocessedMeshSubset& subset : record.subsets) {
 				const std::string& path = paths.emplace_back(AssetAssemblyMaterialDomainPath(subset.material));
-				const auto material = assemblies.materialByPath.find(path);
-				if (material == assemblies.materialByPath.end()) return fail("mesh '" + meshPath + "' has the unexpected material '" + path + "'");
+				const auto material = assembly.materialByPath.find(path);
+				if (material == assembly.materialByPath.end()) return fail("mesh '" + meshPath + "' has the unexpected material '" + path + "'");
 				MaterialGeometry& geometry = materialGeometry[material->second];
 				if (geometry.uvSets == nullptr || geometry.uvSets->empty()) geometry.uvSets = &subset.result.ingest.GetAttributeSets();
 				geometry.forceDoubleSided = geometry.forceDoubleSided || record.authoredDoubleSided || subset.inferredDoubleSided || subset.result.forceDoubleSidedPreview;
 			}
-			for (std::size_t b = 0; b < builds.size(); ++b) {
-				const std::vector<std::string> drawn = AssetAssemblyMaterialPaths(assemblies, paths, builds[b].info->blended);
+			for (const bool blended : { false, true }) {
+				const std::vector<std::string> drawn = AssetAssemblyMaterialPaths(assembly, paths, blended);
 				if (drawn.empty()) continue;
-				const auto slots = builds[b].info->slotsByMaterials.find(drawn);
-				if (slots == builds[b].info->slotsByMaterials.end()) return fail("the materials of mesh '" + meshPath + "' changed since discovery");
-				MeshPart part{ .build = b, .firstSlot = slots->second };
+				const auto slots = assembly.slotsByMaterials.find(drawn);
+				if (slots == assembly.slotsByMaterials.end()) return fail("the materials of mesh '" + meshPath + "' changed since discovery");
+				MeshPart part{ .firstSlot = slots->second };
 				for (std::size_t i = 0; i < paths.size(); ++i) {
-					if (AssetAssemblyMaterialIsBlended(assemblies, paths[i]) == builds[b].info->blended) part.materials.push_back(&record.subsets[i].result);
+					if (AssetAssemblyMaterialIsBlended(assembly, paths[i]) == blended) part.materials.push_back(&record.subsets[i].result);
 				}
 				meshParts->second.push_back(parts.size());
 				parts.push_back(std::move(part));
@@ -768,14 +742,13 @@ namespace USDLoader {
 			const GfMatrix4d transform = meshInstance.localToStage * GfMatrix4d(stageContext.upRot, GfVec3d(0.0));
 			for (const std::size_t index : meshParts->second) {
 				const MeshPart& part = parts[index];
-				BuildAssembly& build = builds[part.build];
 				for (std::size_t i = 0; i < part.entries.size(); ++i) {
-					build.instances.push_back({
-						.partIndex = USDGeometryExtractor::AddAssemblyPart(build.parts, *part.entries[i]),
+					instances.push_back({
+						.partIndex = USDGeometryExtractor::AddAssemblyPart(externalParts, *part.entries[i]),
 						.transform = USDGeometryExtractor::AssemblyTransformFromUsdMatrix(transform, stageContext.metersPerUnit),
 						.materialBase = part.firstSlot + static_cast<std::uint32_t>(i),
 					});
-					build.placements.push_back({ &assemblies.meshes.at(meshPath), transform, meshInstance.assemblyBindJoint });
+					placements.push_back({ &assembly.meshes.at(meshPath), transform, meshInstance.assemblyBindJoint });
 				}
 			}
 		}
@@ -1025,16 +998,14 @@ namespace USDLoader {
 		};
 
 		std::vector<SkeletonAppendWorkItem> skeletonAppendWork;
-		for (BuildAssembly& build : builds) {
-			for (std::size_t i = 0; i < build.instances.size(); ++i) {
-				const Placement& placement = build.placements[i];
-				if (!placement.mesh->skinned) continue;
-				const auto skeleton = assemblies.skeletons.find(placement.mesh->skinDomain);
-				if (skeleton == assemblies.skeletons.end()) continue;
-				const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(skeleton->second.get());
-				if (metadataIt == loadingCache.payloadSkeletonMetadata.end()) continue;
-				skeletonAppendWork.push_back({ &build.instances[i], &placement, skeleton->second, &metadataIt->second, skeletonAppendWork.size() });
-			}
+		for (std::size_t i = 0; i < instances.size(); ++i) {
+			const Placement& placement = placements[i];
+			if (!placement.mesh->skinned) continue;
+			const auto skeleton = assembly.skeletons.find(placement.mesh->skinDomain);
+			if (skeleton == assembly.skeletons.end()) continue;
+			const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(skeleton->second.get());
+			if (metadataIt == loadingCache.payloadSkeletonMetadata.end()) continue;
+			skeletonAppendWork.push_back({ &instances[i], &placement, skeleton->second, &metadataIt->second, skeletonAppendWork.size() });
 		}
 		std::ranges::sort(skeletonAppendWork, [](const SkeletonAppendWorkItem& lhs, const SkeletonAppendWorkItem& rhs) {
 			const std::size_t left = lhs.metadata->boneNames.size(), right = rhs.metadata->boneNames.size();
@@ -1060,10 +1031,9 @@ namespace USDLoader {
 
 		if (!expandedAssemblySkeleton.Empty()) {
 			spdlog::info(
-				"USD CLod assembly expanded skeleton: joints={} uniqueInstances={} assemblies={} appendJobs={}",
+				"USD CLod assembly expanded skeleton: joints={} uniqueInstances={} appendJobs={}",
 				expandedAssemblySkeleton.jointNames.size(),
 				remapByInstanceKey.size(),
-				builds.size(),
 				skeletonAppendWork.size());
 			LogAssemblySkeletonTopologyDiagnostics(expandedAssemblySkeleton, "build");
 		}
@@ -1078,49 +1048,41 @@ namespace USDLoader {
 			expandedSkeletonArtifact = *savedArtifact;
 		}
 
-		std::vector<std::shared_ptr<Material>> materials;
-		for (std::size_t i = 0; i < assemblies.materials.size(); ++i) {
-			const AssetAssemblyMaterial& material = assemblies.materials[i];
-			const MaterialGeometry& geometry = materialGeometry[i];
-			const bool hasUvSets = geometry.uvSets != nullptr && !geometry.uvSets->empty();
-			materials.push_back(ResolveMaterialForMesh(material.material, hasUvSets ? *geometry.uvSets : BuildMaterialUvSetDescriptors(material.material),
-				material.forceDoubleSided || geometry.forceDoubleSided, material.firstMesh.GetPrim(), nullptr, material.staticTextureOverrideSourceName));
-		}
-
-		for (BuildAssembly& build : builds) {
-			if (build.instances.empty()) return fail("an assembly has no placements");
-			try {
-				org::clod::ClusterLODMergeStats stats;
-				org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
-				settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
-				settings.materialSlotCount = static_cast<std::uint32_t>(build.info->palette.size());
-				org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(build.parts, build.instances, settings, &stats);
-				spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes; root {} triangles, error {}",
-					build.instances.size(), build.parts.size(), build.info->palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.rootTriangles, stats.rootError);
-				if (std::ranges::any_of(build.placements, [](const Placement& placement) { return placement.mesh->skinned; })) {
-					artifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
-				}
-
-				const auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, *build.info);
-				if (!identity) return fail("could not derive the assembly's cache identity");
-				if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(*identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload())) {
-					return fail("assembly cache save failed");
-				}
-				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
-				if (!prebuilt) return fail("the assembly's cache entry could not be reopened after save");
-				std::vector<std::shared_ptr<Material>> palette;
-				for (const std::uint32_t material : build.info->palette) palette.push_back(materials[material]);
-				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
-				if (!mesh) return fail("the assembly's cache entry could not create a mesh");
-				meshes.push_back(std::move(mesh));
+		if (instances.empty()) return fail("the assembly has no placements");
+		try {
+			org::clod::ClusterLODMergeStats stats;
+			org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
+			settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
+			settings.materialSlotCount = static_cast<std::uint32_t>(assembly.palette.size());
+			org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(externalParts, instances, settings, &stats);
+			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes; root {} triangles, error {}",
+				instances.size(), externalParts.size(), assembly.palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.rootTriangles, stats.rootError);
+			if (std::ranges::any_of(placements, [](const Placement& placement) { return placement.mesh->skinned; })) {
+				artifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
 			}
-			catch (const std::exception& e) {
-				spdlog::warn("USD whole-asset CLod assembly build failed: {}", e.what());
-				return fail(std::string("assembly builder exception: ") + e.what());
-			}
-		}
 
-		return !meshes.empty();
+			const auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);
+			if (!identity) return fail("could not derive the assembly's cache identity");
+			if (!org::clod::CLodCacheLoader::SavePrebuiltLocked(*identity, artifacts.prebuiltData, artifacts.cacheBuildData.AsPayload())) {
+				return fail("assembly cache save failed");
+			}
+			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
+			if (!prebuilt) return fail("the assembly's cache entry could not be reopened after save");
+			std::vector<std::shared_ptr<Material>> palette;
+			for (const std::uint32_t index : assembly.palette) {
+				const AssetAssemblyMaterial& material = assembly.materials[index];
+				const MaterialGeometry& geometry = materialGeometry[index];
+				const bool hasUvSets = geometry.uvSets != nullptr && !geometry.uvSets->empty();
+				palette.push_back(ResolveMaterialForMesh(material.material, hasUvSets ? *geometry.uvSets : BuildMaterialUvSetDescriptors(material.material),
+					material.forceDoubleSided || geometry.forceDoubleSided, material.firstMesh.GetPrim(), nullptr, material.staticTextureOverrideSourceName));
+			}
+			auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
+			return mesh ? mesh : fail("the assembly's cache entry could not create a mesh");
+		}
+		catch (const std::exception& e) {
+			spdlog::warn("USD whole-asset CLod assembly build failed: {}", e.what());
+			return fail(std::string("assembly builder exception: ") + e.what());
+		}
 	}
 
 }

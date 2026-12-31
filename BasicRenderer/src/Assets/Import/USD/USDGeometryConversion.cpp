@@ -1737,7 +1737,7 @@ namespace USDLoader {
 						auto extractOptions = BuildGeometryExtractOptions(mesh, mat, stageOptions);
 						extractOptions.unassignedFacesOnly = !subset;
 						extractOptions.nameByContent = assemblyParts;
-						extractOptions.deferClusterLODBuild = assemblyParts; // they become one part (BuildAssetAssemblyMeshesFromPreprocessedData)
+						extractOptions.deferClusterLODBuild = assemblyParts; // they become one part (BuildAssetAssemblyMeshFromPreprocessedData)
 						extractOptions.skipCachedClusterLODMeshBuilds = !stageOptions.readCachedMeshGeometry &&
 							!(importSettings.prepareObjectReyesAtlasRecipes && stageOptions.objectReyesNifMatched);
 						if (ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(extractOptions)) {

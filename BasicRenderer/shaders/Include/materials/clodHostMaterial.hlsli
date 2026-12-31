@@ -6,9 +6,10 @@
 // what a slot names in BR.
 //
 // In BR a slot is a row of Builtin::PerMeshBuffer, the material record table: a mesh's own record, a material override's or a
-// hierarchy root's palette row, each two words (PerMeshCB and CLodMaterialPaletteEntry in ShaderBuffers.h):
+// hierarchy root's palette row, each three words (PerMeshCB and CLodMaterialPaletteEntry in ShaderBuffers.h):
 // - materialDataIndex: the PerMaterialDataBuffer row;
-// - the raster bucket, a MaterialManager raster bucket whose MaterialRasterFlags pick the raster PSO.
+// - the raster bucket, a MaterialManager raster bucket whose MaterialRasterFlags pick the raster PSO;
+// - the routes (CLOD_ROUTE_*). The record behind a palette holds the union of the palette's.
 // BR interns the record per drawing mesh and material when it registers the mesh (ComposeRuntimeRasterFlags,
 // ComposeDirectStaticRasterFlags), so the mesh's geometry variant (skinning, vertex colours) is already folded into the bucket.
 // The per-pixel geometry bits come in through featureMask.
@@ -21,11 +22,12 @@
 #include "CLodShaders/include/clodMaterialSlot.hlsli"
 #include "PerPassRootConstants/visUtilRootConstants.h"
 
-// One BR material record (PerMeshCB). A palette row is one: CLod carries its two words (CLodMaterialPaletteEntry).
+// One BR material record (PerMeshCB). A palette row is one: CLod carries its three words (CLodMaterialPaletteEntry).
 struct ClodHostMaterialRecord
 {
     uint materialDataIndex;
     uint rasterBucket;
+    uint routes;
 };
 
 ClodHostMaterialRecord ClodHostLoadMaterialRecord(uint materialSlot)
@@ -104,6 +106,12 @@ uint ClodHostMaterialDataIndex(uint materialSlot)
 uint ClodHostRasterMaterial(uint materialSlot)
 {
     return ClodHostLoadMaterialRecord(materialSlot).materialDataIndex;
+}
+
+// Where the slot's clusters go (CLOD_ROUTE_*, clodMaterialSlot.hlsli).
+uint ClodHostMaterialRoutes(uint materialSlot)
+{
+    return ClodHostLoadMaterialRecord(materialSlot).routes;
 }
 
 #endif // BR_CLOD_HOST_MATERIAL_HLSLI

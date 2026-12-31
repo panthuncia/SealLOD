@@ -25,7 +25,6 @@
 #include "BasicRenderer/Assets/Material.h"
 #include "BasicRenderer/Assets/MaterialDescription.h"
 #include "BasicRenderer/Assets/Import/CLodCache.h"
-#include "BasicRenderer/Assets/Import/ClusterLODMergedMesh.h"
 #include "BasicRenderer/Assets/Import/USDMaterialCache.h"
 #include "Assets/Import/USD/USDMaterialConversion.h"
 #include "Assets/Import/USD/USDMaterialNetwork.h"
@@ -1528,11 +1527,11 @@ def Material "Link"
 		entry.material.name = "Net";
 		entry.source = *net;
 		entry.source->displacement = true;
-		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, { assembly }), "the manifest saves");
+		Require(USDMaterialCache::SaveAssemblyMaterialManifest(id, assembly), "the manifest saves");
 		const auto loaded = USDMaterialCache::LoadAssemblyMaterialManifest(id);
-		Require(loaded && loaded->size() == 1u && (*loaded)[0].palette.size() == 2u, "the manifest keeps the slots of an assembly");
-		const auto& stored = (*loaded)[0].palette[1];
-		Require((*loaded)[0].palette[0].material.name == "First" && !(*loaded)[0].palette[0].source && stored.source &&
+		Require(loaded && loaded->palette.size() == 2u, "the manifest keeps the slots of an assembly");
+		const auto& stored = loaded->palette[1];
+		Require(loaded->palette[0].material.name == "First" && !loaded->palette[0].source && stored.source &&
 					stored.source->kind == MaterialGraphSourceKind::Network && stored.source->network == net->network && stored.source->displacement &&
 					stored.material.name == "Net",
 			"the manifest round-trips the network");
@@ -1556,31 +1555,6 @@ def Material "Link"
 
 } // namespace
 
-// CLod draws a mesh in the phases of one material, so a palette cannot hold blended and other materials.
-void PaletteOfOneKind() {
-	const auto material = [](BlendState blend) {
-		MaterialDescription row;
-		row.name = "palette_kind";
-		row.blendState = blend;
-		row.alphaCutoff = 0.5f;
-		return Material::CreateShared(row, MaterialSourceFamily::Usd);
-	};
-	const auto opaque = material(BlendState::BLEND_STATE_OPAQUE), masked = material(BlendState::BLEND_STATE_MASK), blended = material(BlendState::BLEND_STATE_BLEND);
-	Require(!opaque->Technique().DrawsBlended() && !masked->Technique().DrawsBlended() && blended->Technique().DrawsBlended(), "only the blended material draws blended");
-	const auto refusal = [](std::vector<std::shared_ptr<Material>> palette) {
-		org::clod::ClusterLODPrebuiltData data;
-		data.materialSlotCount = static_cast<uint32_t>(palette.size()) + 1u; // the empty last slot stops a palette of one kind
-		palette.push_back(nullptr);
-		std::string reason;
-		Require(!CreateClusterLODMergedMesh(std::move(data), std::move(palette), &reason), "the palette is refused");
-		return reason;
-	};
-	Require(refusal({ opaque, blended }).find("mixes blended") != std::string::npos, "a blended material among opaque ones is an error");
-	Require(refusal({ blended, masked }).find("mixes blended") != std::string::npos, "a masked material among blended ones is an error");
-	Require(refusal({ opaque, masked }).find("has no material") != std::string::npos, "opaque and masked materials share a palette");
-	Require(refusal({ blended, blended }).find("has no material") != std::string::npos, "blended materials share a palette");
-}
-
 int main() {
 	example_kinds::RegisterExampleKinds({}); // EXTERNAL_DIFFUSE and its schema (stage 4e)
 #if defined(TERRAIN_MTLX_LIBRARIES)
@@ -1588,7 +1562,7 @@ int main() {
 	br::render::SetBrTerrainMaterialSources({ TERRAIN_MTLX_LIBRARIES, TERRAIN_ORGMLIB_DIR, TERRAIN_SHADERS_DIR });
 #endif
 	int failed = 0;
-	for (const auto& [name, test] : { std::pair{ "ParallelFor executor", &TestParallelForExecutor }, std::pair{ "gaps", &TestGaps }, std::pair{ "a palette of one kind", &PaletteOfOneKind }, std::pair{ "transmission thickness", &TestTransmissionThickness }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
+	for (const auto& [name, test] : { std::pair{ "ParallelFor executor", &TestParallelForExecutor }, std::pair{ "gaps", &TestGaps }, std::pair{ "transmission thickness", &TestTransmissionThickness }, std::pair{ "terrain", &TestTerrain }, std::pair{ "files", &TestFiles }, std::pair{ "skyrim", &TestSkyrim }, std::pair{ "corpus and sweep", &TestCorpusAndSweep }, std::pair{ "usd networks", &TestUsdNetworks } }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

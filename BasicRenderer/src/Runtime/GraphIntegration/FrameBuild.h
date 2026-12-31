@@ -101,6 +101,12 @@ struct FrameInterface {
     std::shared_ptr<org::VersionedResource> sunShadowMask;
     std::shared_ptr<org::VersionedResource> stochasticDiffuse;
     std::shared_ptr<org::VersionedResource> stochasticSpecular;
+    // CLod's late list (org::clod::res::LateClusters), which Visibility's walk writes and Shading's transparent variant reads: its two
+    // versioned buffers, and its counter, which keeps memory of its own. Made again for another capacity.
+    std::shared_ptr<org::VersionedResource> lateClusters;
+    std::shared_ptr<org::VersionedResource> lateClusterSideBand;
+    std::shared_ptr<org::Buffer> lateClustersCounter;
+    uint32_t lateClusterCapacity = 0;
     uint32_t width = 0, height = 0;   // the render resolution they were made for
     bool rayReconstructionGuides = false;  // whether the guides are among the registrations
     // The attached graph's CLod streaming binding, which its Visibility epoch made (the opaque variant owns streaming). The
@@ -190,6 +196,9 @@ struct FrameBuildInputs {
 
     // Ray tracing: whether the BVH is initialized and its resources are registered, and what traces.
     bool rayTracingReady = false;
+    // The draws may have materials that do not write depth or cast no shadow (CLodExtensionOptions::materialRoutes): the recipe draws
+    // blended geometry, or leaves it out for good. While it waits for the scene's first (SetCLodAlphaOnDemand), there is none.
+    bool clodMaterialRoutes = false;
     bool stochasticLightingActive = false;
     bool rayTracedSunShadow = false;
     bool rayTracedReflections = false;

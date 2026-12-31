@@ -628,6 +628,10 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                 org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites);
             publishCounter("BasicRenderer.CLod.Readback.VisibleClustersWanted",
                 org::clod::CLodWorkGraphCounterIndex::VisibleClustersWanted);
+            publishCounter("BasicRenderer.CLod.Readback.LateClustersWanted",
+                org::clod::CLodWorkGraphCounterIndex::LateClustersWanted);
+            publishCounter("BasicRenderer.CLod.Readback.LateClustersDropped",
+                org::clod::CLodWorkGraphCounterIndex::LateClustersDropped);
             publishCounter("BasicRenderer.CLod.Readback.BucketRecords",
                 org::clod::CLodWorkGraphCounterIndex::ClusterCullBucketRecordsDispatched);
             publishCounter("BasicRenderer.CLod.Readback.HistogramInputs",
@@ -682,7 +686,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             }
 
 			spdlog::info(
-				"SARP CLOD visibility telemetry: frame={} object(in_range={} visible={} total={} rejected_stale_generation={} rejected_frustum={} rejected_occlusion={} replay_rejected_occlusion={} invalid_bounds={}) traverse(internal={} leaf={} culled={} rejected_error={} active_children={} emitted={} child_frustum={} child_lod={}) stream(request_attempts={} range_rejects={} resident_hits={} request_appends={}) cluster(in_range={} visible_writes={} visible_wanted={} total={} rejected_frustum={} rejected_condition2={} rejected_occlusion={} rejected_out_of_range={} zero_survivor_waves={} nonresident_leaf={} emit_bucket={}) voxel_object(candidates={} frustum_reject={} visible={} traverse={} root_internal={} root_leaf={}) voxel(leaves={} rejected_error={} desc_hits={} desc_misses={} raster_work={} raster_dropped={}) voxel_raster(groups={} rigid={} skinned={} cube_candidates={} skin_bone_groups={} invalid_cluster={} desc_miss={} invalid_payload={} bad_width={} proj_reject={} scissor_reject={} depth_reject={} dda_miss={} vis_writes={} vis_wins={} vis_losses={} projected_px={} queued_px={} queue_overflow={} nonpos_depth={}) raster(groups={} in_range={} init_failed={} source_group_mismatch={} zero_tri_outputs={} out_tris={}) sort(compact_inputs={} voxel_skipped={} reyes_skipped={} compact_tris={})",
+				"SARP CLOD visibility telemetry: frame={} object(in_range={} visible={} total={} rejected_stale_generation={} rejected_frustum={} rejected_occlusion={} replay_rejected_occlusion={} invalid_bounds={}) traverse(internal={} leaf={} culled={} rejected_error={} active_children={} emitted={} child_frustum={} child_lod={}) stream(request_attempts={} range_rejects={} resident_hits={} request_appends={}) cluster(in_range={} visible_writes={} visible_wanted={} late_clusters_wanted={} late_clusters_dropped={} total={} rejected_frustum={} rejected_condition2={} rejected_occlusion={} rejected_out_of_range={} zero_survivor_waves={} nonresident_leaf={} emit_bucket={}) voxel_object(candidates={} frustum_reject={} visible={} traverse={} root_internal={} root_leaf={}) voxel(leaves={} rejected_error={} desc_hits={} desc_misses={} raster_work={} raster_dropped={}) voxel_raster(groups={} rigid={} skinned={} cube_candidates={} skin_bone_groups={} invalid_cluster={} desc_miss={} invalid_payload={} bad_width={} proj_reject={} scissor_reject={} depth_reject={} dda_miss={} vis_writes={} vis_wins={} vis_losses={} projected_px={} queued_px={} queue_overflow={} nonpos_depth={}) raster(groups={} in_range={} init_failed={} source_group_mismatch={} zero_tri_outputs={} out_tris={}) sort(compact_inputs={} voxel_skipped={} reyes_skipped={} compact_tris={})",
 				requestedFrame,
 				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullInRangeThreads),
 				counter(org::clod::CLodWorkGraphCounterIndex::ObjectCullVisibleThreads),
@@ -707,6 +711,8 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 				counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullInRangeThreads),
                 counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullVisibleClusterWrites),
                 counter(org::clod::CLodWorkGraphCounterIndex::VisibleClustersWanted),
+                counter(org::clod::CLodWorkGraphCounterIndex::LateClustersWanted),
+                counter(org::clod::CLodWorkGraphCounterIndex::LateClustersDropped),
                 counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullThreads),
                 counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedFrustum),
                 counter(org::clod::CLodWorkGraphCounterIndex::ClusterCullRejectedCondition2),

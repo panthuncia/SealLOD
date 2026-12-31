@@ -1395,17 +1395,12 @@ static bool ProcessFile(const fs::path& path) {
     auto fmt       = DetectFormat(canonical);
 
     if (fmt == AssetFormat::USD && sourceOverride != g_sourceIdentifierOverrides.end()) {
-        if (auto manifest = USDMaterialCache::LoadAssemblyMaterialManifest(sourceIdentifier);
-            manifest && !manifest->empty()) {
-            const bool complete = std::ranges::all_of(*manifest, [](const auto& entry) {
-                auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(entry.identity);
-                return prebuilt.has_value() && !prebuilt->assemblyInstances.empty();
-            });
-            if (complete) {
+        if (const auto assembly = USDMaterialCache::LoadAssemblyMaterialManifest(sourceIdentifier)) {
+            const auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(assembly->identity);
+            if (prebuilt && !prebuilt->assemblyInstances.empty()) {
                 spdlog::info(
-                    "[USD] Skipping object override with valid material assembly cache: source='{}' assemblies={}",
-                    sourceIdentifier,
-                    manifest->size());
+                    "[USD] Skipping object override with valid material assembly cache: source='{}'",
+                    sourceIdentifier);
                 return true;
             }
             spdlog::info(

@@ -6,7 +6,6 @@
 
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
-#include <BasicRenderer/Assets/Material.h>
 #include <BasicRenderer/Scene/VertexFlags.h>
 
 namespace
@@ -53,9 +52,6 @@ std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltDa
 	}
 	for (std::size_t slot = 0; slot < palette.size(); ++slot) {
 		if (!palette[slot]) return fail(std::format("palette slot {} has no material", slot));
-		if (palette[slot]->Technique().DrawsBlended() != palette.front()->Technique().DrawsBlended()) {
-			return fail(std::format("the palette mixes blended and other materials (slot {} against slot 0): one of them would draw in the wrong phase", slot));
-		}
 	}
 	const unsigned int vertexFlags = kMergedMeshVertexFlags | (baseSkin ? VertexFlags::VERTEX_SKINNED : 0u);
 	MeshIngestBuilder builder(MeshVertexLayout::VertexSize(kMergedMeshVertexFlags), 0u, vertexFlags);

@@ -430,10 +430,13 @@ static_assert(sizeof(org::clod::CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
 
 // Palette rows are immutable and keyed by content, so every root with the same materials shares one range, which lives as long
 // as one of their templates is registered. One more record follows the palette's: the material row
-// the root's displacement bound is read from (clodDrawMesh.hlsli, CLodTemplateDisplacementMaterial). No cluster draws with it.
+// the root's displacement bound is read from (clodDrawMesh.hlsli, CLodTemplateDisplacementMaterial), and the union of the rows'
+// routes (CLodTemplateRoutes). No cluster draws with it.
 uint32_t MeshManager::AcquireMaterialPaletteRows(const std::vector<org::clod::CLodMaterialPaletteEntry>& entries, uint32_t displacementRow) {
 	std::vector<org::clod::CLodMaterialPaletteEntry> palette = entries;
-	palette.push_back(MakeMaterialPaletteEntry({ displacementRow, MaterialPaletteRecord(entries.front()).rasterBucketIndex }));
+	uint32_t routes = 0u;
+	for (const auto& entry : entries) routes |= MaterialPaletteRecord(entry).routes;
+	palette.push_back(MakeMaterialPaletteEntry({ displacementRow, MaterialPaletteRecord(entries.front()).rasterBucketIndex, routes }));
 	std::string key(reinterpret_cast<const char*>(palette.data()), palette.size() * sizeof(org::clod::CLodMaterialPaletteEntry));
 	std::lock_guard lock(m_materialPaletteMutex);
 	if (const auto it = m_materialPaletteRows.find(key); it != m_materialPaletteRows.end()) {

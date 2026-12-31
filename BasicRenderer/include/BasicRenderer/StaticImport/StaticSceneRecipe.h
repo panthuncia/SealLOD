@@ -28,7 +28,7 @@
 namespace br::staticimport::recipe
 {
 	struct StoreState;
-	inline constexpr std::uint32_t kSchemaVersion = 9; // 9: workload keys carry blend bits (DrawWorkloadKey::BlendBits), not compile flags
+	inline constexpr std::uint32_t kSchemaVersion = 10; // 10: a mesh's keys come from all its palette's materials; 9: workload keys carry blend bits (DrawWorkloadKey::BlendBits), not compile flags
 	inline constexpr std::uint32_t kMaterialTextureSlots = 14;
 
 	// The host's key of a recipe batch, opaque to the store but for two rules: the

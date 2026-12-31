@@ -141,7 +141,7 @@ std::vector<const org::Resource*> FrameInterface::Objects() const {
     for (const auto& registration : registrations)
         if (registration.resource) objects.push_back(registration.resource.get());
         else if (const auto version = registration.versioned ? registration.versioned->SelectVersion(nullptr) : nullptr) objects.push_back(version->resource.get());
-    for (const auto* versioned : { sunShadowMask.get(), stochasticDiffuse.get(), stochasticSpecular.get() })
+    for (const auto* versioned : { sunShadowMask.get(), stochasticDiffuse.get(), stochasticSpecular.get(), lateClusters.get(), lateClusterSideBand.get() })
         if (const auto version = versioned ? versioned->SelectVersion(nullptr) : nullptr) objects.push_back(version->resource.get());
     return objects;
 }

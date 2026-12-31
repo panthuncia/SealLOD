@@ -538,6 +538,7 @@ left open.
 | 9b | **Studied (2026-12-30), not built.** No merged region in the Skyrim cache holds a cluster copied from a model or another region, so there is nothing for portals within portals to share. USD assemblies do hold copies, but those cost disk and import time, not GPU memory. **What would reopen it:** content that places the same group of parts many times (building kits, copied forest patches), or USD as shipping content. The format bits and the refusal stay. [The study](clod-stage-9-study.md) led to finer page classes instead, which need no new format |
 | 9a | **Done and drawn (2026-12-30).** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 | 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
+| 9R | **Built and tested on the CPU (2026-12-30); never drawn.** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Prototype studied on the CPU (2026-12-30); off everywhere.** Placements with bones merge and move right: 390 of them cost 8 portals instead of 390 at 200 m, in 7 MiB. Four things are needed before imports can use it. [Results](#stage-9c-results) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
@@ -1919,14 +1920,14 @@ code, voxels take the color of transparent texels, and plants with a black textu
 that other imports have, and the voxels of alpha tested Skyrim meshes are built again once. It follows the merge of 9A, so that caches are rebuilt for
 both before routes are measured. *Done when* the black shrubs near the reference view have their leaves' color, and distant plants keep their coverage.
 
-**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. From reading the code; nothing
-here is built yet but the two fixes.
+**9R. Routes: opaque and blended clusters from one walk.** Added by the owner on 2026-12-30, after 9A and before 9B. Built on branch `clod-routes`,
+not yet run on a GPU; the design as built is below the plan.
 
 *Today.* A mesh goes into the draw lists of its phases on the CPU (`ForEachMeshDrawWorkload`), and each phase walks the hierarchy and emits every cluster.
 The cluster's material is known where it is emitted (`clodClusterCull.hlsli`, `clusterPaletteIndex`) but only picks a raster bucket. So blended materials
 need an assembly of their own (9A).
 
-*First, two fixes that did not wait for routes* (done 2026-12-30):
+*First, two fixes that did not wait for routes* (done 2026-12-30; both went out again with the merge of routes: the walk of the transparent variant is gone, and a palette may mix):
 1. **Blended parts do not merge with others.** `MergeHierarchyStage` did not look at blending, and a merged mesh's phases come from its first palette slot
    (`StaticImportStreamingPump`). A blended part among opaque ones would be drawn opaque, or the whole region blended. Until routes exist, a model with a
    blended material does not merge, and the summary counts it as a reason of its own. A palette that mixes both is an error (`CreateClusterLODMergedMesh`).
@@ -1964,6 +1965,59 @@ pictures match the two-assembly version, camera moving included; and culling tim
 pass of its own for this once the rest is settled. **Effects** (additive and multiplicative blending, soft fading near surfaces, animated opacity for each
 object) come with Skyrim's effects. `AVBOITShade.hlsl` drops fragments without coverage, so a purely additive surface draws nothing until then. **Particles and
 camera-facing sprites** stay outside the hierarchy; they may share the late list's shading.
+
+*Design* (written 2026-12-30 against the code, before building; lane two, branch `clod-routes`).
+
+1. **Where a route lives.** In the host's material record, as a third word (`PerMeshCB`, `CLodMaterialPaletteEntry`, 8 to 12 bytes). 0 writes depth; bits 0-7
+   name late lists (bit 0: transparency); bit 8 says that the material casts no shadow map shadow. CLod asks through `ClodHostMaterialRoutes(slot)`. The record
+   behind a palette, which holds its largest displacement today, holds the union of the slots' words. A mesh with one material has its own record as its union.
+   `ClodMeshTemplate` keeps its layout.
+2. **One function decides** (`MaterialRoutes` in `MeshDrawWorkload.h`), for the records and for the draw lists. A mesh is in one raster list: the opaque phase's when all
+   its slots write depth, the transparent phase's when any does not. So "a list of the transparent phase exists" still means "something is blended", which is what
+   `SetCLodAlphaOnDemand` asks. The first palette slot decides nothing any more. The shadow lists hold a mesh when any of its slots casts.
+3. **The walk.** The opaque variant's walk culls the lists of both phases. A shader define (`CLOD_ROUTES`) compiles the routes in, only when the
+   recipe draws blended geometry or has switched it off by hand. A scene without blended materials has neither lists of the transparent phase nor the define: its shader
+   is the same as before. With the define, a cluster's material is read only when its mesh has a palette and the union is not 0.
+4. **A late cluster** passes the frustum and level tests, skips the occlusion test (so it is never replayed for itself) and goes to the late list. It is
+   not in the visibility buffer's list, the software raster's or Reyes'. Phase 2 has the same layout as today: its opaque clusters follow phase 1's in the visible list.
+   Late clusters of both phases go to one list with one counter, which only phase 1 clears.
+5. **The late list**: 16 bytes for each cluster, 8 for its transform and slot, a counter. A quarter of `clodVisibleClusterCapacity` (1 million: 24 MB), and the
+   transparent variant's own lists take the same capacity, which saves more than the list costs. What does not fit is dropped and counted
+   (`late_clusters_wanted`, `late_clusters_dropped`). The Visibility graph writes it and the Shading graph reads it, so the renderer owns it
+   (`FrameTransients`, found by name), as the sun's shadow mask. That also avoids root constants, of which culling has none left.
+6. **The one test.** `LateClusterCullPass` takes the place of the transparent variant's walk, after the last depth pyramid. It tests this frame's bounds, with the live pose for
+   skinned clusters, against this frame's depth, and writes the variant's visible list. Everything behind it stays as it is. The walk, its replay buffers and frontiers go away for
+   that variant. This replaces fix 2 above.
+7. **Backends.** `ClusterCullBody` is shared, so the work graph writes the same late list. Both backends bind it by name.
+8. **Shadows** keep their own walk. A blended cluster casts as today; bit 8 leaves a cluster out, which a mixed mesh could not say before.
+9. **Rays.** The BVH has blended clusters as today: the unified walk lists them for rays, and the separate view culls both phases' lists. Where rays replace primary visibility, late
+   clusters are treated as displaced ones are: raster keeps them, the ray tracing view leaves them out, cluster by cluster. Instances stay as they are: a part with
+   a translucent material is not forced opaque. An instance for each kind is not built; its cost has to be measured first.
+10. **Voxels** of a late slot are dropped where the walk would queue them. Today the transparent variant queues them and nothing draws them.
+11. **Import.** One assembly for all materials. Blended and other materials of one USD mesh stay separate *parts* of it, so no part's geometry, and no voxel, changes.
+    Merged regions take models with blended materials when the region has no voxels. This replaces fix 1 above.
+
+*Where this differs from the plan:* the late list has one test pass instead of a second object-level walk, a mesh with mixed routes is listed under the transparent
+phase, and blended materials stay parts of their own.
+
+*As built* (2026-12-30). All eleven points. Nothing has run on a GPU, so there are no pictures and no times.
+
+- **Without blended materials** (554 kernels of the two culling backends, taken from the renderer's own compile lists): no route code is compiled in. 321
+  kernels are the same bytes. In the others the record's stride went from 8 to 12 bytes, and the unified walk's object kernel lost 8 instructions, because
+  draws for rays only are gone. There is no late list and no pass for it. The record grows by 4 bytes for each material use.
+- **With them**, DXIL instructions in the median variant:
+
+  | Kernel | Raster | Raster and rays |
+  |---|---|---|
+  | Clusters | 2,692 to 2,796 | 2,836 to 2,944 |
+  | Traversal | 2,606 to 2,623 | 2,797 to 2,814 |
+  | Objects | 741, same | 994, same |
+  | Work graph, whole library | 27,922 to 28,664 | |
+
+- **The walk on the CPU** (`Regression_clodwalk_*`, compute backend): in 399 random scenes for each kind of view, raster's list with routes is that of the walk without them less the late clusters.
+  The late list is exactly what that walk draws when depth hides no cluster by itself. Rays, page requests and nodes read are the same. Three planted faults in the routes are noticed.
+- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26, manifest version 30.
+- **Merged regions** (`MergeRegionTests`): a region that builds voxel nodes leaves out its blended placements when anything else in it forks, and always those that fork themselves.
 
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
 1. A root lists its skeletons, each a skeleton artifact and a transform into the root. A joint name is slot (10 bits) and joint (22 bits).
@@ -2055,12 +2109,11 @@ the same transform.
 **One assembly for the asset.** Its placements have a material base, as those of merged meshes do (`ClusterLODPrebuiltData::assemblyTransformMaterialBases`),
 and slots of equal materials are shared between placements. Rigid and skinned parts go into the same one.
 
-**Two when some materials are blended.** The renderer draws a mesh's clusters once for each workload that the mesh is in, and a
-workload is chosen for the mesh, not for a palette entry. Opaque and blended materials in one mesh would draw everything twice. So the blended ones have an
-assembly of their own.
+**Blended materials are in it too**, since routes (9R): the walk sends each cluster to the list of its material. Before, they had an assembly of their own,
+because a workload was chosen for the mesh. A USD mesh with both kinds still gives two parts.
 
 **The palette is the host's.** A merged mesh takes a slot's material from the part that the slot names. An assembly's parts know no material, so
-the assembly's file gives only the number of slots, and the material manifest (version 29) lists the palette. From there on both are the same
+the assembly's file gives only the number of slots, and the material manifest (version 30) lists the palette. From there on both are the same
 mesh with a palette: `CreateClusterLODMergedMesh`, the palette rows in `MeshManager`, and the static import. Dynamic
 objects now have palettes too: their material use holds a row for each slot, and a material change writes the rows again.
 
@@ -2191,7 +2244,7 @@ later: at 1600 m 5,800 triangles are drawn instead of 428. The default is theref
 names 16 at most (`CLOD_LINK_MAX_TARGETS`). The builder does not look at that limit when it chooses nodes, so such an asset fails with an error.
 
 **One tree over the whole pine** is possible: 9A makes it one assembly with material slots, and merged nodes keep each triangle's slot. It was not built. Blended materials
-stay an assembly of their own until 9R.
+have slots of their own (9R).
 
 **For 9B and 9C:** joints are plain 32-bit names here, and giving up a joint only walks to its parents. So a slot in the high 10 bits fits, and joints never merge across slots.
 

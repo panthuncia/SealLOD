@@ -51,8 +51,8 @@ namespace USDLoader {
 
 	std::optional<CachedAssemblyTextureStats> ConditionCachedAssemblyTexturesOnCpu(const InMemoryStageOptions& options) {
 		ZoneScopedN("USDLoader::ConditionCachedAssemblyTexturesOnCpu");
-		auto manifest = USDMaterialCache::LoadAssemblyMaterialManifest(options.sourceIdentifier);
-		if (!manifest || manifest->empty()) return std::nullopt;
+		auto assembly = USDMaterialCache::LoadAssemblyMaterialManifest(options.sourceIdentifier);
+		if (!assembly) return std::nullopt;
 
 		loadingCache.textureSearchRoots = options.textureSearchRoots;
 		if (!options.sourceDirectory.empty() &&
@@ -61,7 +61,7 @@ namespace USDLoader {
 		}
 		std::vector<std::shared_ptr<TextureAsset>> textures;
 		std::unordered_set<std::string> seen;
-		for (USDMaterialCache::AssemblyEntry& assembly : *manifest) for (USDMaterialCache::AssemblyMaterialEntry& entry : assembly.palette) {
+		for (USDMaterialCache::AssemblyMaterialEntry& entry : assembly->palette) {
 			MaterialDescription& material = entry.material;
 			RestoreSkyrimPbr(entry);
 			LoadPackedOpacityTexture(material, {}, true);
@@ -156,8 +156,8 @@ namespace USDLoader {
 		std::lock_guard fileLoadLock(*fileLoadMutex);
 
 		auto tryLoadCachedMaterialAssembly = [&]() -> std::optional<ImportedAssetPayload> {
-			auto manifest = USDMaterialCache::LoadAssemblyMaterialManifest(options.sourceIdentifier);
-			if (!manifest || manifest->empty()) return std::nullopt;
+			auto assembly = USDMaterialCache::LoadAssemblyMaterialManifest(options.sourceIdentifier);
+			if (!assembly) return std::nullopt;
 
 			loadingCache.textureSearchRoots = options.textureSearchRoots;
 			loadingCache.resolveResourcePath = importSettings.resolveResourcePath;
@@ -169,47 +169,45 @@ namespace USDLoader {
 			RenderablePartPayload part;
 			part.localMatrix = DirectX::XMMatrixIdentity();
 			part.name = "__CachedMaterialCLodAssembly";
-			for (USDMaterialCache::AssemblyEntry& assembly : *manifest) {
-				auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(assembly.identity);
-				if (!prebuilt) {
-					loadingCache.Clear();
-					spdlog::warn("USD cached assembly is incomplete for source '{}'.", options.sourceIdentifier);
-					return std::nullopt;
-				}
-				std::vector<std::shared_ptr<Material>> palette;
-				for (USDMaterialCache::AssemblyMaterialEntry& entry : assembly.palette) {
-					RestoreSkyrimPbr(entry);
-					LoadPackedOpacityTexture(entry.material, {}, importSettings.loadMaterialTextures);
-					LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures,
-						entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
-					if (entry.source) {
-						// A network or document: the stored source, its sides with it, its row the stored description.
-						MaterialGraphSource source = *entry.source;
-						LoadMaterialGraphSourceTextures(source, {}, importSettings.loadMaterialTextures);
-						source.row = std::make_shared<const MaterialDescription>(entry.material);
-						palette.push_back(Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd));
-					} else {
-						palette.push_back(Material::CreateShared(entry.material, MaterialSourceFamily::Usd));
-					}
-				}
-				const auto cachedJointCount = prebuilt->assemblySkeletonArtifact.jointCount;
-				auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
-				if (!mesh) {
-					loadingCache.Clear();
-					return std::nullopt;
-				}
-				if (cachedJointCount != 0u) {
-					spdlog::info(
-						"USD cached material assembly skeleton restored: source='{}' materials={} joints={} hasBaseSkin={} windEnabled={}.",
-						options.sourceIdentifier, assembly.palette.size(), cachedJointCount,
-						mesh->HasBaseSkin(), mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups());
-				}
-				payload.meshes.push_back(mesh);
-				part.meshes.push_back(std::move(mesh));
+			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(assembly->identity);
+			if (!prebuilt) {
+				loadingCache.Clear();
+				spdlog::warn("USD cached assembly is incomplete for source '{}'.", options.sourceIdentifier);
+				return std::nullopt;
 			}
+			std::vector<std::shared_ptr<Material>> palette;
+			for (USDMaterialCache::AssemblyMaterialEntry& entry : assembly->palette) {
+				RestoreSkyrimPbr(entry);
+				LoadPackedOpacityTexture(entry.material, {}, importSettings.loadMaterialTextures);
+				LoadSourcePathTextures(entry.material, {}, importSettings.loadMaterialTextures,
+					entry.source && entry.source->kind == MaterialGraphSourceKind::Skyrim);
+				if (entry.source) {
+					// A network or document: the stored source, its sides with it, its row the stored description.
+					MaterialGraphSource source = *entry.source;
+					LoadMaterialGraphSourceTextures(source, {}, importSettings.loadMaterialTextures);
+					source.row = std::make_shared<const MaterialDescription>(entry.material);
+					palette.push_back(Material::CreateFromGraphSource(source, MaterialSourceFamily::Usd));
+				} else {
+					palette.push_back(Material::CreateShared(entry.material, MaterialSourceFamily::Usd));
+				}
+			}
+			const auto cachedJointCount = prebuilt->assemblySkeletonArtifact.jointCount;
+			auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
+			if (!mesh) {
+				loadingCache.Clear();
+				return std::nullopt;
+			}
+			if (cachedJointCount != 0u) {
+				spdlog::info(
+					"USD cached material assembly skeleton restored: source='{}' materials={} joints={} hasBaseSkin={} windEnabled={}.",
+					options.sourceIdentifier, assembly->palette.size(), cachedJointCount,
+					mesh->HasBaseSkin(), mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups());
+			}
+			payload.meshes.push_back(mesh);
+			part.meshes.push_back(std::move(mesh));
 			payload.parts.push_back(std::move(part));
 			loadingCache.Clear();
-			spdlog::info("USD cached material CLod assembly loaded without opening source: source='{}' assemblies={}.", options.sourceIdentifier, payload.meshes.size());
+			spdlog::info("USD cached material CLod assembly loaded without opening source: source='{}' materials={}.", options.sourceIdentifier, assembly->palette.size());
 			return payload;
 		};
 		if (auto cachedPayload = tryLoadCachedMaterialAssembly()) {

@@ -175,22 +175,25 @@ struct PerObjectCB {
 // The renderer's clod.scene implementation (shaders/include/clodHostScene.hlsli) copies these rows into CLod's
 // ClodInstanceTransform.
 
-// A mesh's material record (Builtin::PerMeshBuffer row): its material's table row, evaluation bins and raster bucket.
+// A mesh's material record (Builtin::PerMeshBuffer row): its material's table row, its raster bucket and its routes (CLOD_ROUTE_*,
+// MaterialRoutes in MeshDrawWorkload.h). The record behind a palette holds the union of the palette's routes.
 // Mesh geometry lives in the mesh's CLod metadata (MeshGeometryInfo on the CPU).
 struct PerMeshCB {
     unsigned int materialDataIndex;
     unsigned int rasterBucketIndex;
+    unsigned int routes;
 };
-// A hierarchy root's palette row is a material record: CLod carries its two words (CLodMaterialPaletteEntry::hostWords).
+// A hierarchy root's palette row is a material record: CLod carries its three words (CLodMaterialPaletteEntry::hostWords).
 static_assert(sizeof(org::clod::CLodMaterialPaletteEntry) == sizeof(PerMeshCB));
 inline org::clod::CLodMaterialPaletteEntry MakeMaterialPaletteEntry(const PerMeshCB& record) {
     org::clod::CLodMaterialPaletteEntry entry;
     entry.hostWords[0] = record.materialDataIndex;
     entry.hostWords[1] = record.rasterBucketIndex;
+    entry.hostWords[2] = record.routes;
     return entry;
 }
 inline PerMeshCB MaterialPaletteRecord(const org::clod::CLodMaterialPaletteEntry& entry) {
-    return { entry.hostWords[0], entry.hostWords[1] };
+    return { entry.hostWords[0], entry.hostWords[1], entry.hostWords[2] };
 }
 
 // CLod's mesh template row (ORGClusterLOD/Runtime/CLodSceneLayouts.h).
