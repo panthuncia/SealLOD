@@ -1257,7 +1257,9 @@ namespace USDLoader {
 			const std::vector<std::uint32_t> slotMaterials = SlotMaterials(assembly, resolved); // now with the geometry's UV sets
 
 			org::clod::ClusterLODMergeStats stats;
+			std::vector<org::clod::ClusterLODMergeVoxelLevel> voxelLevels;
 			org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
+			settings.voxelLevels = &voxelLevels;
 			std::vector<std::span<const org::clod::ClusterLODMergeJoint>> skeletonJoints;
 			for (const AssemblySkeletonSlot& slot : skeletonSlots) skeletonJoints.push_back(slot.mergeJoints);
 			settings.skeletons = skeletonJoints;
@@ -1267,6 +1269,11 @@ namespace USDLoader {
 			org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(externalParts, instances, settings, &stats);
 			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots of {} materials, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes, {} nodes with bones, {} traversal nodes over {} bones; root {} triangles, error {}",
 				instances.size(), externalParts.size(), assembly.palette.size(), std::set<std::uint32_t>(slotMaterials.begin(), slotMaterials.end()).size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.skinnedNodes, stats.boneOverflowNodes, settings.nodeBoneLimit, stats.rootTriangles, stats.rootError);
+			for (const org::clod::ClusterLODMergeVoxelLevel& level : voxelLevels) {
+				if (level.entities == 0u) continue;
+				spdlog::info("USD CLod assembly: voxels of {:.4g} m: {} nodes in {} sets from {} entities in {} regions ({} traced); {} cubes, {} clusters ({} ended by bones), {} KiB, {:.1f} s",
+					level.width, level.nodes, level.sets, level.entities, level.regions, level.traced, level.cubes, level.clusters, level.clustersAtBoneLimit, level.bytes / 1024u, level.seconds);
+			}
 			artifacts.prebuiltData.skeletonSlots = std::move(savedSlots);
 
 			const auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);

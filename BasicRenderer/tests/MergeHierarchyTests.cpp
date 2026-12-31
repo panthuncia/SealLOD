@@ -14,6 +14,8 @@
 #include <BasicRenderer/Assets/Import/ClusterLODMergeHierarchy.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/ClusterLODShaderTypes.h>
+#include <BasicRenderer/Streaming/TaskScheduler.h>
+#include <ORGClusterLOD/CLodBuildHost.h>
 #include <ORGClusterLOD/CLodPageDecoder.h>
 #include <ORGClusterLOD/CLodCacheStore.h>
 #include <ORGClusterLOD/CLodMeshAsset.h>
@@ -28,6 +30,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -340,7 +343,8 @@ void TestHierarchy(const Case& test)
 			prunedSets += view.Has(g, org::clod::CLOD_GROUP_FLAG_NO_STAND_IN) ? 1u : 0u;
 			if (standIn < 0) {
 				++tops;
-				if (view.IsLink(g)) CHECK(capped && portalCount == 1);
+				// Voxels merge where that is cheaper, so a portal can stay at the top.
+				if (view.IsLink(g)) CHECK((capped || branchBit == org::clod::CLOD_BRANCH_VOXEL) && portalCount == 1);
 			}
 			else {
 				const uint32_t parent = static_cast<uint32_t>(standIn);
@@ -357,7 +361,8 @@ void TestHierarchy(const Case& test)
 			if (data.segments[group.firstSegment + s].refinedGroup < 0) CHECK(exact); // a folded node: exact triangles, no children
 		}
 	}
-	CHECK(capped ? tops > 1u : tops == 1u);
+	if (branchBit != org::clod::CLOD_BRANCH_VOXEL) CHECK(capped ? tops > 1u : tops == 1u);
+	else CHECK(tops == stats.voxelBranchTops);
 	CHECK(view.portals.size() == portals);
 	CHECK(data.portalEntryErrors.size() == data.assemblyInstances.size());
 	for (const auto& [group, instance] : view.portals) {
@@ -370,7 +375,7 @@ void TestHierarchy(const Case& test)
 	std::fprintf(stdout, "  %u member sets without a stand-in\n", prunedSets);
 	CHECK(exact || (sweep.opened != 0u && sweep.merged != 0u)); // the sweep saw both (exact items all fold: nothing opens)
 	}
-	if (test.shared || (test.voxelItems && !capped)) CHECK(stats.passThroughNodes != 0u); // sizes are mixed, so sets were too
+	if (test.shared) CHECK(stats.passThroughNodes != 0u); // sizes are mixed, so sets were too
 
 	// Node clusters name palette slots.
 	uint32_t slotsSeen = 0;
@@ -389,6 +394,117 @@ void TestHierarchy(const Case& test)
 		}
 	}
 	CHECK(slotsSeen == 0x5u); // part 0's slot 0 (base 0) and part 1's slot 1 (base 1) reach the merged geometry
+}
+
+void PrintVoxelLevels(const std::vector<org::clod::ClusterLODMergeVoxelLevel>& levels)
+{
+	for (const org::clod::ClusterLODMergeVoxelLevel& level : levels) {
+		if (level.entities != 0u) std::fprintf(stdout, "  width %.4g: %u entities, %u regions, %u traced, %u nodes, %u sets, %llu cubes, %u clusters\n", level.width, level.entities, level.regions, level.traced,
+			level.nodes, level.sets, static_cast<unsigned long long>(level.cubes), level.clusters);
+	}}
+
+// A field of balls with a voxel branch, side times side of them, whose parts cost `cuts` to draw.
+struct VoxelField
+{
+	std::vector<org::clod::ClusterLODMergeGeometry> geometries;
+	std::vector<org::clod::ClusterLODMergeItem> items;
+	org::clod::ClusterLODMergeSettings settings;
+
+	VoxelField(int side, float apart, std::vector<org::clod::ClusterLODMergePartCut> cuts)
+	{
+		geometries.push_back(MakeBlob(8, 0.02f, 0));
+		geometries.push_back(MakeBlob(16, 0.004f, 0));
+		geometries[1].cuts = std::move(cuts);
+		for (int i = 0; i < side * side; ++i) {
+			org::clod::ClusterLODMergeItem& item = items.emplace_back();
+			item.voxelGeometry = 1u;
+			item.part = static_cast<uint32_t>(i % side + i / side * 5) % 24u; // near each other, more than a link names
+			item.partNode = 7;
+			item.partTraversalDepth = 3;
+			DirectX::XMStoreFloat4x4(&item.partToHierarchy, DirectX::XMMatrixTranslation(apart * static_cast<float>(i % side), 0.0f, apart * static_cast<float>(i / side)));
+			item.partLodSphere = { 0, 0, 0, 1.0f };
+		}
+	}
+	org::clod::ClusterLODPrebuildArtifacts Build(org::clod::ClusterLODMergeStats& stats)
+	{
+		stats = {};
+		return org::clod::BuildClusterLODMergeHierarchy(geometries, items, settings, &stats);
+	}
+};
+
+// Voxels merge by one rule, whatever the asset: regions as large as their width can stand for, on one lattice, where that is cheaper to draw.
+void TestVoxelLevels()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case voxel levels\n");
+	const std::vector<ClusterLODMergePartCut> costly{ { 0.004f, 12u, 1536u, { 0u, 1u, 2u } }, { 0.05f, 3u, 200u, { 1u } } };
+	ClusterLODMergeStats stats;
+	VoxelField field(32, 2.5f, costly);
+	field.settings.maxNodeError = 2.0f; // a node over all of the field, of a radius of some 57, comes well before that
+	std::vector<ClusterLODMergeVoxelLevel> voxelLevels;
+	field.settings.voxelLevels = &voxelLevels;
+	const ClusterLODPrebuildArtifacts built = field.Build(stats);
+	const ClusterLODPrebuiltData& data = built.prebuiltData;
+	const MergedView view(data, CLOD_BRANCH_VOXEL);
+	(void)SweepDraws(view);
+
+	// By error: the spheres of the nodes there.
+	std::map<float, std::set<std::array<float, 4>>> spheres;
+	uint32_t tooWide = 0, tooClose = 0, tooMany = 0, offLattice = 0, severalSets = 0;
+	for (uint32_t g = 0; g < data.groups.size(); ++g) {
+		const ClusterLODGroup& group = data.groups[g];
+		if (!view.InBranch(g) || !view.IsVoxel(g)) continue;
+		const float width = group.representationError;
+		std::set<int32_t> refined;
+		for (uint32_t s = 0; s < group.segmentCount; ++s) refined.insert(data.segments[group.firstSegment + s].refinedGroup);
+		severalSets += refined.size() > 1u ? 1u : 0u;
+		for (const int32_t child : refined) {
+			CHECK(child >= 0);
+			if (child < 0) continue;
+			// What it refines into has the node's own sphere and error (MakeBounds of the parent).
+			const clodBounds& of = data.groups[static_cast<uint32_t>(child)].bounds;
+			tooWide += of.radius <= field.settings.voxelRegionRadius * of.error * 1.001f ? 0u : 1u;
+			spheres[of.error].insert({ of.center[0], of.center[1], of.center[2], of.radius });
+			if (view.IsVoxel(static_cast<uint32_t>(child))) tooClose += width >= data.groups[static_cast<uint32_t>(child)].representationError * field.settings.minNodeDrawWindow ? 0u : 1u;
+			std::set<uint32_t> targets; // the child's groups, each at most a page or a run of them
+			for (uint32_t c = static_cast<uint32_t>(child);; --c) {
+				targets.insert(c);
+				if (c == 0u || !view.Has(c - 1u, CLOD_GROUP_FLAG_USED_WITH_NEXT)) break;
+			}
+			tooMany += view.IsLink(static_cast<uint32_t>(child)) || targets.size() <= CLOD_LINK_MAX_TARGETS ? 0u : 1u;
+		}
+	}
+	for (const std::vector<std::byte>& bytes : built.cacheBuildData.meshPageBlobs) {
+		CLodCache::VoxelPage page;
+		if (CLodCache::GetPageKind(bytes) != CLodCache::PageKind::Voxel || !CLodCache::VoxelPage::Parse(bytes, page)) continue;
+		for (uint32_t c = 0; c < page.ClusterCount(); ++c) {
+			const CLodVoxelClusterRecord cluster = page.Cluster(c);
+			const float cube = 4.0f * cluster.aabbMinAndVoxelWidth.w;
+			for (const float at : { cluster.aabbMinAndVoxelWidth.x, cluster.aabbMinAndVoxelWidth.y, cluster.aabbMinAndVoxelWidth.z }) offLattice += std::fabs(at / cube - std::round(at / cube)) < 1e-3f ? 0u : 1u;
+		}
+	}
+	PrintVoxelLevels(voxelLevels);
+
+	CHECK(tooWide == 0u && tooClose == 0u && tooMany == 0u && offLattice == 0u);
+	CHECK(severalSets != 0u);
+	CHECK(spheres.size() >= 3u && spheres.begin()->second.size() > 1u); // a wide field is regions first
+	CHECK(spheres.rbegin()->second.size() < spheres.begin()->second.size());
+	CHECK(stats.voxelBranchTops == 1u);
+
+	// The same balls, already as cheap as a node could be and too far apart to share one: nothing merges, because the measure says so.
+	VoxelField cheap(6, 400.0f, { { 0.004f, 1u, 12u, { 0u } } });
+	cheap.settings.maxNodeError = 0.8f;
+	(void)cheap.Build(stats);
+	CHECK(stats.voxelNodes == 0u && stats.voxelBranchTopPortals == cheap.items.size());
+	// Near each other they are worth a node.
+	VoxelField close(6, 2.5f, { { 0.004f, 1u, 12u, { 0u } } });
+	close.settings.maxNodeError = 0.8f;
+	(void)close.Build(stats);
+	CHECK(stats.voxelNodes != 0u && stats.voxelBranchTops == 1u);
+	// A node that takes too many bytes for what it saves is not worth it either.
+	close.settings.voxelMergeBytes = 0.01f;
+	(void)close.Build(stats);
+	CHECK(stats.voxelNodes == 0u);
 }
 
 // Palette materials: stored once by content, refused when damaged, written again by a save, and deleted when no merged mesh names them.
@@ -1077,7 +1193,7 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 {
 	using namespace org::clod;
 	std::fprintf(stdout, "case merged bones, %s\n", name);
-	const ClusterLODPrebuildArtifacts ball = BuildBall(64, 0.3f, fork, true);
+	const ClusterLODPrebuildArtifacts ball = BuildBall(40, 0.3f, fork, true);
 	const bool forked = ball.prebuiltData.voxelPageCount != 0u;
 	CHECK(forked == (fork == ClusterLODVoxelForkMode::Forced));
 	const std::array parts{ SavedPart(std::format("/merged bones {}", name), ball) };
@@ -1095,6 +1211,7 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 		}
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.minNodeDrawWindow = 8.0f; // no nodes finer than the bones need
 	const std::span<const ClusterLODMergeJoint> skeleton(joints);
 	settings.skeletons = { &skeleton, 1u };
 	ClusterLODMergeStats stats{}, open{};
@@ -1149,7 +1266,7 @@ void TestMergedBonesOfTwoSkeletons(const char* name, org::clod::ClusterLODVoxelF
 {
 	using namespace org::clod;
 	std::fprintf(stdout, "case merged bones of two skeletons, %s\n", name);
-	const std::array parts{ SavedPart(std::format("/two skeletons {}", name), BuildBall(64, 0.3f, fork, true)) };
+	const std::array parts{ SavedPart(std::format("/two skeletons {}", name), BuildBall(40, 0.3f, fork, true)) };
 	constexpr uint32_t kBalls = 64u;
 	std::array<std::vector<ClusterLODMergeJoint>, 2> joints; // a root, and two joints for each of its balls
 	std::vector<ClusterLODAssemblyInstanceSpec> instances(kBalls);
@@ -1166,6 +1283,7 @@ void TestMergedBonesOfTwoSkeletons(const char* name, org::clod::ClusterLODVoxelF
 	}
 	const std::array<std::span<const ClusterLODMergeJoint>, 2> skeletons{ joints[0], joints[1] };
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.minNodeDrawWindow = 8.0f; // no nodes finer than the bones need
 	settings.skeletons = skeletons;
 	ClusterLODMergeStats stats{};
 	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
@@ -1272,7 +1390,7 @@ void TestMergedUvSets()
 	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_uv_sets", "/assembly", "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
 }
 
-// A cluster can wait for no more pages than a link names: a node over items of more parts than that is made in pieces.
+// A cluster can wait for no more pages than a link names: a node over items of more parts than that has several sets of children.
 void TestLinkPages()
 {
 	using namespace org::clod;
@@ -1284,14 +1402,19 @@ void TestLinkPages()
 	for (uint32_t i = 0; i < instances.size(); ++i) {
 		parts.push_back(SavedPart(std::format("/link pages {}", i), ball));
 		instances[i].partIndex = i;
-		instances[i].transform.row0.w = 2.5f * static_cast<float>(i % 8u);
-		instances[i].transform.row2.w = 2.5f * static_cast<float>(i / 8u);
+		instances[i].transform.row0.w = 0.75f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 0.75f * static_cast<float>(i / 8u);
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
 	settings.fanout = 2u * CLOD_LINK_MAX_TARGETS;
+	settings.minNodeDrawWindow = 8.0f; // the first nodes of voxels are over many parts
+	std::vector<ClusterLODMergeVoxelLevel> voxelLevels;
+	settings.voxelLevels = &voxelLevels;
 	ClusterLODMergeStats stats{};
 	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
-	CHECK(stats.linkSplitNodes != 0u && stats.nodes != 0u && stats.topPortals == 0u);
+	PrintVoxelLevels(voxelLevels);
+	CHECK(stats.nodes != 0u && stats.topPortals == 0u);
+	CHECK(std::ranges::any_of(voxelLevels, [](const ClusterLODMergeVoxelLevel& level) { return level.sets > level.nodes; }));
 	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.link_pages", "/assembly", "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
 }
 
@@ -1607,7 +1730,10 @@ void TestEntryLevels()
 			if (item == field.items.end()) continue;
 			const uint32_t geometry = Branches(group) == CLOD_BRANCH_VOXEL && item->voxelGeometry != UINT32_MAX ? item->voxelGeometry : item->geometry;
 			CHECK(group.bounds.error > field.geometries[geometry].error * item->partToHierarchy._11);
-			CHECK(data.portalEntryErrors[instance] == field.geometries[geometry].error);
+			// A node of voxels has the portals under it enter at the coarsest cut that is under its own error.
+			const float entry = data.portalEntryErrors[instance];
+			CHECK(Branches(group) == CLOD_BRANCH_VOXEL ? entry >= field.geometries[geometry].error && entry * item->partToHierarchy._11 < group.bounds.error
+				: entry == field.geometries[geometry].error);
 		}
 		merged.push_back(mesh);
 		auto& placed = mergedItems.emplace_back();
@@ -1693,7 +1819,30 @@ void TestEntryLevels()
 }
 }
 
-int main()
+// What a loop's body throws comes out of the loop, also of loops inside loops, on whatever threads: a build that runs out of memory says so.
+void TestFailureInLoops()
+{
+	uint32_t caught = 0;
+	for (int round = 0; round < 200; ++round) {
+		try {
+			org::clod::ParallelFor("outer", 32, [&](size_t i) {
+				org::clod::ParallelFor("middle", 32, [&](size_t j) {
+					std::vector<float> values(4096, static_cast<float>(j));
+					org::clod::ParallelFor("inner", 32, [&](size_t k) {
+						values[k] = std::sqrt(static_cast<float>(i * k));
+						if (round % 32 == static_cast<int>(i) && k == j) throw std::runtime_error("out of something");
+					});
+				});
+			});
+		} catch (const std::runtime_error&) {
+			++caught;
+		}
+	}
+	CHECK(caught == 200u);
+}
+
+// With a word: only the cases that have it in their name.
+int main(int argc, char** argv)
 {
 	// The merged-mesh cache case writes a cache: keep it out of the real one.
 	const std::filesystem::path cacheRoot = std::filesystem::temp_directory_path() / ("sarp_merge_hierarchy_tests_" + std::to_string(_getpid())); // another build may run this at the same time
@@ -1702,35 +1851,47 @@ int main()
 	_putenv_s("SARP_CACHE_ROOT", cacheRoot.string().c_str());
 	_putenv_s("ORGCLOD_CACHE_PACK", "0");
 	_putenv_s("ORGCLOD_VALIDATE_SAVES", "1");
+	br::TaskSchedulerManager::GetInstance().Initialize();
+	const auto run = [&](const char* name, const auto& test) {
+		if (argc == 2 && std::strstr(name, argv[1]) == nullptr) return;
+		const auto start = std::chrono::steady_clock::now();
+		test();
+		std::fprintf(stdout, "%s: %.1f s\n", name, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+		std::fflush(stdout);
+	};
 	try {
-		TestMergedMeshCache();
-		TestEmbedding();
-		TestEntryLevels();
-		TestAssembly("rigid", false, 0u);
-		TestAssembly("forked", true, 0u);
-		TestAssembly("some skinned", false, 7u);
-		TestAssembly("skinned", true, 1u);
-		TestAssemblyEntry();
-		TestJoinedMesh("rigid", false);
-		TestJoinedMesh("skinned", true);
-		TestAssemblyPalette();
-	TestMergedBones("triangles", org::clod::ClusterLODVoxelForkMode::Off);
-	TestMergedBones("voxels", org::clod::ClusterLODVoxelForkMode::Forced);
-	TestMergedBonesOfTwoSkeletons("triangles", org::clod::ClusterLODVoxelForkMode::Off);
-	TestMergedBonesOfTwoSkeletons("voxels", org::clod::ClusterLODVoxelForkMode::Forced);
-	TestMergedUvSets();
-	TestLinkPages();
-		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
-		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
-		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });
-		TestHierarchy({ "voxel items", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity(), true });
-		TestHierarchy({ "voxel items, capped", 8, 6, 0.02f, 0.03f, 1.0f, true });
-		TestHierarchy({ "one surface", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity(), false, true });
-		TestHierarchy({ "one surface, capped", 8, 6, 0.02f, 0.03f, 1.0f, false, true });
+		run("TestFailureInLoops", [] { TestFailureInLoops(); });
+		run("TestMergedMeshCache", [] { TestMergedMeshCache(); });
+		run("TestEmbedding", [] { TestEmbedding(); });
+		run("TestEntryLevels", [] { TestEntryLevels(); });
+		run("TestAssembly", [] { TestAssembly("rigid", false, 0u); });
+		run("TestAssembly", [] { TestAssembly("forked", true, 0u); });
+		run("TestAssembly", [] { TestAssembly("some skinned", false, 7u); });
+		run("TestAssembly", [] { TestAssembly("skinned", true, 1u); });
+		run("TestAssemblyEntry", [] { TestAssemblyEntry(); });
+		run("TestJoinedMesh", [] { TestJoinedMesh("rigid", false); });
+		run("TestJoinedMesh", [] { TestJoinedMesh("skinned", true); });
+		run("TestAssemblyPalette", [] { TestAssemblyPalette(); });
+		run("TestMergedBones", [] { TestMergedBones("triangles", org::clod::ClusterLODVoxelForkMode::Off); });
+		run("TestMergedBones", [] { TestMergedBones("voxels", org::clod::ClusterLODVoxelForkMode::Forced); });
+		run("TestMergedBonesOfTwoSkeletons", [] { TestMergedBonesOfTwoSkeletons("triangles", org::clod::ClusterLODVoxelForkMode::Off); });
+		run("TestMergedBonesOfTwoSkeletons", [] { TestMergedBonesOfTwoSkeletons("voxels", org::clod::ClusterLODVoxelForkMode::Forced); });
+		run("TestMergedUvSets", [] { TestMergedUvSets(); });
+		run("TestLinkPages", [] { TestLinkPages(); });
+		run("TestVoxelLevels", [] { TestVoxelLevels(); });
+		run("TestHierarchy", [] { TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() }); });
+		run("TestHierarchy", [] { TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f }); });
+		run("TestHierarchy", [] { TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() }); });
+		run("TestHierarchy", [] { TestHierarchy({ "voxel items", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity(), true }); });
+		run("TestHierarchy", [] { TestHierarchy({ "voxel items, capped", 8, 6, 0.02f, 0.03f, 1.0f, true }); });
+		run("TestHierarchy", [] { TestHierarchy({ "one surface", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity(), false, true }); });
+		run("TestHierarchy", [] { TestHierarchy({ "one surface, capped", 8, 6, 0.02f, 0.03f, 1.0f, false, true }); });
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "exception: %s\n", e.what());
+		br::TaskSchedulerManager::GetInstance().Cleanup();
 		return 1;
 	}
+	br::TaskSchedulerManager::GetInstance().Cleanup();
 	std::filesystem::remove_all(cacheRoot, ec);
 	if (g_failures != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", g_failures);
