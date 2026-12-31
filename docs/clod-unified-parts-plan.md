@@ -2293,7 +2293,10 @@ width that is tried. No Skyrim region has that many triangles, so none is thinne
 covered pixels 1.28 times the fine picture's with thinning, 1.42 and 1.40 without; coverage in blocks of 16 pixels off by 0.195 and 0.203 near, 0.039 and 0.052 far. The
 two were taken at different moments of the animation. So thinned voxels are at least as close.
 
-**The whole pine** (614 million triangles, 1,665 instances) is imported once at the end of this step; its numbers follow.
+**The whole pine** (614 million triangles) is imported and drawn: 1,666 placements of 13 parts, 190 merged nodes in 7 levels, none open at the top. The import took 1,254 s, with at most
+32.0 GB. The merge is all but about 70 s of that. The cache grew by 2.4 GiB, parts included. About 408 of its 598 voxel nodes hold a single placement, needed where placements and merged nodes come
+under one node, and these were made one after another. They are now made side by side too, with byte for byte the same result on three smaller assets; the whole pine was not imported again to time it.
+Drawn alone it goes from 0.319 to 0.486 ms of culling and from 0.174 to 0.113 ms of voxel raster at 400 m (before: a build of the same afternoon, without routes), with 991 clusters instead of 3,324. Its pictures have nothing missing.
 
 **Ordinary skinned voxels** keep one bone for a cube. In the pine every part with voxels has one joint, so of 78,747 cells none had another bone than its cube.
 A part with several joints and voxels could have the same error; there was none to measure.
@@ -2323,6 +2326,7 @@ of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws
 - *Pictures.* Near, both sides cover the same pixels exactly. From where merged nodes take over, single pixels change; at 800 m the pine's trunk has more gaps, and its crown is a little lighter.
 - *In motion* with an authored animation on the same branches (wind does not reach the demo, see SARP's `docs/open-defects.md`): merged nodes follow the pose. At 1 px, blocks of 16 pixels differ from
   fine triangles by 0.06 in coverage. Seen much too near, the voxels are coarse cubes at the right places.
+- *Skyrim* has no such assets. After rebuilding its caches (3 min) pictures differ by noise only, and culling, frame and load times are those of the routes build.
 - A mesh alone in a scene with one skeleton did not move at all in raster before this step (fixed: its first pose was taken for "no pose yet").
 
 ### Content
