@@ -40,7 +40,7 @@ Peaks are the largest value logged over the run, about every 5 s. "None" means t
 | Occlusion replay | 120, shared | 60, shared | 33 thousand of 0.5 million nodes, 104 thousand of 1.3 million clusters (`CLodCommon.h`) | constants | fixed |
 | Reyes, opaque | 611, shared | not made | replay queues 0. For the rest none in the log; the debug panel has a capture | setting `clodReyesResourceBudgetBytes`, 512 a variant; asks for 2636 | fixed per graph |
 | Reyes, alpha | logs 512, had no memory in this run | not made | none | the same setting; asks for 1379 | fixed per graph |
-| Voxel raster work, opaque | 224, shared | not made | 107 of 1 million records | `ClusterLodVoxelTechnique::workRecordCapacity` | fixed per graph |
+| Voxel raster work, opaque | 64, shared (224 until 2026-12-31) | not made | 107 of 4 million records of 4 bytes | setting `clodVisibleClusterCapacity`: an entry names a visible cluster | fixed per graph |
 | Virtual shadow maps | not made | not made | not measured: this scene's shadows are traced | | |
 | CLAS pages and transient arenas | 1913 | 1935 | cache: 675 at the saved view, 998 raster and 1182 path traced, of 1867 | limit: a sixth of the memory budget, 768 to 2048; `ORGCLOD_RT_CLAS_POOL_MB` | **now grows and shrinks**, 224 to 1360 in the moves; idle for 60 s goes |
 | CLAS build arena and scratch | 92, shared | 146, shared | none in this table's runs: builds were 0 at rest | 16,384 clusters a frame | fixed |

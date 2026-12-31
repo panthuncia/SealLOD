@@ -220,10 +220,6 @@ PipelineValidationResult PipelineRecipe::Validate() const
     if (Contains<ClusterLodVoxelTechnique>() && !Contains<ClusterLodTechnique>()) {
         result.errors.emplace_back("CLod voxel rasterization requires the CLod visibility technique");
     }
-    if (Contains<ClusterLodVoxelTechnique>() &&
-        Options<ClusterLodVoxelTechnique>().workRecordCapacity == 0u) {
-        result.errors.emplace_back("CLod voxel rasterization work-record capacity must be greater than zero");
-    }
     if (Contains<StochasticDirectLightingTechnique>()) {
         if (!Contains<ClusterLodTechnique>()) {
             result.errors.emplace_back("Stochastic direct lighting requires the CLod technique, which builds its BVH");
@@ -301,7 +297,7 @@ PipelineRecipe MakeStandardPipeline(
     ReyesMode reyes,
     bool clodAlpha,
     bool clodShadows,
-    std::optional<ClusterLodVoxelOptions> clodVoxel)
+    bool clodVoxels)
 {
     PipelineRecipe recipe;
     recipe.Add<FrameResourcesTechnique>()
@@ -315,8 +311,8 @@ PipelineRecipe MakeStandardPipeline(
     if (clodShadows) {
         recipe.Add<ClusterLodShadowTechnique>(ClusterLodOptions{ .reyes = reyes });
     }
-    if (clodVoxel) {
-        recipe.Add<ClusterLodVoxelTechnique>(*clodVoxel);
+    if (clodVoxels) {
+        recipe.Add<ClusterLodVoxelTechnique>();
     }
     recipe.Add<CanonicalSurfaceResourcesTechnique>()
         .Add<VisibilityMaterialBinningTechnique>();
@@ -381,11 +377,9 @@ PipelineRecipe MakePathTracedRecipe(const PipelineRecipe& base)
     return recipe;
 }
 
-constexpr ClusterLodVoxelOptions kClodVoxels{ .workRecordCapacity = 1u << 20 };
-
 PipelineRecipe MakeBasicRendererDemoPipeline(DemoPipelineOptions options)
 {
-    return MakeStandardPipeline(options.terrainRvt, ReyesMode::Disabled, options.clodAlpha, true, options.clodVoxels ? std::optional(kClodVoxels) : std::nullopt);
+    return MakeStandardPipeline(options.terrainRvt, ReyesMode::Disabled, options.clodAlpha, true, options.clodVoxels);
 }
 
 PipelineRecipe MakeSarpPipeline()
@@ -395,7 +389,7 @@ PipelineRecipe MakeSarpPipeline()
         ReyesMode::Enabled,
         true,
         true,
-        kClodVoxels);
+        true);
 }
 
 std::vector<std::string> DropUnsupportedTechniques(PipelineRecipe& recipe, rhi::Backend backend)

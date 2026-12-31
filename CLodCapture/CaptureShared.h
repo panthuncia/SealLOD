@@ -64,7 +64,7 @@ inline br::pipeline::PipelineRecipe MakeCapturePipeline(bool interactive = false
 		.Add<ClusterLodTechnique>(ClusterLodOptions{ .reyes = ReyesMode::Disabled })
 		// Alpha-masked materials only draw through this one, and foliage is what voxels are mostly for.
 		.Add<ClusterLodAlphaTechnique>(ClusterLodOptions{ .reyes = ReyesMode::Disabled })
-		.Add<ClusterLodVoxelTechnique>(ClusterLodVoxelOptions{ .workRecordCapacity = 1u << 20 })
+		.Add<ClusterLodVoxelTechnique>()
 		.Add<CanonicalSurfaceResourcesTechnique>()
 		.Add<VisibilityMaterialBinningTechnique>()
 		.Add<MaterialEvaluationTechnique>()

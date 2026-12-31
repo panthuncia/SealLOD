@@ -145,19 +145,12 @@ struct ClusterLodOptions {
     bool primaryRasterization = true;
 };
 
-struct ClusterLodVoxelOptions {
-    // Maximum records in each of the rigid and skinned queues. Each record is
-    // currently 68 bytes, so the default bounds the pair to 136 MiB per CLod
-    // variant instead of scaling both queues to the full visibility budget.
-    uint32_t workRecordCapacity = 1u << 20;
-};
-
 struct ReflectionsOptions {
     bool screenSpace = false;
     bool rayTraced = false;
 };
 
-using TechniqueOptions = std::variant<EmptyTechniqueOptions, ClusterLodOptions, ClusterLodVoxelOptions, ReflectionsOptions>;
+using TechniqueOptions = std::variant<EmptyTechniqueOptions, ClusterLodOptions, ReflectionsOptions>;
 
 #define BR_DECLARE_PIPELINE_TECHNIQUE(Name, Value) \
     struct Name { \
@@ -180,10 +173,7 @@ struct ClusterLodShadowTechnique {
     using Options = ClusterLodOptions;
     inline static constexpr TechniqueId Id = TechniqueId::ClusterLodShadow;
 };
-struct ClusterLodVoxelTechnique {
-    using Options = ClusterLodVoxelOptions;
-    inline static constexpr TechniqueId Id = TechniqueId::ClusterLodVoxel;
-};
+BR_DECLARE_PIPELINE_TECHNIQUE(ClusterLodVoxelTechnique, ClusterLodVoxel);
 BR_DECLARE_PIPELINE_TECHNIQUE(CanonicalSurfaceResourcesTechnique, CanonicalSurfaceResources);
 BR_DECLARE_PIPELINE_TECHNIQUE(VisibilityMaterialBinningTechnique, VisibilityMaterialBinning);
 BR_DECLARE_PIPELINE_TECHNIQUE(TerrainRvtTechnique, TerrainRvt);

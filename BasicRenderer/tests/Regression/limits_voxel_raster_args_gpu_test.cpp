@@ -1,4 +1,4 @@
-// The voxel raster runs one thread group per voxel work record (voxelSoftwareRaster.hlsl), and its queue holds 1,048,576
+// The voxel raster runs one thread group per voxel work record (voxelSoftwareRaster.hlsl), and its queue holds 4,000,000
 // records by default. The arguments VoxelRasterBuildDispatchArgsCS writes must keep every dimension within
 // D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION (65535), and VoxelRasterGroupWork, which VoxelRasterCS gets its record from,
 // must give each record to one group of that dispatch and none to the groups past the end.
@@ -13,7 +13,7 @@ namespace {
 
 using namespace limits_test;
 
-constexpr uint32_t kCapacity = 1u << 20; // ClusterLodVoxelOptions::workRecordCapacity's default
+constexpr uint32_t kCapacity = 4'000'000u; // CLodDefaultVisibleClusterCapacity: the queue is as long as the visible list
 constexpr uint32_t kCounter = 0, kArgs = 1, kVisits = 2; // buffers
 
 class VoxelDispatch {

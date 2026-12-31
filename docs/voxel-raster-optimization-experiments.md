@@ -35,11 +35,17 @@ every lane load what the cluster shares and take every 32nd cube. What changed f
 Steps, aerial, hot-swapped in one session: old 15.0 ms; new kernel with the old walk 5.6; with a test of every occupied cell in place of the
 walk 7.6; with the new walk 3.4.
 
-| ms, before → after | aerial | mid | high | ground |
-|---|---:|---:|---:|---:|
-| Voxel raster, trees at rest | 15.1 → 3.3 | 9.0 → 2.2 | 8.1 → 1.5 | 14.7 → 3.0 |
-| Voxel raster, trees in wind | 16.6 → 3.6 | 10.3 → 2.6 | 8.7 → 1.6 | 16.4 → 3.5 |
-| Voxel shadow raster, trees in wind | 2.8 → 1.2 | 2.4 → 0.66 | 0.85 → 0.54 | 37.9 → 6.2 |
+The table compares two whole checkouts, each with its own program and shaders (SARP `d60afbe`, and the queue of cluster numbers below), run one after the other through the same views in
+the same order. The wind is frozen (`--script-fixed-dt 1e-7`), so both draw the same shadow pages each frame.
+
+| ms, before → now | aerial | mid | high | ground | ground, moving |
+|---|---:|---:|---:|---:|---:|
+| Voxel raster, trees at rest | 15.1* → 3.6 | 9.4 → 2.3 | 8.5 → 1.7 | 15.2 → 3.4 | 15.1 → 3.4 |
+| Voxel raster, trees in wind | 16.5 → 3.8 | 10.3 → 2.7 | 8.8 → 1.7 | 16.3 → 3.7 | 16.3 → 3.7 |
+| Voxel shadow raster, trees at rest | not measured → 0.01 | 3.6 → 0.01 | 0.84 → 0.01 | 73.7 → 0.01 | 68.2 → 0.01 |
+| Voxel shadow raster, trees in wind | 2.9 → 1.3 | 2.3 → 0.66 | 0.88 → 0.55 | 34.6 → 3.1 | 30.8 → 3.2 |
+
+(*) From an earlier launch: this one was still loading in that view.
 
 Two traps, both found by pictures or tests, not by times:
 
@@ -84,6 +90,26 @@ The page of a texel was looked at after its ray was traced. In wind, voxel shado
 | Both: once for a cube in one page, every texel for others | 1.26 | 0.41 | 3.8 |
 
 The last is what is built. The ground view's time depends on the pages the camera's path has left; compare only within a session.
+
+## The queue holds numbers of visible clusters (kept)
+
+A record of the raster's queue was 56 bytes, a copy of what the visible list holds, and there were 1,048,576 of them: a forest of whole pines wants 1.3 to 1.8 million, and what did not fit left holes. An entry is
+now the cluster's number in the visible list, and a queue has as many places as that list (`clodVisibleClusterCapacity`), so the list is always full first. When it is, the clusters past its end are dropped and
+counted (`raster_dropped`), and leave holes. Four queues take 61 MiB for 4,000,000 places each; four took 224 MiB for a quarter of the places.
+
+Loading the rest again costs the raster 4 to 5%. Two builds, each launched twice, trees at rest, ms:
+
+| | aerial | mid | high | ground |
+|---|---:|---:|---:|---:|
+| 16 bytes: number, skinning row, addresses in the page (244 MiB) | 3.47, 3.47 | 2.20, 2.24 | 1.54, 1.60 | 3.12, 3.21 |
+| 4 bytes: number (61 MiB) | 3.60, 3.64 | 2.34, 2.29 | 1.68, 1.67 | 3.37, 3.37 |
+
+The shadow raster shows no difference. The short entry is kept: 0.15 ms for 183 MiB.
+
+The entry's size goes from the program to the shaders as `CLOD_VOXEL_RASTER_WORK_STRIDE`, and they do not compile when their struct has another. That is because of a GPU hang (2026-12-31, 07:58, device removed
+0x887A0006, three nvlddmkm events 153): a program built for 16-byte entries ran staged shaders that read 56-byte records, so cubes, bones and rectangles were garbage. DRED named `CLodOpaque::VoxelSoftwareRasterizePass1`
+as not finished, without a page fault. It never was in a commit. Two rules follow: the target `BasicRenderer` builds only the library, `BasicRendererDemo` the program; and shaders are swapped under a running program only
+when nothing they share with it has changed. To compare old with new, use two checkouts.
 
 ## Where the rest goes
 

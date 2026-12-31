@@ -681,16 +681,11 @@ void TestSarpPreset()
         "SARP recipe must enable Reyes");
     Require(recipe.Contains<br::pipeline::ClusterLodVoxelTechnique>(),
         "SARP recipe must include CLod voxel rasterization");
-    Require(recipe.Options<br::pipeline::ClusterLodVoxelTechnique>().workRecordCapacity == (1u << 20),
-        "SARP recipe must use the bounded default CLod voxel work capacity");
     Require(recipe.Contains<br::pipeline::ClusterLodAlphaTechnique>(), "SARP recipe must include CLod alpha");
     Require(recipe.Contains<br::pipeline::ClusterLodShadowTechnique>(), "SARP recipe must include CLod shadows");
     Require(recipe.Contains<br::pipeline::CanonicalSurfaceResourcesTechnique>(),
         "SARP recipe must publish canonical surfaces directly");
 
-    recipe.Configure<br::pipeline::ClusterLodVoxelTechnique>({ .workRecordCapacity = 262144u });
-    Require(recipe.Options<br::pipeline::ClusterLodVoxelTechnique>().workRecordCapacity == 262144u,
-        "CLod voxel capacity must be caller-configurable");
     recipe.Remove<br::pipeline::ClusterLodVoxelTechnique>();
     Require(recipe.Validate().valid && !recipe.Contains<br::pipeline::ClusterLodVoxelTechnique>(),
         "CLod voxel rasterization must be independently removable");
@@ -755,10 +750,6 @@ void TestInvalidRecipes()
     Require(!lateOcclusion.Validate().valid, "ambient occlusion after primary lighting must fail validation");
     lateOcclusion.AddInOrder<br::pipeline::GtaoTechnique>();
     Require(lateOcclusion.Validate().valid, "AddInOrder must put a technique where the standard recipe has it");
-
-    auto invalidVoxel = br::pipeline::MakeBasicRendererDemoPipeline();
-    invalidVoxel.Add<br::pipeline::ClusterLodVoxelTechnique>({ .workRecordCapacity = 0u });
-    Require(!invalidVoxel.Validate().valid, "zero-capacity CLod voxel technique must fail validation");
 }
 
 void TestPixelListRecording()

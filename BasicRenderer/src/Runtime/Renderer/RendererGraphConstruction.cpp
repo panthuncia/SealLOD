@@ -2574,9 +2574,6 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
             const bool drawsBlended = m_pipelineRecipe.Contains<br::pipeline::ClusterLodAlphaTechnique>();
             const bool voxelRasterizationEnabled =
                 m_pipelineRecipe.Contains<br::pipeline::ClusterLodVoxelTechnique>();
-            const uint32_t voxelRasterWorkCapacity = voxelRasterizationEnabled
-                ? m_pipelineRecipe.Options<br::pipeline::ClusterLodVoxelTechnique>().workRecordCapacity
-                : 0u;
             // What the blended variant draws comes from the late list, so its own lists need no more room than that has.
             const uint32_t lateClusters = drawsBlended ? in.frameInterface.lateClusterCapacity : 0u;
             const uint32_t maxClusters = id == br::pipeline::TechniqueId::ClusterLodAlpha ? lateClusters : CLodVisibleClusterCapacity();
@@ -2613,7 +2610,6 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                 .shadeWithVirtualShadowMap = VirtualShadowMapsActive(),
                 // Nothing draws the voxels of blended materials, and the late list has none.
                 .enableVoxelRasterization = voxelRasterizationEnabled && id != br::pipeline::TechniqueId::ClusterLodAlpha,
-                .voxelRasterWorkCapacity = voxelRasterWorkCapacity,
                 .streamingSystem = streaming,
                 .materialRoutes = in.clodMaterialRoutes,
                 .lateClusterCapacity = lateClusters,
@@ -2648,7 +2644,6 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
                     .enableReyes = false,
                     .occlusionCulling = occlusionCulling,
                     .enableVoxelRasterization = false,
-                    .voxelRasterWorkCapacity = 0u,
                     .streamingSystem = streaming,
                     .materialRoutes = in.clodMaterialRoutes,
                     .virtualShadowCasters = visibilityOutputs.virtualShadowCasters,
