@@ -70,6 +70,10 @@ MaterialDescription ExtractMaterialDescription(const pxr::UsdShadeMaterial& mate
 // The material's network or document source without loading anything (OP9.6; nullopt for a description-path material).
 std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShadeMaterial& material);
 
+AssemblyMaterialEntry DescribeMaterial(const Material& material);
+// All that the material is made of but its name: two with the same content look the same on the same geometry.
+std::string MaterialContent(AssemblyMaterialEntry entry);
+
 bool SaveAssemblyMaterialManifest(
 	const std::string& sourceIdentifier,
 	const AssemblyEntry& assembly,

@@ -20,6 +20,8 @@
 #include <queue>
 #include <set>
 #include <limits>
+#include <map>
+#include <span>
 
 #include <nlohmann/json.hpp>
 #include <tracy/Tracy.hpp>
@@ -475,6 +477,23 @@ namespace USDLoader {
 		return false;
 	}
 
+	// By palette slot, a number for its material: each prototype of a USD tree has material prims of its own, often with the same network,
+	// and merged nodes draw those as one. `materials` are assembly.materials' own.
+	static std::vector<std::uint32_t> SlotMaterials(const AssetAssembly& assembly, std::span<const std::shared_ptr<Material>> materials)
+	{
+		std::map<std::string, std::uint32_t> numbers;
+		std::vector<std::string> contents(materials.size());
+		std::vector<std::uint32_t> result;
+		for (std::size_t slot = 0; slot < assembly.palette.size(); ++slot) {
+			const std::uint32_t material = assembly.palette[slot];
+			if (contents[material].empty()) contents[material] = USDMaterialCache::MaterialContent(USDMaterialCache::DescribeMaterial(*materials[material]));
+			// Voxels leave out what the coverage does not let through, and it reads the UV set of the slot's own geometry.
+			const org::clod::VoxelCoverageMaterial coverage = slot < assembly.slotCoverage.size() ? assembly.slotCoverage[slot] : org::clod::VoxelCoverageMaterial{};
+			result.push_back(numbers.try_emplace(contents[material] + std::format("|{} {}", coverage.sampler ? 1 : 0, coverage.uvSet), static_cast<std::uint32_t>(numbers.size())).first->second);
+		}
+		return result;
+	}
+
 	std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildAssetAssemblyIdentity(
 		const UsdStageRefPtr& stage,
 		const std::string& sourceIdentifier,
@@ -490,6 +509,14 @@ namespace USDLoader {
 			std::uint64_t hash = StableHashString64("slot coverage 1");
 			for (const org::clod::VoxelCoverageMaterial& slot : assembly.slotCoverage) StableHashCombine64(hash, StableHashString64(slot.identity));
 			identity->sourceIdentifier += std::format("#usd_slot_coverage={:016x}", hash);
+		}
+		if (identity) {
+			// Which slots merged nodes draw as one also depends on the code that converts materials.
+			std::vector<std::shared_ptr<Material>> materials;
+			for (const AssetAssemblyMaterial& material : assembly.materials) materials.push_back(material.resolved);
+			std::uint64_t hash = StableHashString64("slot materials 1");
+			for (const std::uint32_t material : SlotMaterials(assembly, materials)) StableHashCombine64(hash, material);
+			identity->sourceIdentifier += std::format("#usd_slot_materials={:016x}", hash);
 		}
 		return identity;
 	}
@@ -1216,16 +1243,30 @@ namespace USDLoader {
 
 		if (instances.empty()) return fail("the assembly has no placements");
 		try {
+			std::vector<std::shared_ptr<Material>> resolved(assembly.materials.size()); // null where no slot has it
+			for (const std::uint32_t index : assembly.palette) {
+				if (resolved[index]) continue;
+				const AssetAssemblyMaterial& material = assembly.materials[index];
+				const MaterialGeometry& geometry = materialGeometry[index];
+				const bool hasUvSets = geometry.uvSets != nullptr && !geometry.uvSets->empty();
+				resolved[index] = ResolveMaterialForMesh(material.material, hasUvSets ? *geometry.uvSets : BuildMaterialUvSetDescriptors(material.material),
+					material.forceDoubleSided || geometry.forceDoubleSided, material.firstMesh.GetPrim(), nullptr, material.staticTextureOverrideSourceName);
+			}
+			std::vector<std::shared_ptr<Material>> palette;
+			for (const std::uint32_t index : assembly.palette) palette.push_back(resolved[index]);
+			const std::vector<std::uint32_t> slotMaterials = SlotMaterials(assembly, resolved); // now with the geometry's UV sets
+
 			org::clod::ClusterLODMergeStats stats;
 			org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
 			std::vector<std::span<const org::clod::ClusterLODMergeJoint>> skeletonJoints;
 			for (const AssemblySkeletonSlot& slot : skeletonSlots) skeletonJoints.push_back(slot.mergeJoints);
 			settings.skeletons = skeletonJoints;
 			settings.materialSlotCount = static_cast<std::uint32_t>(assembly.palette.size());
+			settings.slotMaterials = slotMaterials;
 			settings.slotCoverage = assembly.slotCoverage;
 			org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(externalParts, instances, settings, &stats);
-			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes, {} nodes with bones, {} traversal nodes over {} bones; root {} triangles, error {}",
-				instances.size(), externalParts.size(), assembly.palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.skinnedNodes, stats.boneOverflowNodes, settings.nodeBoneLimit, stats.rootTriangles, stats.rootError);
+			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots of {} materials, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes, {} nodes with bones, {} traversal nodes over {} bones; root {} triangles, error {}",
+				instances.size(), externalParts.size(), assembly.palette.size(), std::set<std::uint32_t>(slotMaterials.begin(), slotMaterials.end()).size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.skinnedNodes, stats.boneOverflowNodes, settings.nodeBoneLimit, stats.rootTriangles, stats.rootError);
 			artifacts.prebuiltData.skeletonSlots = std::move(savedSlots);
 
 			const auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);
@@ -1235,14 +1276,6 @@ namespace USDLoader {
 			}
 			auto prebuilt = org::clod::CLodCacheLoader::TryLoadPrebuilt(*identity);
 			if (!prebuilt) return fail("the assembly's cache entry could not be reopened after save");
-			std::vector<std::shared_ptr<Material>> palette;
-			for (const std::uint32_t index : assembly.palette) {
-				const AssetAssemblyMaterial& material = assembly.materials[index];
-				const MaterialGeometry& geometry = materialGeometry[index];
-				const bool hasUvSets = geometry.uvSets != nullptr && !geometry.uvSets->empty();
-				palette.push_back(ResolveMaterialForMesh(material.material, hasUvSets ? *geometry.uvSets : BuildMaterialUvSetDescriptors(material.material),
-					material.forceDoubleSided || geometry.forceDoubleSided, material.firstMesh.GetPrim(), nullptr, material.staticTextureOverrideSourceName));
-			}
 			auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
 			return mesh ? mesh : fail("the assembly's cache entry could not create a mesh");
 		}

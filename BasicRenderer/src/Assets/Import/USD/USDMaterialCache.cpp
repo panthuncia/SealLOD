@@ -8,6 +8,7 @@
 #include <fstream>
 #include <limits>
 #include <span>
+#include <sstream>
 #include <system_error>
 
 #include <spdlog/spdlog.h>
@@ -28,7 +29,8 @@ constexpr std::wstring_view kManifestFileName = L"usd_assembly_materials_v1.bin"
 
 class Writer {
 public:
-	explicit Writer(const std::filesystem::path& path) : stream(path, std::ios::binary | std::ios::trunc) {}
+	explicit Writer(const std::filesystem::path& path) : file(path, std::ios::binary | std::ios::trunc), stream(file) {}
+	explicit Writer(std::ostream& out) : stream(out) {}
 	void Bytes(const void* data, std::size_t size) { stream.write(static_cast<const char*>(data), static_cast<std::streamsize>(size)); }
 	template <typename T> void Pod(const T& value) { stream.write(reinterpret_cast<const char*>(&value), sizeof(value)); }
 	void String(const std::string& value) {
@@ -40,9 +42,10 @@ public:
 		if (!values.empty()) stream.write(reinterpret_cast<const char*>(values.data()), static_cast<std::streamsize>(sizeof(T) * values.size()));
 	}
 	bool Good() const { return stream.good(); }
-	void Close() { stream.close(); }
+	void Close() { file.close(); }
 private:
-	std::ofstream stream;
+	std::ofstream file;
+	std::ostream& stream;
 };
 
 class Reader {
@@ -276,6 +279,29 @@ std::optional<MaterialGraphSource> ExtractMaterialGraphSource(const pxr::UsdShad
 	// The headless extractor's meshes carry "st" as their one texture set (USDGeometryExtractor's requiredUvSetNamesFor).
 	if (source && source->kind == MaterialGraphSourceKind::Network) USDLoader::BindNetworkUvSets(source->network, { "st" });
 	return source;
+}
+
+AssemblyMaterialEntry DescribeMaterial(const Material& material) {
+	AssemblyMaterialEntry entry{ .material = material.ToCacheDescription() };
+	// The source a network or document material's program is built from.
+	if (const auto source = material.GetGraphSource(); source && source->kind != MaterialGraphSourceKind::Gltf) {
+		entry.source = *source;
+		entry.source->row.reset();
+		entry.source->textures.clear();
+	}
+	return entry;
+}
+
+std::string MaterialContent(AssemblyMaterialEntry entry) {
+	entry.material.name.clear();
+	// Names the shape a Skyrim texture set replaces.
+	if (!entry.source || entry.source->kind != MaterialGraphSourceKind::Skyrim) entry.material.staticTextureOverrideSourceName.clear();
+	std::ostringstream bytes(std::ios::binary);
+	Writer out(bytes);
+	WriteMaterial(out, entry.material);
+	out.Pod(static_cast<std::uint8_t>(entry.source ? 1u : 0u));
+	if (entry.source) WriteSource(out, *entry.source);
+	return std::move(bytes).str();
 }
 
 bool SaveAssemblyMaterialManifest(const std::string& sourceIdentifier, const AssemblyEntry& entry,

@@ -1584,6 +1584,7 @@ What stays global: templates, a row for each part (`CLodMeshMetadata`, now 64 by
 
 - `lodLevelRoots`, `CLodMeshAsset::RootNodeIndex()`, `LodNodeRanges()`, `CoarsestLodRootNodeIndex()` and `ClusterLODAssemblyInstanceSpec::rootNode`: `Mesh.h` and the USD importer name them, and those files are in the converter fingerprints.
   Rename or remove them together with the next change that rebuilds payloads anyway.
+  *Schema 91 (2026-12-31) removed `lodLevelRoots` and what read it: a part has one tree over all its levels (`culling-optimization-experiments.md`).*
 - `CLodForceTraversalDepthRoot*`, and the positions of the telemetry counters. The counters `rasterMeshShaderSourceGroupMismatch`, `WG_COUNTER_VOXEL_OBJECT_*` and `VOXEL_ROOT_*` are not counted by anything now.
 
 #### Stage 8a results

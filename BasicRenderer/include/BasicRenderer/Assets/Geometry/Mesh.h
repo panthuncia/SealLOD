@@ -240,14 +240,6 @@ public:
 		return m_clod->AssemblyBoneRemapIndices();
 	}
 
-	const std::vector<org::clod::ClusterLODNodeRangeAlloc>& GetCLodLodNodeRanges() const {
-		return m_clod->LodNodeRanges();
-	}
-
-	const std::vector<uint32_t>& GetCLodLodLevelRoots() const {
-		return m_clod->LodLevelRoots();
-	}
-
 	uint32_t GetCLodMaxDepth() const {
 		return m_clod->MaxDepth();
 	}
@@ -258,10 +250,6 @@ public:
 
 	uint32_t GetCLodRootNodeIndex() const { // For hierarchy cut
 		return m_clod->RootNodeIndex();
-	}
-
-	uint32_t GetCoarsestLODRootNodeIndex() const { // For DAG traversal
-		return m_clod->CoarsestLodRootNodeIndex();
 	}
 
 	const std::vector<MeshUvSetData>& GetUvSets() const {

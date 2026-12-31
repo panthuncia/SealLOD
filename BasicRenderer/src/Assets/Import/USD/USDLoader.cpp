@@ -397,16 +397,7 @@ namespace USDLoader {
 					return std::nullopt;
 				}
 				USDMaterialCache::AssemblyEntry manifest{ .identity = std::move(*identity) };
-				for (const auto& material : mesh->GetMaterialPalette()) {
-					// The source a network or document material's program is built from.
-					std::optional<MaterialGraphSource> graph;
-					if (const auto graphSource = material->GetGraphSource(); graphSource && graphSource->kind != MaterialGraphSourceKind::Gltf) {
-						graph = *graphSource;
-						graph->row.reset();
-						graph->textures.clear();
-					}
-					manifest.palette.push_back({ .material = material->ToCacheDescription(), .source = std::move(graph) });
-				}
+				for (const auto& material : mesh->GetMaterialPalette()) manifest.palette.push_back(USDMaterialCache::DescribeMaterial(*material));
 				if (!USDMaterialCache::SaveAssemblyMaterialManifest(options.sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage, assembly.cutOutFiles))) {
 					spdlog::error(
 						"USD payload whole-asset assembly manifest save failed for '{}'.",

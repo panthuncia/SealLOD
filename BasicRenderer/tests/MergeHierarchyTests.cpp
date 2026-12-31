@@ -1526,13 +1526,16 @@ void TestEntryLevels()
 	std::map<std::string, bool> brokenRules; // CheckPartFile
 	std::vector<std::shared_ptr<const CLodMeshAsset>> merged;
 	std::vector<std::vector<std::pair<DirectX::XMFLOAT3, float>>> mergedItems; // center and scale
-	struct EntryCase { const char* name; bool forked; float cap, fraction; size_t minCuts; };
+	struct EntryCase { const char* name; bool forked; float cap, fraction; size_t minCuts; bool oneMaterial = false; };
 	const float inf = std::numeric_limits<float>::infinity();
 	for (const EntryCase& test : { EntryCase{ "one part", false, inf, 0.05f, 1u }, EntryCase{ "one part, capped", false, 0.2f, 0.05f, 3u },
-			 EntryCase{ "forked", true, inf, 0.05f, 1u }, EntryCase{ "forked, capped", true, 0.4f, 0.05f, 4u }, EntryCase{ "from the coarsest", true, inf, inf, 1u } }) {
+			 EntryCase{ "forked", true, inf, 0.05f, 1u }, EntryCase{ "forked, capped", true, 0.4f, 0.05f, 4u }, EntryCase{ "from the coarsest", true, inf, inf, 1u },
+			 EntryCase{ "forked, slots of one material", true, inf, 0.05f, 1u, true } }) {
 		ClusterLODMergeSettings settings = base;
 		settings.maxNodeError = test.cap;
 		settings.entryErrorRadiusFraction = test.fraction;
+		const std::vector<uint32_t> oneMaterial(settings.materialSlotCount, 7u);
+		if (test.oneMaterial) settings.slotMaterials = oneMaterial;
 		const Field field = makeField(settings, test.forked, 0.0f);
 		size_t triangleCuts = 0, belowTop = 0;
 		for (const auto& [key, geometry] : field.cuts) {
@@ -1583,6 +1586,18 @@ void TestEntryLevels()
 			for (const auto& [group, instance] : CLodPartView(data).GroupPortals()) (data.groups[group].bounds.error > error ? opened : closed) += 1u;
 		}
 		CHECK(opened != 0u && closed != 0u);
+		// Nodes draw a material with the first slot that has it; portals keep the slots of their parts.
+		std::set<uint32_t> voxelSlots;
+		for (const ClusterLODGroup& group : data.groups) {
+			if ((group.flags & CLOD_GROUP_FLAG_IS_VOXEL) != 0u) voxelSlots.insert(group.flags >> CLOD_GROUP_VOXEL_MATERIAL_SLOT_SHIFT);
+		}
+		const ClusterLODMergeCut coarsest = ExtractClusterLODMergeCut(*mesh, CLOD_BRANCH_TRIANGLE, inf, openPart);
+		const std::set<uint16_t> slots(coarsest.geometry.triangleSlots.begin(), coarsest.geometry.triangleSlots.end());
+		if (test.forked) { // two parts with a slot each, and the second has the voxels
+			CHECK(voxelSlots.size() == 1u && voxelSlots.contains(0u) == test.oneMaterial);
+			CHECK(slots.size() == (test.oneMaterial ? 1u : 2u));
+			CHECK((std::set<uint32_t>(data.assemblyTransformMaterialBases.begin(), data.assemblyTransformMaterialBases.end()).size() == 2u));
+		}
 		// A portal closes only at an error over its item's entry level, so the part is never coarser than the merge when it opens.
 		for (const auto& [groupIndex, instance] : CLodPartView(data).GroupPortals()) {
 			const ClusterLODGroup& group = data.groups[groupIndex];
@@ -1598,12 +1613,12 @@ void TestEntryLevels()
 		auto& placed = mergedItems.emplace_back();
 		for (const ClusterLODMergeItem& item : field.items) placed.emplace_back(itemCenter(item), item.partToHierarchy._11);
 	}
-	CHECK(merged.size() == 5u);
+	CHECK(merged.size() == 6u);
 	for (const auto& [rule, broken] : brokenRules) {
 		if (!broken) std::fprintf(stderr, "no part of the test can break '%s'\n", rule.c_str());
 		CHECK(broken);
 	}
-	if (merged.size() != 5u) return;
+	if (merged.size() != 6u) return;
 
 	// A merged mesh embedded in another enters at a cut too: through its nodes, its portals and theirs.
 	const std::vector<size_t> members{ 1u, 2u }; // the capped one part field, with top portals or several top nodes, and the forked one

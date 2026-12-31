@@ -81,8 +81,59 @@ Clusters drawn, cubes and triangles are equal to the digit. Culling pass 1, the 
 
 With the filter off, the leaf list of the whole pines was at its limit and full in some views, so those rows do not do all the work. Shadow culling was not timed. The work graph path was not changed.
 
-**What is left.** Inner nodes: at 40 m 60% of the visited ones lead to no listed child, at 100 m 55%, since they are bounded over both branches. A mask of the branches below a node (and building
-the trees by branch) would end those visits. It changes the cache format, so every cache would be built again; proposed, not done. About a third of the leaves still listed are hidden by their refined groups.
+About a third of the leaves still listed are hidden by their refined groups. Inner nodes that lead nowhere are the subject of the next section.
+
+## One tree by branch, and merged voxels with fewer leaves (kept, 2026-12-31)
+
+Counted offline with `CLodEval view-cost --branch voxel --distances 15,40,…` (cuts, visits, bytes; without frustum and occlusion) and `CLodEval voxel-fill` (how full voxel groups, runs and
+clusters are, and why). **Nothing here was timed on the GPU.** Assets: `pine_4` (390 placements of 2 parts), and `pine_q`, every fourth placement of the whole pine (417 placements of 11 parts,
+21 material slots of 4 different materials). The first has a slot for each material and hardly any items beside nodes, so of the three changes only the tree does anything for it.
+
+1. **One tree over all levels** (`BuildClusterLODTraversalTree`), in place of a tree for each level under one root. Leaves that are wanted alike (same sphere and errors) share a node, the
+   branches and the portals are kept apart below the top nodes, and the rest is cut in two along x, y, z or the error, whichever gives the least surface times range of error. Inner nodes carry the branches of all that is below
+   them (cache schema 91), and the walk asks that first (`CLodWalkInBranches` in `computeCulling.hlsl`). The leaves are the same ones.
+2. **One slot for a material in merged nodes** (`ClusterLODMergeSettings::slotMaterials`). Each prototype of a USD tree has material prims of its own, so the palette named four materials with 21 slots, and each slot of a
+   node was a voxel group, a cluster and leaves of its own. The importer compares materials by content (all but the name), with their cut-out's UV set.
+3. **One node for the items of a mixed set.** Where placements merge beside nodes, voxels need the placements to have nodes of their own first. Each got one, with some 23 cubes; now they get one together.
+
+`pine_q`, before → after each change (the tree does not alter leaves, clusters or cubes):
+
+| | 15 m | 40 m | 100 m | 200 m | 400 m | 700 m |
+|---|---:|---:|---:|---:|---:|---:|
+| Inner nodes, before | 10,649 | 10,133 | 562 | 160 | 71 | 68 |
+| 1 | 1,535 | 1,448 | 171 | 57 | 42 | 42 |
+| 1, 2 | 1,489 | 1,402 | 125 | 29 | 19 | 19 |
+| 1, 2, 3 | 1,457 | 1,370 | 161 | 26 | 18 | 18 |
+| Leaves, before and 1 | 3,374 | 1,710 | 668 | 265 | 188 | 187 |
+| 1, 2 | 3,102 | 1,437 | 395 | 91 | 47 | 46 |
+| 1, 2, 3 | 2,908 | 1,243 | 247 | 81 | 47 | 46 |
+| Clusters, before and 1 | 10,363 | 1,052 | 438 | 185 | 139 | 139 |
+| 1, 2 | 10,364 | 1,052 | 335 | 74 | 36 | 36 |
+| 1, 2, 3 | 10,364 | 1,052 | 187 | 64 | 36 | 36 |
+| Cubes, before and 1 | 203,013 | 73,708 | 8,557 | 2,468 | 1,060 | 992 |
+| 1, 2, 3 | 203,076 | 73,708 | 10,219 | 2,423 | 1,025 | 957 |
+| Pages wanted, before | 1,914 | 749 | 108 | 40 | 28 | 27 |
+| 1, 2, 3 | 1,856 | 691 | 73 | 17 | 10 | 9 |
+| MiB of them, before | 156.8 | 18.7 | 1.5 | 0.4 | 0.2 | 0.2 |
+| 1, 2, 3 | 156.7 | 18.6 | 1.7 | 0.3 | 0.2 | 0.1 |
+
+The third change makes larger groups, which are refined a little earlier: between 90 and 100 m the cubes are up to a fifth more, and between 110 and 190 m 2 to 3% fewer. Over eleven distances from 50 to 300 m together the cubes are 1% more, the
+bytes 1% fewer, the clusters 67%, the leaves 49% and the inner nodes 14% of what they were. `pine_4`: inner nodes 8,429, 8,358, 132, 52, 41, 39 → 1,353, 1,267, 32, 14, 14, 14, all else equal.
+
+The whole pine was not built again. With the nodes of a cache rearranged in memory (change 1 alone), its inner nodes go from 42,253, 40,403, 2,913, 420, 161, 123 to 7,399, 7,307, 756, 140, 90, 65. At 40 m 98% of the visits before were in the parts, at
+100 m three quarters; from 200 m on nearly all were in the merged nodes. After, a part that is opened takes about four.
+
+**Tried and dropped**
+
+- *The mask alone, on a tree for each level*: at 40 m 18,498 of 23,899 empty nodes stay, since each level's tree is opened by its error and then has nothing for the branch or the distance. Trees by level and by branch: 25,465 inner nodes at 40 m and 1,810 at
+  100 m, against 7,307 and 756 for the one tree.
+- *A lower error bound for nodes*, so that one with nothing but replaced leaves is not opened: 11% of the inner nodes left at 100 m on the whole pine and 6 of 161 on `pine_q`. A replaced leaf must still draw while what replaces it is not in memory, so the bound
+  would have to know residency.
+- *More children for each voxel node* (16 and 32, not 8). 32 without change 3: cubes 26% fewer at 100 m, but a third more at 200 m and half more from 400 m on, clusters twice as many at 200 m. 16 with change 3: 90 portals open at 100 m, not 36, cubes 39% more there
+  and 72% more at 400 m, page bytes 24% more at 100 m. A larger node switches as one, at the distance of its nearest and worst child.
+
+**What is left.** In parts, the finest three or four voxel levels have two or more cubes in the same place, from groups that share a refined group (coverage overlap 1.4 to 1.8, each child with up to 2.6 parents). One owner for each child would thin them out, but it only concerns
+views from up to some 40 m, and a missing owner is a hole when neighbours are at different levels. Not done.
 
 ## Expansion factor (not changed)
 

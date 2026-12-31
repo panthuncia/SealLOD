@@ -730,7 +730,6 @@ static void WriteClusterLODReport(
         << " assembly_transforms=" << part.Transforms().size()
         << " assembly_instances=" << part.Portals().size()
         << " assembly_max_stack_depth=" << instanceRootMaxStackDepth
-        << " lod_levels=" << part.LevelTopNodes().size()
         << " max_depth=" << data.maxDepth
         << " max_traversal_depth=" << data.maxTraversalDepth
         << " triangle_pages=" << data.trianglePageCount
@@ -916,22 +915,12 @@ static void WriteClusterLODReport(
     }
 
     out << "\nLOD depth summary:\n";
-    out << "depth,groups,meshlets,terminal_segments,root_node,root_kind,root_children,root_error,root_lod_radius,range_offset,range_count\n";
-    for (uint32_t depth = 0; depth < static_cast<uint32_t>(part.LevelTopNodes().size()); ++depth) {
-        const uint32_t rootNode = part.LevelTopNodes()[depth];
-        const auto root = rootNode < nodes.size() ? std::optional(nodes[rootNode]) : std::nullopt;
-        const org::clod::ClusterLODNodeRangeAlloc range = depth < data.lodNodeRanges.size() ? data.lodNodeRanges[depth] : org::clod::ClusterLODNodeRangeAlloc{};
+    out << "depth,groups,meshlets,terminal_segments\n";
+    for (uint32_t depth = 0; depth <= data.maxDepth; ++depth) {
         out << depth << ","
             << groupsByDepth[static_cast<int32_t>(depth)] << ","
             << meshletsByDepth[static_cast<int32_t>(depth)] << ","
-            << terminalSegmentsByDepth[static_cast<int32_t>(depth)] << ","
-            << rootNode << ","
-            << (root ? NodeKindName(root->range.kind) : "missing") << ","
-            << (root && root->range.kind == org::clod::CLOD_NODE_INTERNAL ? root->range.countMinusOne + 1u : 0u) << ","
-            << (root ? root->traversalMetric.maxQuadricError : -1.0f) << ","
-            << (root ? root->traversalMetric.lodBoundingSphere.w : -1.0f) << ","
-            << range.offset << ","
-            << range.count << "\n";
+            << terminalSegmentsByDepth[static_cast<int32_t>(depth)] << "\n";
     }
 
     out << "\nTop root children:\n";
