@@ -396,6 +396,17 @@ namespace USDLoader {
 		return drawn;
 	}
 
+	static std::vector<org::clod::ClusterLODMergeJoint> AssemblyMergeJoints(const ClusterLODAssemblySkeletonData& skeleton)
+	{
+		std::vector<org::clod::ClusterLODMergeJoint> joints(skeleton.jointNames.size());
+		for (std::size_t j = 0; j < joints.size(); ++j) {
+			const DirectX::XMFLOAT4X4& bind = skeleton.bindGlobalMatrices[j];
+			if (skeleton.parentIndices[j] >= 0) joints[j].parent = static_cast<std::uint32_t>(skeleton.parentIndices[j]);
+			joints[j].pivot = { bind._41, bind._42, bind._43 };
+		}
+		return joints;
+	}
+
 	static bool MeshHasUsdSkinningPrimvars(const UsdGeomMesh& mesh)
 	{
 		if (!mesh) {
@@ -669,6 +680,7 @@ namespace USDLoader {
 		struct MeshPart
 		{
 			std::uint32_t firstSlot = 0;
+			bool blended = false;
 			std::vector<const MeshPreprocessResult*> materials;
 			std::vector<std::optional<org::clod::ClusterLODPrebuiltData>> entries; // the part's, or one for each material
 			std::string reason;
@@ -705,7 +717,7 @@ namespace USDLoader {
 				if (drawn.empty()) continue;
 				const auto slots = assembly.slotsByMaterials.find(drawn);
 				if (slots == assembly.slotsByMaterials.end()) return fail("the materials of mesh '" + meshPath + "' changed since discovery");
-				MeshPart part{ .firstSlot = slots->second };
+				MeshPart part{ .firstSlot = slots->second, .blended = blended };
 				for (std::size_t i = 0; i < paths.size(); ++i) {
 					if (AssetAssemblyMaterialIsBlended(assembly, paths[i]) == blended) part.materials.push_back(&record.subsets[i].result);
 				}
@@ -735,6 +747,13 @@ namespace USDLoader {
 			if (!complete) return fail("no CLod cache entry for '" + part.materials[0]->sourcePrimPath + "': " + part.reason);
 		}
 
+		// Merged nodes hold no blended surface beside voxels: those have no triangles to blend.
+		const auto hasVoxels = [](const MeshPart& part) {
+			return std::ranges::any_of(part.entries, [](const auto& entry) {
+				return std::ranges::any_of(entry->groups, [](const org::clod::ClusterLODGroup& group) { return (group.flags & org::clod::CLOD_GROUP_FLAG_IS_VOXEL) != 0u; });
+			});
+		};
+		const bool voxels = std::ranges::any_of(parts, [&](const MeshPart& part) { return !part.blended && hasVoxels(part); });
 		for (const USDGeometryExtractor::AssemblyMeshInstance& meshInstance : instancesOfStage) {
 			const std::string meshPath = meshInstance.mesh.GetPrim().GetPath().GetString();
 			const auto meshParts = partsByMesh.find(meshPath);
@@ -742,11 +761,13 @@ namespace USDLoader {
 			const GfMatrix4d transform = meshInstance.localToStage * GfMatrix4d(stageContext.upRot, GfVec3d(0.0));
 			for (const std::size_t index : meshParts->second) {
 				const MeshPart& part = parts[index];
+				const bool keepOpen = part.blended && (voxels || hasVoxels(part));
 				for (std::size_t i = 0; i < part.entries.size(); ++i) {
 					instances.push_back({
 						.partIndex = USDGeometryExtractor::AddAssemblyPart(externalParts, *part.entries[i]),
 						.transform = USDGeometryExtractor::AssemblyTransformFromUsdMatrix(transform, stageContext.metersPerUnit),
 						.materialBase = part.firstSlot + static_cast<std::uint32_t>(i),
+						.keepOpen = keepOpen,
 					});
 					placements.push_back({ &assembly.meshes.at(meshPath), transform, meshInstance.assemblyBindJoint });
 				}
@@ -1052,11 +1073,12 @@ namespace USDLoader {
 		try {
 			org::clod::ClusterLODMergeStats stats;
 			org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
-			settings.nodeBoneLimit = org::clod::GetDefaultBuilderSettings(sourceIdentifier).nodeBoneLimit;
+			const std::vector<org::clod::ClusterLODMergeJoint> joints = AssemblyMergeJoints(expandedAssemblySkeleton);
+			settings.joints = joints;
 			settings.materialSlotCount = static_cast<std::uint32_t>(assembly.palette.size());
 			org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(externalParts, instances, settings, &stats);
-			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes; root {} triangles, error {}",
-				instances.size(), externalParts.size(), assembly.palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.rootTriangles, stats.rootError);
+			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes, {} nodes with bones, {} traversal nodes over {} bones; root {} triangles, error {}",
+				instances.size(), externalParts.size(), assembly.palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.skinnedNodes, stats.boneOverflowNodes, settings.nodeBoneLimit, stats.rootTriangles, stats.rootError);
 			if (std::ranges::any_of(placements, [](const Placement& placement) { return placement.mesh->skinned; })) {
 				artifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
 			}

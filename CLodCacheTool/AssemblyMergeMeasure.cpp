@@ -1,7 +1,8 @@
-#include "BoneMergeStudy.h"
+#include "AssemblyMergeMeasure.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -31,10 +32,11 @@ using namespace org::clod;
 
 namespace {
 
-// The bend and the torsion that the default wind profile allows each simulation group, both clamped to this (default.wind.json). A joint
-// turns by its bend about one axis and its torsion about another.
+// How far a joint turns against its parent at most, by its simulation group: the bend and the torsion of the default wind profile are both
+// clamped to the angle (default.wind.json), and act about different axes. kOtherAngle: of a skeleton without wind.
 constexpr std::array kWindAngles{ 0.12f, 0.16f, 0.22f, 0.28f };
 constexpr float kBendAndTorsion = std::numbers::sqrt2_v<float> + 1.0f;
+constexpr float kOtherAngle = 0.25f;
 
 struct Triangle { XMFLOAT3 a, b, c; };
 
@@ -198,14 +200,14 @@ struct Distances
 
 struct NodeResult
 {
-	uint32_t level = 0, triangles = 0, bones = 0, cubes = 0, splitCubes = 0;
+	uint32_t level = 0, triangles = 0, bones = 0, cubes = 0;
 	float error = 0.0f;
 	bool voxelBranch = false;
 	// Over the node's error: from its surface to that of its items.
 	float bind = 0.0f, posed = 0.0f, posed95 = 0.0f;          // triangles
 	float still95 = 0.0f;                                     // the same nodes drawn without their bones: what the measure says of motion that is lost
 	float backBind = 0.0f, backPosed = 0.0f;                  // the 95th percentile from the items to the triangles, which also sees what is missing
-	float voxelBind = 0.0f, voxelCube = 0.0f, voxelCell = 0.0f; // the 95th percentile over cells: at rest; posed by their cube's bone; by their own
+	float voxelBind = 0.0f, voxelPosed = 0.0f;                // the 95th percentile over cells
 };
 
 // At most this many points of a node, evenly taken.
@@ -224,32 +226,20 @@ NodeResult Measure(const ClusterLODMergeNodeView& node, std::span<const Pose> po
 			if (of.weights[k] > 0.0f) bones.insert(of.joints[k]);
 		}
 	}
-	struct Cell { XMFLOAT3 center; uint32_t own, cube; };
+	struct Cell { XMFLOAT3 center; uint32_t bone; };
 	std::vector<Cell> cells;
 	for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
 		const VoxelGroupPayload& payload = *voxels.payload;
 		out.cubes += voxels.cubes;
-		std::map<std::array<uint32_t, 3>, std::map<uint32_t, float>> weights;
-		for (const VoxelCell& cell : payload.activeCells) weights[{ cell.x / 4u, cell.y / 4u, cell.z / 4u }][cell.dominantBoneIndex] += (std::max)(cell.opacity, 1e-6f);
-		for (const auto& [cube, of] : weights) out.splitCubes += static_cast<uint32_t>(of.size());
 		for (const VoxelCell& cell : payload.activeCells) {
-			auto& of = weights[{ cell.x / 4u, cell.y / 4u, cell.z / 4u }];
-			uint32_t strongest = CLOD_VOXEL_STATIC_BONE_INDEX;
-			float weight = 0.0f;
-			for (const auto& [bone, w] : of) {
-				if (bone != CLOD_VOXEL_STATIC_BONE_INDEX && w > weight) {
-					strongest = bone;
-					weight = w;
-				}
-			}
 			if (cell.dominantBoneIndex != CLOD_VOXEL_STATIC_BONE_INDEX) bones.insert(cell.dominantBoneIndex);
 			cells.push_back({ XMFLOAT3(payload.aabbMin.x + (static_cast<float>(cell.x) + 0.5f) * payload.voxelWidth, payload.aabbMin.y + (static_cast<float>(cell.y) + 0.5f) * payload.voxelWidth,
-				payload.aabbMin.z + (static_cast<float>(cell.z) + 0.5f) * payload.voxelWidth), cell.dominantBoneIndex, strongest });
+				payload.aabbMin.z + (static_cast<float>(cell.z) + 0.5f) * payload.voxelWidth), cell.dominantBoneIndex });
 		}
 	}
 	out.bones = static_cast<uint32_t>(bones.size());
 
-	Distances bind, posed, still, backBind, backPosed, voxelBind, voxelCube, voxelCell;
+	Distances bind, posed, still, backBind, backPosed, voxelBind, voxelPosed;
 	const auto one = [](uint32_t bone) {
 		ClusterLODMergeInfluences of;
 		of.joints[0] = bone;
@@ -265,16 +255,15 @@ NodeResult Measure(const ClusterLODMergeNodeView& node, std::span<const Pose> po
 		for (size_t t = 0; t < posedItems.size(); t += posedItems.size() / kPoints + 1u) from.push_back(centerOf(posedItems[t]));
 		const Surface items(std::move(posedItems));
 		const std::vector<Triangle> drawn = PosedTriangles(node.node, pose);
-		Distances surface, back, unmoved, byCube, byCell;
+		Distances surface, back, unmoved, voxels;
 		for (size_t t = 0; t < drawn.size(); t += drawn.size() / kPoints + 1u) {
 			XMFLOAT3 center;
 			XMStoreFloat3(&center, XMVectorScale(XMVectorAdd(XMVectorAdd(XMLoadFloat3(&drawn[t].a), XMLoadFloat3(&drawn[t].b)), XMLoadFloat3(&drawn[t].c)), 1.0f / 3.0f));
 			for (const XMFLOAT3& point : { drawn[t].a, center }) surface.Add(items.Distance(point));
 		}
 		for (size_t c = 0; c < cells.size(); c += cells.size() / kPoints + 1u) {
-			const auto cube = one(cells[c].cube), own = one(cells[c].own);
-			byCube.Add(items.Distance(Posed(cells[c].center, &cube, pose)));
-			if (pose) byCell.Add(items.Distance(Posed(cells[c].center, &own, pose)));
+			const auto bone = one(cells[c].bone);
+			voxels.Add(items.Distance(Posed(cells[c].center, &bone, pose)));
 		}
 		// With voxels, the triangles stand for some of the items only.
 		if (!drawn.empty() && cells.empty()) {
@@ -285,8 +274,7 @@ NodeResult Measure(const ClusterLODMergeNodeView& node, std::span<const Pose> po
 		}
 		const auto add = [](Distances& to, const Distances& from) { for (const float d : from.all) to.Add(d); };
 		add(pose ? posed : bind, surface);
-		add(pose ? voxelCube : voxelBind, byCube);
-		add(voxelCell, byCell);
+		add(pose ? voxelPosed : voxelBind, voxels);
 		add(still, unmoved);
 		add(pose ? backPosed : backBind, back);
 	}
@@ -298,41 +286,38 @@ NodeResult Measure(const ClusterLODMergeNodeView& node, std::span<const Pose> po
 	out.backBind = backBind.Percentile(0.95) * scale;
 	out.backPosed = backPosed.Percentile(0.95) * scale;
 	out.voxelBind = voxelBind.Percentile(0.95) * scale;
-	out.voxelCube = voxelCube.Percentile(0.95) * scale;
-	out.voxelCell = voxelCell.Percentile(0.95) * scale;
+	out.voxelPosed = voxelPosed.Percentile(0.95) * scale;
 	return out;
 }
 
-std::vector<ClusterLODMergeJoint> ReadJoints(const SkeletonReference& reference, float unboundedAngle)
+struct Skeleton
+{
+	std::vector<ClusterLODMergeJoint> joints;
+	std::vector<float> angles; // by joint
+};
+
+Skeleton ReadSkeleton(const SkeletonReference& reference)
 {
 	std::string error;
-	const auto skeleton = SkeletonArtifactCache::Load(reference, &error);
-	if (!skeleton) throw std::runtime_error("its skeleton: " + error);
-	const bool wind = std::ranges::any_of(skeleton->windSimulationGroupIndices, [](uint32_t group) { return group != UINT32_MAX; });
-	std::vector<ClusterLODMergeJoint> joints(skeleton->jointNames.size());
-	size_t bounded = 0, roots = 0;
-	for (size_t j = 0; j < joints.size(); ++j) {
-		ClusterLODMergeJoint& joint = joints[j];
-		joint.parent = skeleton->parentIndices[j] < 0 ? UINT32_MAX : static_cast<uint32_t>(skeleton->parentIndices[j]);
-		const XMFLOAT4X4& bind = skeleton->bindGlobalMatrices[j];
+	const auto artifact = SkeletonArtifactCache::Load(reference, &error);
+	if (!artifact) throw std::runtime_error("its skeleton: " + error);
+	const bool wind = std::ranges::any_of(artifact->windSimulationGroupIndices, [](uint32_t group) { return group != UINT32_MAX; });
+	Skeleton skeleton;
+	for (size_t j = 0; j < artifact->jointNames.size(); ++j) {
+		ClusterLODMergeJoint& joint = skeleton.joints.emplace_back();
+		if (artifact->parentIndices[j] >= 0) joint.parent = static_cast<uint32_t>(artifact->parentIndices[j]);
+		const XMFLOAT4X4& bind = artifact->bindGlobalMatrices[j];
 		joint.pivot = XMFLOAT3(bind._41, bind._42, bind._43);
-		if (wind) {
-			// A joint without a group has no motion of its own.
-			const uint32_t group = skeleton->windSimulationGroupIndices[j];
-			joint.maxAngle = group == UINT32_MAX ? 0.0f : kBendAndTorsion * kWindAngles[(std::min)(size_t{ group }, kWindAngles.size() - 1u)];
-		} else if (unboundedAngle > 0.0f) {
-			joint.maxAngle = unboundedAngle;
-		}
-		bounded += std::isfinite(joint.maxAngle) ? 1u : 0u;
-		roots += joint.parent == UINT32_MAX ? 1u : 0u;
+		// A joint without a group has no motion of its own.
+		const uint32_t group = wind ? artifact->windSimulationGroupIndices[j] : 0u;
+		skeleton.angles.push_back(!wind ? kOtherAngle : group == UINT32_MAX ? 0.0f : kBendAndTorsion * kWindAngles[(std::min)(size_t{ group }, kWindAngles.size() - 1u)]);
 	}
-	spdlog::info("Bone merge study: {} joints, {} roots, {} bounded, {}", joints.size(), roots, bounded, wind ? "moved by wind" : "no wind groups");
-	return joints;
+	return skeleton;
 }
 
 }
 
-int RunBoneMergeStudy(const std::filesystem::path& path, const BoneMergeStudyOptions& options)
+int MeasureAssemblyMerge(const std::filesystem::path& path, const std::filesystem::path& nodes)
 {
 	try {
 		auto opened = CLodCache::OpenMetadataFile(path);
@@ -343,11 +328,12 @@ int RunBoneMergeStudy(const std::filesystem::path& path, const BoneMergeStudyOpt
 		if (!file) throw std::runtime_error(error);
 		const ClusterLODPrebuiltData& data = file->Tables();
 		if (data.assemblyInstances.empty() || data.assemblySkeletonArtifact.Empty()) throw std::runtime_error("it is no assembly with a skeleton");
-		const std::vector<ClusterLODMergeJoint> joints = ReadJoints(data.assemblySkeletonArtifact, options.unboundedAngle);
+		const auto [joints, angles] = ReadSkeleton(data.assemblySkeletonArtifact);
 
 		std::vector<ClusterLODAssemblyInstanceSpec> placements;
+		std::set<std::vector<uint32_t>> seen; // a placement has a portal in each branch
 		for (const ClusterLODAssemblyInstance& portal : data.assemblyInstances) {
-			ClusterLODAssemblyInstanceSpec& to = placements.emplace_back();
+			ClusterLODAssemblyInstanceSpec to;
 			to.partIndex = portal.stackDepth;
 			to.rootNode = portal.targetNode;
 			to.transform = data.assemblyTransforms[portal.transformIndex];
@@ -358,35 +344,35 @@ int RunBoneMergeStudy(const std::filesystem::path& path, const BoneMergeStudyOpt
 				const auto first = data.assemblyBoneRemapIndices.begin() + remap.remapIndexBase;
 				to.boneRemapIndices.assign(first, first + remap.remapIndexCount);
 			}
+			std::vector<uint32_t> key{ to.partIndex, to.materialBase };
+			const auto words = std::bit_cast<std::array<uint32_t, sizeof(to.transform) / sizeof(uint32_t)>>(to.transform);
+			key.insert(key.end(), words.begin(), words.end());
+			key.insert(key.end(), to.boneRemapIndices.begin(), to.boneRemapIndices.end());
+			if (seen.insert(std::move(key)).second) placements.push_back(std::move(to));
 		}
 
 		std::mt19937 random(7u);
 		std::vector<Pose> poses;
-		const auto angleOf = [&](uint32_t j) { return std::isfinite(joints[j].maxAngle) ? joints[j].maxAngle : 0.25f; };
 		std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
 		for (int i = 0; i < 3; ++i) {
 			poses.push_back(MakePose(joints, [&](uint32_t j) {
 				XMFLOAT3 axis;
 				XMStoreFloat3(&axis, XMVector3Normalize(XMVectorSet(unit(random), unit(random), unit(random) + 1e-3f, 0.0f)));
-				return std::pair{ axis, unit(random) * angleOf(j) };
+				return std::pair{ axis, unit(random) * angles[j] };
 			}));
 		}
 		// Wind bends all joints the same way, each with a phase, and turns none about its branch.
 		for (int i = 0; i < 2; ++i) {
 			const float heading = 1.3f * static_cast<float>(i);
 			const XMFLOAT3 axis(std::cos(heading), 0.0f, std::sin(heading));
-			poses.push_back(MakePose(joints, [&](uint32_t j) { return std::pair{ axis, angleOf(j) / kBendAndTorsion * (0.6f + 0.4f * unit(random)) }; }));
+			poses.push_back(MakePose(joints, [&](uint32_t j) { return std::pair{ axis, angles[j] / kBendAndTorsion * (0.6f + 0.4f * unit(random)) }; }));
 		}
 
 		std::vector<NodeResult> results;
 		double measured = 0.0;
 		ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
 		settings.materialSlotCount = (std::max)(data.materialSlotCount, 1u);
-		settings.nodeBoneLimit = options.nodeBoneLimit;
 		settings.joints = joints;
-		settings.firstUvSetOnly = true;
-		settings.jointErrorShare = options.jointErrorShare;
-		settings.entryErrorRadiusFraction = options.entryErrorRadiusFraction;
 		settings.onNode = [&](const ClusterLODMergeNodeView& view) {
 			const auto start = std::chrono::steady_clock::now();
 			results.push_back(Measure(view, poses));
@@ -394,10 +380,8 @@ int RunBoneMergeStudy(const std::filesystem::path& path, const BoneMergeStudyOpt
 		};
 		ClusterLODMergeStats stats;
 		const auto begin = std::chrono::steady_clock::now();
-		ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(data.externalParts, placements, settings, &stats);
+		const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(data.externalParts, placements, settings, &stats);
 		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() - measured;
-		built.prebuiltData.assemblySkeletonArtifact = data.assemblySkeletonArtifact;
-		built.prebuiltData.vertexFlags = data.vertexFlags;
 
 		uint64_t pageBytes = 0;
 		for (const auto& page : built.cacheBuildData.meshPageBlobs) pageBytes += page.size();
@@ -407,21 +391,18 @@ int RunBoneMergeStudy(const std::filesystem::path& path, const BoneMergeStudyOpt
 			overflow += (info.flags & CLOD_NODE_SKINNING_FLAG_OVERFLOW) != 0u ? 1u : 0u;
 			coarse += (info.flags & CLOD_NODE_SKINNING_FLAG_COARSE_FALLBACK) != 0u ? 1u : 0u;
 		}
-		spdlog::info("Bone merge study: share {}: {} placements, {} merged nodes in {} levels ({} with bones, {} with voxels), {} open at every distance, {} joints given up, root {} triangles error {:.4f}; {} pages {:.2f} MiB; {} triangles went in; {:.1f} s",
-			options.jointErrorShare, placements.size(), stats.nodes, stats.levels, stats.skinnedNodes, stats.voxelNodes, stats.topPortals, stats.collapsedJoints, stats.rootTriangles, stats.rootError,
+		spdlog::info("Assembly merge: {} joints, {} placements, {} merged nodes in {} levels ({} with bones, {} with voxels), {} open at every distance, {} groupings split by the pages of a link, root {} triangles error {:.4f}; {} pages {:.2f} MiB; {} triangles went in; {:.1f} s",
+			joints.size(), placements.size(), stats.nodes, stats.levels, stats.skinnedNodes, stats.voxelNodes, stats.topPortals, stats.linkSplitNodes, stats.rootTriangles, stats.rootError,
 			built.cacheBuildData.meshPageBlobs.size(), static_cast<double>(pageBytes) / 1048576.0, stats.inputTriangles, seconds);
-		spdlog::info("Bone merge study: traversal nodes {}: {} with a bone list, {} over the limit of {}, {} with coarse bounds as a portal is below", built.prebuiltData.nodes.size(), skinnedNodes, overflow,
-			options.nodeBoneLimit, coarse);
+		spdlog::info("Assembly merge: traversal nodes {}: {} with a bone list, {} over the limit of {}, {} with coarse bounds as a portal is below", built.prebuiltData.nodes.size(), skinnedNodes, overflow,
+			settings.nodeBoneLimit, coarse);
 
-		CLodCacheLoader::MeshCacheIdentity identity{ data.cacheSource.sourceIdentifier + std::format("#merged_bones={}_{}_{}", std::lround(options.jointErrorShare * 100.0f), std::lround(options.entryErrorRadiusFraction * 100.0f), options.nodeBoneLimit), data.cacheSource.primPath, data.cacheSource.subsetName, false };
-		if (!CLodCacheLoader::SavePrebuiltLocked(identity, built.prebuiltData, built.cacheBuildData.AsPayload())) throw std::runtime_error("the merged assembly could not be saved");
-
-		if (!options.nodes.empty()) {
-			std::ofstream csv(options.nodes);
-			csv << "branch,level,error,triangles,bones,cubes,split_cubes,bind_max,posed_max,posed_95,still_95,back_bind_95,back_posed_95,voxel_bind_95,voxel_cube_95,voxel_cell_95\n";
+		if (!nodes.empty()) {
+			std::ofstream csv(nodes);
+			csv << "branch,level,error,triangles,bones,cubes,bind_max,posed_max,posed_95,still_95,back_bind_95,back_posed_95,voxel_bind_95,voxel_posed_95\n";
 			for (const NodeResult& r : results) {
-				csv << std::format("{},{},{:.5f},{},{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}\n", r.voxelBranch ? "voxel" : "triangle", r.level, r.error, r.triangles, r.bones, r.cubes, r.splitCubes,
-					r.bind, r.posed, r.posed95, r.still95, r.backBind, r.backPosed, r.voxelBind, r.voxelCube, r.voxelCell);
+				csv << std::format("{},{},{:.5f},{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}\n", r.voxelBranch ? "voxel" : "triangle", r.level, r.error, r.triangles, r.bones, r.cubes,
+					r.bind, r.posed, r.posed95, r.still95, r.backBind, r.backPosed, r.voxelBind, r.voxelPosed);
 			}
 		}
 		std::map<std::pair<bool, uint32_t>, std::vector<const NodeResult*>> levels;
@@ -437,16 +418,16 @@ int RunBoneMergeStudy(const std::filesystem::path& path, const BoneMergeStudyOpt
 				for (const NodeResult* r : of) value = (std::max)(value, static_cast<double>(r->*member));
 				return value;
 			};
-			spdlog::info("Bone merge study: {} level {}: {} nodes, error {:.4f}, {:.0f} triangles, {:.1f} bones (most {:.0f}); distance to its items over its error: bind {:.2f} (most {:.2f}), posed {:.2f} (most {:.2f}), 95% posed {:.2f}, without bones {:.2f} (most {:.2f}); from its items 95% bind {:.2f}, posed {:.2f} (most {:.2f}); "
-				"voxels: {:.0f} cubes, {:.0f} if split by bone; 95% of cells: bind {:.2f}, posed by the cube's bone {:.2f} (most {:.2f}), by their own {:.2f} (most {:.2f})",
+			spdlog::info("Assembly merge: {} level {}: {} nodes, error {:.4f}, {:.0f} triangles, {:.1f} bones (most {:.0f}); distance to its items over its error: bind {:.2f} (most {:.2f}), posed {:.2f} (most {:.2f}), 95% posed {:.2f}, without bones {:.2f} (most {:.2f}); from its items 95% bind {:.2f}, posed {:.2f} (most {:.2f}); "
+				"voxels: {:.0f} cubes; 95% of cells: bind {:.2f}, posed {:.2f} (most {:.2f})",
 				key.first ? "voxel" : "triangle", key.second, of.size(), mean(&NodeResult::error), mean(&NodeResult::triangles), mean(&NodeResult::bones), most(&NodeResult::bones), mean(&NodeResult::bind), most(&NodeResult::bind),
 				mean(&NodeResult::posed), most(&NodeResult::posed), mean(&NodeResult::posed95), mean(&NodeResult::still95), most(&NodeResult::still95), mean(&NodeResult::backBind),
-				mean(&NodeResult::backPosed), most(&NodeResult::backPosed), mean(&NodeResult::cubes), mean(&NodeResult::splitCubes), mean(&NodeResult::voxelBind), mean(&NodeResult::voxelCube),
-				most(&NodeResult::voxelCube), mean(&NodeResult::voxelCell), most(&NodeResult::voxelCell));
+				mean(&NodeResult::backPosed), most(&NodeResult::backPosed), mean(&NodeResult::cubes), mean(&NodeResult::voxelBind), mean(&NodeResult::voxelPosed),
+				most(&NodeResult::voxelPosed));
 		}
 		return 0;
 	} catch (const std::exception& e) {
-		spdlog::error("Bone merge study of '{}': {}", path.string(), e.what());
+		spdlog::error("Assembly merge of '{}': {}", path.string(), e.what());
 		return 1;
 	}
 }
