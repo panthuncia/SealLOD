@@ -484,7 +484,36 @@ namespace USDLoader {
 		if (!stage) {
 			return std::nullopt;
 		}
-		return USDGeometryExtractor::BuildWholeAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly.firstMesh);
+		auto identity = USDGeometryExtractor::BuildWholeAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly.firstMesh);
+		if (identity && !assembly.slotCoverage.empty()) {
+			// Merged nodes voxelize their parts' triangles again, with these.
+			std::uint64_t hash = StableHashString64("slot coverage 1");
+			for (const org::clod::VoxelCoverageMaterial& slot : assembly.slotCoverage) StableHashCombine64(hash, StableHashString64(slot.identity));
+			identity->sourceIdentifier += std::format("#usd_slot_coverage={:016x}", hash);
+		}
+		return identity;
+	}
+
+	// Fills in slotCoverage and cutOutFiles. The masks are kept for the meshes that are extracted next.
+	static void ReadSlotCoverage(AssetAssembly& assembly, const InMemoryStageOptions& stageOptions, const ImportSettings& importSettings)
+	{
+		const org::clod::ClusterLODBuilderSettings settings = org::clod::GetDefaultBuilderSettings(stageOptions.sourceIdentifier);
+		std::vector<std::optional<br::import::CutOutTexture>> cutOuts(assembly.materials.size());
+		for (std::size_t i = 0; i < cutOuts.size(); ++i) {
+			const AssetAssemblyMaterial& material = assembly.materials[i];
+			if (!br::import::MayMakeVoxels(settings, material.forceDoubleSided)) continue;
+			cutOuts[i] = FindCutOutTexture(material.firstMesh, material.material, BuildGeometryExtractOptions(material.firstMesh, material.material, stageOptions), importSettings);
+			if (!cutOuts[i]) continue;
+			if (std::holds_alternative<br::textures::FileTextureSource>(cutOuts[i]->texture->data)) assembly.cutOutFiles.push_back(cutOuts[i]->texture->identity);
+		}
+		std::vector<std::shared_ptr<const org::clod::VoxelCoverageMaterial>> coverage(cutOuts.size());
+		TaskSchedulerManager::GetInstance().ParallelFor("USDLoader::AssetAssembly::SlotCoverage", cutOuts.size(), [&](std::size_t i) {
+			if (cutOuts[i]) coverage[i] = cutOuts[i]->Load().Material();
+		});
+		if (std::ranges::none_of(coverage, [](const auto& material) { return material != nullptr; })) return;
+		for (const std::uint32_t material : assembly.palette) {
+			assembly.slotCoverage.push_back(coverage[material] ? *coverage[material] : org::clod::VoxelCoverageMaterial{});
+		}
 	}
 
 	// Nothing, without a reason, for a mesh that no assembly draws; with one, when it keeps the asset from having any.
@@ -628,6 +657,7 @@ namespace USDLoader {
 				for (const std::string& path : paths) result.palette.push_back(result.materialByPath.at(path));
 			}
 		}
+		ReadSlotCoverage(result, stageOptions, importSettings);
 		return result;
 	}
 
@@ -1192,6 +1222,7 @@ namespace USDLoader {
 			for (const AssemblySkeletonSlot& slot : skeletonSlots) skeletonJoints.push_back(slot.mergeJoints);
 			settings.skeletons = skeletonJoints;
 			settings.materialSlotCount = static_cast<std::uint32_t>(assembly.palette.size());
+			settings.slotCoverage = assembly.slotCoverage;
 			org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(externalParts, instances, settings, &stats);
 			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes, {} nodes with bones, {} traversal nodes over {} bones; root {} triangles, error {}",
 				instances.size(), externalParts.size(), assembly.palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.skinnedNodes, stats.boneOverflowNodes, settings.nodeBoneLimit, stats.rootTriangles, stats.rootError);

@@ -1829,7 +1829,7 @@ static org::clod::CLodCacheLoader::MeshCacheIdentity ContentIdentity(
 	const std::vector<std::byte>& vertices, std::uint32_t vertexSize, std::uint32_t vertexFlags,
 	std::span<const std::byte> skinning, std::uint32_t skinningVertexSize,
 	const std::vector<UINT32>& indices, const std::vector<MeshUvSetData>& uvSets,
-	const org::clod::ClusterLODBuilderSettings& settings, bool doubleSidedVoxelSourceNormals)
+	const org::clod::ClusterLODBuilderSettings& settings, bool doubleSidedVoxelSourceNormals, const org::clod::VoxelCoverageMaterial* coverageMaterial)
 {
 	// What is hashed, and how: raise it with any change to either.
 	constexpr std::uint64_t kPartIdentityVersion = 1u;
@@ -1855,6 +1855,11 @@ static org::clod::CLodCacheLoader::MeshCacheIdentity ContentIdentity(
 	}
 	const std::string testSuffix = TestReyesAnyHeightIdentitySuffix();
 	addArray(std::as_bytes(std::span(testSuffix)));
+	// Its voxels are of the drawn texels, so placements with other cut-outs do not share them. A part that gets no voxels has nothing of
+	// its material.
+	if (coverageMaterial && br::import::MayMakeVoxels(settings, doubleSidedVoxelSourceNormals)) {
+		addArray(std::as_bytes(std::span(coverageMaterial->identity)));
+	}
 	const std::array<std::uint8_t, 32> digest = hash.Finish();
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
@@ -2054,9 +2059,8 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		cacheIdentity.sourceIdentifier += "#usd_geom_bind=" +
 			Hex64(StableHashString64(std::string(reinterpret_cast<const char*>(geomBind.GetArray()), 16u * sizeof(double))));
 	}
-	const bool cutsOut = options.alphaCoverage && options.alphaCoverage->CutsOut();
-	if (cutsOut) {
-		cacheIdentity.sourceIdentifier += options.alphaCoverage->CacheIdentitySuffix();
+	if (options.coverageMaterial) {
+		cacheIdentity.sourceIdentifier += options.coverageMaterial->identity;
 	}
 	cacheIdentity.sourceIdentifier += TestReyesAnyHeightIdentitySuffix();
 	if (options.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
@@ -2143,7 +2147,8 @@ MeshPreprocessResult ExtractSubMeshGroup(
 	AddMs(g_benchmarkStats.loadGeomMs, loadGeomBegin);
 	if (options.nameByContent) {
 		const std::span<const std::byte> skinning = skinningData && *skinningData ? std::span<const std::byte>(**skinningData) : std::span<const std::byte>();
-		cacheIdentity = ContentIdentity(*rawData, vertexSize, vertexFlags, skinning, skinningVertexSize, indices, uvSets, builderSettings, doubleSidedVoxelSourceNormals);
+		cacheIdentity = ContentIdentity(*rawData, vertexSize, vertexFlags, skinning, skinningVertexSize, indices, uvSets, builderSettings, doubleSidedVoxelSourceNormals,
+			options.coverageMaterial.get());
 		if (!options.deferClusterLODBuild) prebuiltData = LookUpEntry(cacheIdentity, subsetName, cacheBuildLock);
 	}
 	const bool cacheHitBeforeBuild = prebuiltData.has_value();
@@ -2192,6 +2197,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 		(skinningData && *skinningData) ? skinningVertexSize : 0,
 		vertexFlags, builderSettings);
     ingest.SetAttributeSets(std::move(uvSets));
+	ingest.SetCoverageMaterial(options.coverageMaterial);
 
 	const size_t vertexCount = rawData->size() / static_cast<size_t>(vertexSize);
 	ingest.ReserveVertices(vertexCount);
@@ -2214,10 +2220,8 @@ MeshPreprocessResult ExtractSubMeshGroup(
 
 	const bool buildEntry = !prebuiltData.has_value() && !options.deferClusterLODBuild;
 	if (buildEntry) {
-		org::clod::VoxelCoverageMaterialSampler coverageSampler;
-		if (cutsOut) coverageSampler = options.alphaCoverage->MakeSampler();
 		prebuiltData = BuildEntry(cacheIdentity, subsetName, vertexCount, indices.size() / 3u,
-			[&] { return ingest.BuildClusterLODArtifacts(coverageSampler ? &coverageSampler : nullptr); });
+			[&] { return ingest.BuildClusterLODArtifacts(); });
 	}
 
 	TfToken subdivisionScheme = UsdGeomTokens->catmullClark;
@@ -2550,7 +2554,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 
 	constexpr const char* kAssetAssemblySubsetName = "CLodAssetAssembly";
 	constexpr const char* kAssetAssemblyPrimName = "__CLodAssetAssembly";
-	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=29#authored_up_axis_baked=1";
+	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=32#authored_up_axis_baked=1";
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	(void)identityMesh;

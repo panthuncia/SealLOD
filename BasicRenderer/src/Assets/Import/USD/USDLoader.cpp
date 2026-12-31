@@ -407,7 +407,7 @@ namespace USDLoader {
 					}
 					manifest.palette.push_back({ .material = material->ToCacheDescription(), .source = std::move(graph) });
 				}
-				if (!USDMaterialCache::SaveAssemblyMaterialManifest(options.sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage))) {
+				if (!USDMaterialCache::SaveAssemblyMaterialManifest(options.sourceIdentifier, manifest, org::clod::CLodCacheLoader::StageSourceFiles(stage, assembly.cutOutFiles))) {
 					spdlog::error(
 						"USD payload whole-asset assembly manifest save failed for '{}'.",
 						options.sourceIdentifier);

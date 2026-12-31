@@ -101,7 +101,8 @@ struct PrimitiveFormat {
 PrimitiveFormat DescribePrimitiveFormat(const nlohmann::json& gltf, const std::string& sourceIdentifier, size_t meshIndex, size_t primitiveIndex);
 // The same, reading the source file at sourcePath for what only it holds: with the stage 6 colour-weighted texture term enabled
 // (ClusterLODMaterialAppearanceWanted: the colour weight or the UV remap), the primitive's material appearance hash (base colour factor, texture parameters and image
-// content), which goes in identity.appearanceHash. Otherwise exactly the overload above.
+// content), which goes in identity.appearanceHash; and what an alpha masked material lets through of its voxels, which goes in
+// identity.primPath. Otherwise exactly the overload above.
 PrimitiveFormat DescribePrimitiveFormat(const nlohmann::json& gltf, const std::string& sourceIdentifier, size_t meshIndex, size_t primitiveIndex,
 	const std::filesystem::path& sourcePath);
 

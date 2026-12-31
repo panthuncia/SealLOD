@@ -29,6 +29,16 @@ foreach(_id order missing content damaged life lifemissing)
     list(APPEND _clodrt_cases Regression_clod_parts_by_name_${_id})
 endforeach()
 
+# The end of the disk reads. No device.
+add_executable(Regression_disk_read_lifetime "${_clodrt_tests}/disk_read_lifetime.cpp")
+target_link_libraries(Regression_disk_read_lifetime PRIVATE BasicRenderer ORGModuleServices::ORGModuleServices)
+target_compile_features(Regression_disk_read_lifetime PRIVATE cxx_std_23)
+target_compile_definitions(Regression_disk_read_lifetime PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+foreach(_id running waiting stopped refused)
+    add_test(NAME Regression_disk_read_lifetime_${_id} COMMAND Regression_disk_read_lifetime ${_id})
+    list(APPEND _clodrt_cases Regression_disk_read_lifetime_${_id})
+endforeach()
+
 # F3. Modelled on RenderingModuleGpuTests, same file. WARP by default; unset BR_GPU_TESTS_WARP to run on the hardware adapter.
 add_executable(Regression_clodrt_dispatch_args "${_clodrt_tests}/clodrt_dispatch_args_gpu_test.cpp")
 target_link_libraries(Regression_clodrt_dispatch_args PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)

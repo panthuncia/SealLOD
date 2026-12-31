@@ -18,7 +18,6 @@
 #include <BasicRenderer/Assets/Import/MeshPreprocessData.h>
 #include "BasicRenderer/Assets/MaterialDescription.h"
 
-namespace br::import { struct AlphaCoverage; }
 
 namespace USDGeometryExtractor {
 
@@ -80,7 +79,7 @@ struct ExtractOptions {
 	bool unassignedFacesOnly = false;
 	// Of an alpha tested material: which texels are drawn (Assets/Import/AlphaCoverage.h). Voxels are made from those alone, and the
 	// entry's name states them. Null: every texel is drawn.
-	std::shared_ptr<const br::import::AlphaCoverage> alphaCoverage;
+	std::shared_ptr<const org::clod::VoxelCoverageMaterial> coverageMaterial;
 };
 
 void ResetBenchmarkStats();

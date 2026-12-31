@@ -82,6 +82,10 @@ namespace USDLoader {
         std::uint8_t alphaCoverageReference = 0, std::uint8_t textureClampMode = 3);
     // keepNormalAlpha and alphaCoverageReference: TextureProcessingSettings' (Assets/Texture.h). textureClampMode:
     // MaterialDescription's.
+    // The image a texture's logical path resolves to, against the stage and then the texture search roots: a file, or bytes inside a
+    // package. Nothing for one that resolves to neither.
+    std::optional<br::textures::TextureSource> OpenUsdTextureSource(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage);
+
     std::shared_ptr<TextureAsset> LoadUsdTextureAsset(const std::string& logicalPath, const pxr::UsdStageRefPtr& stage,
         TextureSemantic semantic, bool preferSRGB, NormalMapConvention normalConvention, bool preservePackedChannels = false,
         bool keepNormalAlpha = false, std::uint8_t alphaCoverageReference = 0, std::uint8_t textureClampMode = 3);

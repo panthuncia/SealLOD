@@ -2108,6 +2108,10 @@ of what its build reads (`ContentIdentity` in `USDGeometryExtractor.cpp`). Two s
 | The extracted vertices, joints and weights, indices, UV sets (names, components, values), vertex layout. Units, up axis, tessellation, a mesh's bind transform and the choice of faces are in the extracted data | The scene's path, its layers and their times, the prim's path |
 | The builder's settings that the scene's asset rule gives (`BuilderSettingsCacheKey`), and double-sided normals for voxels | The material: the assembly draws all its parts with its own |
 | The build configuration, as for every entry: cache schema, page layout, the builder's revision, the defaults | |
+| What an alpha tested material cuts out, for a part that can have voxels: its drawn texels and where the mesh reads them (`AlphaCoverage`) | The pixels otherwise: an edited colour keeps the entry |
+
+Two placements of one mesh with different cut-outs therefore have a part each, triangles included. With the same one, or without any, they share as before. The
+assembly's own entry names the cut-outs of its palette (`#usd_slot_coverage=`), since its merged nodes read them again.
 
 So a new entry is built when any of the left column changes. The old one stays until somebody deletes it: no assembly names it any more, and nothing
 counts who does.
@@ -2297,17 +2301,19 @@ node's error grew from 0.96 to 2.53, so at 1600 m it drew 5,800 triangles instea
 
 **A large node's voxel source is thinned.** With voxels forced, as `config/asset_settings.json` does for the pine, a node's voxels are made from the finest triangles of
 everything below it: 119 million for the 390 placements, 614 million for the whole pine. The first version ran out of 40 GB after 10 minutes. (The import times
-above are for automatic voxels, whose source is about 18 million.) Now a node takes about a million triangles, some 100 for each cell of a usual node. The
-rest are left out at random, and each one that stays grows to keep the area, but not past half a voxel. The voxels of eight nodes are made side by side, and the ray tree of a node serves every
+above are for automatic voxels, whose source is about 18 million.) Now a node takes up to three million triangles (a million at first).
+Its surfaces are simplified. Of the rest, an even share of whole pieces stays, and each grows to keep the area, but not past half a voxel. The voxels of four nodes are made side by side (eight at first), and the ray tree of a node serves every
 width that is tried. No Skyrim region has that many triangles, so none is thinned.
-The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Foliage keeps its cover, closed surfaces lose up to a third (SARP's `docs/open-defects.md`).
+The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Surfaces and foliage keep their cover to within 5% in the nodes that were measured (SARP's `docs/open-defects.md`).
 
 | 390 placements, voxels forced | Time | Largest memory |
 |---|---|---|
 | Without merges, parts cached | 3 s | 6.0 GB |
 | All triangles | stopped at 595 s, 40 GB cap reached | over 40 GB |
 | Thinned to 4 million, one node after another | 344 s | 12.5 GB |
-| Thinned to 1 million, eight nodes at once (as delivered), parts cached | 84 s | 16.4 GB |
+| Thinned to 1 million, eight nodes at once (as first delivered), parts cached | 84 s | 16.4 GB |
+| Thinned to 1 million, parts made too (2026-12-31) | 187 s, of which merging 83 s | 16.5 GB |
+| Up to 3 million, surfaces simplified, four nodes at once, parts made too (2026-12-31) | about 195 s, of which merging 92 s | 16.1 GB |
 
 *What thinning does to a merged node* (16 branches, 4.9 million triangles, the merged voxel node drawn much too near and at its own distance, against fine triangles):
 covered pixels 1.28 times the fine picture's with thinning, 1.42 and 1.40 without; coverage in blocks of 16 pixels off by 0.195 and 0.203 near, 0.039 and 0.052 far. The
@@ -2378,7 +2384,7 @@ tree bent to the ground. Same pose, no torn or frozen pieces. Without occlusion 
 
 ### Stage 9B results
 
-Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), USD material manifest 31.
+Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), 30 since merged voxels follow the materials' cut-outs, 32 since thinned voxel sources keep their cover, USD material manifest 31.
 
 **The format.** `CLodJointName` is slot (10 bits) and joint (22 bits). A cluster record has the slot of its bones in the upper bits of its bone list offset, a
 placement has `skinBase`. No record grew. The decoder refuses a cluster that lists a bone of another slot, and the encoder never writes one.

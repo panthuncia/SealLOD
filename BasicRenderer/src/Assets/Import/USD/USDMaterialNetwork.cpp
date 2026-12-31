@@ -661,36 +661,238 @@ namespace USDLoader {
 			});
 		}
 
-		// The image node whose alpha is the opacity a UsdPreviewSurface (node 0) tests against its threshold, times `factor` (the
-		// texture's alpha scale).
-		struct CutOutImage {
-			size_t node = 0;
-			float threshold = 0.0f;
-			float factor = 1.0f;
+		// What keeps ReadMaterialNetworkCutOut from following a network.
+		struct NotRead : std::runtime_error {
+			using std::runtime_error::runtime_error;
 		};
-		std::optional<CutOutImage> FindCutOutImage(const org::materials::graph::ProceduralGraph& network) {
-			if (network.nodes.empty() || network.nodes[0].nodedef != kPreviewSurfaceDef) return std::nullopt;
-			const ProceduralInput* threshold = FindInput(network.nodes[0], "opacityThreshold");
-			const ProceduralInput* opacity = FindInput(network.nodes[0], "opacity");
-			const auto linked = [&](const ProceduralInput* in) { return in && in->node >= 0 && static_cast<size_t>(in->node) < network.nodes.size(); };
-			if (!threshold || !threshold->hasValue || threshold->value.empty() || !linked(opacity)) return std::nullopt;
-			const ProceduralNode& extract = network.nodes[static_cast<size_t>(opacity->node)];
-			const ProceduralInput* image = ExtractedChannel(extract) == 3 ? FindInput(extract, "in") : nullptr;
-			CutOutImage result{ .threshold = static_cast<float>(threshold->value[0]) };
-			// The texture's scale and bias are nodes over the image. A bias on alpha is not followed.
-			for (size_t steps = 0; steps < network.nodes.size() && linked(image); ++steps) {
-				result.node = static_cast<size_t>(image->node);
-				const ProceduralNode& node = network.nodes[result.node];
-				const bool scale = node.nodedef == "ND_multiply_color4";
-				if (!scale && node.nodedef != "ND_add_color4") return node.nodedef == "ND_image_color4" ? std::optional(result) : std::nullopt;
-				const ProceduralInput* value = FindInput(node, "in2");
-				if (!value || !value->hasValue || value->value.size() != 4u || (!scale && value->value[3] != 0.0)) return std::nullopt;
-				if (scale) result.factor *= static_cast<float>(value->value[3]);
-				image = FindInput(node, "in1");
+		std::string NodeLabel(const ProceduralNode& node) { return "'" + node.name + "' (" + node.nodedef + ")"; }
+
+		bool IsLinked(const org::materials::graph::ProceduralGraph& network, const ProceduralInput* in) {
+			return in && in->node >= 0 && static_cast<size_t>(in->node) < network.nodes.size();
+		}
+
+		const ProceduralNode& LinkedNode(const org::materials::graph::ProceduralGraph& network, const ProceduralInput& in) {
+			if (!in.output.empty() && in.output != "out") throw NotRead("an output of " + NodeLabel(network.nodes[in.node]));
+			return network.nodes[static_cast<size_t>(in.node)];
+		}
+
+		// The number of nodedef "ND_<operation>_<type>[FA]"; false for any other operation.
+		bool Is(const ProceduralNode& node, std::string_view operation) {
+			return node.nodedef.size() > operation.size() + 4u && node.nodedef.starts_with("ND_") &&
+				std::string_view(node.nodedef).substr(3u, operation.size()) == operation && node.nodedef[operation.size() + 3u] == '_';
+		}
+
+		// An input's value, stated or made of stated ones; nullopt when it depends on the surface.
+		std::optional<std::vector<double>> ConstantValue(const org::materials::graph::ProceduralGraph& network, const ProceduralInput* in, size_t depth = 0) {
+			if (!in || depth > network.nodes.size()) return std::nullopt;
+			if (in->node < 0) return in->hasValue && !in->value.empty() ? std::optional(in->value) : std::nullopt;
+			if (!IsLinked(network, in)) return std::nullopt;
+			const ProceduralNode& node = LinkedNode(network, *in);
+			if (Is(node, "constant") || Is(node, "dot")) return ConstantValue(network, FindInput(node, Is(node, "dot") ? "in" : "value"), depth + 1u);
+			const bool multiply = Is(node, "multiply"), add = Is(node, "add"), subtract = Is(node, "subtract");
+			if (!multiply && !add && !subtract) return std::nullopt;
+			const auto left = ConstantValue(network, FindInput(node, "in1"), depth + 1u), right = ConstantValue(network, FindInput(node, "in2"), depth + 1u);
+			if (!left || !right) return std::nullopt;
+			std::vector<double> value(std::max(left->size(), right->size()));
+			for (size_t i = 0; i < value.size(); ++i) {
+				const double l = (*left)[std::min(i, left->size() - 1u)], r = (*right)[std::min(i, right->size() - 1u)];
+				value[i] = multiply ? l * r : add ? l + r : l - r;
 			}
-			return std::nullopt;
+			return value;
+		}
+
+		// A node of two inputs of which one is constant: that one's value, whether it is the first, and the other.
+		struct WithConstant {
+			std::vector<double> value;
+			bool first = false;
+			const ProceduralInput* other = nullptr;
+			double At(int component) const { return value[std::min(static_cast<size_t>(std::max(component, 0)), value.size() - 1u)]; }
+		};
+		WithConstant ReadWithConstant(const org::materials::graph::ProceduralGraph& network, const ProceduralNode& node) {
+			const ProceduralInput* left = FindInput(node, "in1");
+			const ProceduralInput* right = FindInput(node, "in2");
+			if (auto value = ConstantValue(network, right)) return { std::move(*value), false, left };
+			if (auto value = ConstantValue(network, left)) return { std::move(*value), true, right };
+			throw NotRead("the inputs of " + NodeLabel(node));
+		}
+
+		// Where an image node reads its texture, from the coordinates the mesh stores.
+		void ReadImageCoordinates(const org::materials::graph::ProceduralGraph& network, const ProceduralNode& image, br::import::AlphaCoverage& lookup) {
+			// The texture's (s, t) = m x + b, x the coordinates at the node reached.
+			double m[2][2] = { { 1.0, 0.0 }, { 0.0, 1.0 } }, b[2] = { 0.0, 0.0 };
+			const auto offset = [&](const std::vector<double>& by, double sign) {
+				if (by.size() < 2u) throw NotRead("an offset of its coordinates");
+				for (int i = 0; i < 2; ++i) b[i] += sign * (m[i][0] * by[0] + m[i][1] * by[1]);
+			};
+			const auto transform = [&](double xx, double xy, double yx, double yy) {
+				for (auto& row : m) {
+					const double x = row[0], y = row[1];
+					row[0] = x * xx + y * yx;
+					row[1] = x * xy + y * yy;
+				}
+			};
+			const ProceduralInput* in = FindInput(image, "texcoord");
+			for (size_t steps = 0; IsLinked(network, in); ++steps) {
+				const ProceduralNode& node = LinkedNode(network, *in);
+				if (node.nodedef == "ND_texcoord_vector2") {
+					const ProceduralInput* index = FindInput(node, "index");
+					const auto set = index ? ConstantValue(network, index) : std::vector<double>{ 0.0 };
+					if (!set) throw NotRead("the set of " + NodeLabel(node));
+					lookup.uvSet = static_cast<std::uint32_t>(std::max((*set)[0], 0.0));
+					in = nullptr;
+				}
+				else if (steps > network.nodes.size()) {
+					throw NotRead("its coordinates");
+				}
+				else if (Is(node, "add") || Is(node, "subtract") || Is(node, "multiply")) {
+					const WithConstant of = ReadWithConstant(network, node);
+					if (Is(node, "multiply")) transform(of.At(0), 0.0, 0.0, of.At(1));
+					else if (Is(node, "subtract") && of.first) { offset({ of.At(0), of.At(1) }, 1.0); transform(-1.0, 0.0, 0.0, -1.0); }
+					else offset({ of.At(0), of.At(1) }, Is(node, "add") ? 1.0 : -1.0);
+					in = of.other;
+				}
+				else if (Is(node, "rotate2d")) {
+					// MaterialX's mx_rotate_vector2, in degrees.
+					const ProceduralInput* amount = FindInput(node, "amount");
+					const auto degrees = amount ? ConstantValue(network, amount) : std::vector<double>{ 0.0 };
+					if (!degrees) throw NotRead("the angle of " + NodeLabel(node));
+					const double radians = (*degrees)[0] * 3.14159265358979323846 / 180.0;
+					transform(std::cos(radians), std::sin(radians), -std::sin(radians), std::cos(radians));
+					in = FindInput(node, "in");
+				}
+				else {
+					throw NotRead("its coordinates from " + NodeLabel(node));
+				}
+			}
+			if (in && in->hasValue) throw NotRead("its coordinates, which are constant");
+			// A mesh stores (s, 1 - t), and a texture's first row is t = 1.
+			lookup.uvScale = { static_cast<float>(m[0][0]), static_cast<float>(m[1][1]) };
+			lookup.uvSkew = { static_cast<float>(0.0 - m[0][1]), static_cast<float>(0.0 - m[1][0]) };
+			lookup.uvOffset = { static_cast<float>(m[0][1] + b[0]), static_cast<float>(1.0 - m[1][1] - b[1]) };
+
+			for (const auto& [name, axis] : { std::pair{ "uaddressmode", std::uint8_t{ 2 } }, std::pair{ "vaddressmode", std::uint8_t{ 1 } } }) {
+				const ProceduralInput* mode = FindInput(image, name);
+				if (!mode || mode->text.empty() || mode->text == "periodic") continue;
+				if (mode->text == "mirror") {
+					lookup.mirror |= axis;
+				}
+				else {
+					lookup.textureClampMode &= static_cast<std::uint8_t>(~axis);
+					if (mode->text == "constant") lookup.border |= axis;
+				}
+			}
 		}
 	} // namespace
+
+	std::optional<MaterialNetworkCutOut> ReadMaterialNetworkCutOut(const org::materials::graph::ProceduralGraph& network) {
+		if (network.nodes.empty()) return std::nullopt;
+		const ProceduralNode& surface = network.nodes[0];
+		const ProceduralInput* opacity = nullptr;
+		const ProceduralInput* threshold = nullptr;
+		double cutoff = 0.0;
+		if (surface.nodedef == kPreviewSurfaceDef) {
+			threshold = FindInput(surface, "opacityThreshold");
+			opacity = FindInput(surface, "opacity");
+			if (!threshold) return std::nullopt;
+		}
+		else if (surface.nodedef == "ND_gltf_pbr_surfaceshader") {
+			const ProceduralInput* mode = FindInput(surface, "alpha_mode");
+			if (!mode || !mode->hasValue || mode->value.empty() || mode->value[0] != 1.0) return std::nullopt; // mask
+			threshold = FindInput(surface, "alpha_cutoff");
+			opacity = FindInput(surface, "alpha");
+			cutoff = 0.5;
+		}
+		if (!IsLinked(network, opacity)) return std::nullopt; // the surface is drawn whole or not at all
+
+		MaterialNetworkCutOut result;
+		try {
+			if (threshold) {
+				const auto stated = ConstantValue(network, threshold);
+				if (!stated) throw NotRead("its opacity threshold");
+				cutoff = (*stated)[0];
+			}
+			if (!(cutoff > 0.0)) return std::nullopt; // not a test
+			// The opacity = scale x + bias, x the component of the node reached.
+			double scale = 1.0, bias = 0.0;
+			int component = -1; // of a scalar
+			const ProceduralInput* in = opacity;
+			for (size_t steps = 0; result.file.empty(); ++steps) {
+				if (!IsLinked(network, in) || steps > network.nodes.size()) throw NotRead("its opacity, which no image gives");
+				const ProceduralNode& node = LinkedNode(network, *in);
+				if (Is(node, "image")) {
+					const std::string_view type = std::string_view(node.nodedef).substr(9u);
+					if (type != "float" && component < 0) throw NotRead("the channels of " + NodeLabel(node));
+					const ProceduralInput* file = FindInput(node, "file");
+					if (!file || file->text.empty()) throw NotRead("the file of " + NodeLabel(node));
+					result.node = static_cast<size_t>(in->node);
+					result.file = file->text;
+					result.channel = static_cast<std::uint8_t>(std::max(component, 0));
+					double tested = scale != 0.0 ? (cutoff - bias) / scale : 0.0;
+					// Outside a texture with constant addressing the program reads the node's default.
+					const ProceduralInput* outside = FindInput(node, "default");
+					const double borderValue = outside && outside->hasValue && !outside->value.empty()
+						? outside->value[std::min(static_cast<size_t>(result.channel), outside->value.size() - 1u)] : 0.0;
+					result.lookup.borderDrawn = scale * borderValue + bias >= cutoff;
+					if (result.channel < 3u && !file->colorspace.empty()) {
+						const auto space = org::materials::graph::ParseColorSpace(file->colorspace);
+						const bool srgb = space == org::materials::graph::ColorSpace::SrgbRec709;
+						if (!srgb && space != org::materials::graph::ColorSpace::Data && space != org::materials::graph::kWorkingColorSpace) {
+							throw NotRead("the colour space of " + NodeLabel(node));
+						}
+						if (srgb && tested > 0.0) tested = tested <= 0.0031308 ? tested * 12.92 : 1.055 * std::pow(tested, 1.0 / 2.4) - 0.055;
+					}
+					result.drawnBelow = scale < 0.0;
+					// The first value that passes, or the last one.
+					result.reference = AlphaCoverageReference(true, static_cast<float>(result.drawnBelow ? tested - 0.5 / 255.0 : tested));
+					ReadImageCoordinates(network, node, result.lookup);
+				}
+				else if (Is(node, "extract")) {
+					const auto index = ConstantValue(network, FindInput(node, "index"));
+					if (component >= 0 || !index) throw NotRead("the channel of " + NodeLabel(node));
+					component = static_cast<int>((*index)[0]);
+					in = FindInput(node, "in");
+				}
+				else if (Is(node, "combine2") || Is(node, "combine3") || Is(node, "combine4")) {
+					const ProceduralInput* part = component < 0 ? nullptr : FindInput(node, "in" + std::to_string(component + 1));
+					if (!part) throw NotRead("the channels of " + NodeLabel(node));
+					component = -1;
+					in = part;
+				}
+				else if (Is(node, "dot")) {
+					in = FindInput(node, "in");
+				}
+				else if (Is(node, "invert")) {
+					const ProceduralInput* amount = FindInput(node, "amount");
+					const auto from = amount ? ConstantValue(network, amount) : std::vector<double>{ 1.0 };
+					if (!from) throw NotRead("the amount of " + NodeLabel(node));
+					bias += scale * WithConstant{ *from }.At(component);
+					scale = -scale;
+					in = FindInput(node, "in");
+				}
+				else if (Is(node, "multiply") || Is(node, "add") || Is(node, "subtract")) {
+					const WithConstant of = ReadWithConstant(network, node);
+					const double value = of.At(component);
+					if (Is(node, "multiply")) {
+						scale *= value;
+					}
+					else if (Is(node, "subtract") && of.first) {
+						bias += scale * value;
+						scale = -scale;
+					}
+					else {
+						bias += (Is(node, "add") ? scale : -scale) * value;
+					}
+					in = of.other;
+				}
+				else {
+					throw NotRead("its opacity from " + NodeLabel(node));
+				}
+			}
+		} catch (const NotRead& e) {
+			result.unread = e.what();
+		}
+		return result;
+	}
 
 	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network) {
 		std::vector<MaterialNetworkImage> images;
@@ -701,7 +903,7 @@ namespace USDLoader {
 			const auto same = [&](const MaterialNetworkImage& i) { return i.file == in.text && i.srgb == srgb; };
 			if (std::none_of(images.begin(), images.end(), same)) images.push_back({ .file = in.text, .srgb = srgb, .redOnly = true });
 		});
-		const std::optional<CutOutImage> cutOut = FindCutOutImage(network);
+		const std::optional<MaterialNetworkCutOut> cutOut = ReadMaterialNetworkCutOut(network);
 		for (size_t i = 0; i < network.nodes.size(); ++i) {
 			const ProceduralInput* file = FindInput(network.nodes[i], "file");
 			if (!file || file->text.empty()) continue;
@@ -709,7 +911,7 @@ namespace USDLoader {
 			for (MaterialNetworkImage& image : images) {
 				if (image.file != file->text) continue;
 				image.redOnly = image.redOnly && redOnly;
-				if (cutOut && cutOut->node == i) image.alphaCoverageReference = AlphaCoverageReference(true, cutOut->threshold, cutOut->factor);
+				if (cutOut && !cutOut->file.empty() && cutOut->node == i && cutOut->channel == 3u && !cutOut->drawnBelow) image.alphaCoverageReference = cutOut->reference;
 			}
 		}
 		return images;

@@ -33,6 +33,7 @@
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/shader.h>
 
+#include "Assets/Import/AlphaCoverage.h"
 #include "Assets/Import/ImageHeader.h"
 
 #include <BasicRenderer/Assets/Material.h>
@@ -65,11 +66,26 @@ namespace USDLoader {
 		std::string file;
 		bool srgb = false;
 		bool redOnly = false; // every read takes the red channel alone
-		// The alpha a cut-out is tested against (AlphaCoverageReference, Assets/Texture.h), when a UsdPreviewSurface's opacity is this
-		// image's alpha under an opacityThreshold; 0 otherwise.
+		// The alpha a cut-out is tested against (AlphaCoverageReference, Assets/Texture.h), when ReadMaterialNetworkCutOut says that the
+		// surface tests this image's alpha; 0 otherwise.
 		std::uint8_t alphaCoverageReference = 0;
 	};
 	std::vector<MaterialNetworkImage> MaterialNetworkImages(const org::materials::graph::ProceduralGraph& network);
+
+	// What an alpha tested network tests: a UsdPreviewSurface's opacity under its opacityThreshold, or a glTF PBR surface's alpha when its
+	// mode is mask. Nothing for a surface that is not tested, or whose opacity is the same everywhere. The opacity is followed through
+	// channels, products, sums and inversions with constants to one image, and that image's coordinates through offsets, scales and
+	// rotations to one of the mesh's sets (BindNetworkUvSets).
+	struct MaterialNetworkCutOut {
+		std::string unread; // what of the network could not be followed; then `file` may still say which image is tested
+		std::size_t node = 0; // the image's
+		std::string file;
+		std::uint8_t reference = 0; // br::import::CutOutTexture's, as the rest. 0: every texel passes, or none
+		std::uint8_t channel = 3;
+		bool drawnBelow = false;
+		br::import::AlphaCoverage lookup;
+	};
+	std::optional<MaterialNetworkCutOut> ReadMaterialNetworkCutOut(const org::materials::graph::ProceduralGraph& network);
 
 	// The geometric property names a network reads (geompropvalue's geomprop): the mesh's sets of those names are its streams.
 	std::vector<std::string> MaterialNetworkStreams(const org::materials::graph::ProceduralGraph& network);
