@@ -115,6 +115,31 @@ when nothing they share with it has changed. To compare old with new, use two ch
 
 A mask of the pixels that pass the depth test, then a loop over its bits. Two readings each, ms: aerial 3.56, 3.48 without and 3.57, 3.56 with; ground 3.37, 3.23 and 3.18, 3.27. No gain.
 
+## Occlusion tests of voxel leaves, again (measured, not committed)
+
+The tests dropped above were judged on `pine_4`. A forest of 72 x 72 whole pines is another case: 1.4 to 3.0 million clusters of about 20 cubes. Clusters whose every pixel is behind what is drawn already:
+
+| | aerial | mid | high | ground |
+|---|---:|---:|---:|---:|
+| Whole pines, share of the clusters | 56% | 26% | 36% | 73% |
+| their share of the projected pixels | 32% | 14% | 13% | 46% |
+| `pine_4`, share of the clusters | 2% | 0% | 0% | 38% |
+
+The new test takes the leaf's posed sphere and reads every texel of its rectangle, at most 6 x 6, at a finer level than the four corners read before. What seems hidden in the last frame's depth is tested again in phase 2. Whole pines, ms, two
+readings each, switched by one condition in the shader:
+
+| | aerial | high | ground | ground, moving |
+|---|---:|---:|---:|---:|
+| Voxel raster, off | 22.7, 22.6 | 12.3, 12.5 | 21.3, 21.6 | 21.3, 21.6 |
+| on | 22.3, 22.3 | 12.5, 12.4 | 13.1, 13.3 | 13.3, 13.3 (both phases) |
+| All passes, off | 32.8, 32.6 | 17.9, 18.0 | 34.5, 35.0 | 35.6, 35.2 |
+| on | 32.8, 32.8 | 18.3, 18.1 | 28.7, 29.1 | 29.5, 29.6 |
+
+From the air it finds almost nothing (1% of the clusters): the spheres are too wide on the screen for the gaps between needles. At 58% of their size, about what a perfect box would give, it would be 11%. Last frame's matrices are loaded at the test;
+taken from the camera loaded at the top, they cost 0.5 to 1.1 ms more in every view.
+
+The step passes all tests. It is not committed, because the GPU hung during its last check, with the test switched off (`docs/open-defects.md` of SARP). Patch for ClusterLOD 24ca886: `D:/SARPData/clodparts/scratch_vx/voxel_leaf_occlusion.patch`.
+
 ## Where the rest goes
 
 Without its pixels the new raster takes 0.74 of 3.3 ms (aerial) and 0.81 of 3.0 (ground). Not posing cubes by their bones saves 0.05. So

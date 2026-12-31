@@ -545,7 +545,7 @@ left open.
 | Motion | **Done (2026-12-31).** Wind moves imported foliage in every application, posed meshes are shaded where they are, animated assets are path traced (at rest), and culling of posed merged trees is a quarter to a third cheaper at rest. [Results](#motion-results) |
 | 9B | **Done (2026-12-31).** Checked on the GPU with made assets; an object with one skeleton pays about 2% more in culling. An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
 | Voxel sources | **Done (2026-12-31).** Voxels of cut-out USD, glTF and merged geometry follow the cut-outs too, and thinned voxel sources keep their cover. Checked on the GPU and in Skyrim. [Results](#cut-out-voxels-and-even-thinning-results) |
-| 9V | **Cost of voxels: planned.** |
+| 9V | **Cost of voxels: raster 4 to 5 times faster, lists of culling grow; shading and the last checks open.** |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -2492,6 +2492,11 @@ and 3.7, 3.9 and 4.4 s after. In the flight, one launch each, all passes togethe
 The cold preprocess for schema 90 took 11.7 minutes. The pack is 12 GiB now, because 34 GiB of older builds were left out of it.
 
 ### Stage 9V: the cost of drawing voxels
+
+**Where it stands (2026-12-31).** 72 x 72 of `pine_4`: the voxel raster takes 1.7 to 3.6 ms (8.5 to 15 before), voxel shadows at rest 0.01 ms, in wind 0.6 to 3.2. Whole pines cost 12 to 23 ms still: 1.4 to 3.0 million clusters
+of about 20 cubes, most behind others. Culling's lists grow on demand, so near trunks no longer vanish, and leaves of other levels are not listed, which halves its first pass on whole pines. Open: occlusion tests of voxel leaves
+(measured, not committed), a GPU hang seen once, shading of voxel pixels, a run in Skyrim. Details: `voxel-raster-optimization-experiments.md`, `culling-optimization-experiments.md`.
+
 
 The owner asked for this on 2026-12-31. Raster and shading get very expensive when many voxels are visible, most of all when a forest of the pines is seen from the air. Those measurements are from
 before merged trees, which made distant voxel trees much simpler, so the first step is to measure again.
