@@ -1155,6 +1155,7 @@ static void LoadGeom(
 		}
 	}
 
+    // Those that a material reads, and "st". Any other set would cost its bytes at every vertex of the part, and of whatever it merges into.
     std::vector<std::string> uvSetNames;
     for (const std::string& requiredUvSetName : requiredUvSetNames) {
         if (!requiredUvSetName.empty()) {
@@ -1163,33 +1164,6 @@ static void LoadGeom(
     }
     if (std::find(uvSetNames.begin(), uvSetNames.end(), "st") == uvSetNames.end()) {
         uvSetNames.push_back("st");
-    }
-    {
-        std::set<std::string> remainingNames;
-        for (const UsdGeomPrimvar& primvar : primvarsAPI.GetPrimvars()) {
-            if (!primvar) {
-                continue;
-            }
-
-            const auto typeName = primvar.GetTypeName();
-            if (typeName != SdfValueTypeNames->TexCoord2fArray &&
-                typeName != SdfValueTypeNames->Float2Array) {
-                continue;
-            }
-
-            const std::string primvarName = primvar.GetPrimvarName().GetString();
-            if (primvarName == "st") {
-                continue;
-            }
-
-            remainingNames.insert(primvarName);
-        }
-
-        for (const std::string& remainingName : remainingNames) {
-            if (std::find(uvSetNames.begin(), uvSetNames.end(), remainingName) == uvSetNames.end()) {
-                uvSetNames.push_back(remainingName);
-            }
-        }
     }
 
     struct UvSetBuildData {
@@ -2575,7 +2549,7 @@ std::optional<org::clod::CLodCacheLoader::MeshCacheIdentity> BuildWholeAssetAsse
 
 	constexpr const char* kAssetAssemblySubsetName = "CLodAssetAssembly";
 	constexpr const char* kAssetAssemblyPrimName = "__CLodAssetAssembly";
-	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=26#authored_up_axis_baked=1";
+	constexpr const char* kAssetAssemblyAbiSuffix = "#usd_clod_asset_assembly=27#authored_up_axis_baked=1";
 
 	org::clod::CLodCacheLoader::MeshCacheIdentity identity{};
 	(void)identityMesh;
@@ -2690,7 +2664,7 @@ StageExtractionResult ExtractAllFromStage(
 	spdlog::info("  Stage has {} total prims.", totalPrims);
 	result.meshesProcessed = meshWorkItems.size();
 
-	// "st", then the streams a material network reads (W93's USD half: its float primvars as named streams).
+	// "st", then the streams a material network reads (W93's USD half: its float primvars as named streams), then the sets its textures name.
 	const auto requiredUvSetNamesFor = [](const UsdShadeMaterial& material) {
 		std::vector<std::string> names = { "st" };
 		if (const std::optional<MaterialGraphSource> source = USDMaterialCache::ExtractMaterialGraphSource(material)) {
@@ -2703,6 +2677,9 @@ StageExtractionResult ExtractAllFromStage(
 				if (std::find(names.begin(), names.end(), stream) == names.end()) names.push_back(stream);
 			}
 		}
+		USDLoader::ForEachMaterialTextureBinding(USDMaterialCache::ExtractMaterialDescription(material), [&](const TextureAndConstant& binding) {
+			if (!binding.uvSetName.empty() && std::find(names.begin(), names.end(), binding.uvSetName) == names.end()) names.push_back(binding.uvSetName);
+		});
 		return names;
 	};
 	std::mutex resultMutex;

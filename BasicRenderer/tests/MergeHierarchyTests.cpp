@@ -874,7 +874,7 @@ void TestEmbedding()
 }
 
 // A closed, bumpy unit ball of several levels.
-org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork, bool skinned = false)
+org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bump, org::clod::ClusterLODVoxelForkMode fork, bool skinned = false, uint32_t uvSets = 1u)
 {
 	namespace VertexLayout = org::clod::VertexLayout;
 	const uint32_t flags = (skinned ? org::clod::kVertexSkinned : 0u) | org::clod::kVertexNormals | org::clod::kVertexTexcoords | org::clod::kVertexColors;
@@ -907,8 +907,14 @@ org::clod::ClusterLODPrebuildArtifacts BuildBall(uint32_t subdivisions, float bu
 		std::memcpy(at + 24u, joints.data(), sizeof(joints));
 		std::memcpy(at + 56u, weights.data(), sizeof(weights));
 	}
+	// Set s is the first one plus s.
+	std::vector<org::clod::AttributeSetData> sets(uvSets > 1u ? uvSets : 0u);
+	for (uint32_t s = 0; s < sets.size(); ++s) {
+		sets[s].name = "set" + std::to_string(s);
+		for (const DirectX::XMFLOAT2& uv : ball.uvs) sets[s].values.push_back({ uv.x + static_cast<float>(s), uv.y + static_cast<float>(s) });
+	}
 	org::clod::ClusterLODPrebuildArtifacts built =
-		org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, skinned ? &skinning : nullptr, skinned ? kSkinStride : 0u, ball.indices, {}, flags, settings);
+		org::clod::BuildClusterLODArtifactsFromGeometry(vertices, stride, skinned ? &skinning : nullptr, skinned ? kSkinStride : 0u, ball.indices, sets, flags, settings);
 	built.prebuiltData.vertexFlags = flags; // as a mesh's ingest does
 	return built;
 }
@@ -1063,73 +1069,136 @@ void TestJoinedMesh(const char* name, bool skinned)
 	CHECK(refused(std::array<const ClusterLODPrebuildArtifacts*, 2>{ &little, &many }, "more groups"));
 }
 
-// Placements with bones that merge: far nodes stand for them, name joints of the mesh's skeleton, and give up those whose motion is small there.
-void TestMergedBones()
+// Placements with bones that merge: far nodes stand for them and name the joints of the mesh's skeleton, and a voxel cube has one joint.
+void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 {
 	using namespace org::clod;
-	std::fprintf(stdout, "case merged bones\n");
-	const std::array parts{ SavedPart("/merged bones 0", BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, true)) };
+	std::fprintf(stdout, "case merged bones, %s\n", name);
+	const ClusterLODPrebuildArtifacts ball = BuildBall(64, 0.3f, fork, true);
+	const bool forked = ball.prebuiltData.voxelPageCount != 0u;
+	CHECK(forked == (fork == ClusterLODVoxelForkMode::Forced));
+	const std::array parts{ SavedPart(std::format("/merged bones {}", name), ball) };
 	// A root, and two joints for each ball: its two halves, both under the root.
 	constexpr uint32_t kBalls = 64u;
 	std::vector<ClusterLODMergeJoint> joints(1u + 2u * kBalls);
 	std::vector<ClusterLODAssemblyInstanceSpec> instances(kBalls);
 	for (uint32_t i = 0; i < kBalls; ++i) {
-		instances[i].transform.row0.w = 2.5f * static_cast<float>(i % 8u);
-		instances[i].transform.row2.w = 2.5f * static_cast<float>(i / 8u);
+		instances[i].transform.row0.w = 1.5f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 1.5f * static_cast<float>(i / 8u);
 		instances[i].boneRemapIndices = { 1u + 2u * i, 2u + 2u * i };
 		for (const uint32_t j : instances[i].boneRemapIndices) {
 			joints[j].parent = 0u;
 			joints[j].pivot = { instances[i].transform.row0.w, 0.0f, instances[i].transform.row2.w };
 		}
 	}
-	const auto build = [&](float angle, ClusterLODMergeStats& stats, std::vector<ClusterLODMergeNodeView>& nodes) {
-		for (ClusterLODMergeJoint& joint : std::span(joints).subspan(1u)) joint.maxAngle = angle;
-		ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
-		settings.joints = joints;
-		settings.jointErrorShare = 0.5f;
-		settings.onNode = [&](const ClusterLODMergeNodeView& node) { nodes.push_back(node); };
-		return BuildClusterLODAssembly(parts, instances, settings, &stats);
-	};
-	const auto jointsOf = [](const ClusterLODMergeNodeView& node) {
-		std::set<uint32_t> of;
-		for (const ClusterLODMergeInfluences& influences : node.node.influences) {
+	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.joints = joints;
+	ClusterLODMergeStats stats{}, open{};
+	uint32_t nodesSeen = 0, cubesOfManyJoints = 0, wrongJoints = 0, wrongSums = 0, wrongCubeCounts = 0;
+	settings.onNode = [&](const ClusterLODMergeNodeView& node) {
+		++nodesSeen;
+		for (const ClusterLODMergeInfluences& of : node.node.influences) {
 			float sum = 0.0f;
 			for (uint32_t k = 0; k < 8u; ++k) {
-				if (influences.weights[k] <= 0.0f) continue;
-				of.insert(influences.joints[k]);
-				sum += influences.weights[k];
+				if (of.weights[k] <= 0.0f) continue;
+				wrongJoints += of.joints[k] == 0u || of.joints[k] >= joints.size() ? 1u : 0u; // nothing gives up a joint for its parent
+				sum += of.weights[k];
 			}
-			CHECK(std::fabs(sum - 1.0f) < 1e-3f);
+			wrongSums += std::fabs(sum - 1.0f) < 1e-3f ? 0u : 1u;
 		}
-		return of;
+		for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
+			std::map<std::array<uint32_t, 3>, std::set<uint32_t>> jointsOfCube;
+			for (const VoxelCell& cell : voxels.payload->activeCells) jointsOfCube[{ cell.x / 4u, cell.y / 4u, cell.z / 4u }].insert(cell.dominantBoneIndex);
+			size_t cubes = 0;
+			for (const auto& [cube, of] : jointsOfCube) {
+				cubes += of.size();
+				cubesOfManyJoints += of.size() > 1u ? 1u : 0u;
+			}
+			wrongCubeCounts += cubes == voxels.cubes ? 0u : 1u;
+		}
 	};
-	ClusterLODMergeStats still{}, moving{}, bending{}, unbounded{}, open{};
-	std::vector<ClusterLODMergeNodeView> stillNodes, movingNodes, bendingNodes, unboundedNodes;
-	const ClusterLODPrebuildArtifacts atRest = build(0.0f, still, stillNodes);
-	const ClusterLODPrebuildArtifacts moved = build(0.05f, moving, movingNodes);
-	(void)build(1.0f, bending, bendingNodes);
-	(void)build(std::numeric_limits<float>::infinity(), unbounded, unboundedNodes);
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
 	(void)BuildClusterLODAssembly(parts, instances, ClusterLODAssemblySettings(), &open);
 	CHECK(open.nodes == 0u && open.topPortals == kBalls); // without joints, as ever
-	CHECK(still.nodes != 0u && still.topPortals == 0u && still.skinnedNodes == still.nodes);
-	for (const ClusterLODMergeNodeView& node : stillNodes) CHECK(jointsOf(node) == std::set<uint32_t>{ 0u }); // joints that never move are the root
-	CHECK(moving.collapsedJoints != 0u && moving.topPortals == 0u);
-	CHECK(unbounded.nodes != 0u && unbounded.collapsedJoints == 0u);
-	// A ball's surface is about 1.1 from its joints: they move it by 0.055 against the root, less than any node's error, or by 1.05, more than all.
-	for (const ClusterLODMergeNodeView& node : movingNodes) CHECK(jointsOf(node) == std::set<uint32_t>{ 0u });
-	for (const ClusterLODMergeNodeView& node : bendingNodes) CHECK(!jointsOf(node).contains(0u) && jointsOf(node).size() > 1u);
-	CHECK(bending.collapsedJoints == 0u);
-	for (const ClusterLODMergeNodeView& node : unboundedNodes) CHECK(!jointsOf(node).contains(0u));
-	for (const ClusterLODPrebuildArtifacts* built : { &atRest, &moved }) {
-		CheckPagesRefineInside(*built);
-		const ClusterLODMergeCut top = ExtractClusterLODMergeCut(*built, CLOD_BRANCH_ALL, std::numeric_limits<float>::infinity());
-		CHECK(top.valid && !top.geometry.indices.empty() && top.geometry.influences.size() == top.geometry.positions.size());
-		for (const ClusterLODMergeInfluences& of : top.geometry.influences) {
-			for (uint32_t k = 0; k < 8u; ++k) CHECK(of.weights[k] <= 0.0f || of.joints[k] < joints.size());
+	CHECK(stats.nodes != 0u && stats.topPortals == 0u && nodesSeen == stats.skinnedNodes);
+	CHECK(forked == (stats.voxelNodes != 0u) && forked == (cubesOfManyJoints != 0u));
+	CHECK(wrongJoints == 0u && wrongSums == 0u && wrongCubeCounts == 0u);
+	CheckPagesRefineInside(built);
+	const ClusterLODMergeCut top = ExtractClusterLODMergeCut(built, CLOD_BRANCH_TRIANGLE, std::numeric_limits<float>::infinity());
+	CHECK(top.valid && !top.geometry.indices.empty() && top.geometry.influences.size() == top.geometry.positions.size());
+	for (const ClusterLODMergeInfluences& of : top.geometry.influences) {
+		for (uint32_t k = 0; k < 8u; ++k) CHECK(of.weights[k] <= 0.0f || of.joints[k] < joints.size());
+	}
+	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_bones", std::format("/{}", name), "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	CHECK(CLodCacheLoader::TryLoadPrebuilt({ "merge_test.merged_bones", std::format("/{}", name), "", false }).has_value());
+
+	// A placement that says nothing of its bones cannot follow the skeleton, and one that its host keeps open does not merge either.
+	settings.onNode = {};
+	instances[0].boneRemapIndices.clear();
+	instances[1].keepOpen = true;
+	(void)BuildClusterLODAssembly(parts, instances, settings, &open);
+	CHECK(open.topPortals == 2u && open.nodes != 0u);
+}
+
+// Parts with further UV sets merge, with others that have fewer: a node's vertices have each item's sets, and (0, 0) in those it has not.
+void TestMergedUvSets()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case merged UV sets\n");
+	const std::array parts{ SavedPart("/uv sets 0", BuildBall(24, 0.06f, ClusterLODVoxelForkMode::Off, false, 3u)), SavedPart("/uv sets 1", BuildBall(24, 0.09f, ClusterLODVoxelForkMode::Off)) };
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(64u);
+	for (uint32_t i = 0; i < instances.size(); ++i) {
+		instances[i].partIndex = instances[i].materialBase = i % 2u;
+		instances[i].transform.row0.w = 2.5f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 2.5f * static_cast<float>(i / 8u);
+	}
+	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.materialSlotCount = 2u;
+	ClusterLODMergeStats stats{};
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
+	CHECK(stats.nodes != 0u && stats.topPortals == 0u);
+	const ClusterLODMergeCut top = ExtractClusterLODMergeCut(built, CLOD_BRANCH_ALL, std::numeric_limits<float>::infinity());
+	CHECK(top.valid && top.geometry.moreUvSets == 2u && top.geometry.moreUvs.size() == 2u * top.geometry.positions.size());
+	if (!top.valid || top.geometry.moreUvSets != 2u) return;
+	std::array<uint32_t, 2> triangles{};
+	uint32_t wrong = 0;
+	for (size_t t = 0; t < top.geometry.triangleSlots.size(); ++t) {
+		const uint32_t slot = top.geometry.triangleSlots[t];
+		++triangles[slot];
+		for (uint32_t k = 0; k < 3u; ++k) {
+			const uint32_t v = top.geometry.indices[t * 3u + k];
+			for (uint32_t s = 1; s <= 2u; ++s) {
+				const DirectX::XMFLOAT2 uv = top.geometry.moreUvs[size_t{ v } * 2u + s - 1u];
+				const float u = slot == 0u ? top.geometry.uvs[v].x + static_cast<float>(s) : 0.0f, w = slot == 0u ? top.geometry.uvs[v].y + static_cast<float>(s) : 0.0f;
+				wrong += std::fabs(uv.x - u) < 0.01f && std::fabs(uv.y - w) < 0.01f ? 0u : 1u;
+			}
 		}
 	}
-	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_bones", "/assembly", "", false }, moved.prebuiltData, moved.cacheBuildData.AsPayload()));
-	CHECK(CLodCacheLoader::TryLoadPrebuilt({ "merge_test.merged_bones", "/assembly", "", false }).has_value());
+	CHECK(triangles[0] != 0u && triangles[1] != 0u && wrong == 0u);
+	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_uv_sets", "/assembly", "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
+}
+
+// A cluster can wait for no more pages than a link names: a node over items of more parts than that is made in pieces.
+void TestLinkPages()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case link pages\n");
+	const ClusterLODPrebuildArtifacts ball = BuildBall(48, 0.1f, ClusterLODVoxelForkMode::Forced); // what a node's voxels replace is one set
+	CHECK(ball.prebuiltData.voxelPageCount != 0u);
+	std::vector<ClusterLODExternalPart> parts;
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(64u);
+	for (uint32_t i = 0; i < instances.size(); ++i) {
+		parts.push_back(SavedPart(std::format("/link pages {}", i), ball));
+		instances[i].partIndex = i;
+		instances[i].transform.row0.w = 2.5f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 2.5f * static_cast<float>(i / 8u);
+	}
+	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.fanout = 2u * CLOD_LINK_MAX_TARGETS;
+	ClusterLODMergeStats stats{};
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
+	CHECK(stats.linkSplitNodes != 0u && stats.nodes != 0u && stats.topPortals == 0u);
+	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.link_pages", "/assembly", "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
 }
 
 // Placements of a part with several material slots in an assembly whose host gives the palette: each has its own first slot.
@@ -1536,7 +1605,10 @@ int main()
 		TestJoinedMesh("rigid", false);
 		TestJoinedMesh("skinned", true);
 		TestAssemblyPalette();
-	TestMergedBones();
+	TestMergedBones("triangles", org::clod::ClusterLODVoxelForkMode::Off);
+	TestMergedBones("voxels", org::clod::ClusterLODVoxelForkMode::Forced);
+	TestMergedUvSets();
+	TestLinkPages();
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });
 		TestHierarchy({ "capped", 8, 6, 0.02f, 0.03f, 1.0f });
 		TestHierarchy({ "exact", 2, 1, 0.0f, 0.0f, std::numeric_limits<float>::infinity() });

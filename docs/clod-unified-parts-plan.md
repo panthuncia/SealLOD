@@ -412,6 +412,8 @@ absent part costs a record and a small CPU entry, and no more.
    **The dependencies between pages must not form a cycle.** Groups never do, but two pages that each hold a parent of the other's groups would wait
    for each other for ever, and a page must not hold both a group and its parent unless they load as one (the base). Packing only groups of one depth
    together is one way to guarantee it. The validator checks for cycles.
+   Groups that a cluster names together (`CLOD_GROUP_FLAG_USED_WITH_NEXT`) load as one too, so they share pages, a group with its parent among them.
+   Otherwise a link would wait for a page of each.
 2. A group that needs several pages does not share them. They become usable together, and links test the first. 1,990 of 5,805 such
    groups share today; the cost of this rule is not measured.
 3. The base uses the runtime's definition of coarsest, and is packed for the root page. A portal also lists the pages of its entry
@@ -538,7 +540,7 @@ left open.
 | 9a | **Built and tested on the CPU (2026-12-30); not yet drawn.** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 | 9A | **Built and tested on the CPU (2026-12-30); not yet drawn.** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles. Results below |
 | 9R | **Built and tested on the CPU (2026-12-30); never drawn.** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
-| 9c | **Prototype studied on the CPU (2026-12-30); off everywhere.** Placements with bones merge and move right: 390 of them cost 8 portals instead of 390 at 200 m, in 7 MiB. Four things are needed before imports can use it. [Results](#stage-9c-results) |
+| 9c | **Built and tested on the CPU (2026-12-30); not yet drawn.** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
 
 #### Stage 0 results
 
@@ -1993,7 +1995,7 @@ phase, and blended materials stay parts of their own.
 
 - **The walk on the CPU** (`Regression_clodwalk_*`, compute backend): in 399 random scenes for each kind of view, raster's list with routes is that of the walk without them less the late clusters.
   The late list is exactly what that walk draws when depth hides no cluster by itself. Rays, page requests and nodes read are the same. Three planted faults in the routes are noticed.
-- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26, manifest version 30.
+- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26 (27 since placements with bones merge), manifest version 30.
 - **Merged regions** (`MergeRegionTests`): a region that builds voxel nodes leaves out its blended placements when anything else in it forks, and always those that fork themselves.
 
 **9B. Skeleton slots.** For assets whose rigs move independently, such as a root that joins two trees.
@@ -2100,7 +2102,6 @@ objects now have palettes too: their material use holds a row for each slot, and
 |---|---|
 | The palette comes from the manifest | Its parts' names leave the material out, so that differently painted copies share a part |
 | The base skeleton, and the bones that a placement renames | A merged region has no skeleton |
-| Placements with bones stay open at every distance | The import does not merge them yet (9c) |
 | It is made even when nothing merges, and for a single placement | It is the asset, where a merged region only saves work |
 
 **No CLod shader changed.** A rigid part in a skinned assembly draws in place: its vertices have no weights, and its nodes no bones.
@@ -2121,21 +2122,14 @@ placements instead of 23 with 3,324, by the census. It was not imported.
 
 ### Stage 9c results
 
-A prototype: `ClusterLODMergeSettings::joints` lets placements with bones merge. It is empty by default, and no import sets it. `CLodCacheTool
---bone-merge-study=<assembly.clodmeta>` builds an imported assembly again with it and measures every merged node.
+`ClusterLODMergeSettings::joints` lets placements with bones merge. The USD import sets it to the assembly's skeleton, for wind and authored animation
+alike. `CLodCacheTool --measure-assembly=<assembly.clodmeta>` builds an imported assembly again and measures every merged node; it saves nothing.
 
 **How it works.** A placement's vertices take its bone names, so all joints are the assembly's. Clustering, simplification and voxels then see one
 skinned mesh. The simplifier gets each vertex's place in two poses as attributes, so it keeps edges between parts that move apart.
 
-**Giving up joints** (`jointErrorShare`): a node may replace a joint by its parent when the motion lost, `2 sin(angle / 2) * distance to the pivot` summed
-along the chain, is small against the node's error. The loss is added to that error. The angle must be a bound:
-- Wind gives one: each joint turns by at most (1 + sqrt 2) times its group's angle. That holds for `default.wind.json`. The profile is a run-time setting, so
-  a stronger one breaks it.
-- A joint without a wind group in a wind skeleton does not turn. Authored animation could give a bound from its keys, which is not written.
-- Without a bound a joint is never given up. Merging still works, with all joints.
-
 **Measured** with the pine's skeleton (1,178 joints) and one of its branch types: 389 branches and the trunk, 6,384,944 triangles at the merge's lowest level, bone limit
-16, built in 52 s with 22.6 GB at the peak (the measuring included). 55 merged nodes in 3 levels, 70 pages, 7.0 MiB. Nothing stays open at the top. `CLodEval view-cost`, threshold 1 px:
+16. 55 merged nodes in 3 levels, 70 pages, 7.0 MiB. Nothing stays open at the top. `CLodEval view-cost`, threshold 1 px:
 
 | Distance | Open: triangles, clusters, portals | Merged, triangle branch | Merged, voxel branch |
 |---|---|---|---|
@@ -2161,28 +2155,50 @@ triangles or cells of each node were sampled:
 - Bones add almost nothing to the error of triangles.
 - The last row is about what is missing, not what moved: at level 2 the simplifier drops needles, and the node's error does not say so. It is the same at rest,
   so bones do not cause it. Rigid foliage was not measured, but the simplifier is the same.
-- A cube follows one bone. A cube for each bone fixes the voxels, for 8%, 20% and 22% more cubes at levels 1, 2 and 3.
+- A cube follows one bone, so merged voxels get a cube for each bone. That is 8%, 20% and 22% more cubes at levels 1, 2 and 3.
 
-**Giving up joints is not worth it here.** With a share of 0.5, 1,373 joints go over all nodes, and the top node keeps 75 of 222. But its error grows from 0.96 to 2.53, so it shows
-later: at 1600 m 5,800 triangles are drawn instead of 428. The default is therefore 0.
+**Not done: giving up joints.** A node could replace a joint by its parent where little motion is lost. In the study 1,373 joints went over all nodes, but the top
+node's error grew from 0.96 to 2.53, so at 1600 m it drew 5,800 triangles instead of 428. It also needs a bound on the motion, which authored animation does not give.
 
-**Before an import can use it:**
-1. *UV sets.* Merged nodes hold one, and a part with more stays open. The importer keeps every UV set, read or not, so neither the test branch nor the pine merges as
-   imported. The study used the first set. Either the import drops the sets that no material reads, or merged nodes hold several.
-2. *Bones per node.* Of the 211 traversal nodes with bones of their own, 38 have more than 16, and 9 more than 64, the most a node may list. Those are culled by a coarse bound
-   instead of their bones. That is safe but looser. A further 895 nodes above portals always use it.
-3. *A cube for each bone*, or the cube's loss in the node's error.
-4. *A picture.* Merged skinned clusters were never drawn: not in raster, shadows or ray tracing.
+**What the import needed besides:**
+- *UV sets.* The import keeps `st` and the sets that a material of the asset reads through any texture, also displacement and opacity. The others are
+  dropped. Merged nodes hold every set that is left.
+- *Pages of a link.* A link names at most 16 pages (`CLOD_LINK_MAX_TARGETS`). Groups used together now share pages, a node whose children need more pages is
+  not made, and an item is entered at a coarser cut when its own needs more.
+- *Blended materials* (9R): a blended placement stays open when anything beside it in the assembly has voxels.
+- *Bones of a traversal node.* Assemblies use the limit of 64, the most the format allows. Nodes above it, and all nodes above portals, use the coarse
+  bound: safe, but looser.
+- *Memory.* The builder makes an item's geometry when a node needs it, instead of holding all of it.
 
-**A limit found on the way, not caused by bones:** with the entry level at 1.0 instead of 0.3, the merged assembly cannot be written. Its clusters wait for 17 pages, and a link
-names 16 at most (`CLOD_LINK_MAX_TARGETS`). The builder does not look at that limit when it chooses nodes, so such an asset fails with an error.
+**Measured in the import** (final code; one branch type of the pine with its trunk, 390 placements):
 
-**One tree over the whole pine** is possible: 9A makes it one assembly with material slots, and merged nodes keep each triangle's slot. It was not built. Blended materials
-have slots of their own (9R).
+| Eye | Open: triangles, clusters, portals, pages | Merged, triangle branch | Merged, voxel branch |
+|---|---|---|---|
+| 100 m | 6,837,377; 120,590; 390; 10,564 | 6,837,377; 120,590; 390; 10,208 | 43,881; 876; 1; 73 |
+| 200 m | 6,397,418; 115,922; 390; 10,564 | 182,684; 3,747; 8; 276 | 43,881; 792; 1; 61 |
+| 400 m | 6,274,857; 114,930; 390; 10,547 | 151,883; 2,873; 8; 235 | 31,407; 578; 1; 45 |
+| 800 m | 3,625,378; 72,529; 390; 5,879 | 101,012; 1,982; 8; 153 | 31,407; 578; 1; 45 |
+| 1600 m | 943,223; 8,344; 390; 2,378 | 417; 11; 0; 1 | 876; 9; 0; 2 |
+
+- The open column is the triangle branch. The merged result is the study's.
+- *Disk:* the assembly grows from 0.2 to 7.5 MiB. The parts shrink from 314 to 301 MiB, as a UV set that nothing reads is gone.
+- *Import:* 124 to 170 s, of which merging takes 41 to 47 s. The largest memory use goes from 6.5 to 9.0 GB. The first version that merged took 22 GB.
+- *The test branch* (16 placements): one merged node, of voxels. At 400 m the voxel branch draws 4 clusters without portals, at 1600 m 2.
+- *Posed error:* at most 0.47 of the node's error for triangles, 0.54 for 95% of the voxel cells.
+- *Bones:* of 202 traversal nodes with a bone list, 9 have more than 64. 895 are above portals.
+
+**The whole pine** was not imported. It places 614 million triangles, 5.2 times as many, on 1,665 instances. At the same rate the merge would take 25 to 45 GB, and
+several minutes. The root's voxels are what needs it: they are made from the source triangles of everything below. If that is too much, items could enter
+high nodes as a coarser cut, chosen by the width of the node's voxels.
+
+**Ordinary skinned voxels** keep one bone for a cube. In the pine every part with voxels has one joint, so of 78,747 cells none had another bone than its cube.
+A part with several joints and voxels could have the same error; there was none to measure.
+
+**Dropped needles.** A node's error can say it cheaply: 1,500 points of the source against the result's triangles. Raising the error to the distance of 95% of them leaves
+level 1 alone and multiplies level 2's by 3 to 6. The triangle branch then draws 11% more triangles at 400 m, 16% more at 800 m, and 12,478 instead
+of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws from afar. It would also raise the errors of rigid merges. Not built.
 
 **For 9B and 9C:** joints are plain 32-bit names here, and giving up a joint only walks to its parents. So a slot in the high 10 bits fits, and joints never merge across slots.
-
-**Recommendation:** build it into the import after 9R, with the four points above and no giving up of joints. Points 1 and 4 come first, as they decide whether it works at all.
 
 ### Content
 
@@ -2307,7 +2323,7 @@ the combined phase clearly cheaper than both run separately.
   Culling does not change: such a portal is the one that merged regions have.
 - *9b, later:* portals within portals. Composed transforms at run time; the builder stops copying merged meshes into the mesh that embeds
   them. Merged parts meant for nesting are built without an error cap.
-- *9c, studied:* placements with bones of their own that merge ([results](#stage-9c-results)).
+- *9c, done:* placements with bones of their own that merge ([results](#stage-9c-results)).
 - *9A, 9B, 9C, added the same day:* one assembly for all materials and skeletons of an asset, skeleton slots, and merged geometry over
   several skeletons ([design](#stage-9-one-assembly-many-materials-and-skeletons)).
 
@@ -2380,5 +2396,4 @@ allows all three, so nothing in this plan waits for the result.
 - Whether ORG's synchronisation covers in-place directory writes as it does today's bits.
 - Voxel merges in real SARP content: no part that merges today has a voxel branch, so only the unit tests cover that side of stage 0b.
 - Portals within portals were reasoned through, not prototyped.
-- Skinned portals, which today stay open at any distance. They occur only inside single assets, so they matter in stage 9.
 - How many parts are both placed directly and reached through portals. The table in 1.3 counts them as named by a root.

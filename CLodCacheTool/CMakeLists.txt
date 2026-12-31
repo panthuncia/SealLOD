@@ -16,8 +16,8 @@ find_package(assimp REQUIRED CONFIG)
 find_package(spdlog REQUIRED CONFIG)
 add_executable(CLodCacheTool
     "main.cpp"
-    "BoneMergeStudy.cpp"
-    "BoneMergeStudy.h"
+    "AssemblyMergeMeasure.cpp"
+    "AssemblyMergeMeasure.h"
     "GltfSceneBuild.cpp"
     "GltfSceneBuild.h"
     "${CLOD_CACHE_TOOL_BR_ROOT}/src/Assets/Import/Assimp/AssimpGeometryExtractor.cpp"
