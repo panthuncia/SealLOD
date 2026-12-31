@@ -142,6 +142,47 @@ Over all views, still and moving (31 December, two readings a side, trees posed 
 
 The GPU hung once during an earlier check of this step, with the test switched off (`docs/open-defects.md` of SARP).
 
+## Small cells are drawn directly (kept)
+
+A cube whose cells take less than 4 pixels each (the rectangle around one cell, so cells up to about 1.5 pixels wide) is no longer traced in each pixel of its rectangle. The kernel steps through its occupied cells and
+tests each in the 1 to 4 pixels around its place, by the same ray and against the same cube's near depth. The atomic minimum keeps the nearest cell, which is what the trace finds. Before that it reads the cube's rectangle, up to 32 pixels, until
+one is not nearer than the cube. Posed cubes, both phases and perspective or orthographic views take this path. Shadows, larger cells and cubes deep enough for their distance to change their cells' size are traced as before.
+
+Voxel raster, both phases, ms, swapped in one session, averages of two readings (wind: one, strength 0.3, every tree bends):
+
+| before → now | aerial | mid | high | ground |
+|---|---:|---:|---:|---:|
+| Whole pines, at rest | 22.45 → 21.67 | 14.80 → 13.75 | 12.48 → 12.58 | 13.38 → 12.43 |
+| Whole pines, in wind | 22.58 → 21.81 | 14.70 → 13.87 | 12.70 → 12.58 | 13.91 → 13.00 |
+| `pine_4`, at rest | 3.58 → 3.21 | 2.35 → 1.88 | 1.61 → 1.78 (1.70 → 1.70 in the next session) | 3.34 → 3.14 |
+
+The whole pine gains little because 13.8 of its 22.5 ms (aerial) remain when no pixel is looked at: 2.9 million clusters of 19 cubes. Aerial, millions: pixel tests 196.9 → 149.5, rays 47.1 → 22.5, rays that miss 34.7 → about 7,
+writes 12.4 → about 15.
+A fit of four costs over the eight whole-pine readings (0.4 ms off at most before, 0.13 now; only four views, so trust the order and not the digits), ns:
+
+| | cluster | cube | test that ends at the depth | ray |
+|---|---:|---:|---:|---:|
+| traced | 4.1 | 0.09 | 0.008 | 0.094 |
+| directly (the steps from cell to cell are in the ray's cost: about 5 cells for each) | 4.0 | 0.11 | 0 | 0.16 |
+
+For a cache of 0.05 million clusters, 5 million cubes, 32 million voxels and 100 to 165 million rectangle pixels this gives, as an estimate, about 3.5 to 4.5 ms traced and 2.5 to 3 ms directly.
+
+The pictures agree. The depth differs by more than a thousandth in 0.05% of the pixels (aerial 0.049%, mid 0.057%); the same shader twice gives up to 0.008%. Nearly all of them are nearer now: the walk stops a millionth of the depth
+short of the box's far face, which at 200 m is a few thousandths of a cell, and passes cells it only grazes there. The resolve, which traces, finds no cell in these pixels and takes the nearest one. Stopping the direct
+test as early loses about as many pixels instead (0.036% farther), so it does not. Tile means of the lit picture differ as much as two pictures of one shader do.
+`Regression_vsm6_voxel_cube_geometry` compares the direct path with the trace and the reference (36 of 110,077 pixels differ, all at edges).
+
+Tried and dropped, ms, whole pines aerial unless noted:
+
+- Limits: 2 pixels a cell loses most of the gain (`pine_4` mid 2.05 against 1.70 at 4), 8, 16 and no limit are within the noise of 4. A limit by the cube's rectangle (cells' tests at most 1, 1.5, 2 or 3 times its pixels) is no better.
+- The cell's own depth against the buffer after the hit test, in place of the cube's near depth before it: 23.8 against 22.4.
+- One loop over all cells and pixels in place of nested ones: 23.5 against 20.9.
+- One linear hit test for all of a cube, in place of each pixel's ray: 3.02 against 3.05 (`pine_4`), and less exact.
+- Without the test of the cube's rectangle: ground 12.84 against 11.95, aerial 21.9 against 21.7; `pine_4` aerial 3.12 against 3.22 the other way. Reading it only when it is small against the cells' tests: no gain.
+- No loop for a lane's own traced cube (all others by the whole wave): no difference. A kernel without any trace: 20.9 against 21.9, `pine_4` 2.93 against 3.09. Registers are 80 either way, so what it saves is a cost for each cluster, and
+  a second queue is not worth it once there are fewer clusters.
+- Shadows directly: aerial 4.96 and 5.00 against 4.61 and 4.69 traced, ground and high the same.
+
 ## Where the rest goes
 
 Without its pixels the new raster takes 0.74 of 3.3 ms (aerial) and 0.81 of 3.0 (ground). Not posing cubes by their bones saves 0.05. So
