@@ -62,6 +62,8 @@ namespace br::render {
 		frame->shadowingMode = static_cast<org::clod::CLodShadowingMode>(update.lighting.shadowingMode);
 		frame->punctualLights = update.lighting.punctualLightingEnabled;
 		frame->deformationShadowRadius = update.proceduralWind.outerRadius;
+		// Without a displacement scale the wind moves nothing (WindFrameSettings::displacementScale).
+		frame->deformationAtRest = !(update.proceduralWind.displacementScale > 0.0f);
 
 		if (const auto& tables = update.lightTables) {
 			auto lights = std::make_shared<org::clod::CLodShadowLights>();

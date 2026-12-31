@@ -28,6 +28,7 @@ if(WIN32)
         target_compile_features(${_target} PRIVATE cxx_std_23)
         target_compile_definitions(${_target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
             "STAGED_SHADERS_DIR=L\"${_regression_vsm6_stage}\""
+            "VOXEL_RASTER_CUBE=\"${_regression_vsm6_shaders}/include/clodVoxelRasterCube.hlsli\""
             "VOXEL_RASTER_SHADER=\"${_regression_vsm6_shaders}/voxelSoftwareRaster.hlsl\""
             "CLOD_SCENE_TYPES=\"${_regression_vsm6_shaders}/include/clodSceneTypes.hlsli\""
             "CLOD_FETCH=\"${_regression_vsm6_shaders}/include/clodFetch.hlsli\""
@@ -47,7 +48,6 @@ if(WIN32)
         endif()
     endfunction()
 
-    _regression_vsm6_test(voxel_ortho_trace "${_regression_vsm6_clod}/tests/Regression/vsm6_voxel_ortho_trace_gpu.cpp")
-    _regression_vsm6_test(voxel_hit_cell "${_regression_vsm6_clod}/tests/Regression/clodvox8_hit_cell_gpu.cpp")
+    _regression_vsm6_test(voxel_cube_geometry "${_regression_vsm6_clod}/tests/Regression/voxel_cube_geometry_gpu.cpp")
     _regression_vsm6_test(moved_caster_triangle_pages "${_regression_vsm6_clod}/tests/Regression/vsm6_moved_caster_triangle_pages_gpu.cpp")
 endif()

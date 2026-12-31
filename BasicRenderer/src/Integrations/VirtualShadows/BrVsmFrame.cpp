@@ -15,6 +15,7 @@ std::shared_ptr<const org::vsm::Frame> MakeBrVsmFrame(const org::clod::CLodFrame
     frame->renderWidth = clodFrame.scalars.renderSize.width;
     frame->renderHeight = clodFrame.scalars.renderSize.height;
     frame->deformationShadowRadius = clodFrame.deformationShadowRadius;
+    frame->deformationAtRest = clodFrame.deformationAtRest;
     static const auto cascades = SettingsManager::GetInstance().getSettingGetter<uint8_t>("numDirectionalLightCascades");
     frame->directionalClipmapCount = cascades();
     frame->views.reserve(clodFrame.views.size());

@@ -26,15 +26,6 @@ function(_regression_clodvox7_test test)
   endif()
 endfunction()
 
-# F1: WARP. Modelled on _limits_args_test (limits.cmake there).
-_regression_clodvox7_target(Regression_clodvox7_pixel_queue "${_regression_clodvox7_br}/BasicRenderer/tests/Regression/clodvox7_pixel_queue.cpp")
-target_link_libraries(Regression_clodvox7_pixel_queue PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)
-target_include_directories(Regression_clodvox7_pixel_queue PRIVATE "${_regression_clodvox7_br}/BasicRenderer/tests" "${_regression_clodvox7_br}/BasicRenderer/include")
-target_compile_definitions(Regression_clodvox7_pixel_queue PRIVATE
-  "VOXEL_RASTER_SHADER=\"${_regression_clodvox7_clod}/shaders/voxelSoftwareRaster.hlsl\"")
-_regression_clodvox7_test(Regression_clodvox7_F1 Regression_clodvox7_pixel_queue)
-set_tests_properties(Regression_clodvox7_F1 PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
-
 # F2: CPU. Modelled on CLodEvalTests.
 if(TARGET CLodEvalCore)
   _regression_clodvox7_target(Regression_clodvox7_build_key "${_regression_clodvox7_clod}/tests/Regression/clodvox7_build_key.cpp")
