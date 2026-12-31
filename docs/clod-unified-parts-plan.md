@@ -2299,17 +2299,18 @@ node's error grew from 0.96 to 2.53, so at 1600 m it drew 5,800 triangles instea
 
 **A large node's voxel source is thinned.** With voxels forced, as `config/asset_settings.json` does for the pine, a node's voxels are made from the finest triangles of
 everything below it: 119 million for the 390 placements, 614 million for the whole pine. The first version ran out of 40 GB after 10 minutes. (The import times
-above are for automatic voxels, whose source is about 18 million.) Now a node takes about a million triangles, some 100 for each cell of a usual node. The
-rest are left out at random, and each one that stays grows to keep the area, but not past half a voxel. The voxels of eight nodes are made side by side, and the ray tree of a node serves every
+above are for automatic voxels, whose source is about 18 million.) Now a node takes up to three million triangles (a million at first).
+Its surfaces are simplified. Of the rest, an even share of whole pieces stays, and each grows to keep the area, but not past half a voxel. The voxels of eight nodes are made side by side, and the ray tree of a node serves every
 width that is tried. No Skyrim region has that many triangles, so none is thinned.
-The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Foliage keeps its cover, closed surfaces lose up to a third (SARP's `docs/open-defects.md`).
+The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Surfaces and foliage both keep their cover to within 5% (SARP's `docs/open-defects.md`).
 
 | 390 placements, voxels forced | Time | Largest memory |
 |---|---|---|
 | Without merges, parts cached | 3 s | 6.0 GB |
 | All triangles | stopped at 595 s, 40 GB cap reached | over 40 GB |
 | Thinned to 4 million, one node after another | 344 s | 12.5 GB |
-| Thinned to 1 million, eight nodes at once (as delivered), parts cached | 84 s | 16.4 GB |
+| Thinned to 1 million, eight nodes at once (as first delivered), parts cached | 84 s | 16.4 GB |
+| Up to 3 million, surfaces simplified (2026-12-31), parts made too | 117 s, of which merging 15 s | 10.4 GB |
 
 *What thinning does to a merged node* (16 branches, 4.9 million triangles, the merged voxel node drawn much too near and at its own distance, against fine triangles):
 covered pixels 1.28 times the fine picture's with thinning, 1.42 and 1.40 without; coverage in blocks of 16 pixels off by 0.195 and 0.203 near, 0.039 and 0.052 far. The
