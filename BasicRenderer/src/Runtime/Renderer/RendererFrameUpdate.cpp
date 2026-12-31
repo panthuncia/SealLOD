@@ -999,8 +999,8 @@ void Renderer::Update(float elapsedSeconds) {
     std::shared_ptr<br::render::PoseStateBuildInput> desiredPoses;
     if (m_pSkeletonManager && m_rendererStateRequests) {
         BT_ZONE_SCOPE("Renderer::Update::CaptureFrameInputs::PoseState");
-        const auto poseSourceRevision = (std::max<std::uint64_t>)(
-            m_pSkeletonManager->GetActiveInstanceRevision(), 1u);
+        // Never 0, and another number for the first instance than for none: a scene with one skeleton kept the empty state.
+        const std::uint64_t poseSourceRevision = m_pSkeletonManager->GetActiveInstanceRevision() + 1u;
         const bool posesFailed = m_poseStateRetry->Due(*m_rendererStateRequests,
             { { br::render::ArtifactKind::PoseState, 0, 0 }, m_poseStateRevision, 0 },
             updateData.publishedRendererState ? updateData.publishedRendererState->poses.revision : 0u, "Pose state");

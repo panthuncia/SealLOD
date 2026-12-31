@@ -541,7 +541,7 @@ left open.
 | 9a | **Done and drawn (2026-12-30).** An imported assembly names its parts, animated ones included, and scenes share them. The test branch takes 166 MiB instead of 332. Results below |
 | 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
 | 9R | **Done (2026-12-30).** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
-| 9c | **Built and tested on the CPU (2026-12-30); not yet drawn.** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
+| 9c | **Done (2026-12-30).** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -2019,7 +2019,7 @@ phase, and blended materials stay parts of their own.
 
 - **The walk on the CPU** (`Regression_clodwalk_*`, compute backend): in 399 random scenes for each kind of view, raster's list with routes is that of the walk without them less the late clusters.
   The late list is exactly what that walk draws when depth hides no cluster by itself. Rays, page requests and nodes read are the same. Three planted faults in the routes are noticed.
-- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26 (27 since placements with bones merge), manifest version 30.
+- **The import** (`Regression_asset_9_*`): an asset with opaque and blended materials is one mesh, in one raster list, built or read back. Assembly identity 26 (28 since placements with bones merge and large nodes thin their voxel source), manifest version 30.
 - **Merged regions** (`MergeRegionTests`): a region that builds voxel nodes leaves out its blended placements when anything else in it forks, and always those that fork themselves.
 
 *On the GPU* (demo: small scenes; Skyrim: the saved view and a flight). Blended content draws right in raster, hybrid, ray traced primary visibility and path tracing.
@@ -2276,9 +2276,24 @@ node's error grew from 0.96 to 2.53, so at 1600 m it drew 5,800 triangles instea
 - *Posed error:* at most 0.47 of the node's error for triangles, 0.54 for 95% of the voxel cells.
 - *Bones:* of 202 traversal nodes with a bone list, 9 have more than 64. 895 are above portals.
 
-**The whole pine** was not imported. It places 614 million triangles, 5.2 times as many, on 1,665 instances. At the same rate the merge would take 25 to 45 GB, and
-several minutes. The root's voxels are what needs it: they are made from the source triangles of everything below. If that is too much, items could enter
-high nodes as a coarser cut, chosen by the width of the node's voxels.
+**A large node's voxel source is thinned.** With voxels forced, as `config/asset_settings.json` does for the pine, a node's voxels are made from the finest triangles of
+everything below it: 119 million for the 390 placements, 614 million for the whole pine. The first version ran out of 40 GB after 10 minutes. (The import times
+above are for automatic voxels, whose source is about 18 million.) Now a node takes about a million triangles, some 100 for each cell of a usual node. The
+rest are left out at random, and each one that stays grows to keep the area, but not past half a voxel. The voxels of eight nodes are made side by side, and the ray tree of a node serves every
+width that is tried. No Skyrim region has that many triangles, so none is thinned.
+
+| 390 placements, voxels forced | Time | Largest memory |
+|---|---|---|
+| Without merges, parts cached | 3 s | 6.0 GB |
+| All triangles | stopped at 595 s, 40 GB cap reached | over 40 GB |
+| Thinned to 4 million, one node after another | 344 s | 12.5 GB |
+| Thinned to 1 million, eight nodes at once (as delivered), parts cached | 84 s | 16.4 GB |
+
+*What thinning does to a merged node* (16 branches, 4.9 million triangles, the merged voxel node drawn much too near and at its own distance, against fine triangles):
+covered pixels 1.28 times the fine picture's with thinning, 1.42 and 1.40 without; coverage in blocks of 16 pixels off by 0.195 and 0.203 near, 0.039 and 0.052 far. The
+two were taken at different moments of the animation. So thinned voxels are at least as close.
+
+**The whole pine** (614 million triangles, 1,665 instances) is imported once at the end of this step; its numbers follow.
 
 **Ordinary skinned voxels** keep one bone for a cube. In the pine every part with voxels has one joint, so of 78,747 cells none had another bone than its cube.
 A part with several joints and voxels could have the same error; there was none to measure.
@@ -2288,6 +2303,27 @@ level 1 alone and multiplies level 2's by 3 to 6. The triangle branch then draws
 of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws from afar. It would also raise the errors of rigid merges. Not built.
 
 **For 9B and 9C:** joints are plain 32-bit names here, and giving up a joint only walks to its parents. So a slot in the high 10 bits fits, and joints never merge across slots.
+
+**Drawn (BasicRendererDemo, 2560 x 1600, voxels forced, ms).** Before is the build with routes, where every placement with bones is a portal.
+
+| | Clusters | Portals | Culling, pass 1 | Voxel raster | Shadow culling |
+|---|---|---|---|---|---|
+| 64 trees of 390 placements, at about 600 m | 49,856 to 1,344 | 24,960 to 1,024 | 0.616 to 0.450 | 0.999 to 0.200 | 0.697 to 0.232 |
+| The same at about 1,300 m | 49,856 to 1,344 | 24,960 to 512 | 0.527 to 0.408 | 0.885 to 0.116 | 0.415 to 0.238 |
+| One tree, 22 m | 5,986 | 390 to 780 | 0.247 to 0.381 | 0.371 to 0.366 | 0.286 to 0.470 |
+| One tree, 800 m | 779 to 21 | 390 to 16 | 0.243 to 0.605 | 0.070 to 0.099 | 0.265 to 0.278 |
+
+- **One tree alone is culled a little slower, many are culled much faster.** At 800 m one tree visits 160 nodes instead of 35,558, but the time goes up. Probably it is waiting,
+  not work: a merged node goes through up to 64 bones one after the other, and level waits for level. A third to a half of the increase is the GPU's clock, which falls when a frame has
+  little to do: passes without any work took 1.45 times as long in the same runs.
+- *Portals can double:* the triangle and the voxel branch each have their own.
+- *Triangles only* (one tree): shadow raster 7.23 to 0.46 at 22 m, 1.09 to 0.03 at 100 m, 0.38 to 0.03 at 200 m. Software raster has the same work at 100 and 200 m and takes longer
+  by about what the clock explains; at 800 m it goes from 1.26 to 0.21.
+- *Path traced:* 1.79 to 1.91 on both sides, ray culling 0.25 to 0.39 (one tree).
+- *Pictures.* Near, both sides cover the same pixels exactly. From where merged nodes take over, single pixels change; at 800 m the pine's trunk has more gaps, and its crown is a little lighter.
+- *In motion* with an authored animation on the same branches (wind does not reach the demo, see SARP's `docs/open-defects.md`): merged nodes follow the pose. At 1 px, blocks of 16 pixels differ from
+  fine triangles by 0.06 in coverage. Seen much too near, the voxels are coarse cubes at the right places.
+- A mesh alone in a scene with one skeleton did not move at all in raster before this step (fixed: its first pose was taken for "no pose yet").
 
 ### Content
 
