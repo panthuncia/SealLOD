@@ -233,7 +233,7 @@ namespace br::import
 		if (uvSkew[0] != 0.0f || uvSkew[1] != 0.0f) {
 			suffix += std::format(":s{:08x}{:08x}", std::bit_cast<std::uint32_t>(uvSkew[0]), std::bit_cast<std::uint32_t>(uvSkew[1]));
 		}
-		if (uvSet != 0u) suffix += std::format(":uv{}", uvSet);
+		if (uvSet != 0u) suffix += std::format(":uv{}{}", uvSet, voxelsKeepUvSet ? "k" : "");
 		return suffix;
 	}
 
@@ -242,6 +242,7 @@ namespace br::import
 		if (!CutsOut()) return nullptr;
 		auto material = std::make_shared<org::clod::VoxelCoverageMaterial>();
 		material->uvSet = uvSet;
+		material->voxelsKeepUvSet = voxelsKeepUvSet;
 		material->identity = CacheIdentitySuffix();
 		material->sampler = [coverage = *this](const org::clod::VoxelCoverageHit& hit) {
 			org::clod::VoxelCoverageMaterialSample sample{};

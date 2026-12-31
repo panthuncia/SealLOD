@@ -208,6 +208,7 @@ int CheckUsd(const fs::path& root)
 		Form{ "alpha", { .file = alpha }, 0.5f, 1.0f },
 		Form{ "red", { .file = red, .output = "r" }, 0.5f, 1.0f },
 		Form{ "second_set", { .file = alpha, .set = "st1", .ownColour = true }, 0.0f, 0.5f },
+		Form{ "second_set_alone", { .file = alpha, .set = "st1" }, 0.5f, 1.0f }, // the one UV of a voxel is of the set the material reads
 		Form{ "moved", { .file = alpha, .transform = "float2 inputs:translation = (0.5, 0)", .texture = "token inputs:wrapS = \"repeat\"" }, 0.0f, 0.5f },
 		Form{ "turned", { .file = alpha, .transform = "float inputs:rotation = 180\n        float2 inputs:translation = (1, 1)" }, 0.0f, 0.5f },
 		Form{ "mirrored", { .file = alpha, .transform = "float2 inputs:scale = (2, 1)", .texture = "token inputs:wrapS = \"mirror\"" }, 0.25f, 0.75f },
@@ -343,7 +344,7 @@ int CheckGltf(const fs::path& root)
 		Form{ "opaque", "OPAQUE", "1", "", "{}", 0.0f, 0.0f },
 		Form{ "alpha", "MASK", "1", "", "{}", 0.5f, 1.0f },
 		Form{ "factor", "MASK", "0.6", "", "{}", 0.5f, 1.0f },
-		Form{ "second_set", "MASK", "1", ",\"texCoord\":1", "{}", 0.0f, 0.5f },
+		Form{ "second_set", "MASK", "1", ",\"texCoord\":1", "{}", 0.5f, 1.0f },
 		Form{ "moved", "MASK", "1", ",\"extensions\":{\"KHR_texture_transform\":{\"offset\":[0.5,0]}}", "{}", 0.0f, 0.5f },
 		Form{ "mirrored", "MASK", "1", ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,1]}}", "{\"wrapS\":33648}", 0.25f, 0.75f },
 		Form{ "clamped", "MASK", "1", ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,1],\"offset\":[-0.5,0]}}", "{\"wrapS\":33071}", 0.5f, 1.0f },
@@ -360,7 +361,7 @@ int Run(const fs::path& root)
 {
 	{
 		std::string assets;
-		for (const char* name : { "usd_opaque.usda", "usd_alpha.usda", "usd_red.usda", "usd_second_set.usda", "usd_moved.usda", "usd_turned.usda", "usd_mirrored.usda",
+		for (const char* name : { "usd_opaque.usda", "usd_alpha.usda", "usd_red.usda", "usd_second_set.usda", "usd_second_set_alone.usda", "usd_moved.usda", "usd_turned.usda", "usd_mirrored.usda",
 				"usd_black.usda", "usd_clamped.usda", "placed_opaque.usda", "placed_cut_out.usda", "placed_two_cut_outs.usda", "placed_two_opaque.usda", "edited_same.usda",
 				"gltf_opaque.gltf", "gltf_alpha.gltf", "gltf_factor.gltf", "gltf_second_set.gltf", "gltf_moved.gltf", "gltf_mirrored.gltf", "gltf_clamped.gltf" }) {
 			assets += (assets.empty() ? "\"" : ",\"") + std::string(name) + "\":{\"clod\":{\"coveragePreservationMode\":\"voxel\"}}";

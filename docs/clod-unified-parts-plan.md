@@ -544,6 +544,7 @@ left open.
 | 9c | **Done (2026-12-30).** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
 | Motion | **Done (2026-12-31).** Wind moves imported foliage in every application, posed meshes are shaded where they are, animated assets are path traced (at rest), and culling of posed merged trees is a quarter to a third cheaper at rest. [Results](#motion-results) |
 | 9B | **Done (2026-12-31).** Checked on the GPU with made assets; an object with one skeleton pays about 2% more in culling. An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
+| Voxel sources | **Done (2026-12-31).** Voxels of cut-out USD, glTF and merged geometry follow the cut-outs too, and thinned voxel sources keep their cover. Checked on the GPU and in Skyrim. [Results](#cut-out-voxels-and-even-thinning-results) |
 | 9V | **Cost of voxels: planned.** |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
@@ -2321,7 +2322,8 @@ two were taken at different moments of the animation. So thinned voxels are at l
 
 **The whole pine** (614 million triangles) is imported and drawn: 1,666 placements of 13 parts, 190 merged nodes in 7 levels, none open at the top. The import took 1,254 s, with at most
 32.0 GB. The merge is all but about 70 s of that. The cache grew by 2.4 GiB, parts included. About 408 of its 598 voxel nodes hold a single placement, needed where placements and merged nodes come
-under one node, and these were made one after another. They are now made side by side too, with byte for byte the same result on three smaller assets; the whole pine was not imported again to time it.
+under one node, and these were made one after another; they are made side by side now.
+Imported again on 2026-12-31 with sources of up to 3 million triangles: 1,477 s, at most 31.7 GB, 2.4 GiB. Same nodes, and nothing missing in its pictures.
 Drawn alone it goes from 0.319 to 0.486 ms of culling and from 0.174 to 0.113 ms of voxel raster at 400 m (before: a build of the same afternoon, without routes), with 991 clusters instead of 3,324. Its pictures have nothing missing.
 
 **Ordinary skinned voxels** keep one bone for a cube. In the pine every part with voxels has one joint, so of 78,747 cells none had another bone than its cube.
@@ -2382,9 +2384,36 @@ tree bent to the ground. Same pose, no torn or frozen pieces. Without occlusion 
   Its caches were made again once (6.5 min).
 - *Seen on the way:* the triangle levels of the pine's parts lose most needles at 22 m, at rest and before merging too. With voxels off, and path traced, the tree looks bare.
 
+### Cut-out voxels and even thinning, results
+
+Two branches, merged and checked on 2026-12-31. All 792 tests pass. What they changed is in SARP's `docs/open-defects.md` ("Thinned voxel sources") and `docs/preprocessing.md`.
+
+**Found while checking, and fixed**
+- *Normals at hard edges.* Simplifying a surface joined equal vertices and took the first one's normal. Voxels of boxes were off by 0.39 of 1; now 0. Sheets back to back were right, as a voxel's normal has no sign.
+- *Materials that read only a further UV set.* Their voxels showed the texels of set 0. A voxel has one coordinate: it now keeps that set's, if the material reads no other.
+- *NIF shapes lost their cut-out,* so the far tundra shrubs were black again. Seen by eye only: no picture check noticed.
+
+**Pictures**
+- *Small cut-out assets* (transparent texels red), voxels drawn much too near: no or almost no red, except with mirrored USD textures, where voxels and triangles differ (logged). Opaque ones are unchanged.
+- *Pine, 390 placements.* At 800 m the trunk is under a pixel wide and has as many gaps as before: 5 of 17 rows have no pixel, 3 before; at 400 m 8 of 32, 9 before. Its shading is the same.
+- *Two trees in the wind* at 110 m, three scene changes, and closing during a load: no errors.
+
+**Skyrim**
+
+| | Before | After |
+|---|---|---|
+| Preprocess, caches rebuilt | 11 min 43 s | 3 min 19 s, and 3 min 26 s after the NIF fix |
+| Load, radius 100, two runs | 7.7 and 8.1 s | 7.5 and 7.5 s |
+| Flight, all passes | 2.445 ms | 2.441 ms |
+| Flight, culling | 0.135 ms | 0.135 ms |
+| Cache pack in use | 12.0 GiB | 16.2 GiB, and 4.9 GiB unused until it is written anew |
+
+The two rebuild times are not of the same work, so they say nothing about speed. Why 4.2 GiB more are in use was not found; entries of older builds stay in the pack.
+No Skyrim region has voxels, so the cut-outs of merged regions are covered by tests only. Skinned cut-outs were not drawn.
+
 ### Stage 9B results
 
-Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), 30 since merged voxels follow the materials' cut-outs, 32 since thinned voxel sources keep their cover, USD material manifest 31.
+Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), 30 since merged voxels follow the materials' cut-outs, 32 since thinned voxel sources keep their cover, 33 since they also keep their normals at hard edges, 34 since a voxel keeps the texture coordinate its material reads, USD material manifest 31.
 
 **The format.** `CLodJointName` is slot (10 bits) and joint (22 bits). A cluster record has the slot of its bones in the upper bits of its bone list offset, a
 placement has `skinBase`. No record grew. The decoder refuses a cluster that lists a bone of another slot, and the encoder never writes one.

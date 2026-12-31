@@ -654,14 +654,17 @@ namespace USDLoader {
 			return std::nullopt;
 		}
 		const std::string materialPath = material ? material.GetPrim().GetPath().GetString() : std::string();
-		if (const auto record = loadingCache.materialTemplateCache.find(materialPath); record != loadingCache.materialTemplateCache.end() && record->second.graphSource) {
+		// A converted NIF's shape is drawn by its own shader part, whatever its material's preview surface says (as the runtime material).
+		auto shader = ReadBrniflySkyrimShader(mesh.GetPrim());
+		if (const auto record = loadingCache.materialTemplateCache.find(materialPath);
+			!shader && record != loadingCache.materialTemplateCache.end() && record->second.graphSource) {
 			const auto [found, added] = loadingCache.cutOutsOfSources.try_emplace(materialPath);
 			if (added) found->second = FindSourceCutOut(*record->second.graphSource, materialPath, mesh.GetPrim().GetStage());
 			return found->second;
 		}
 		MaterialDescription desc = MeshMaterialDescription(mesh, material);
 		desc.skyrimShader.reset();
-		if (auto shader = ReadBrniflySkyrimShader(mesh.GetPrim())) {
+		if (shader) {
 			desc.skyrimShader = std::make_shared<const org::materials::skyrim::ShaderInputs>(std::move(*shader));
 		}
 		return br::import::DescriptionCutOut(desc, [&](const std::string& path) -> std::shared_ptr<const br::textures::TextureSource> {

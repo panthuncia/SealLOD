@@ -58,6 +58,7 @@ namespace br::import
 		bool borderDrawn = false;
 		std::array<float, 2> uvSkew{ 0.0f, 0.0f };
 		std::uint32_t uvSet = 0; // the mesh's
+		bool voxelsKeepUvSet = false; // the material reads no other set
 
 		// Whether it takes anything from the mesh.
 		[[nodiscard]] bool CutsOut() const { return mask && !mask->allDrawn; }

@@ -765,6 +765,12 @@ namespace USDLoader {
 				}
 			}
 			if (in && in->hasValue) throw NotRead("its coordinates, which are constant");
+			lookup.voxelsKeepUvSet = lookup.uvSet != 0u && std::ranges::all_of(network.nodes, [&](const ProceduralNode& node) {
+				if (node.nodedef != "ND_texcoord_vector2") return true;
+				const ProceduralInput* index = FindInput(node, "index");
+				const auto set = index ? ConstantValue(network, index) : std::vector<double>{ 0.0 };
+				return set && (*set)[0] == lookup.uvSet;
+			});
 			// A mesh stores (s, 1 - t), and a texture's first row is t = 1.
 			lookup.uvScale = { static_cast<float>(m[0][0]), static_cast<float>(m[1][1]) };
 			lookup.uvSkew = { static_cast<float>(0.0 - m[0][1]), static_cast<float>(0.0 - m[1][0]) };

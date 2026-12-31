@@ -1428,6 +1428,7 @@ std::shared_ptr<const org::clod::VoxelCoverageMaterial> DescribePrimitiveCoverag
 	coverage.uvSkew = { m[1], m[3] };
 	coverage.uvOffset = { m[2], m[5] };
 	coverage.uvSet = appearance->baseColorTexCoord;
+	coverage.voxelsKeepUvSet = coverage.uvSet != 0u; // it is the base colour's
 	const json& texture = gltf["textures"][material["pbrMetallicRoughness"]["baseColorTexture"].value("index", size_t{ 0 })];
 	if (texture.contains("sampler") && gltf.contains("samplers") && texture["sampler"].get<size_t>() < gltf["samplers"].size()) {
 		const json& sampler = gltf["samplers"][texture["sampler"].get<size_t>()];

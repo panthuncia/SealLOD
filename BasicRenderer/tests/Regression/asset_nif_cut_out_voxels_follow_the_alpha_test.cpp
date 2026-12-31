@@ -54,13 +54,18 @@ int CheckMask()
 	return result;
 }
 
-// The name of the entry that a mesh with this alpha property and texture gets.
-std::string EntryName(const char* name, int alphaFlags, std::array<std::uint8_t, 4> alpha, int& opened)
+// The name of the entry that a mesh with this alpha property and texture gets. With `preview` it is bound to a material as the NIF
+// converter writes it: a preview surface that says nothing of the alpha test.
+std::string EntryName(const char* name, int alphaFlags, std::array<std::uint8_t, 4> alpha, int& opened, bool preview = false)
 {
-	const std::string text = std::string(asset::kUsdHeader) + "def Xform \"Root\"\n{\ndef Mesh \"Leaf\" (\n    customData = {\n"
+	const std::string material = "def Material \"Mat\"\n{\n    token outputs:surface.connect = </Root/Mat/Surface.outputs:surface>\n"
+		"    def Shader \"Surface\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (1, 1, 1)\n"
+		"        token outputs:surface\n    }\n}\n";
+	const std::string text = std::string(asset::kUsdHeader) + "def Xform \"Root\"\n{\n" + (preview ? material : std::string()) + "def Mesh \"Leaf\" (\n" +
+		(preview ? "    prepend apiSchemas = [\"MaterialBindingAPI\"]\n" : "") + "    customData = {\n"
 		"        dictionary brnifly = {\n        string shader = '{\"shaderFlags1\":0,\"shaderFlags2\":0,\"lightingShader\":{\"alpha\":1.0}}'\n"
 		"        string alphaProperty = '{\"flags\":" + std::to_string(alphaFlags) + ",\"threshold\":128}'\n"
-		"        string textures = '[\"textures/leaf.dds\"]'\n        }\n    }\n)\n{\n" + asset::GridAttributes() + "}\n}\n";
+		"        string textures = '[\"textures/leaf.dds\"]'\n        }\n    }\n)\n{\n" + (preview ? "    rel material:binding = </Root/Mat>\n" : "") + asset::GridAttributes() + "}\n}\n";
 	br::import::ImportSettings settings{};
 	settings.loadMaterialTextures = false;
 	settings.openTexture = [&](std::string_view) {
@@ -79,12 +84,13 @@ std::string EntryName(const char* name, int alphaFlags, std::array<std::uint8_t,
 int Run(const std::filesystem::path&)
 {
 	if (const int mask = CheckMask(); mask != rev::kPass) return mask;
-	int openedTested = 0, openedSolid = 0, openedOpaque = 0;
+	int openedTested = 0, openedSolid = 0, openedOpaque = 0, openedPreview = 0;
 	const std::string tested = EntryName("tested", 0x200, { 0, 0, 255, 255 }, openedTested);
 	const std::string solid = EntryName("solid", 0x200, { 255, 255, 255, 255 }, openedSolid);
 	const std::string opaque = EntryName("opaque", 0, { 0, 0, 255, 255 }, openedOpaque);
-	std::printf("tested '%s'\nsolid '%s'\nopaque '%s'\n", tested.c_str(), solid.c_str(), opaque.c_str());
-	if (!rev::Control(!tested.empty() && !solid.empty() && !opaque.empty(), "the meshes are imported")) return rev::kBroken;
+	const std::string preview = EntryName("preview", 0x200, { 0, 0, 255, 255 }, openedPreview, true);
+	std::printf("tested '%s'\nsolid '%s'\nopaque '%s'\npreview '%s'\n", tested.c_str(), solid.c_str(), opaque.c_str(), preview.c_str());
+	if (!rev::Control(!preview.empty() && !tested.empty() && !solid.empty() && !opaque.empty(), "the meshes are imported")) return rev::kBroken;
 	const auto names = [](const std::string& entry) { return entry.find("#alpha_coverage=") != std::string::npos; };
 	if (openedTested != 1 || openedSolid != 1 || openedOpaque != 0) {
 		std::printf("BUG: the texture is opened %d, %d and %d times\n", openedTested, openedSolid, openedOpaque);
@@ -92,6 +98,10 @@ int Run(const std::filesystem::path&)
 	}
 	if (!names(tested) || names(solid) || names(opaque)) {
 		std::printf("BUG: only the entry of the mesh with cut-out texels may name them\n");
+		return rev::kBug;
+	}
+	if (openedPreview != 1 || !names(preview)) {
+		std::printf("BUG: the alpha test of a shape whose material has a preview surface is not read (texture opened %d times)\n", openedPreview);
 		return rev::kBug;
 	}
 	return rev::kPass;
