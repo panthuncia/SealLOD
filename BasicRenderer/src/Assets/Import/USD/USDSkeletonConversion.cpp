@@ -1048,6 +1048,23 @@ namespace USDLoader {
 					}
 					if (found != groupByName.end()) metadata.windSimulationGroupIndices[i] = found->second;
 				}
+				// The arrays only number the groups, and an assembly keeps the groups its skeletons describe: each gets the wind profile's of
+				// its number. The metadata stays disabled, so that the profile's influences hold.
+				constexpr uint32_t kMaximumGroups = 256u;
+				auto& groups = metadata.dynamicWindMetadata.groups;
+				for (uint32_t& index : metadata.windSimulationGroupIndices) {
+					if (index >= kMaximumGroups) index = 0xFFFFFFFFu;
+					while (index != 0xFFFFFFFFu && groups.size() <= index) {
+						DynamicWindSimulationGroupData group;
+						group.profileGroupId = static_cast<uint32_t>(groups.size());
+						const bool trunk = groups.empty();
+						if (trunk) group.flags |= DynamicWindMetadata::GroupFlagTrunk;
+						group.role = trunk ? DynamicWindSimulationGroupRole::Trunk : DynamicWindSimulationGroupRole::DetailBranch;
+						group.reductionPriority = trunk ? 4.0f : 2.0f;
+						group.minimumDriverCount = trunk ? 2u : 0u;
+						groups.push_back(group);
+					}
+				}
 				const size_t matched = std::ranges::count_if(metadata.windSimulationGroupIndices, [](uint32_t group) { return group != 0xFFFFFFFFu; });
 				spdlog::info("Skeleton '{}' DynamicWind metadata: authored={} matched={}.", skeletonPath, windJointNames.size(), matched);
 				if (duplicateNames != 0u || matched != rawJointOrder.size()) {

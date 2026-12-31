@@ -81,6 +81,7 @@ public:
     void SetInverseBindBackingPool(const std::shared_ptr<const br::render::VersionedGpuBufferBackingPool>& pool);
 	TransientWindRegion ReserveTransientWindRegion(uint32_t matrixCapacity) override;
 	void EnsureTransientWindInstanceSlots(uint32_t drawRecordCapacity) override;
+	void SetWindReach(uint32_t instanceSlot, float reach) override;
 
     // IResourceProvider
     std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
@@ -150,7 +151,8 @@ private:
     std::unordered_map<const Skeleton*, BaseRecord>    m_bases;
     std::unordered_map<const Skeleton*, InstanceRecord> m_instances;
 
-    // Flat iteration list for parallel-for access
+    // The instances whose palette the CPU makes. Procedural wind makes its own on the GPU, so a skeleton it moves leaves the list
+    // once its rest pose was uploaded: a forest costs the CPU nothing in a frame.
     struct InstanceEntry {
         Skeleton* skeleton;
         InstanceRecord* record;

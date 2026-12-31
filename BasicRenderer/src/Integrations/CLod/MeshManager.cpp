@@ -245,7 +245,12 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	registration.skinned = skinned;
 	registration.vertexFlags = meshData.vertexFlags;
 	// A tree in the wind sways about its rest pose, so rays keep it, at that pose.
-	if (mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups()) registration.vertexFlags |= org::clod::kVertexTracedAtRest;
+	// What clips of its own move is left out, but not the rest of its asset. A skeleton the application poses has no clips.
+	if (mesh->HasBaseSkin()) {
+		const auto skeleton = mesh->GetBaseSkin();
+		if (skeleton->HasWindSimulationGroups()) registration.vertexFlags |= org::clod::kVertexTracedAtRest;
+		else if (!skeleton->animations.empty()) registration.vertexFlags |= org::clod::kVertexPosedByClips;
+	}
 	registration.vertexByteSize = meshData.vertexByteSize;
 	registration.numVertices = meshData.numVertices;
 	if (!m_store->RegisterMesh(registration)) {

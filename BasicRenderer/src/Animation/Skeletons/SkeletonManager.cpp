@@ -15,6 +15,7 @@
 #include <BasicRenderer/Streaming/PoseState.h>
 
 #include <algorithm>
+#include <bit>
 #include <DirectXMath.h>
 #include <limits>
 #include <stdexcept>
@@ -255,7 +256,7 @@ void SkeletonManager::BeginFrame(uint64_t frameNumber) {
 		info.flags = rec.base->GetSkinningGPUFlags() | kSkinningInstanceFlagRowVectorSkinMatrix;
 		if (rec.base->HasWindSimulationGroups()) {
 			info.flags |= kSkinningInstanceFlagProceduralWindType;
-			info.pad0 = rec.instanceSlot;
+			info.pad0 = (*m_instanceInfo)[rec.instanceSlot].pad0; // SetWindReach
 		}
 		info.previousTransformOffsetMatrices = rec.previousTransformOffsetMatrices;
 		m_instanceInfo->UpdateAt(rec.instanceSlot, info);
@@ -277,6 +278,14 @@ void SkeletonManager::EnsureTransientWindInstanceSlots(uint32_t drawRecordCapaci
 	if (required <= std::numeric_limits<uint32_t>::max()) {
 		m_instanceInfo->EnsureSize(static_cast<uint32_t>(required));
 	}
+}
+
+void SkeletonManager::SetWindReach(uint32_t instanceSlot, float reach) {
+	std::scoped_lock lock(m_mutex);
+	if (instanceSlot >= m_slotsUsed) return;
+	SkinningInstanceGPUInfo info = (*m_instanceInfo)[instanceSlot];
+	info.pad0 = std::bit_cast<uint32_t>(reach);
+	m_instanceInfo->UpdateAt(instanceSlot, info);
 }
 
 uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton>& skinningInstance) {
@@ -324,7 +333,6 @@ uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton
 	info.previousTransformOffsetMatrices = rec.previousTransformOffsetMatrices;
 	if (baseShared->HasWindSimulationGroups()) {
 		info.flags |= kSkinningInstanceFlagProceduralWindType;
-		info.pad0 = rec.instanceSlot; // Wind type IDs are stable persistent assembly slots.
 		spdlog::info(
 			"SkeletonManager: registered procedural-wind assembly type slot={} bones={} flags=0x{:X} profile='{}'",
 			rec.instanceSlot,
@@ -424,6 +432,7 @@ void SkeletonManager::RebuildIterationList() {
     m_iterationList.clear();
     m_iterationList.reserve(m_instances.size());
     for (auto& [ptr, rec] : m_instances) {
+        if (!rec.dirty && rec.base->HasWindSimulationGroups()) continue;
         m_iterationList.push_back({ const_cast<Skeleton*>(ptr), &rec });
     }
     m_iterationListDirty = false;
@@ -561,6 +570,7 @@ void SkeletonManager::UpdateAllDirtyInstances() {
 		m_instanceInfo->UpdateAt(rec.instanceSlot, info);
 		rec.hasTransformHistory = true;
         upload.record->dirty = false;
+        if (rec.base->HasWindSimulationGroups()) m_iterationListDirty = true;
         upload.skeleton->ClearPoseDirty();
         m_uploadedLastFrame.push_back(upload.skeleton.get());
     }

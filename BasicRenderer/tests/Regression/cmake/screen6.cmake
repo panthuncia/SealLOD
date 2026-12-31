@@ -29,4 +29,6 @@ if(WIN32)
         add_test(NAME Regression_screen6_${_screen6_id} COMMAND Regression_screen6_WindField screen-${_screen6_id})
         set_tests_properties(Regression_screen6_${_screen6_id} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
     endforeach()
+    add_test(NAME Regression_wind_reach COMMAND Regression_screen6_WindField reach) # CPU only
+    set_tests_properties(Regression_wind_reach PROPERTIES TIMEOUT 30)
 endif()

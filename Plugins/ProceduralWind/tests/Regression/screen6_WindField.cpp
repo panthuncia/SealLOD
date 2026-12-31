@@ -3,6 +3,7 @@
 // in a process of its own.
 //   screen-3  A world whose wind cache cannot be loaded keeps the previous world's wind field.
 //   screen-4  A new graph's wind clock starts at zero again.
+//   reach     Instances are culled with bounds grown by WindPoseReach, which must hold every pose the simulation can make.
 // Returns 0: passed, 1: the bug, 2: a control or the setup failed, 77: no WARP adapter.
 
 // WindSharedResources is in the module's translation unit, in an anonymous namespace.
@@ -18,6 +19,7 @@
 
 #include <cstdio>
 #include <exception>
+#include <random>
 
 namespace {
 
@@ -110,14 +112,98 @@ int RestartedClock()
     return 0;
 }
 
+// A trunk of eight joints with a branch of four on every other one. Points anywhere in the bind sphere, moved as SimulateWindInstancesCS moves
+// them (three turns about each joint on the way to the root) with axes at random and angles as large as the wind allows.
+int Reach()
+{
+    using namespace DirectX;
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    const auto direction = [&] {
+        for (;;) {
+            const XMVECTOR v = XMVectorSet(unit(random), unit(random), unit(random), 0.0f);
+            if (const float l = XMVectorGetX(XMVector3Length(v)); l > 0.1f && l < 1.0f) return XMVectorScale(v, 1.0f / l);
+        }
+    };
+    WindTypeGPU type;
+    type.firstBone = 3u; // rows of another type come first
+    std::vector<WindBoneGPU> bones(type.firstBone);
+    std::vector<XMVECTOR> pivots(type.firstBone);
+    const auto add = [&](std::uint32_t parent, XMVECTOR pivot, bool trunk) {
+        WindBoneGPU bone;
+        bone.parentEntry = parent;
+        bone.simulationGroup = trunk ? 0u : 1u;
+        bone.influence = trunk ? 1.0f : 0.8f;
+        bone.meanBend = trunk ? 0.035f : 0.020f;
+        bone.parallelAmplitude = trunk ? 0.018f : 0.025f;
+        bone.perpendicularRatio = trunk ? 0.20f : 0.35f;
+        bone.torsionRatio = trunk ? 0.05f : 0.08f;
+        bone.maximumAngle = trunk ? 0.12f : 0.16f;
+        bone.weights = { 1.0f, 0.45f, 0.20f };
+        XMStoreFloat4x4(&bone.bindGlobal, XMMatrixTranslationFromVector(pivot));
+        bones.push_back(bone);
+        pivots.push_back(pivot);
+        return static_cast<std::uint32_t>(bones.size() - 1u);
+    };
+    std::uint32_t trunk = kInvalidSimulationGroup;
+    for (int i = 0; i < 8; ++i) {
+        trunk = add(trunk, XMVectorSet(0.0f, static_cast<float>(i), 0.0f, 1.0f), true);
+        if (i % 2 == 0) continue;
+        auto branch = trunk;
+        for (int k = 1; k <= 4; ++k) branch = add(branch, XMVectorSet(0.7f * k, i + 0.1f * k, 0.0f, 1.0f), false);
+    }
+    type.boneCount = static_cast<std::uint32_t>(bones.size()) - type.firstBone;
+    const XMFLOAT4 sphere{ 0.0f, 4.0f, 0.0f, 5.0f };
+
+    int result = 0;
+    float lastReach = 0.0f;
+    for (const float strength : { 0.0f, 0.3f, 1.0f, 100.0f }) {
+        const float gust = 0.5f, reach = WindPoseReach({ &type, 1u }, bones, sphere, strength, gust);
+        float farthest = 0.0f;
+        for (int sample = 0; sample < 200000; ++sample) {
+            const std::uint32_t joint = type.firstBone + static_cast<std::uint32_t>(random() % type.boneCount);
+            const XMVECTOR bind = XMVectorAdd(XMVectorSet(sphere.x, sphere.y, sphere.z, 1.0f), XMVectorScale(direction(), sphere.w));
+            // Half of the samples turn everything the same way, which moves a point the farthest.
+            const bool same = sample % 2 == 0;
+            const XMVECTOR common = direction();
+            XMVECTOR point = bind;
+            for (std::uint32_t at = joint; at != kInvalidSimulationGroup; at = bones[at].parentEntry) {
+                const auto& bone = bones[at];
+                const float forcing = bone.influence * strength * (1.0f + gust), swing = bone.parallelAmplitude * 1.65f;
+                const XMVECTOR axis = same ? common : direction();
+                const float drag = 1.25f * (bone.meanBend + swing) * forcing, lateral = swing * bone.perpendicularRatio * forcing;
+                const float bend = std::hypot(drag, lateral), shrink = bend > bone.maximumAngle ? bone.maximumAngle / bend : 1.0f;
+                const float torsion = (std::min)(swing * bone.torsionRatio * forcing, bone.maximumAngle);
+                const auto turn = [&](FXMVECTOR about, float angle) {
+                    point = XMVectorAdd(pivots[at], XMVector3Rotate(XMVectorSubtract(point, pivots[at]), XMQuaternionRotationAxis(about, angle)));
+                };
+                turn(axis, drag * shrink);
+                turn(same ? axis : direction(), lateral * shrink);
+                turn(same ? axis : direction(), torsion);
+            }
+            farthest = (std::max)(farthest, XMVectorGetX(XMVector3Length(XMVectorSubtract(point, bind))));
+        }
+        std::printf("strength %g: moved up to %.3f, reach %.3f\n", strength, farthest, reach);
+        if (reach < farthest - 1e-4f || (strength == 0.0f && reach != 0.0f)) {
+            std::printf("BUG reach: expected at least %g at strength %g, got %g\n", farthest, strength, reach);
+            result = 1;
+        }
+        if (reach < lastReach) return 2;
+        lastReach = reach;
+    }
+    if (result == 0) std::puts("PASS reach");
+    return result;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc != 2) {
-        std::puts("usage: screen6_WindField screen-3|screen-4");
+        std::puts("usage: screen6_WindField screen-3|screen-4|reach");
         return 2;
     }
+    if (std::strcmp(argv[1], "reach") == 0) return Reach();
     Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
     Microsoft::WRL::ComPtr<IDXGIAdapter> warp;
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)))) {

@@ -171,6 +171,47 @@ struct WindTypeGPU {
 	float displacementBound = 0.0f; // WindSceneFrame::displacementBounds
 };
 
+// The farthest SimulateWindInstancesCS can move a point that lies in `sphere` (centre, radius; object units) in the bind pose, at
+// this forcing before a bone's own influence. A bone rotates what hangs on it about its pivot, after the bones below it have moved it,
+// so each turn adds at most its angle times the distance to its pivot. That distance grows by what the point has moved so far, and is
+// never more than the way along the joints. Quadratic in the depth of the skeleton: call it on a change only.
+float WindPoseReach(std::span<const WindTypeGPU> types, std::span<const WindBoneGPU> bones, const DirectX::XMFLOAT4& sphere, float strength,
+    float gustStrength)
+{
+    if (strength <= 0.0f) return 0.0f;
+    const auto length = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
+    float reach = 0.0f;
+    for (const auto& type : types) {
+        const auto variant = bones.subspan(type.firstBone, type.boneCount);
+        std::vector<float> angles(variant.size()), toSphere(variant.size());
+        for (std::size_t i = 0; i < variant.size(); ++i) {
+            const auto& bone = variant[i];
+            const auto& pivot = bone.bindGlobal;
+            toSphere[i] = length(sphere.x - pivot._41, sphere.y - pivot._42, sphere.z - pivot._43) + sphere.w;
+            if (bone.simulationGroup == kInvalidSimulationGroup || bone.maximumAngle <= 0.0f || bone.influence <= 0.0f) continue;
+            const float forcing = bone.influence * strength * (1.0f + gustStrength * (1.0f - bone.gustAttenuation));
+            const float harmonics = std::abs(bone.weights[0]) + std::abs(bone.weights[1]) + std::abs(bone.weights[2]);
+            const float swing = bone.parallelAmplitude * harmonics;
+            const float bend = std::hypot(1.25f * (std::abs(bone.meanBend) + swing), swing * bone.perpendicularRatio); // 1.25: the lee side's
+            angles[i] = (std::min)(bend * forcing, bone.maximumAngle) + (std::min)(swing * bone.torsionRatio * forcing, bone.maximumAngle);
+        }
+        for (std::size_t joint = 0; joint < variant.size(); ++joint) {
+            float moved = 0.0f, along = toSphere[joint];
+            for (std::size_t bone = joint, depth = 0; depth < 128u; ++depth) { // the shader's limit
+                moved += angles[bone] * (std::min)(along, toSphere[bone] + moved);
+                const auto parentEntry = variant[bone].parentEntry;
+                if (parentEntry == kInvalidSimulationGroup) break;
+                const std::size_t parent = parentEntry - type.firstBone;
+                along += length(variant[bone].bindGlobal._41 - variant[parent].bindGlobal._41, variant[bone].bindGlobal._42 - variant[parent].bindGlobal._42,
+                    variant[bone].bindGlobal._43 - variant[parent].bindGlobal._43);
+                bone = parent;
+            }
+            reach = (std::max)(reach, moved);
+        }
+    }
+    return reach;
+}
+
 struct WindActiveInstanceGPU {
     std::uint32_t instanceTransformIndex = 0u;
     std::uint32_t stableSceneId = 0u;
@@ -811,6 +852,7 @@ struct WindSharedResources {
         }
         if (!bucketsChanged) {
             AdvanceAndPublishFrame(context.deltaTime, frameSettings);
+            UpdateReaches(context.hostData, false);
             RequestTelemetryReadback();
             TracyPlot("ProceduralWind.SimulatedBones", static_cast<std::int64_t>(activeBoneCount));
             return;
@@ -828,14 +870,19 @@ struct WindSharedResources {
         std::vector<WindTypeGPU> types = lastTypes;
         const auto& sourceSlotToBaseType = lastSourceSlotToBaseType;
         std::vector<std::uint32_t> placementCountByFirstVariant(types.size(), 0u);
+        std::vector<DirectX::XMFLOAT4> sphereByFirstVariant(types.size(), DirectX::XMFLOAT4{});
         if (activeSkinnedPlacements) {
-            scene->ForEachActivePlacement(context.hostData, [&](std::uint32_t skinningTypeSlot) {
+            scene->ForEachActivePlacement(context.hostData, [&](std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere) {
                 if (skinningTypeSlot >= sourceSlotToBaseType.size()) {
                     return;
                 }
                 const auto firstVariant = sourceSlotToBaseType[skinningTypeSlot];
                 if (firstVariant < placementCountByFirstVariant.size()) {
                     ++placementCountByFirstVariant[firstVariant];
+                    // A type's placements are of one asset, whose spheres hardly differ (its parts can be published apart).
+                    auto& sphere = sphereByFirstVariant[firstVariant];
+                    if (sphere.w <= 0.0f) sphere = bindSphere;
+                    else sphere.w = (std::max)(sphere.w, bindSphere.w + std::hypot(sphere.x - bindSphere.x, sphere.y - bindSphere.y, sphere.z - bindSphere.z));
                 }
             });
         }
@@ -878,6 +925,8 @@ struct WindSharedResources {
             std::numeric_limits<std::uint32_t>::max()));
         const std::uint32_t registeredTypes = lastRegisteredTypes;
         windTypes->ReplaceData(std::move(types));
+        lastSpheres = std::move(sphereByFirstVariant);
+        if (layoutChanged) sentReaches.clear();
         typeCount = windTypes->Size();
         registeredTypeCount = registeredTypes;
         if (registeredTypes != 0u) {
@@ -922,14 +971,48 @@ struct WindSharedResources {
                 frameSettings.outerRadius));
         }
         AdvanceAndPublishFrame(context.deltaTime, frameSettings);
+        UpdateReaches(context.hostData, true);
         RequestTelemetryReadback();
         TracyPlot("ProceduralWind.SimulatedBones", static_cast<std::int64_t>(activeBoneCount));
+    }
+
+    // Tells the host how far this wind can move each type's points. The wind is rounded up, so that one that swells and dies down costs
+    // work a few times only; without a displacement scale there is none.
+    void UpdateReaches(const org::IHostExecutionData* hostData, bool typesChanged)
+    {
+        // SimulateWindInstancesCS takes up to four times the prevailing wind from a world's wind field.
+        const float forcing = state.strength * displacementScale * (fieldReady ? 4.0f : 1.0f);
+        const float strength = forcing > 0.0f ? std::exp2(std::ceil(std::log2(forcing) * 2.0f) * 0.5f) : 0.0f;
+        const float gust = std::ceil((std::max)(state.gustStrength, 0.0f) * 4.0f) * 0.25f;
+        if (!typesChanged && strength == reachStrength && (strength == 0.0f || gust == reachGust)) return;
+        reachStrength = strength;
+        reachGust = gust;
+        std::vector<float> reaches(lastTypes.size(), 0.0f);
+        if (strength > 0.0f) {
+            std::scoped_lock lock(typeBlocks->mutex);
+            const auto bones = std::span<const WindBoneGPU>(boneEntries->Data());
+            for (std::size_t first = 0; first < lastTypes.size(); first += (std::max)(1u, lastTypes[first].variantCount)) {
+                if (lastSpheres[first].w <= 0.0f) continue; // no placement
+                reaches[first] = WindPoseReach(std::span(lastTypes).subspan(first, lastTypes[first].variantCount), bones, lastSpheres[first],
+                    strength, gust);
+            }
+        }
+        sentReaches.resize((std::max)(sentReaches.size(), lastSourceSlotToBaseType.size()), 0.0f); // a new slot's is 0
+        for (std::uint32_t slot = 0; slot < lastSourceSlotToBaseType.size(); ++slot) {
+            const auto type = lastSourceSlotToBaseType[slot];
+            if (type >= reaches.size() || reaches[type] == sentReaches[slot]) continue;
+            sentReaches[slot] = reaches[type];
+            scene->SetWindReach(hostData, slot, reaches[type]);
+        }
     }
 
     std::shared_ptr<WindTypeBlockCache> typeBlocks = std::make_shared<WindTypeBlockCache>();
     std::vector<WindTypeGPU> lastTypes;
     std::shared_ptr<const std::vector<float>> lastDisplacementBounds; // WindSceneFrame::displacementBounds
     std::vector<std::uint32_t> lastSourceSlotToBaseType;
+    std::vector<DirectX::XMFLOAT4> lastSpheres;  // by type, of a skeleton's first variant: what holds its placements' bind pose
+    std::vector<float> sentReaches;              // by instance slot (IWindSceneSource::SetWindReach)
+    float reachStrength = 0.0f, reachGust = 0.0f;
     std::uint32_t lastLookupCount = 0u;
     std::uint32_t lastRegisteredTypes = 0u;
     std::uint32_t lastRequestedBoneCount = 0u;

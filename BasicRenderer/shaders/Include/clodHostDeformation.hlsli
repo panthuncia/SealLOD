@@ -182,20 +182,4 @@ uint ClodHostResolveSkinningSlot(uint drawRecordIndex, uint sourceSlot)
 	return transientInfo.boneCount != 0u ? transientSlot : 0xFFFFFFFFu;
 }
 
-uint ClodHostResolveAssemblySkinningSlot(
-    uint drawRecordIndex,
-    uint sourceSlot,
-    uint assemblyTransformIndex)
-{
-    // Procedural-wind transient skeletons are created only for skinned
-    // assembly placements. Keep ordinary rigid/skinned instances entirely
-    // off the descriptor-heavy resolution path.
-    if (assemblyTransformIndex == CLOD_ASSEMBLY_TRANSFORM_SENTINEL ||
-        !IsValidSkinningInstanceSlot(sourceSlot))
-    {
-        return sourceSlot;
-    }
-    return ClodHostResolveSkinningSlot(drawRecordIndex, sourceSlot);
-}
-
 #endif // CLOD_HOST_DEFORMATION_HLSLI

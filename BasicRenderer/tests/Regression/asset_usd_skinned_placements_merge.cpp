@@ -1,9 +1,10 @@
 // The skinned meshes of a USD asset merge into shared far geometry that keeps their bones. A part has the UV sets that its material reads,
-// so one that nothing reads neither keeps placements apart nor costs its bytes.
+// so one that nothing reads neither keeps placements apart nor costs its bytes. Joints that arrays alone put into wind groups keep them.
 
 #include "asset_usd_support.h"
 
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
+#include <BasicRenderer/Scene/Animation/Skeleton.h>
 
 #include <ORGClusterLOD/ClusterLODMergedMesh.h>
 
@@ -38,7 +39,8 @@ std::string Model(const char* uvSet)
 			"    texCoord2f[] primvars:second = [" + uvs + "] (\n        interpolation = \"vertex\"\n    )\n" + asset::GridAttributes() + "}\n";
 	}
 	return std::string(asset::kUsdHeader) + "def SkelRoot \"Root\"\n{\ndef Skeleton \"Skel\"\n{\n    uniform token[] joints = [" + joints + "]\n"
-		"    uniform matrix4d[] bindTransforms = [" + transforms + "]\n    uniform matrix4d[] restTransforms = [" + transforms + "]\n}\n"
+		"    uniform matrix4d[] bindTransforms = [" + transforms + "]\n    uniform matrix4d[] restTransforms = [" + transforms + "]\n"
+		"    token[] unreal:dynamicWind:jointNames = [\"J1\", \"J2\"]\n    int[] unreal:dynamicWind:jointSimulationGroups = [0, 3]\n}\n"
 		"def Material \"Bark\"\n{\n    token outputs:surface.connect = </Root/Bark/Surface.outputs:surface>\n"
 		"    def Shader \"Surface\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n"
 		"        color3f inputs:diffuseColor.connect = </Root/Bark/Texture.outputs:rgb>\n        token outputs:surface\n    }\n"
@@ -74,6 +76,18 @@ int Expect(const char* name, const char* uvSet, std::uint32_t moreUvSets)
 	}
 	if (joints.size() != kSkins || top.geometry.moreUvSets != moreUvSets) {
 		std::printf("BUG asset-10: %s: expected %d joints and %u further UV sets, got %zu and %u\n", name, kSkins, moreUvSets, joints.size(), top.geometry.moreUvSets);
+		return rev::kBug;
+	}
+	const std::shared_ptr<Skeleton> skeleton = payload->meshes[0]->GetBaseSkin();
+	if (!rev::Control(skeleton != nullptr, "the asset has a skeleton")) return rev::kBroken;
+	std::multiset<std::uint32_t> profileGroups;
+	const auto& groups = skeleton->GetDynamicWindMetadata().groups;
+	for (const std::uint32_t group : skeleton->GetWindSimulationGroupIndices()) {
+		if (group < groups.size()) profileGroups.insert(groups[group].profileGroupId);
+	}
+	if (profileGroups != std::multiset<std::uint32_t>{ 0u, 3u }) {
+		std::printf("BUG motion-wind: %s: two joints are in wind groups 0 and 3 of the file, %zu are in one after import: the wind leaves it still\n",
+			name, profileGroups.size());
 		return rev::kBug;
 	}
 	return rev::kPass;

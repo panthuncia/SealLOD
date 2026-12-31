@@ -19,6 +19,9 @@ public:
     virtual ~IWindPaletteService() = default;
     virtual TransientWindRegion ReserveTransientWindRegion(std::uint32_t matrixCapacity) = 0;
     virtual void EnsureTransientWindInstanceSlots(std::uint32_t drawRecordCapacity) = 0;
+    // The farthest the wind can move a point of the skeleton at `instanceSlot` from its bind pose, object units. Instances are culled
+    // with spheres that hold the bind pose, grown by this. Costs an upload: call it on a change only.
+    virtual void SetWindReach(std::uint32_t instanceSlot, float reach) = 0;
 };
 
 } // namespace br::render

@@ -59,8 +59,8 @@ ClodInstanceTransform ClodHostLoadInstanceTransform(uint instanceTransformIndex)
     return transform;
 }
 
-// A skinned assembly placement (a skinned actor's merged parts) culls with its own fitted sphere and scale while the
-// placement is live for the draw's instance; everything else uses the template's.
+// A skinned assembly placement (what procedural wind moves) culls with its own fitted sphere and scale while the placement is live for
+// the draw's instance, grown by how far the wind can move it; everything else uses the template's.
 ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTemplate meshTemplate, out float boundsScale)
 {
     boundsScale = max(meshTemplate.deformedBoundsScale, 1.0f);
@@ -89,6 +89,9 @@ ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTe
     ClodBoundingSphere assemblyBounds;
     assemblyBounds.sphere = placement.localBoundingSphere;
     boundsScale = max(placement.boundsScale, 1.0f);
+    StructuredBuffer<SkinningInstanceGPUInfo> skinningInfos =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
+    assemblyBounds.sphere.w += asfloat(skinningInfos[placement.skinningTypeSlot].pad0); // IWindPaletteService::SetWindReach
     return assemblyBounds;
 }
 

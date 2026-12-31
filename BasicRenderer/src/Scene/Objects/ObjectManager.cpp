@@ -8,6 +8,7 @@
 #include "BasicRenderer/Extensions/Buffers/DynamicBuffer.h"
 #include "BasicRenderer/Extensions/Buffers/SortedUnsignedIntBuffer.h"
 #include "BasicRenderer/Assets/Geometry/MeshInstance.h"
+#include "BasicRenderer/Scene/Animation/Skeleton.h"
 #include "Utilities/MathUtils.h"
 #include "../shaders/Common/defines.h"
 #include "../../../generated/BuiltinResources.h"
@@ -65,6 +66,56 @@ org::clod::BoundingSphere FitBoundingSpheres(std::span<const org::clod::Bounding
 		fitted.center[0], fitted.center[1], fitted.center[2],
 		fitted.radius * (1.0f + 1.0e-5f));
 	return result;
+}
+
+// The meshes of one object that share a skinning type (a wind skeleton). They have one skinned placement for each transform, whose
+// sphere holds them all.
+struct SkinnedType {
+	std::uint32_t slot;
+	std::vector<org::clod::BoundingSphere> components;
+	org::clod::BoundingSphere bounds;
+	float scale;
+	const Skeleton* skeleton = nullptr; // when the meshes have a slot each: what makes them one type
+};
+
+void AddSkinnedTypeMesh(std::vector<SkinnedType>& types, std::uint32_t slot, const org::clod::BoundingSphere& bounds, float scale,
+	const Skeleton* skeleton = nullptr)
+{
+	const auto found = std::ranges::find_if(types, [&](const SkinnedType& type) {
+		return skeleton ? type.skeleton == skeleton : type.slot == slot;
+	});
+	if (found == types.end()) {
+		types.push_back({ slot, { bounds }, bounds, scale, skeleton });
+		return;
+	}
+	found->components.push_back(bounds);
+	found->scale = (std::max)(found->scale, scale);
+}
+
+// The base skeleton of an instance that procedural wind moves, else null.
+const Skeleton* WindSkeletonOf(MeshInstance& instance)
+{
+	if (instance.GetPerMeshInstanceBufferData().skinningInstanceSlot == 0xFFFFFFFFu) return nullptr;
+	const auto& mesh = instance.GetMesh();
+	return mesh && mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups() ? mesh->GetBaseSkin().get() : nullptr;
+}
+
+void FitSkinnedTypes(std::vector<SkinnedType>& types)
+{
+	for (auto& type : types) type.bounds = FitBoundingSpheres(type.components);
+}
+
+SkinnedAssemblyPlacementGPU MakeSkinnedPlacement(const SkinnedType& type, std::uint32_t instanceTransformIndex, std::uint64_t sourceGroupID,
+	std::uint64_t stableGroupID, std::uint32_t transformIndex)
+{
+	SkinnedAssemblyPlacementGPU placement{};
+	placement.instanceTransformIndex = instanceTransformIndex;
+	placement.skinningTypeSlot = type.slot;
+	placement.stableSceneID = SkinnedPlacementStableID(stableGroupID, transformIndex);
+	placement.phaseSeed = SkinnedPlacementPhaseSeed(sourceGroupID, stableGroupID, transformIndex);
+	placement.localBoundingSphere = type.bounds.sphere;
+	placement.boundsScale = type.scale;
+	return placement;
 }
 
 size_t ReserveBytesWithStaticImportHeadroom(size_t requestedBytes, size_t minimumHeadroomBytes) {
@@ -1928,6 +1979,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 
 	std::vector<InstanceDrawRecordCB> drawRecords;
 	std::vector<PendingDrawRecord> pendingDrawRecords;
+	std::vector<std::uint32_t> skinnedPlacements;
 	std::unordered_map<DrawWorkloadKey, std::vector<SortedUnsignedIntBuffer::ActiveDrawSetEntry>, DrawWorkloadKey::Hasher> activeDrawSetInserts;
 
 	size_t expectedDraws = 0;
@@ -1992,12 +2044,31 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 		drawInfo.instanceDrawRecordIndices.reserve(object.meshInstances->meshInstances.size() * transformRange.count);
 		drawInfo.instanceDrawRecordViews.reserve(object.meshInstances->meshInstances.size() * transformRange.count);
 
+		// The skeletons that procedural wind moves. Every mesh instance has its own skinning slot here, so the skeleton tells the types apart.
+		std::vector<SkinnedType> windTypes;
+		for (const auto& meshInstance : object.meshInstances->meshInstances) {
+			if (!meshInstance || meshInstance->GetPerMeshInstanceBufferView() == nullptr) continue;
+			const auto* skeleton = WindSkeletonOf(*meshInstance);
+			if (!skeleton) continue;
+			const auto& row = meshInstance->GetPerMeshInstanceBufferData();
+			AddSkinnedTypeMesh(windTypes, row.skinningInstanceSlot, row.boundingSphere, row.deformedBoundsScale, skeleton);
+		}
+		FitSkinnedTypes(windTypes);
+		const std::uint64_t objectID = (static_cast<std::uint64_t>(object.perObjectCB.stableSceneIdHi) << 32u) | object.perObjectCB.stableSceneIdLo;
+
 		for (size_t transformIndex = 0; transformIndex < transformRange.count; ++transformIndex) {
 			const auto transformViewIndex = transformRange.first + transformIndex;
 			if (transformViewIndex >= perObjectViews.size() || transformViewIndex >= instanceTransformViews.size()) {
 				continue;
 			}
 			const uint32_t instanceTransformIndex = static_cast<uint32_t>(instanceTransformViews[transformViewIndex]->GetOffset() / sizeof(PerInstanceTransformCB));
+			const std::size_t firstPlacement = drawInfo.skinnedAssemblyPlacementIndices.size();
+			for (const auto& type : windTypes) {
+				const auto placementIndex = AllocateSkinnedAssemblyPlacement(
+					MakeSkinnedPlacement(type, instanceTransformIndex, 0u, objectID, static_cast<std::uint32_t>(transformIndex)));
+				drawInfo.skinnedAssemblyPlacementIndices.push_back(placementIndex);
+				skinnedPlacements.push_back(placementIndex);
+			}
 			for (size_t meshInstanceIndex = 0; meshInstanceIndex < object.meshInstances->meshInstances.size(); ++meshInstanceIndex) {
 				auto& meshInstance = object.meshInstances->meshInstances[meshInstanceIndex];
 				if (!meshInstance) {
@@ -2016,6 +2087,11 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 				drawRecord.meshTemplateIndex = meshTemplateIndex;
 				drawRecord.instanceTransformIndex = instanceTransformIndex;
 				drawRecord.skinnedAssemblyPlacementIndex = 0xFFFFFFFFu;
+				if (const auto* skeleton = WindSkeletonOf(*meshInstance)) {
+					const auto type = std::ranges::find(windTypes, skeleton, &SkinnedType::skeleton);
+					drawRecord.skinnedAssemblyPlacementIndex =
+						drawInfo.skinnedAssemblyPlacementIndices[firstPlacement + static_cast<std::size_t>(type - windTypes.begin())];
+				}
 				drawRecord.skinningTypeSlot = meshInstance->GetPerMeshInstanceBufferData().skinningInstanceSlot;
 				const uint64_t meshIdentity = mesh->GetGlobalID();
 				drawRecord.expectedMeshIdentityLo = static_cast<uint32_t>(meshIdentity);
@@ -2075,6 +2151,7 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::AddObjectsBulk(const std:
 
 	++m_stats.bulkReserveCalls;
 	m_stats.bulkReserveUs += reserveUs;
+	ActivateSkinnedPlacementsLocked(std::move(skinnedPlacements));
 
 	for (const auto& [workloadKey, entries] : activeDrawSetInserts) {
 		if (!entries.empty()) {
@@ -2680,31 +2757,18 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 		}
 		}
 
-		struct TypeBounds {
-			std::uint32_t slot;
-			std::vector<org::clod::BoundingSphere> components;
-			org::clod::BoundingSphere bounds;
-			float scale;
-		};
-		std::vector<TypeBounds> skinnedTypes;
+		std::vector<SkinnedType> skinnedTypes;
 		const std::size_t skinnedPlacementBase = transaction.skinnedAssemblyPlacements.size();
 		{
 		BT_ZONE_SCOPE("ObjectManager::MaterializeStaticImportTransaction::BuildSkinnedTypes");
 		for (const auto& meshTemplate : meshTemplates) {
 			if (meshTemplate.skinnedAssemblyTypeSlot == 0xFFFFFFFFu) continue;
-			auto found = std::ranges::find(skinnedTypes, meshTemplate.skinnedAssemblyTypeSlot, &TypeBounds::slot);
-			if (found == skinnedTypes.end()) {
-				skinnedTypes.push_back({ meshTemplate.skinnedAssemblyTypeSlot,
-					{ meshTemplate.skinnedAssemblyBounds }, meshTemplate.skinnedAssemblyBounds, meshTemplate.skinnedBoundsScale });
-			} else {
-				found->components.push_back(meshTemplate.skinnedAssemblyBounds);
-				found->scale = (std::max)(found->scale, meshTemplate.skinnedBoundsScale);
-			}
+			AddSkinnedTypeMesh(skinnedTypes, meshTemplate.skinnedAssemblyTypeSlot, meshTemplate.skinnedAssemblyBounds, meshTemplate.skinnedBoundsScale);
 		}
-		for (auto& type : skinnedTypes) type.bounds = FitBoundingSpheres(type.components);
+		FitSkinnedTypes(skinnedTypes);
 		CollectGroupShadowSpheres(group, [&](const br::render::PreparedStaticMeshTemplateRef& meshTemplate) {
 			// As culling bounds it: a skinned assembly by the sphere and scale of its type, anything else by its own.
-			const auto type = std::ranges::find(skinnedTypes, meshTemplate.skinnedAssemblyTypeSlot, &TypeBounds::slot);
+			const auto type = std::ranges::find(skinnedTypes, meshTemplate.skinnedAssemblyTypeSlot, &SkinnedType::slot);
 			auto sphere = type != skinnedTypes.end() ? type->bounds.sphere : meshTemplate.skinnedAssemblyBounds.sphere;
 			sphere.w *= (std::max)(type != skinnedTypes.end() ? type->scale : meshTemplate.skinnedBoundsScale, 1.0f);
 			return sphere;
@@ -2713,13 +2777,9 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 			for (std::uint32_t transformIndex = 0; transformIndex < transformCount; ++transformIndex) {
 				br::render::MaterializedStaticImportTransaction::PendingSkinnedAssemblyPlacement pending{};
 				pending.groupIndex = groupIndex;
-				pending.placement.instanceTransformIndex = static_cast<std::uint32_t>(
-					instanceTransformRange.offset / sizeof(PerInstanceTransformCB)) + transformIndex;
-				pending.placement.skinningTypeSlot = type.slot;
-				pending.placement.stableSceneID = SkinnedPlacementStableID(group.stableGroupID, transformIndex);
-				pending.placement.phaseSeed = SkinnedPlacementPhaseSeed(group.sourceGroupID, group.stableGroupID, transformIndex);
-				pending.placement.localBoundingSphere = type.bounds.sphere;
-				pending.placement.boundsScale = type.scale;
+				pending.placement = MakeSkinnedPlacement(type,
+					static_cast<std::uint32_t>(instanceTransformRange.offset / sizeof(PerInstanceTransformCB)) + transformIndex,
+					group.sourceGroupID, group.stableGroupID, transformIndex);
 				transaction.skinnedAssemblyPlacements.push_back(pending);
 			}
 		}
@@ -2744,7 +2804,7 @@ br::render::MaterializedStaticImportTransaction ObjectManager::MaterializeStatic
 						const auto typeIt = std::ranges::find(
 							skinnedTypes,
 							meshTemplate.skinnedAssemblyTypeSlot,
-							&TypeBounds::slot);
+							&SkinnedType::slot);
 						if (typeIt != skinnedTypes.end()) {
 							const auto typeOrdinal = static_cast<std::size_t>(
 								std::distance(skinnedTypes.begin(), typeIt));
@@ -2868,13 +2928,11 @@ void ObjectManager::StageSkinnedAssemblyPlacementRows(std::vector<std::uint32_t>
 
 void ObjectManager::PublishSkinnedAssemblyPlacements(br::render::MaterializedStaticImportTransaction& transaction) {
 	if (transaction.skinnedAssemblyPlacements.empty()) return;
-	std::vector<SortedUnsignedIntBuffer::ActiveDrawSetEntry> activeEntries;
-	activeEntries.reserve(transaction.skinnedAssemblyPlacements.size());
-	std::vector<std::uint32_t> changedRows;
-	changedRows.reserve(transaction.skinnedAssemblyPlacements.size());
+	std::vector<std::uint32_t> placements;
+	placements.reserve(transaction.skinnedAssemblyPlacements.size());
 	for (auto& pending : transaction.skinnedAssemblyPlacements) {
 		const auto placementIndex = AllocateSkinnedAssemblyPlacement(pending.placement);
-		changedRows.push_back(placementIndex);
+		placements.push_back(placementIndex);
 		pending.placement = m_skinnedAssemblyPlacementCPU[placementIndex];
 		for (const auto rowIndex : pending.drawRecordRowIndices) {
 			if (rowIndex < transaction.drawRecordRows.size()) {
@@ -2890,9 +2948,16 @@ void ObjectManager::PublishSkinnedAssemblyPlacements(br::render::MaterializedSta
 		if (pending.groupIndex < transaction.removalPayloads.size()) {
 			transaction.removalPayloads[pending.groupIndex].skinnedAssemblyPlacementIndices.push_back(placementIndex);
 		}
-		activeEntries.push_back({ placementIndex, pending.placement.generation });
 	}
-	StageSkinnedAssemblyPlacementRows(std::move(changedRows));
+	ActivateSkinnedPlacementsLocked(std::move(placements));
+}
+
+void ObjectManager::ActivateSkinnedPlacementsLocked(std::vector<std::uint32_t> placements) {
+	if (placements.empty()) return;
+	std::vector<SortedUnsignedIntBuffer::ActiveDrawSetEntry> activeEntries;
+	activeEntries.reserve(placements.size());
+	for (const auto index : placements) activeEntries.push_back({ index, m_skinnedAssemblyPlacementCPU[index].generation });
+	StageSkinnedAssemblyPlacementRows(std::move(placements));
 	m_activeSkinnedAssemblyPlacements->AppendActiveEntries(activeEntries);
 	m_activeSkinnedAssemblyPlacements->SetLiveSize(m_activeSkinnedAssemblyPlacements->LiveSize() + activeEntries.size());
 	PublishSkinnedPlacementSourceVersionLocked();
@@ -3568,59 +3633,30 @@ std::vector<Components::ObjectDrawInfo> ObjectManager::PublishStaticImportPacket
 	// Publish exactly one skinned-assembly placement for each transform/type pair.
 	// Material/subset draw records deliberately do not participate in this list.
 	{
-		std::vector<SortedUnsignedIntBuffer::ActiveDrawSetEntry> activePlacements;
-		std::vector<std::uint32_t> changedPlacementRows;
+		std::vector<std::uint32_t> placements;
 		for (std::size_t groupIndex = 0; groupIndex < drawInfos.size() && groupIndex < packet.transformRanges.size(); ++groupIndex) {
-			struct TypeBounds {
-				std::uint32_t slot;
-				std::vector<org::clod::BoundingSphere> components;
-				org::clod::BoundingSphere bounds;
-				float scale;
-			};
-			std::vector<TypeBounds> types;
+			std::vector<SkinnedType> types;
 			for (const auto& scope : packet.scopes) {
 				for (const auto& record : scope.drawRecords) {
 					if (record.groupIndex != groupIndex || record.skinnedAssemblyTypeSlot == 0xFFFFFFFFu) continue;
-					auto found = std::ranges::find(types, record.skinnedAssemblyTypeSlot, &TypeBounds::slot);
-					if (found == types.end()) {
-						types.push_back({ record.skinnedAssemblyTypeSlot,
-							{ record.skinnedAssemblyBounds }, record.skinnedAssemblyBounds, record.skinnedBoundsScale });
-					} else {
-						found->components.push_back(record.skinnedAssemblyBounds);
-						found->scale = (std::max)(found->scale, record.skinnedBoundsScale);
-					}
+					AddSkinnedTypeMesh(types, record.skinnedAssemblyTypeSlot, record.skinnedAssemblyBounds, record.skinnedBoundsScale);
 				}
 			}
-			for (auto& type : types) type.bounds = FitBoundingSpheres(type.components);
+			FitSkinnedTypes(types);
 			if (types.empty() || groupIndex >= instanceTransformRanges.size() || !instanceTransformRanges[groupIndex].IsValid()) continue;
 			const auto& groupRange = packet.transformRanges[groupIndex];
 			const auto transformCount = groupRange.count;
 			const auto transformBase = static_cast<std::uint32_t>(instanceTransformRanges[groupIndex].offset / sizeof(PerInstanceTransformCB));
 			for (const auto& type : types) {
 				for (std::uint32_t local = 0; local < transformCount; ++local) {
-					SkinnedAssemblyPlacementGPU placement{};
-					placement.instanceTransformIndex = transformBase + local;
-					placement.skinningTypeSlot = type.slot;
-					placement.stableSceneID = SkinnedPlacementStableID(groupRange.stableGroupID, local);
-					placement.phaseSeed = SkinnedPlacementPhaseSeed(groupRange.sourceGroupID, groupRange.stableGroupID, local);
-					placement.generation = 1u;
-					placement.localBoundingSphere = type.bounds.sphere;
-					placement.boundsScale = type.scale;
-					const auto placementIndex = AllocateSkinnedAssemblyPlacement(placement);
-					placement = m_skinnedAssemblyPlacementCPU[placementIndex];
+					const auto placementIndex = AllocateSkinnedAssemblyPlacement(
+						MakeSkinnedPlacement(type, transformBase + local, groupRange.sourceGroupID, groupRange.stableGroupID, local));
 					drawInfos[groupIndex].skinnedAssemblyPlacementIndices.push_back(placementIndex);
-					activePlacements.push_back({ placementIndex, placement.generation });
-					changedPlacementRows.push_back(placementIndex);
+					placements.push_back(placementIndex);
 				}
 			}
 		}
-		if (!activePlacements.empty()) {
-			StageSkinnedAssemblyPlacementRows(std::move(changedPlacementRows));
-			m_activeSkinnedAssemblyPlacements->AppendActiveEntries(activePlacements);
-			m_activeSkinnedAssemblyPlacements->SetLiveSize(m_activeSkinnedAssemblyPlacements->LiveSize() + activePlacements.size());
-			PublishSkinnedPlacementSourceVersionLocked();
-			spdlog::info("Skinned assembly placements: published={} total={} activeEntries={}.", activePlacements.size(), m_skinnedAssemblyPlacementCPU.size(), m_activeSkinnedAssemblyPlacements->Size());
-		}
+		ActivateSkinnedPlacementsLocked(std::move(placements));
 	}
 
 	const auto drawRecordUploadBegin = std::chrono::steady_clock::now();

@@ -162,7 +162,7 @@ void BrWindSceneSource::ForEachWindSkeleton(const org::IHostExecutionData* hostD
 }
 
 void BrWindSceneSource::ForEachActivePlacement(const org::IHostExecutionData* hostData,
-    const std::function<void(std::uint32_t skinningTypeSlot)>& visit) const
+    const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere)>& visit) const
 {
     const auto* update = FrameUpdate(hostData);
     const auto publishedObjects = update ? PublishedObjects(*update) : nullptr;
@@ -174,8 +174,16 @@ void BrWindSceneSource::ForEachActivePlacement(const org::IHostExecutionData* ho
         if (activeEntry.drawRecordIndex >= placementRecords->size()) continue;
         const auto& placement = (*placementRecords)[activeEntry.drawRecordIndex];
         if (placement.generation != activeEntry.generation) continue;
-        visit(placement.skinningTypeSlot);
+        DirectX::XMFLOAT4 sphere = placement.localBoundingSphere;
+        sphere.w *= (std::max)(placement.boundsScale, 1.0f);
+        visit(placement.skinningTypeSlot, sphere);
     }
+}
+
+void BrWindSceneSource::SetWindReach(const org::IHostExecutionData* hostData, std::uint32_t instanceSlot, float reach) const
+{
+    const auto* update = FrameUpdate(hostData);
+    if (update && update->windPaletteService) update->windPaletteService->SetWindReach(instanceSlot, reach);
 }
 
 bool BrWindSceneSource::DescribeSkeleton(const void* skeletonIdentity, WindSkeletonDescription& out) const

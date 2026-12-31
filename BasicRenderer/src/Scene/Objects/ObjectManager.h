@@ -102,6 +102,8 @@ public:
 	std::vector<Components::ObjectDrawInfo> CommitPreparedStaticGroupsBulk(const br::render::PreparedStaticGroupsBulkPlan& plan);
 	br::render::StaticObjectRemovalPayload BuildStaticObjectRemovalPayload(std::span<const Components::ObjectDrawInfo> drawInfos) const;
 	void RemoveObject(const Components::ObjectDrawInfo* drawInfo);
+	// Of ObjectDrawInfo::skinnedAssemblyPlacementIndices. For the thread that adds and removes objects.
+	const SkinnedAssemblyPlacementGPU& GetSkinnedPlacement(std::uint32_t index) const { return m_skinnedAssemblyPlacementCPU[index]; }
 	void RemoveObjectsBulk(
 		const std::vector<const Components::ObjectDrawInfo*>& drawInfos,
 		const br::render::RemoveObjectsBulkOptions& options);
@@ -226,6 +228,9 @@ public:
 	br::render::ObjectStorageStats GetStats() const;
 
 private:
+	// Uploads the rows of newly allocated placements and makes them active: procedural wind moves the active ones, and nothing visits
+	// them on the CPU after that. m_staticPublicationMutationMutex is held.
+	void ActivateSkinnedPlacementsLocked(std::vector<std::uint32_t> placements);
 	void PublishSkinnedAssemblyPlacements(br::render::MaterializedStaticImportTransaction& transaction);
 	void PublishSkinnedPlacementSourceVersionLocked();
 	std::uint32_t AllocateSkinnedAssemblyPlacement(SkinnedAssemblyPlacementGPU placement);

@@ -526,8 +526,9 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
 			if (desiredQuality <= finerBoundary * (1.0f + WT_LOD_HYSTERESIS)) lodLevel = previousLod;
 		}
 	}
-	// The culling tests hold the displaced surface too; the distances and quality above do not count it.
-	const float displacementBound = types[firstVariant].displacementBound;
+	// The culling tests hold the displaced surface and any pose the wind can give (IWindSceneSource::SetWindReach) too; the distances and
+	// quality above do not count them.
+	const float displacementBound = types[firstVariant].displacementBound + asfloat(source.pad0);
 	const float cullRadiusWS = radiusWS + displacementBound * WindMaxAxisScale(objectData.model);
     [unroll] for (uint p=0u; p<6u; ++p) if (dot(camera.clippingPlanes[p].plane.xyz, centerVS) + camera.clippingPlanes[p].plane.w < -cullRadiusWS) { InterlockedAdd(counters[7], 1u); return; }
     bool occlusionCulled = false;

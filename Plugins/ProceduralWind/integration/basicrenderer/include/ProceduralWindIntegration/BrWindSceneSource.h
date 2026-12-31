@@ -22,7 +22,8 @@ public:
     void ForEachWindSkeleton(const org::IHostExecutionData* hostData,
         const std::function<void(const WindSkeletonInstance&)>& visit) const override;
     void ForEachActivePlacement(const org::IHostExecutionData* hostData,
-        const std::function<void(std::uint32_t skinningTypeSlot)>& visit) const override;
+        const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere)>& visit) const override;
+    void SetWindReach(const org::IHostExecutionData* hostData, std::uint32_t instanceSlot, float reach) const override;
     bool DescribeSkeleton(const void* skeleton, WindSkeletonDescription& out) const override;
     void PublishVisibilityTelemetry(const WindVisibilityTelemetry& telemetry) const override;
 };

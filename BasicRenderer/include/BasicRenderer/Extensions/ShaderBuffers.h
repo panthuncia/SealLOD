@@ -514,6 +514,8 @@ struct SkinningInstanceGPUInfo {
     uint32_t inverseSkinOffsetMatrices = 0;
     uint32_t boneCount = 0;
     uint32_t flags = 0;
+    // Of a slot procedural wind takes its skeleton from: the bits of a float, how far it moves a point (IWindPaletteService::SetWindReach).
+    // Of a transient slot: the wind type it was made from.
     uint32_t pad0 = 0;
     // The packed bone buffer contains ping-pong palettes. Motion-vector
     // reconstruction reads this offset while ordinary skinning reads the

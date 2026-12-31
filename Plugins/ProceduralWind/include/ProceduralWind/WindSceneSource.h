@@ -179,12 +179,17 @@ public:
     // plus its transform index, where the host's skinning reads it.
     virtual std::uint32_t TransientSkinSlotBase() const { return 65536u; }
 
+    // The farthest the wind moves a point of the skeleton at this instance slot from its bind pose, object units: the host must cull
+    // the skeleton's instances with bounds that hold the bind pose grown by it, as the wind passes do. Called when it changes.
+    virtual void SetWindReach(const org::IHostExecutionData* hostData, std::uint32_t instanceSlot, float reach) const = 0;
+
     // Every live skeleton instance with wind simulation groups, in the host's instance order.
     virtual void ForEachWindSkeleton(const org::IHostExecutionData* hostData,
         const std::function<void(const WindSkeletonInstance&)>& visit) const = 0;
-    // The skinning type slot of every active skinned placement whose record is current (generation matches, index in range).
+    // Every active skinned placement whose record is current (generation matches, index in range): its skinning type slot and the
+    // sphere (centre, radius) that holds its bind pose, object units.
     virtual void ForEachActivePlacement(const org::IHostExecutionData* hostData,
-        const std::function<void(std::uint32_t skinningTypeSlot)>& visit) const = 0;
+        const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere)>& visit) const = 0;
     // A skeleton from ForEachWindSkeleton (WindSkeletonInstance::skeleton.get()). False when it cannot be described.
     virtual bool DescribeSkeleton(const void* skeleton, WindSkeletonDescription& out) const = 0;
 
