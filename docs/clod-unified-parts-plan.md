@@ -542,6 +542,7 @@ left open.
 | 9A | **Done and drawn (2026-12-30).** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles in the same time. Results below |
 | 9R | **Done (2026-12-30).** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Done (2026-12-30).** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
+| Motion | **Done (2026-12-31).** Wind moves imported foliage in every application, posed meshes are shaded where they are, animated assets are path traced (at rest), and culling of posed merged trees is a quarter to a third cheaper at rest. [Results](#motion-results) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -2324,10 +2325,37 @@ of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws
   by about what the clock explains; at 800 m it goes from 1.26 to 0.21.
 - *Path traced:* 1.79 to 1.91 on both sides, ray culling 0.25 to 0.39 (one tree).
 - *Pictures.* Near, both sides cover the same pixels exactly. From where merged nodes take over, single pixels change; at 800 m the pine's trunk has more gaps, and its crown is a little lighter.
-- *In motion* with an authored animation on the same branches (wind does not reach the demo, see SARP's `docs/open-defects.md`): merged nodes follow the pose. At 1 px, blocks of 16 pixels differ from
+- *In motion* with an authored animation on the same branches (real wind: [Motion](#motion-results)): merged nodes follow the pose. At 1 px, blocks of 16 pixels differ from
   fine triangles by 0.06 in coverage. Seen much too near, the voxels are coarse cubes at the right places.
 - *Skyrim* has no such assets. After rebuilding its caches (3 min) pictures differ by noise only, and culling, frame and load times are those of the routes build.
 - A mesh alone in a scene with one skeleton did not move at all in raster before this step (fixed: its first pose was taken for "no pose yet").
+
+#### Motion results
+
+**Wind** reaches every placement in `ObjectManager`, not only those of SARP's static import. How to turn it on: SARP's `docs/open-defects.md`.
+The wind system tells the host how far it can move a type's points (`IWindPaletteService::SetWindReach`), and the coarse culling tests grow by it.
+
+**Merged against parts** at one frozen moment (1 px against 0.05 px, which opens every portal): `branch.usda` with a wind group at 8 to 160 m and `pine_4` at 22 to 190 m, voxels and triangles, up to a
+tree bent to the ground. Same pose, no torn or frozen pieces. Without occlusion culling the pictures are the same to noise at 21 m and beyond (nearer, the switch restarted the wind). Ground shadows follow. Path traced, foliage stands at rest.
+
+**Culling, pass 1** (`pine_4`, voxels, 2560 x 1600, ms, GPU at 2.8 GHz on every side):
+
+| | At rest | In wind |
+|---|---|---|
+| One tree, 40 m | 0.513 to 0.396 | 0.570 to 0.518 |
+| One tree, 190 m | 0.430 to 0.321 | 0.432 to 0.418 |
+| One tree, 800 m | 0.408 to 0.313 | 0.415 to 0.403 |
+| 64 trees, 100 m | 0.929 to 0.623 | 0.930 to 0.787 |
+| 64 trees, 600 m | 0.394 to 0.294 | 0.395 to 0.388 |
+
+- *Drawn twice:* portals of posed meshes were always open, also where merged clusters stood for their parts, so both were drawn. At 190 m one tree drew 187 clusters and now draws 25.
+  Now only portals without merged clusters are always open.
+- *Bones:* a node whose size is at least 16 times the wind's reach is tested by its grown bind sphere instead of up to 64 bones one after the other. Without wind the reach is 0, so every node is.
+- *What is left:* a tree has 12 levels, and each waits for the one before, about 0.015 ms a level for any number of trees. In wind the bones of levels 1 to 3 add 0.08 ms. Fewer levels at the top of an
+  assembly would be the next step; not built.
+- *Skyrim* (saved view, wind scale 0): the same pictures, culling 0.125 to 0.129 in a flight. Shading posed triangles where they are costs 0.05 a frame (`EvaluateMaterialGroupsPass` 0.260 to 0.310).
+  Its caches were made again once (6.5 min).
+- *Seen on the way:* the triangle levels of the pine's parts lose most needles at 22 m, at rest and before merging too. With voxels off, and path traced, the tree looks bare.
 
 ### Content
 

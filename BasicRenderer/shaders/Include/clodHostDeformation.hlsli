@@ -84,6 +84,13 @@ SkinningInstanceGPUInfo LoadSkinningInstanceInfo(uint skinningInstanceSlot)
     return skinningInstanceBuffer[skinningInstanceSlot];
 }
 
+float ClodHostSkinReach(uint sourceSlot)
+{
+    if (!IsValidSkinningInstanceSlot(sourceSlot) || sourceSlot >= ClodHostSkinningInstanceCount()) return 3.0e38f;
+    const SkinningInstanceGPUInfo info = LoadSkinningInstanceInfo(sourceSlot);
+    return (info.flags & CLOD_HOST_SKIN_FLAG_DYNAMIC_WIND) != 0u ? asfloat(info.pad0) : 3.0e38f; // IWindPaletteService::SetWindReach
+}
+
 uint ResolveSkeletonLodBoneIndex(SkinningInstanceGPUInfo skinningInfo, uint jointIndex)
 {
 	if (skinningInfo.boneRemapDescriptor == 0xFFFFFFFFu) return jointIndex;

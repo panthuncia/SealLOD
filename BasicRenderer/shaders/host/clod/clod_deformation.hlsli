@@ -3,7 +3,8 @@
 
 // The CLod host deformation interface. The host maps a draw record's skinning slot to the slot CLod reads bones from:
 //   uint ClodHostResolveSkinningSlot(uint drawRecordIndex, uint sourceSlot);
-// Both return sourceSlot when the host does not redirect it, and 0xFFFFFFFF when the redirected slot is not ready.
+// It returns sourceSlot when the host does not redirect it, and 0xFFFFFFFF when the redirected slot is not ready.
+//   float ClodHostSkinReach(uint sourceSlot)              how far any pose of the slot moves a point, in the draw's space; huge when unknown
 //
 // It also gives CLod read access to a skinning instance and its bone matrices (row-vector skin matrices):
 //   ClodSkinningInfo                                      the host's skinning instance record (opaque to CLod)

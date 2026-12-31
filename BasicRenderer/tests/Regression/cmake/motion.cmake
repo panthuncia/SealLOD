@@ -28,7 +28,7 @@ set_tests_properties(Regression_motion_wind_placements_of_objects PROPERTIES ENV
 # Compute kernels cut from the production shaders at run time, on WARP.
 if(WIN32)
     set(_motion_clod "${_motion_br}/../Plugins/ClusterLOD")
-    foreach(_motion_case rays_of_posed_meshes shaded_corners_of_posed_meshes)
+    foreach(_motion_case rays_of_posed_meshes portals_of_posed_meshes shaded_corners_of_posed_meshes)
         set(_motion_target Regression_motion_${_motion_case})
         add_executable(${_motion_target} "${_motion_clod}/tests/Regression/motion_${_motion_case}_gpu.cpp")
         target_link_libraries(${_motion_target} PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)
@@ -39,6 +39,7 @@ if(WIN32)
             "CLOD_SHADERS=\"${_motion_clod}/shaders\""
             "VERTEX_FLAGS=\"${_motion_clod}/shaders/include/vertexFlags.hlsli\""
             "COVERAGE=\"${_motion_clod}/shaders/include/clodRayTracingCoverage.hlsli\""
+            "PAGE_WALK=\"${_motion_clod}/shaders/include/clodPageWalk.hlsli\""
             "FETCH=\"${_motion_clod}/shaders/include/clodFetch.hlsli\"")
         _motion_register(${_motion_target} ${_motion_target})
         set_tests_properties(${_motion_target} PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")
