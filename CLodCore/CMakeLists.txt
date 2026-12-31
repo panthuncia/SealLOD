@@ -88,6 +88,9 @@ endif()
 # executable's (tests/CLodEvalTests.cpp, kTests) disagree.
 set(CLOD_EVAL_TEST_NAMES
     TestImageKernels
+    TestVoxelLimits
+    TestVoxelSplits
+    TestTreeLevels
     TestVoxelSurfaceTrace
     TestCompare
     TestResultsRoundTrip

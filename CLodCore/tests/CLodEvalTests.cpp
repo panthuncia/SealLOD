@@ -44,6 +44,8 @@
 #include "Core/PartsCensus.h"
 #include "Core/Results.h"
 #include "Core/SourceTextures.h"
+#include "Core/TreeLevels.h"
+#include "Core/VoxelLimits.h"
 #include "Suite.h"
 #include "../../Plugins/ClusterLOD/tests/Support/ClustersOnly.h"
 
@@ -3267,6 +3269,107 @@ void TestVoxelSurfaceTrace()
 	CHECK(splitResult.SurfaceLoss() == gaps.SurfaceLoss());
 }
 
+// A solid block of 8 x 8 x 8 voxels a unit wide, once or twice in the same place.
+void TestVoxelLimits()
+{
+	using DirectX::XMFLOAT3;
+	const std::array<XMFLOAT3, 3> identity{ XMFLOAT3(1, 0, 0), XMFLOAT3(0, 1, 0), XMFLOAT3(0, 0, 1) };
+	DrawnVoxels block;
+	const auto add = [&] {
+		block.clusters.push_back({ .toWorld = identity, .toLocal = identity, .halfWidth = 0.5f, .width = 1.0f });
+		for (int i = 0; i < 512; ++i) {
+			block.centers.push_back({ static_cast<float>(i % 8) - 3.5f, static_cast<float>(i / 8 % 8) - 3.5f, static_cast<float>(i / 64) - 3.5f });
+			block.clusterOf.push_back(static_cast<uint32_t>(block.clusters.size()) - 1u);
+		}
+	};
+	add();
+	std::vector<uint8_t> seen;
+	const VoxelCoverage face = DrawVoxels(block, { .eye = { 0, 0, -50 }, .forward = { 0, 0, 1 }, .pixel = 1.0f, .orthographic = true }, seen);
+	CHECK(face.pixels == 64u && face.visible == 64u && face.samples == 512u);
+	CHECK(std::ranges::count(seen, uint8_t{ 1 }) == 64);
+	// From a distance of 100 the near side is 96 away: 8 / 96 of a width of 0.01 is 8.33 pixels, so 8 rows of pixel centres.
+	std::vector<uint8_t> ignored;
+	CHECK(DrawVoxels(block, { .eye = { 0, 0, -100 }, .forward = { 0, 0, 1 }, .pixel = 0.01f }, ignored).pixels == 64u);
+	// 24 / 96 of a width of 0.0025 is 33.3 pixels.
+	CHECK(DrawVoxels(block, { .eye = { 0, 0, -100 }, .forward = { 0, 0, 1 }, .pixel = 0.0025f }, ignored).pixels == 34u * 34u);
+	const std::vector<uint8_t> around = SeenFromAround(block, 0.25f, 64u);
+	CHECK(std::ranges::count(around, uint8_t{ 1 }) == 512 - 6 * 6 * 6); // the inside is never seen
+	CHECK(BlocksOf(CellsOf(block, 1.0f), 1.0f, 4u, {}) == 8u);
+	add();
+	std::vector<uint32_t> voxelsOf, clustersOf;
+	CHECK(CellsOf(block, 1.0f, &voxelsOf, &clustersOf).centers.size() == 512u);
+	CHECK(std::ranges::all_of(voxelsOf, [](uint32_t n) { return n == 2u; }) && std::ranges::all_of(clustersOf, [](uint32_t n) { return n == 2u; }));
+	CHECK(CellsOf(block, 0.5f).centers.size() == 4096u && CellsOf(block, 2.0f).centers.size() == 64u);
+}
+
+void TestVoxelSplits()
+{
+	using DirectX::XMFLOAT3;
+	const std::array<XMFLOAT3, 3> identity{ XMFLOAT3(1, 0, 0), XMFLOAT3(0, 1, 0), XMFLOAT3(0, 0, 1) };
+	// A solid block of 8 cubes twice in one place: another part, bone and material the second time.
+	DrawnVoxels block;
+	for (uint32_t c = 0; c < 2u; ++c) {
+		block.clusters.push_back({ .toWorld = identity, .toLocal = identity, .halfWidth = 0.5f, .width = 1.0f, .placement = c, .palette = c });
+		for (int i = 0; i < 512; ++i) {
+			block.centers.push_back({ static_cast<float>(i % 8) - 3.5f, static_cast<float>(i / 8 % 8) - 3.5f, static_cast<float>(i / 64) - 3.5f });
+			block.clusterOf.push_back(c), block.bones.push_back(c);
+		}
+	}
+	const auto counts = [&](float width, uint32_t splits, std::vector<uint32_t> materials = {}) {
+		const SplitCounts n = CountSplit(block, width, splits, materials);
+		return std::array<uint64_t, 3>{ n.voxels, n.cubes, n.clusters };
+	};
+	for (const float width : { 0.0f, 1.0f }) { // the voxels' own, which is a power of two, and given
+		CHECK((counts(width, kSplitAll) == std::array<uint64_t, 3>{ 1024u, 16u, 2u }));
+		CHECK((counts(width, 0u) == std::array<uint64_t, 3>{ 512u, 8u, 1u }));
+		CHECK((counts(width, kSplitBone) == std::array<uint64_t, 3>{ 1024u, 16u, 1u }));
+		CHECK((counts(width, kSplitMaterial) == std::array<uint64_t, 3>{ 1024u, 16u, 2u }));
+		CHECK((counts(width, kSplitMaterial, { 7u, 7u }) == std::array<uint64_t, 3>{ 512u, 8u, 1u }));
+	}
+	CHECK((counts(0.5f, 0u) == std::array<uint64_t, 3>{ 4096u, 64u, 1u }));
+
+	// A cube with only its diagonal: four voxels in a rectangle of 16 pixels.
+	DrawnVoxels diagonal;
+	diagonal.clusters.push_back({ .toWorld = identity, .toLocal = identity, .halfWidth = 0.5f, .width = 1.0f });
+	diagonal.cubes.push_back({ { -2, -2, -2 }, { 2, 2, 2 }, 0u, 0u });
+	for (int i = 0; i < 4; ++i) {
+		const float at = static_cast<float>(i) - 1.5f;
+		diagonal.centers.push_back({ at, at, at }), diagonal.clusterOf.push_back(0u);
+	}
+	VoxelView view{ .eye = { 0, 0, -50 }, .forward = { 0, 0, 1 }, .pixel = 1.0f, .orthographic = true };
+	const CubePixels pixels = CountCubePixels(diagonal, view);
+	CHECK(pixels.rectangle == 16u && pixels.covered == 4u && pixels.cubes == 1u && pixels.clusters == 1u && pixels.voxels == 4u);
+	CHECK(std::ranges::count(SilhouetteOf(diagonal, view, 8).covered, uint8_t{ 1 }) == 4);
+	view.halfWidth = view.halfHeight = 1;
+	CHECK(CountCubePixels(diagonal, view).rectangle == 4u);
+}
+
+void TestTreeLevels()
+{
+	TreeLevel level{ .width = 1.0f };
+	for (uint32_t cube = 0; cube < 2u; ++cube) {
+		for (uint32_t i = 0; i < 4u; ++i) level.together.push_back({ .x = cube * 4u + i, .bone = cube, .opacity = 0.5f });
+	}
+	const auto cubesOf = [&](const std::vector<LevelCell>& cells) { return CubesOf(cells, level, false, false).cubes.size(); };
+	CHECK(ThinnedByCubes(level.together, 1u, 1.0).size() == 4u && cubesOf(ThinnedByCubes(level.together, 1u, 1.0)) == 2u);
+	CHECK(ThinnedByCubes(level.together, 3u, 1.0).size() == 4u && cubesOf(ThinnedByCubes(level.together, 3u, 1.0)) == 1u); // two are due in the first, four in the second
+	CHECK(ThinnedByCubes(level.together, 3u, 0.5).empty());
+
+	// Two materials and two bones in one cube, and one cell that both materials have.
+	level.byMaterial = { { .x = 0, .bone = 1, .slot = 0 }, { .x = 1, .bone = 2, .slot = 0 }, { .x = 1, .bone = 2, .slot = 3 } };
+	const auto counts = [&](bool byBone, bool byMaterial) {
+		const DrawnVoxels v = CubesOf(level.byMaterial, level, byBone, byMaterial);
+		return std::array<uint64_t, 3>{ v.centers.size(), v.cubes.size(), FullClusters(v) };
+	};
+	CHECK((counts(false, false) == std::array<uint64_t, 3>{ 2u, 1u, 1u }));
+	CHECK((counts(true, false) == std::array<uint64_t, 3>{ 2u, 2u, 1u }));
+	CHECK((counts(false, true) == std::array<uint64_t, 3>{ 3u, 2u, 2u }));
+	CHECK((counts(true, true) == std::array<uint64_t, 3>{ 3u, 3u, 2u }));
+	const DrawnVoxels both = CubesOf(level.byMaterial, level, false, false);
+	CHECK(both.cubes[0].low.x == 0.0f && both.cubes[0].high.x == 2.0f && both.cubes[0].high.y == 1.0f);
+	CHECK(Thinned(level, Thinning::LowCells, 1.0).size() == 3u);
+}
+
 void TestImageKernels()
 {
 	using namespace org::clod::eval::image;
@@ -3387,6 +3490,9 @@ struct NamedTest {
 // run in parallel; CLodEvalTests.List checks the two lists agree.
 const NamedTest kTests[] = {
 	{ "TestImageKernels", [](const fs::path&) { TestImageKernels(); }, false },
+	{ "TestVoxelLimits", [](const fs::path&) { TestVoxelLimits(); }, false },
+	{ "TestVoxelSplits", [](const fs::path&) { TestVoxelSplits(); }, false },
+	{ "TestTreeLevels", [](const fs::path&) { TestTreeLevels(); }, false },
 	{ "TestVoxelSurfaceTrace", [](const fs::path&) { TestVoxelSurfaceTrace(); }, false },
 	{ "TestCompare", [](const fs::path&) { TestCompare(); }, true },
 	{ "TestResultsRoundTrip", [](const fs::path& root) { TestResultsRoundTrip(root); }, true },
