@@ -66,6 +66,8 @@
 
 
 #include "BasicRenderer/Assets/Material.h"
+#include "Assets/Import/USD/USDMaterialNetwork.h"
+#include "Integrations/Materials/MaterialDescriptionGraph.h"
 #include "Utilities/Utilities.h"
 #include <BasicRenderer/Assets/MaterialFlags.h>
 #include <BasicRenderer/Pipeline/PSOFlags.h>
@@ -613,18 +615,35 @@ namespace USDLoader {
 		return desc;
 	}
 
-	static std::shared_ptr<const br::textures::TextureSource> OpenTexture(const std::string& path, const ImportSettings& importSettings)
+	// The cut-out of a material that has a graph source, whose program is what draws.
+	static std::optional<br::import::CutOutTexture> FindSourceCutOut(const MaterialGraphSource& source, const std::string& materialPath, const UsdStageRefPtr& stage)
 	{
-		if (importSettings.openTexture) return importSettings.openTexture(path);
-		if (const auto file = ResolveTexturePathFromSearchRoots(path)) {
-			return std::make_shared<const br::textures::TextureSource>(br::textures::MakeFileTextureSource(*file));
+		const auto keep = [&](const std::string& why) {
+			spdlog::warn("Voxels of material {} keep the transparent texels of its cut-out: {}", materialPath, why);
+			return std::nullopt;
+		};
+		if (source.kind == MaterialGraphSourceKind::Document) {
+			const auto document = br::materials::LoadMaterialDocument(source.document, source.documentMaterial);
+			if (!document.graph || document.graph->outputs.alphaMode != org::materials::graph::AlphaMode::Mask) return std::nullopt;
+			return keep("the opacity of a MaterialX document is not read on the CPU");
 		}
-		return nullptr;
+		if (source.kind != MaterialGraphSourceKind::Network) return std::nullopt;
+		const auto cutOut = ReadMaterialNetworkCutOut(source.network);
+		if (!cutOut) return std::nullopt;
+		if (!cutOut->unread.empty()) return keep(cutOut->unread + " cannot be followed on the CPU");
+		if (cutOut->reference == 0u) return std::nullopt;
+		auto texture = OpenUsdTextureSource(cutOut->file, stage);
+		if (!texture) return keep("its texture '" + cutOut->file + "' is not found");
+		return br::import::CutOutTexture{
+			.texture = std::make_shared<const br::textures::TextureSource>(std::move(*texture)),
+			.reference = cutOut->reference,
+			.channel = cutOut->channel,
+			.drawnBelow = cutOut->drawnBelow,
+			.lookup = cutOut->lookup,
+		};
 	}
 
-	// The texture whose transparent texels the mesh's voxels leave out. Nothing for a surface that is not alpha tested, nor for one that
-	// does not read its texture at the mesh's coordinates.
-	static std::optional<CutOutTexture> FindCutOutTexture(
+	std::optional<br::import::CutOutTexture> FindCutOutTexture(
 		const UsdGeomMesh& mesh,
 		const UsdShadeMaterial& material,
 		const USDGeometryExtractor::ExtractOptions& extractOptions,
@@ -634,25 +653,22 @@ namespace USDLoader {
 			extractOptions.objectSurfaceSamplingMode != ObjectSurfaceSamplingMode::None) {
 			return std::nullopt;
 		}
-		const MaterialDescription desc = MeshMaterialDescription(mesh, material);
-		CutOutTexture cutOut;
-		cutOut.reference = AlphaCoverageReference(desc.blendState == BlendState::BLEND_STATE_MASK, desc.alphaCutoff,
-			desc.diffuseColor.w * desc.opacity.factor.Get());
-		if (cutOut.reference == 0u || desc.baseColor.sourcePath.empty()) {
-			return std::nullopt;
+		const std::string materialPath = material ? material.GetPrim().GetPath().GetString() : std::string();
+		if (const auto record = loadingCache.materialTemplateCache.find(materialPath); record != loadingCache.materialTemplateCache.end() && record->second.graphSource) {
+			const auto [found, added] = loadingCache.cutOutsOfSources.try_emplace(materialPath);
+			if (added) found->second = FindSourceCutOut(*record->second.graphSource, materialPath, mesh.GetPrim().GetStage());
+			return found->second;
 		}
-		cutOut.texture = OpenTexture(desc.baseColor.sourcePath, importSettings);
-		if (!cutOut.texture) {
-			spdlog::warn("Voxels of mesh '{}' keep the transparent texels of '{}': the texture is not found",
-				mesh.GetPrim().GetPath().GetString(), desc.baseColor.sourcePath);
-			return std::nullopt;
+		MaterialDescription desc = MeshMaterialDescription(mesh, material);
+		desc.skyrimShader.reset();
+		if (auto shader = ReadBrniflySkyrimShader(mesh.GetPrim())) {
+			desc.skyrimShader = std::make_shared<const org::materials::skyrim::ShaderInputs>(std::move(*shader));
 		}
-		cutOut.textureClampMode = MaterialTextureClampMode(desc);
-		if (const auto shader = ReadBrniflySkyrimShader(mesh.GetPrim())) {
-			cutOut.uvScale = { static_cast<float>(shader->lighting.uvScale[0]), static_cast<float>(shader->lighting.uvScale[1]) };
-			cutOut.uvOffset = { static_cast<float>(shader->lighting.uvOffset[0]), static_cast<float>(shader->lighting.uvOffset[1]) };
-		}
-		return cutOut;
+		return br::import::DescriptionCutOut(desc, [&](const std::string& path) -> std::shared_ptr<const br::textures::TextureSource> {
+			if (importSettings.openTexture) return importSettings.openTexture(path);
+			const auto file = ResolveTexturePathFromSearchRoots(path);
+			return file ? std::make_shared<const br::textures::TextureSource>(br::textures::MakeFileTextureSource(*file)) : nullptr;
+		}, mesh.GetPrim().GetPath().GetString());
 	}
 
 	USDGeometryExtractor::ExtractOptions BuildGeometryExtractOptions(
@@ -1717,7 +1733,7 @@ namespace USDLoader {
 						.skelJointOrderRaw = skelJointOrderRaw,
 						.skelJointOrderMapped = skelJointOrderMapped,
 						.extractOptions = extractOptions,
-						.cutOut = stageOptions.voxelsFollowAlphaTest ? FindCutOutTexture(mesh, mat, extractOptions, importSettings) : std::nullopt,
+						.cutOut = FindCutOutTexture(mesh, mat, extractOptions, importSettings),
 						.authoredDoubleSided = authoredDoubleSided,
 						.inferredDoubleSided = inferredDoubleSided
 						});
@@ -1763,7 +1779,7 @@ namespace USDLoader {
 							.skelJointOrderRaw = skelJointOrderRaw,
 							.skelJointOrderMapped = skelJointOrderMapped,
 							.extractOptions = extractOptions,
-							.cutOut = stageOptions.voxelsFollowAlphaTest ? FindCutOutTexture(mesh, mat, extractOptions, importSettings) : std::nullopt,
+							.cutOut = FindCutOutTexture(mesh, mat, extractOptions, importSettings),
 							.authoredDoubleSided = authoredDoubleSided,
 							.inferredDoubleSided = inferredDoubleSided
 							});
@@ -1803,12 +1819,7 @@ namespace USDLoader {
 			MeshPreprocessWorkItem& workItem = workItems[workIndex];
 			ZoneText(workItem.meshPath.data(), workItem.meshPath.size());
 			if (workItem.cutOut) {
-				workItem.extractOptions.alphaCoverage = std::make_shared<const br::import::AlphaCoverage>(br::import::AlphaCoverage{
-					.mask = br::import::LoadAlphaCoverageMask(*workItem.cutOut->texture, workItem.cutOut->reference),
-					.uvScale = workItem.cutOut->uvScale,
-					.uvOffset = workItem.cutOut->uvOffset,
-					.textureClampMode = workItem.cutOut->textureClampMode,
-				});
+				workItem.extractOptions.coverageMaterial = workItem.cutOut->Load().Material();
 			}
 			preprocessed[workIndex] = USDGeometryExtractor::ExtractSubMeshGroup(
 				workItem.mesh,

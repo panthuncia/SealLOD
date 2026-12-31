@@ -225,9 +225,9 @@ namespace {
 	}
 }
 
-std::vector<SourceFile> StageSourceFiles(const pxr::UsdStageRefPtr& stage)
+std::vector<SourceFile> StageSourceFiles(const pxr::UsdStageRefPtr& stage, std::span<const std::string> otherFiles)
 {
-	std::set<std::string> paths;
+	std::set<std::string> paths(otherFiles.begin(), otherFiles.end());
 	if (stage) {
 		for (const pxr::SdfLayerHandle& layer : stage->GetUsedLayers()) {
 			AddLayerFile(layer, paths);

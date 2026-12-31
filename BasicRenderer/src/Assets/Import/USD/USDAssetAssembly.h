@@ -45,6 +45,9 @@ using namespace pxr;
 		std::unordered_map<std::string, std::uint32_t> materialByPath;
 		std::unordered_map<std::string, AssetAssemblyMesh> meshes; // by path; the others are left out
 		std::unordered_map<std::uint64_t, std::shared_ptr<Skeleton>> skeletons;
+		// What the materials let through, by material slot; empty when none does, or no part can have voxels. In the mesh's identity.
+		std::vector<org::clod::VoxelCoverageMaterial> slotCoverage;
+		std::vector<std::string> cutOutFiles; // the texture files that says so from
 
 		bool Empty() const { return palette.empty(); }
 	};

@@ -71,7 +71,6 @@ std::string EntryName(const char* name, int alphaFlags, std::array<std::uint8_t,
 	options.sourceIdentifier = name;
 	options.layerIdentifierHint = std::string(name) + ".usda";
 	options.allowWholeAssetAssembly = false;
-	options.voxelsFollowAlphaTest = true;
 	const auto payload = USDLoader::LoadImportedAssetFromUsdBytes(text, options, settings);
 	if (!payload || payload->meshes.empty() || !payload->meshes.front()) return {};
 	return payload->meshes.front()->GetCLodCacheSource().sourceIdentifier;

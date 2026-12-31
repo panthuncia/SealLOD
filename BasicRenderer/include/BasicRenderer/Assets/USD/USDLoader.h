@@ -72,8 +72,6 @@ namespace USDLoader {
 		// A discovered assembly that fails to build normally falls back to a plain import, which skips PointInstancers.
 		// That suits a running game. A tool writing a cache must report it instead, because the result is incomplete.
 		bool failIfAssemblyBuildFails = false;
-		// Give the voxel builder the drawn texels of alpha tested materials (Assets/Import/AlphaCoverage.h).
-		bool voxelsFollowAlphaTest = false;
 	};
 
 	using RenderablePartPayload = br::import::RenderablePartPayload;

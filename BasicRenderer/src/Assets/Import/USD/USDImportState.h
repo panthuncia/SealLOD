@@ -8,6 +8,7 @@
 #include <BasicRenderer/Assets/Texture.h>
 #include <BasicRenderer/Assets/TexturePipeline.h>
 #include <BasicRenderer/Assets/Material.h>
+#include "Assets/Import/AlphaCoverage.h"
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdSkel/skinningQuery.h>
@@ -52,15 +53,6 @@ namespace USDLoader {
 		std::vector<PreprocessedMeshSubset> subsets;
 	};
 
-	// The texture an alpha tested material tests, and how it reads it (Assets/Import/AlphaCoverage.h).
-	struct CutOutTexture {
-		std::shared_ptr<const br::textures::TextureSource> texture;
-		std::uint8_t reference = 0;
-		std::uint8_t textureClampMode = 3;
-		std::array<float, 2> uvScale{ 1.0f, 1.0f };
-		std::array<float, 2> uvOffset{ 0.0f, 0.0f };
-	};
-
 	struct MeshPreprocessWorkItem {
 		std::string meshPath;
 		UsdGeomMesh mesh;
@@ -71,7 +63,7 @@ namespace USDLoader {
 		VtTokenArray skelJointOrderRaw;
 		VtTokenArray skelJointOrderMapped;
 		USDGeometryExtractor::ExtractOptions extractOptions;
-		std::optional<CutOutTexture> cutOut;
+		std::optional<br::import::CutOutTexture> cutOut;
 		bool authoredDoubleSided = false;
 		bool inferredDoubleSided = false;
 	};
@@ -108,6 +100,7 @@ namespace USDLoader {
 		std::unordered_map<std::string, std::string> skippedPreprocessedMeshReasons;
 		std::unordered_map<std::string, std::shared_ptr<TextureAsset>> textureCache;
 		std::unordered_set<std::string> unresolvedTextureCache;
+		std::unordered_map<std::string, std::optional<br::import::CutOutTexture>> cutOutsOfSources; // by material path, of those with a graph source
 		std::vector<std::string> textureSearchRoots;
 		std::function<std::optional<std::string>(std::string_view)> resolveResourcePath;
 		//std::unordered_map<std::string, std::shared_ptr<UsdSkelSkeleton>> unprocessedSkeletons;
@@ -123,6 +116,7 @@ namespace USDLoader {
 			skippedPreprocessedMeshReasons.clear();
 			textureCache.clear();
 			unresolvedTextureCache.clear();
+			cutOutsOfSources.clear();
 			textureSearchRoots.clear();
 			resolveResourcePath = {};
 			skeletonMap.clear();

@@ -47,6 +47,7 @@
 #include <BasicRenderer/Assets/CachePaths.h>
 #include <BasicRenderer/Assets/ClusterLODTextureColor.h>
 #include <BasicRenderer/Assets/ClusterLODTextureDecode.h>
+#include "Assets/Import/AlphaCoverage.h"
 #include "ThirdParty/stb/stb_image.h"
 
 using nlohmann::json;
@@ -1402,6 +1403,44 @@ bool TextureColorActiveFor(const std::string& sourceIdentifier) {
 	return active[sourceIdentifier] = org::clod::ClusterLODMaterialAppearanceWanted(org::clod::GetDefaultBuilderSettings(sourceIdentifier));
 }
 
+// What the primitive's material lets through, for an entry that can have voxels. Null for a material that is not alpha masked, or
+// whose image has no texel to discard.
+std::shared_ptr<const org::clod::VoxelCoverageMaterial> DescribePrimitiveCoverage(
+	const json& gltf, const std::string& sourceIdentifier, const std::filesystem::path& sourcePath, size_t meshIndex, size_t primitiveIndex, bool doubleSided) {
+	const json& primitive = gltf.at("meshes").at(meshIndex).at("primitives").at(primitiveIndex);
+	if (!primitive.contains("material") || !gltf.contains("materials") || primitive["material"].get<size_t>() >= gltf["materials"].size()) return nullptr;
+	const json& material = gltf["materials"][primitive["material"].get<size_t>()];
+	if (material.value("alphaMode", std::string("OPAQUE")) != "MASK") return nullptr;
+	if (!br::import::MayMakeVoxels(org::clod::GetDefaultBuilderSettings(sourceIdentifier), doubleSided)) return nullptr;
+	const auto appearance = DescribePrimitiveAppearance(gltf, sourcePath, meshIndex, primitiveIndex);
+	const std::uint8_t reference = AlphaCoverageReference(true, appearance->alphaCutoff, appearance->baseColorFactor[3]);
+	if (reference == 0u || !appearance->hasBaseColorTexture) return nullptr;
+	br::import::AlphaCoverage coverage;
+	coverage.mask = br::import::LoadAlphaCoverageMask(std::format("gltf:{}#{:016x}", sourcePath.generic_string(), appearance->contentHash), reference, [&] {
+		br::import::AlphaCoverageImage image;
+		if (const auto decoded = appearance->decodeBaseColor(); decoded && !decoded->mips.empty()) {
+			image = { decoded->width, decoded->height, decoded->mips.front() };
+		}
+		return image;
+	});
+	const auto& m = appearance->baseColorUvTransform;
+	coverage.uvScale = { m[0], m[4] };
+	coverage.uvSkew = { m[1], m[3] };
+	coverage.uvOffset = { m[2], m[5] };
+	coverage.uvSet = appearance->baseColorTexCoord;
+	const json& texture = gltf["textures"][material["pbrMetallicRoughness"]["baseColorTexture"].value("index", size_t{ 0 })];
+	if (texture.contains("sampler") && gltf.contains("samplers") && texture["sampler"].get<size_t>() < gltf["samplers"].size()) {
+		const json& sampler = gltf["samplers"][texture["sampler"].get<size_t>()];
+		for (const auto& [name, axis] : { std::pair{ "wrapS", std::uint8_t{ 2 } }, std::pair{ "wrapT", std::uint8_t{ 1 } } }) {
+			constexpr int kClampToEdge = 33071, kMirroredRepeat = 33648;
+			const int mode = sampler.value(name, 10497);
+			if (mode == kClampToEdge) coverage.textureClampMode &= static_cast<std::uint8_t>(~axis);
+			if (mode == kMirroredRepeat) coverage.mirror |= axis;
+		}
+	}
+	return coverage.Material();
+}
+
 std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	ParsedDocument& doc,
 	const json& primitive,
@@ -1550,6 +1589,9 @@ std::optional<MeshPreprocessResult> BuildPrimitivePreprocessData(
 	if (cacheIdentity.appearanceHash != 0u && !prebuiltData.has_value()) {
 		// Stage 6: the material the colour-weighted texture term reads (its hash is already in the identity).
 		ingest.SetMaterialAppearance(DescribePrimitiveAppearance(doc.gltf, doc.sourcePath, meshIndex, primitiveIndex));
+	}
+	if (!prebuiltData.has_value()) {
+		ingest.SetCoverageMaterial(DescribePrimitiveCoverage(doc.gltf, doc.sourceIdentifier, doc.sourcePath, meshIndex, primitiveIndex, doubleSidedVoxelSourceNormals));
 	}
     std::vector<MeshUvSetData> uvSets;
     const bool hasAttributeSets = !format.uvSetNames.empty();
@@ -1935,6 +1977,11 @@ PrimitiveFormat DescribePrimitiveFormat(const json& gltf, const std::string& sou
 	PrimitiveFormat format = DescribePrimitiveFormat(gltf, sourceIdentifier, meshIndex, primitiveIndex);
 	if (!sourcePath.empty() && TextureColorActiveFor(sourceIdentifier)) {
 		format.identity.appearanceHash = DescribePrimitiveAppearance(gltf, sourcePath, meshIndex, primitiveIndex)->contentHash;
+	}
+	if (!sourcePath.empty()) {
+		if (const auto coverage = DescribePrimitiveCoverage(gltf, sourceIdentifier, sourcePath, meshIndex, primitiveIndex, format.identity.doubleSidedVoxelSourceNormals)) {
+			format.identity.primPath += "/AlphaCoverage/" + coverage->identity;
+		}
 	}
 	return format;
 }

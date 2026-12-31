@@ -18,6 +18,12 @@ std::shared_ptr<Material> ResolveMaterialForMesh(
 USDGeometryExtractor::ExtractOptions BuildGeometryExtractOptions(
     const pxr::UsdGeomMesh& mesh, const pxr::UsdShadeMaterial& material,
     const InMemoryStageOptions& stageOptions);
+// What the mesh's voxels leave out of the material's surface. Nothing for a surface that is not alpha tested, for one whose test cannot be
+// followed on the CPU (logged once a material), and for one that does not read its texture at the mesh's coordinates. The material
+// must have been processed (ProcessMaterial).
+std::optional<br::import::CutOutTexture> FindCutOutTexture(
+    const pxr::UsdGeomMesh& mesh, const pxr::UsdShadeMaterial& material,
+    const USDGeometryExtractor::ExtractOptions& extractOptions, const ImportSettings& importSettings);
 bool ShouldTemporarilyBlockBrniflyVertexAlphaOverlay(
     const USDGeometryExtractor::ExtractOptions& options);
 

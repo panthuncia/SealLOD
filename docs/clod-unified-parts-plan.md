@@ -2060,6 +2060,10 @@ of what its build reads (`ContentIdentity` in `USDGeometryExtractor.cpp`). Two s
 | The extracted vertices, joints and weights, indices, UV sets (names, components, values), vertex layout. Units, up axis, tessellation, a mesh's bind transform and the choice of faces are in the extracted data | The scene's path, its layers and their times, the prim's path |
 | The builder's settings that the scene's asset rule gives (`BuilderSettingsCacheKey`), and double-sided normals for voxels | The material: the assembly draws all its parts with its own |
 | The build configuration, as for every entry: cache schema, page layout, the builder's revision, the defaults | |
+| What an alpha tested material cuts out, for a part that can have voxels: its drawn texels and where the mesh reads them (`AlphaCoverage`) | The pixels otherwise: an edited colour keeps the entry |
+
+Two placements of one mesh with different cut-outs therefore have a part each, triangles included. With the same one, or without any, they share as before. The
+assembly's own entry names the cut-outs of its palette (`#usd_slot_coverage=`), since its merged nodes read them again.
 
 So a new entry is built when any of the left column changes. The old one stays until somebody deletes it: no assembly names it any more, and nothing
 counts who does.

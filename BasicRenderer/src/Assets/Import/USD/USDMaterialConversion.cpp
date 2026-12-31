@@ -957,6 +957,41 @@ namespace USDLoader {
 			(textureClampMode != 3u ? "|clamp:" + std::to_string(textureClampMode) : std::string());
 	}
 
+	std::optional<br::textures::TextureSource> OpenUsdTextureSource(const std::string& logicalPath, const UsdStageRefPtr& stage)
+	{
+		auto& resolver = ArGetResolver();
+		auto ctx = stage ? stage->GetPathResolverContext() : ArResolverContext{};
+		ArResolverContextBinder binder(ctx);
+
+		ArResolvedPath resolved = resolver.Resolve(logicalPath);
+		std::string resolvedPath = resolved.GetPathString();
+		if (resolvedPath.empty()) {
+			if (auto fallback = ResolveTexturePathFromSearchRoots(logicalPath)) {
+				resolvedPath = fallback->string();
+				resolved = ArResolvedPath(resolvedPath);
+			}
+		}
+		if (resolvedPath.empty()) {
+			return std::nullopt;
+		}
+		if (std::error_code ec; !std::filesystem::is_regular_file(resolvedPath, ec)) {
+			if (std::shared_ptr<ArAsset> arAsset = resolver.OpenAsset(resolved)) {
+				// An image inside a package (usdz): its bytes, versioned by their content.
+				const auto* first = reinterpret_cast<const std::uint8_t*>(arAsset->GetBuffer().get());
+				auto bytes = std::make_shared<const std::vector<std::uint8_t>>(first, first + arAsset->GetSize());
+				std::uint64_t hash = 1469598103934665603ull;
+				for (const auto byte : *bytes) hash = (hash ^ byte) * 1099511628211ull;
+				br::textures::TextureSource source;
+				source.identity = resolvedPath;
+				source.version = std::to_string(hash);
+				source.formatHint = std::filesystem::path(resolvedPath).extension().string();
+				source.data = br::textures::MemoryTextureSource{ std::move(bytes) };
+				return source;
+			}
+		}
+		return br::textures::MakeFileTextureSource(resolvedPath);
+	}
+
 	std::shared_ptr<TextureAsset> LoadUsdTextureAsset(
 		const std::string& logicalPath,
 		const UsdStageRefPtr& stage,
@@ -981,19 +1016,8 @@ namespace USDLoader {
 			return nullptr;
 		}
 
-		auto& resolver = ArGetResolver();
-		auto ctx = stage ? stage->GetPathResolverContext() : ArResolverContext{};
-		ArResolverContextBinder binder(ctx);
-
-		ArResolvedPath resolved = resolver.Resolve(logicalPath);
-		std::string resolvedPath = resolved.GetPathString();
-		if (resolvedPath.empty()) {
-			if (auto fallback = ResolveTexturePathFromSearchRoots(logicalPath)) {
-				resolvedPath = fallback->string();
-				resolved = ArResolvedPath(resolvedPath);
-			}
-		}
-		if (resolvedPath.empty()) {
+		std::optional<br::textures::TextureSource> source = OpenUsdTextureSource(logicalPath, stage);
+		if (!source) {
 			loadingCache.unresolvedTextureCache.insert(cacheKey);
 			LogUnresolvedTextureOnce(logicalPath);
 			return nullptr;
@@ -1006,23 +1030,7 @@ namespace USDLoader {
 		request.preferSRGB = preferSRGB;
 		request.sampler = TextureClampModeSampler(textureClampMode);
 		request.debugName = logicalPath;
-		if (std::error_code ec; std::filesystem::is_regular_file(resolvedPath, ec)) {
-			request.source = br::textures::MakeFileTextureSource(resolvedPath);
-		}
-		else if (std::shared_ptr<ArAsset> arAsset = resolver.OpenAsset(resolved)) {
-			// An image inside a package (usdz): its bytes, versioned by their content.
-			const auto* first = reinterpret_cast<const std::uint8_t*>(arAsset->GetBuffer().get());
-			auto bytes = std::make_shared<const std::vector<std::uint8_t>>(first, first + arAsset->GetSize());
-			std::uint64_t hash = 1469598103934665603ull;
-			for (const auto byte : *bytes) hash = (hash ^ byte) * 1099511628211ull;
-			request.source.identity = resolvedPath;
-			request.source.version = std::to_string(hash);
-			request.source.formatHint = std::filesystem::path(resolvedPath).extension().string();
-			request.source.data = br::textures::MemoryTextureSource{ std::move(bytes) };
-		}
-		else {
-			request.source = br::textures::MakeFileTextureSource(resolvedPath);
-		}
+		request.source = std::move(*source);
 		auto tex = br::textures::RequestTexture(std::move(request));
 		loadingCache.textureCache[cacheKey] = tex;
 		return tex;
