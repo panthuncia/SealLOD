@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <condition_variable>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -1170,14 +1172,23 @@ bool TaskSchedulerManager::SubmitBlockingIo(const TaskScope& scope, TaskDomain d
 void TaskSchedulerManager::ParallelForImpl(std::string_view, std::size_t count, std::function<void(std::size_t)>&& body) {
     if (count == 0) return;
     // The bodies count as tasks: a loop inside one starts where it is. Entering the arena again would end the isolation it may run under.
+    // An exception does not pass through TBB: when it cancels loops inside loops, it can follow a context that is gone and crash.
     const auto parallel = [&] {
+        std::atomic<bool> failed{ false };
+        std::exception_ptr failure;
         oneapi::tbb::parallel_for(std::size_t{ 0 }, count, [&](std::size_t i) {
+            if (failed.load(std::memory_order_relaxed)) return;
             struct InTask {
                 bool prior = std::exchange(g_inSchedulerTask, true);
                 ~InTask() { g_inSchedulerTask = prior; }
             } inTask;
-            body(i);
+            try {
+                body(i);
+            } catch (...) {
+                if (!failed.exchange(true)) failure = std::current_exception();
+            }
         });
+        if (failure) std::rethrow_exception(failure);
     };
     if (!m_runtimeState || count == 1) for (std::size_t i = 0; i < count; ++i) body(i);
     else if (g_inSchedulerTask) parallel();
