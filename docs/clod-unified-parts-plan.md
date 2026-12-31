@@ -543,6 +543,7 @@ left open.
 | 9R | **Done (2026-12-30).** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Done (2026-12-30).** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
 | Motion | **Done (2026-12-31).** Wind moves imported foliage in every application, posed meshes are shaded where they are, animated assets are path traced (at rest), and culling of posed merged trees is a quarter to a third cheaper at rest. [Results](#motion-results) |
+| 9B | **Built and tested on the CPU (2026-12-30); never drawn.** An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -2065,20 +2066,36 @@ skeleton costs what it did.
 a slot only; across slots they stay separate or go by weight. It follows 9B, and only if 9c holds up in motion.
 *Done when* two trees with skeletons of their own merge into shared far geometry whose posed error stays within the node errors.
 
-**Checked against the code.**
+**Checked against the code** (2026-12-30, on `clod-bone-merge`, after routes and bone merges).
 - Joints are 32 bits in vertices, in the bone lists of nodes and pages, and in voxel cubes. A cube without a bone has `0xFFFFFFFF`, so slot
   1023 with joint 4,194,303 must never be a name.
-- `boneRemapFlags` has no meaning, but builder, encoder and validator carry it from `ClusterLODAssemblyBoneRemap::flags`.
+- `boneRemapFlags` had no meaning, but builder, encoder and validator carried it from `ClusterLODAssemblyBoneRemap::flags`. It becomes `skinBase`.
 - Skin matrices of an expanded skeleton are in root space already, and the placement's transform is applied around them. That fits point 4.
 - Point 3 is more than the resolve function in `clodHostDeformation.hlsli`: the passes in `ProceduralWind.hlsl` that write the rows compute
   the same `SKINNING_TRANSIENT_SLOT_BASE + instanceTransformIndex` and change with it.
+- Wind geometry is traced at rest and geometry with other skeletons is not traced, so ray tracing keeps no posed geometry and has no key to change.
+  Two caches hold posed data: the wind skin cache of the virtual shadows and the cache of posed cluster bounds.
 
-**Open.**
-- The wind skin cache's key (draw, placement, page) and ray tracing's (draw, transform): still unique with several rows for each object, but
-  their reuse must ask whether *any* row that the page reads has moved.
-- Bounds when some slots have no pose: they must count as at rest, not as missing.
+**Settled for 9B.**
+1. *One slot for each cluster.* The cluster's record has its slot in the upper bits of `boneListOffset`, and the encoder refuses a cluster that names
+   joints of two slots. A reader resolves the row once for each cluster and vertex code only drops the slot bits of a name. 9C needs a flag for
+   mixed clusters and a general path for them. Nodes may already mix slots: their loop loads the next row when the slot changes.
+2. *A remap's values are plain joints* of the placement's slot. A part whose vertices name several slots can be placed without a remap only.
+3. *A row is found by the object's placement record,* not by its transform: `SKINNING_TRANSIENT_SLOT_BASE + placement index + slot` for wind and
+   `the object's skinning slot + slot` for animated skeletons. An object's placement records are contiguous. Two skeletons under one transform
+   no longer write the same row, and rigid objects no longer have one.
+4. *The slot's transform* is a row of the inverse bind matrix buffer that the placement record names, so the record keeps its 48 bytes and an object
+   with one skeleton stores nothing. It is used where the pose is evaluated. Two trees of one type in a root therefore share the skeleton type,
+   which matters because the wind passes compare the types with each other. Animated poses are made in root space, so their slots have the identity.
+5. *A slot without a pose is at rest.* In a node's bounds its bones count with the bind sphere. Only a node none of whose slots has a row falls
+   back as before.
+6. *Both caches of posed data* have the resolved row in the key, which with one slot for each cluster is every row that the entry reads. Whether an
+   entry may stay is asked of that row, not of the object.
+7. *When the importer makes a slot:* a skeleton without a bind joint starts one when it is animated by itself or, under wind, when it has a
+   trunk of its own. Everything else follows a joint and is flattened, as before.
+
+**Still open.**
 - Every visible slot is evaluated down to its static cutoff, so a far patch with many skeletons may cost more than its geometry.
-- A vertex with joints of several slots reads several rows. A flag for each cluster can keep the usual one-slot case at one read.
 
 ### Stage 9a results
 
@@ -2282,6 +2299,7 @@ everything below it: 119 million for the 390 placements, 614 million for the who
 above are for automatic voxels, whose source is about 18 million.) Now a node takes about a million triangles, some 100 for each cell of a usual node. The
 rest are left out at random, and each one that stays grows to keep the area, but not past half a voxel. The voxels of eight nodes are made side by side, and the ray tree of a node serves every
 width that is tried. No Skyrim region has that many triangles, so none is thinned.
+The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Foliage keeps its cover, closed surfaces lose up to a third (SARP's `docs/open-defects.md`).
 
 | 390 placements, voxels forced | Time | Largest memory |
 |---|---|---|
@@ -2330,7 +2348,7 @@ of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws
 - *Skyrim* has no such assets. After rebuilding its caches (3 min) pictures differ by noise only, and culling, frame and load times are those of the routes build.
 - A mesh alone in a scene with one skeleton did not move at all in raster before this step (fixed: its first pose was taken for "no pose yet").
 
-#### Motion results
+### Motion results
 
 **Wind** reaches every placement in `ObjectManager`, not only those of SARP's static import. How to turn it on: SARP's `docs/open-defects.md`.
 The wind system tells the host how far it can move a type's points (`IWindPaletteService::SetWindReach`), and the coarse culling tests grow by it.
@@ -2356,6 +2374,53 @@ tree bent to the ground. Same pose, no torn or frozen pieces. Without occlusion 
 - *Skyrim* (saved view, wind scale 0): the same pictures, culling 0.125 to 0.129 in a flight. Shading posed triangles where they are costs 0.05 a frame (`EvaluateMaterialGroupsPass` 0.260 to 0.310).
   Its caches were made again once (6.5 min).
 - *Seen on the way:* the triangle levels of the pine's parts lose most needles at 22 m, at rest and before merging too. With voxels off, and path traced, the tree looks bare.
+
+### Stage 9B results
+
+Built on branch `clod-skeleton-slots`. Never run on a GPU. Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), USD material manifest 31.
+
+**The format.** `CLodJointName` is slot (10 bits) and joint (22 bits). A cluster record has the slot of its bones in the upper bits of its bone list offset, a
+placement has `skinBase`. No record grew. The decoder refuses a cluster that lists a bone of another slot, and the encoder never writes one.
+
+**The runtime.** An object has one `SkinnedAssemblyPlacementGPU` for each slot, one after another, the count in the first. Its skinning row is
+`65,536 + index of the first record + skinBase + slot of the cluster`. Animated instances take neighbouring rows of `SkeletonManager` the same way.
+An object with one skeleton is a run of one in the same code. The wind finds rows and visible skeletons by that record too, no longer by transform:
+two skeleton types under one transform wrote the same row before. Rigid objects have no row any more.
+
+**The import.** A skeleton without a bind joint starts a slot if it has an animation of its own or, under wind, a trunk group in its wind data (`unreal:dynamicWind:data`).
+Two such skeletons are needed, else all is one skeleton as before. What follows a skeleton is joined to the one placed nearest to it in the stage's tree, then in space.
+Two equal trees share the skeleton artifact and all parts. Assets with several trunks or several animations therefore get several slots now, and
+their placements no longer merge across them (that is 9C).
+
+**Culling took the rest pose before.** Clusters outside an assembly were culled with the type's resting row and drawn with the object's. All paths take the
+row from one function now.
+
+**Measured on the CPU.**
+
+| Test asset (`tools/make_two_trees.py`) | Slots (joints) | Placements, parts | Merged nodes | Open at the top |
+|---|---|---|---|---|
+| one tree | 1 (8) | 29, 29 | 3 | 0 |
+| two trees of different types | 2 (12, 8) | 74, 46 | 10 | 0 |
+| two equal trees, one turned by 90 degrees | 2 (8, 8) | 58, 29 | 6 | 0 |
+| two rigs with an animation each | 2 (12, 8) | 74, 46 | 10 | 0 |
+
+Compiled shaders, 3,519 variants before and after: 2,327 are the same to the byte. The rest, in DXIL instructions:
+
+| Shader | Change |
+|---|---|
+| Mesh shader raster | 205 skinned variants +28 (1.0 to 1.4%, one more buffer load); the 1,022 others are unchanged |
+| Compute raster | +20 to 31 (0.7 to 1.9%) |
+| Cluster and node culling | +0.2 to 6.8%; the largest is the pass for skinned voxel leaves |
+| Wind simulation | +329 (21%), nearly all in a branch that a slot without a transform of its own skips |
+| Wind skin cache | +1.7 to 5.8% |
+
+Static counts say little about time, so the main lane has to measure it.
+
+**Limits.** A mesh with wind and animated skeletons takes the path of dynamic objects, and its wind skeletons stay at rest. Coarse culling takes the whole object's
+bounds if it has several slots. Wind geometry is still traced at rest.
+
+**To check on a GPU:** the two trees sway apart, by different phases and levels, in raster and in virtual shadows; the turned tree bends along the wind and not across it;
+the two rigs play their own animations; an asset with one skeleton looks and costs as before; the skeleton debug views; `Regression_screen7_1_wind_phase_of_parts`.
 
 ### Content
 

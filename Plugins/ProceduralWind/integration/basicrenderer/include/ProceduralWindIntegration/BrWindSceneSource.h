@@ -16,13 +16,13 @@ public:
     bool HasBuildFrame() const override;
     bool ReadBuildScene(WindSceneFrame& out) const override;
     WindTransientRegion ReserveTransientRegion(const org::IHostExecutionData* hostData, std::uint32_t capacityMatrices) const override;
-    void EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t transformCount) const override;
+    void EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t rowCount) const override;
     // kSkinningTransientSlotBase, where SkeletonManager sizes its transient instance slots.
     std::uint32_t TransientSkinSlotBase() const override;
     void ForEachWindSkeleton(const org::IHostExecutionData* hostData,
         const std::function<void(const WindSkeletonInstance&)>& visit) const override;
     void ForEachActivePlacement(const org::IHostExecutionData* hostData,
-        const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere)>& visit) const override;
+        const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere, float scale)>& visit) const override;
     void SetWindReach(const org::IHostExecutionData* hostData, std::uint32_t instanceSlot, float reach) const override;
     bool DescribeSkeleton(const void* skeleton, WindSkeletonDescription& out) const override;
     void PublishVisibilityTelemetry(const WindVisibilityTelemetry& telemetry) const override;

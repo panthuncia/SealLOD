@@ -32,7 +32,6 @@ ArtifactBuildResult BuildObjectBufferState(const ArtifactBuildContext& context) 
     root->fragment.revision = context.revision;
     state->buffers = input->buffers;
     state->coveredMutationGeneration = input->coveredMutationGeneration;
-    state->residentTransformCount = input->residentTransformCount;
     state->placementRecords = input->placementRecords;
     state->activePlacementEntries = input->activePlacementEntries;
 

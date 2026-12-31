@@ -16,6 +16,7 @@
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <span>
 #include <string>
@@ -24,6 +25,26 @@
 namespace br::wind {
 
 namespace {
+
+// Row vectors, as the shaders have it.
+DirectX::XMMATRIX ToMatrix(const org::clod::ClusterLODAssemblyTransform& t)
+{
+    return DirectX::XMMATRIX(
+        t.row0.x, t.row1.x, t.row2.x, 0.0f, t.row0.y, t.row1.y, t.row2.y, 0.0f,
+        t.row0.z, t.row1.z, t.row2.z, 0.0f, t.row0.w, t.row1.w, t.row2.w, 1.0f);
+}
+
+// An upper bound of how much the matrix lengthens a vector (SkinningMaxAxisScale_RowVector); exact without shear.
+float LargestScale(const DirectX::XMMATRIX& matrix)
+{
+    float largest = 0.0f;
+    for (int row = 0; row < 3; ++row) {
+        float sum = 0.0f;
+        for (int other = 0; other < 3; ++other) sum += std::abs(DirectX::XMVectorGetX(DirectX::XMVector3Dot(matrix.r[row], matrix.r[other])));
+        largest = (std::max)(largest, sum);
+    }
+    return std::sqrt(largest);
+}
 
 const UpdateContext* FrameUpdate(const org::IHostExecutionData* hostData)
 {
@@ -47,7 +68,7 @@ bool ReadPublishedScene(const UpdateContext& update, WindSceneFrame& out)
     const auto activePlacementVersion = publishedObjects->FindVersion(br::render::kObjectActiveSkinnedPlacementVariant);
     if (!placementVersion || !activePlacementVersion) return false;
     out.activeInstanceRevision = update.poses->activeInstanceRevision;
-    out.residentTransformCount = publishedObjects->residentTransformCount;
+    out.placementRecordCount = static_cast<std::uint32_t>(placementVersion->elementCount);
     out.skinnedPlacements = placementVersion->resource;
     out.activeSkinnedPlacements = activePlacementVersion->resource;
     out.activeSkinnedPlacementElementCount = static_cast<std::uint64_t>(activePlacementVersion->elementCount);
@@ -139,10 +160,10 @@ WindTransientRegion BrWindSceneSource::ReserveTransientRegion(const org::IHostEx
     return out;
 }
 
-void BrWindSceneSource::EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t transformCount) const
+void BrWindSceneSource::EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t rowCount) const
 {
     const auto* update = FrameUpdate(hostData);
-    if (update && update->windPaletteService) update->windPaletteService->EnsureTransientWindInstanceSlots(transformCount);
+    if (update && update->windPaletteService) update->windPaletteService->EnsureTransientWindInstanceSlots(rowCount);
 }
 
 std::uint32_t BrWindSceneSource::TransientSkinSlotBase() const
@@ -162,7 +183,7 @@ void BrWindSceneSource::ForEachWindSkeleton(const org::IHostExecutionData* hostD
 }
 
 void BrWindSceneSource::ForEachActivePlacement(const org::IHostExecutionData* hostData,
-    const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere)>& visit) const
+    const std::function<void(std::uint32_t skinningTypeSlot, const DirectX::XMFLOAT4& bindSphere, float scale)>& visit) const
 {
     const auto* update = FrameUpdate(hostData);
     const auto publishedObjects = update ? PublishedObjects(*update) : nullptr;
@@ -176,7 +197,18 @@ void BrWindSceneSource::ForEachActivePlacement(const org::IHostExecutionData* ho
         if (placement.generation != activeEntry.generation) continue;
         DirectX::XMFLOAT4 sphere = placement.localBoundingSphere;
         sphere.w *= (std::max)(placement.boundsScale, 1.0f);
-        visit(placement.skinningTypeSlot, sphere);
+        float scale = 1.0f;
+        org::clod::ClusterLODAssemblyTransform toObject;
+        if (placement.slotTransformIndex != 0xFFFFFFFFu && update->windPaletteService &&
+            update->windPaletteService->FindSlotTransform(placement.slotTransformIndex, toObject)) {
+            const DirectX::XMMATRIX matrix = ToMatrix(toObject);
+            const DirectX::XMMATRIX inverse = DirectX::XMMatrixInverse(nullptr, matrix);
+            const float radius = sphere.w * LargestScale(inverse);
+            DirectX::XMStoreFloat4(&sphere, DirectX::XMVector3Transform(DirectX::XMVectorSet(sphere.x, sphere.y, sphere.z, 1.0f), inverse));
+            sphere.w = radius;
+            scale = LargestScale(matrix);
+        }
+        visit(placement.skinningTypeSlot, sphere, scale);
     }
 }
 

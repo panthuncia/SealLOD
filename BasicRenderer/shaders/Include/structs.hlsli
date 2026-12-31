@@ -244,7 +244,8 @@ struct SkinnedAssemblyPlacementBuffer {
     float4 localBoundingSphere;
     float boundsScale;
     uint phaseSeed;
-    uint2 pad;
+    uint slotTransformIndex;
+    uint slotCount;
 };
 
 // One active light as the light grid culls it (lightCulling.hlsl, Builtin::Light::CullingRecords).
@@ -383,6 +384,7 @@ struct SkinningInstanceGPUInfo
 // Legacy/cache compatibility bit. Palette orientation is now canonical and does
 // not vary per instance.
 static const uint SkinningInstanceFlag_RowVectorSkinMatrix = 1u << 0;
+static const uint SkinningInstanceFlag_ProceduralWindType = 1u << 1;
 
 #include "clodHostSceneTypes.hlsli"
 #include "CLodShaders/include/clodClusterTypes.hlsli"

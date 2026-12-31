@@ -327,8 +327,8 @@ int MeasureAssemblyMerge(const std::filesystem::path& path, const std::filesyste
 		const auto file = CLodCache::OpenPart(opened.data.prebuiltData.cacheSource, &error);
 		if (!file) throw std::runtime_error(error);
 		const ClusterLODPrebuiltData& data = file->Tables();
-		if (data.assemblyInstances.empty() || data.assemblySkeletonArtifact.Empty()) throw std::runtime_error("it is no assembly with a skeleton");
-		const auto [joints, angles] = ReadSkeleton(data.assemblySkeletonArtifact);
+		if (data.assemblyInstances.empty() || data.skeletonSlots.size() != 1u) throw std::runtime_error("it is no assembly with one skeleton");
+		const auto [joints, angles] = ReadSkeleton(data.skeletonSlots.front().skeleton);
 
 		std::vector<ClusterLODAssemblyInstanceSpec> placements;
 		std::set<std::vector<uint32_t>> seen; // a placement has a portal in each branch
@@ -372,7 +372,8 @@ int MeasureAssemblyMerge(const std::filesystem::path& path, const std::filesyste
 		double measured = 0.0;
 		ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
 		settings.materialSlotCount = (std::max)(data.materialSlotCount, 1u);
-		settings.joints = joints;
+		const std::span<const ClusterLODMergeJoint> skeleton(joints);
+		settings.skeletons = { &skeleton, 1u };
 		settings.onNode = [&](const ClusterLODMergeNodeView& view) {
 			const auto start = std::chrono::steady_clock::now();
 			results.push_back(Measure(view, poses));

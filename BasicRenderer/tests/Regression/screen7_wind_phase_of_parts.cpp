@@ -31,7 +31,7 @@
 
 namespace screen_wind_phase {
 
-constexpr std::uint32_t kTrunkType = 7, kFoliageType = 9; // skinning type slots; any two that differ
+constexpr std::uint32_t kTrunkType = 7, kFoliageType = 9, kSecondTrunkType = 11, kSecondTrunkTransform = 42; // skinning type slots; any two that differ
 
 br::import::RenderableAssetPart Part(const char* name) {
 	MaterialDescription description;
@@ -55,7 +55,10 @@ int Run() {
 	for (std::size_t i = 0; i < classified.size(); ++i) {
 		// What the geometry registration fills in for a mesh with wind (StaticImportStreamingPump.cpp).
 		for (auto& mesh : classified[i].buildInfo.meshTemplates) {
-			mesh.skinnedAssemblyTypeSlot = i == 0u ? kTrunkType : kFoliageType;
+			std::vector<br::render::SkinnedAssemblySlot> slots{ { .typeSlot = i == 0u ? kTrunkType : kFoliageType } };
+			// The trunk's asset has a second skeleton, which is placed in the asset.
+			if (i == 0u) slots.push_back({ .typeSlot = kSecondTrunkType, .transformIndex = kSecondTrunkTransform, .bounds = { { 5.0f, 0.0f, 0.0f, 2.0f } } });
+			mesh.skinnedAssemblySlots = std::make_shared<const std::vector<br::render::SkinnedAssemblySlot>>(std::move(slots));
 			mesh.skinnedAssemblyBounds.sphere = { 0.0f, 0.0f, 0.0f, 1.0f };
 			mesh.skinnedBoundsScale = 1.0f;
 		}
@@ -81,8 +84,22 @@ int Run() {
 
 	// [part][object]
 	std::uint32_t ids[2][2]{}, phases[2][2]{};
-	std::uint32_t seen[2]{};
-	for (const auto& pending : transaction.skinnedAssemblyPlacements) {
+	std::uint32_t seen[2]{}, seconds = 0;
+	for (std::size_t i = 0; i < transaction.skinnedAssemblyPlacements.size(); ++i) {
+		const auto& pending = transaction.skinnedAssemblyPlacements[i];
+		if (pending.placement.skinningTypeSlot == kSecondTrunkType) {
+			// It follows the object's first record, moves by itself, and draws nothing of its own.
+			const auto& first = transaction.skinnedAssemblyPlacements[i - 1u];
+			const auto &a = first.placement, &b = pending.placement;
+			if (a.skinningTypeSlot != kTrunkType || a.slotCount != 2u || b.slotCount != 0u || a.instanceTransformIndex != b.instanceTransformIndex ||
+				a.stableSceneID == b.stableSceneID || a.phaseSeed == b.phaseSeed || a.slotTransformIndex != UINT32_MAX || b.slotTransformIndex != kSecondTrunkTransform ||
+				b.localBoundingSphere.x != 5.0f || first.drawRecordRowIndices.empty() || !pending.drawRecordRowIndices.empty()) {
+				std::printf("BUG: the record of an object's second skeleton is wrong\n");
+				result = seq::kBug;
+			}
+			++seconds;
+			continue;
+		}
 		const std::size_t part = pending.placement.skinningTypeSlot == kTrunkType ? 0u : 1u;
 		if (seen[part] < 2u) { // in the order of the transforms
 			ids[part][seen[part]] = pending.placement.stableSceneID;
@@ -90,7 +107,7 @@ int Run() {
 		}
 		++seen[part];
 	}
-	if (!seq::Control(seen[0] == 2u && seen[1] == 2u, "each part has a placement per object")) return seq::kBroken;
+	if (!seq::Control(seen[0] == 2u && seen[1] == 2u && seconds == 2u, "each skeleton of a part has a placement per object")) return seq::kBroken;
 	if (!seq::Control(ids[0][0] != ids[0][1] && ids[1][0] != ids[1][1], "two objects have identities of their own")) return seq::kBroken;
 	if (!seq::Control(phases[0][0] != phases[0][1], "two objects have phases of their own")) return seq::kBroken;
 

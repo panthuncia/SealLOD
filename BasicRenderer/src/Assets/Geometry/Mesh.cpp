@@ -259,6 +259,83 @@ namespace
 		outReason = nullptr;
 		return true;
 	}
+
+	// The bounds of what the skeleton moves in each of its animations: `staticSphere` moved by every bone.
+	std::vector<org::clod::BoundingSphere> AnimatedBoundingSpheres(Skeleton& skeleton, const org::clod::BoundingSphere& staticSphere)
+	{
+		std::vector<org::clod::BoundingSphere> spheres;
+		const size_t animationCount = skeleton.animations.size();
+		spheres.reserve(animationCount);
+		if (animationCount == 0) return spheres;
+		if (staticSphere.sphere.w <= 0.0f) {
+			spheres.assign(animationCount, staticSphere);
+			return spheres;
+		}
+		auto samplingSkeleton = skeleton.CopySkeleton();
+		if (!samplingSkeleton) {
+			spheres.assign(animationCount, staticSphere);
+			return spheres;
+		}
+
+		const auto inverseBindMatrices = skeleton.GetInverseBindMatrices();
+		const size_t boneCount = skeleton.GetBoneCount();
+		if (boneCount == 0 || inverseBindMatrices.size() < boneCount) {
+			spheres.assign(animationCount, staticSphere);
+			return spheres;
+		}
+
+		for (size_t animationIndex = 0; animationIndex < animationCount; ++animationIndex) {
+			const auto& animation = skeleton.animations[animationIndex];
+			if (!animation) {
+				spheres.push_back(staticSphere);
+				continue;
+			}
+
+			samplingSkeleton->SetAnimation(animationIndex);
+			const std::vector<float> sampleTimes = BuildAnimationSampleTimes(*animation);
+			org::clod::BoundingSphere animationSphere = staticSphere;
+			float previousSampleTime = 0.0f;
+			bool initialized = false;
+
+			for (float sampleTime : sampleTimes) {
+				const float deltaTime = sampleTime - previousSampleTime;
+				samplingSkeleton->UpdateTransforms(deltaTime, true);
+				previousSampleTime = sampleTime;
+
+				const auto boneMatrices = samplingSkeleton->GetBoneMatrices();
+				if (boneMatrices.size() < boneCount) {
+					continue;
+				}
+
+				org::clod::BoundingSphere sampledSphere{};
+				for (size_t boneIndex = 0; boneIndex < boneCount; ++boneIndex) {
+					const DirectX::XMMATRIX skinMatrix = DirectX::XMMatrixMultiply(inverseBindMatrices[boneIndex], boneMatrices[boneIndex]);
+					const org::clod::BoundingSphere transformedSphere = TransformBoundingSphere(staticSphere, skinMatrix);
+					if (!initialized && boneIndex == 0) {
+						sampledSphere = transformedSphere;
+					}
+					else {
+						sampledSphere = MergeBoundingSpheres(sampledSphere, transformedSphere);
+					}
+				}
+
+				if (!initialized) {
+					animationSphere = sampledSphere;
+					initialized = true;
+				}
+				else {
+					animationSphere = MergeBoundingSpheres(animationSphere, sampledSphere);
+				}
+			}
+
+			if (!initialized) {
+				animationSphere = staticSphere;
+			}
+			animationSphere.sphere.w *= kAnimatedBoundsPaddingScale;
+			spheres.push_back(animationSphere);
+		}
+		return spheres;
+	}
 }
 
 std::shared_ptr<Mesh> MeshIngestBuilder::Build(
@@ -378,110 +455,48 @@ uint64_t Mesh::GetGlobalID() const {
 	return m_globalMeshID;
 }
 
+bool MeshSkeletonSlot::InMeshSpace() const {
+	const org::clod::ClusterLODAssemblyTransform identity{};
+	return std::memcmp(&toRoot, &identity, sizeof(identity)) == 0;
+}
+
 void Mesh::SetBaseSkin(std::shared_ptr<Skeleton> skeleton) {
-	m_baseSkeleton = skeleton;
-	m_animationBoundingSpheres.clear();
-	EnsureAnimatedBoundingSpheresBuilt_();
+	std::vector<MeshSkeletonSlot> slots;
+	if (skeleton) slots.push_back({ .skeleton = std::move(skeleton) });
+	SetSkeletonSlots(std::move(slots));
 }
 
-org::clod::BoundingSphere Mesh::GetAnimatedBoundingSphere(size_t animationIndex) const
-{
-	EnsureAnimatedBoundingSpheresBuilt_();
-	if (animationIndex >= m_animationBoundingSpheres.size()) {
-		return m_geometry.boundingSphere;
+void Mesh::SetSkeletonSlots(std::vector<MeshSkeletonSlot> slots) {
+	for (const MeshSkeletonSlot& slot : slots) {
+		if (!slot.skeleton) throw std::invalid_argument("Mesh::SetSkeletonSlots: a slot has no skeleton");
+		if (!slot.InMeshSpace() && !slot.skeleton->HasWindSimulationGroups()) {
+			throw std::invalid_argument("Mesh::SetSkeletonSlots: only the wind poses a skeleton outside the mesh's space");
+		}
 	}
-
-	return m_animationBoundingSpheres[animationIndex];
+	m_skeletonSlots = std::move(slots);
+	m_animationBoundingSpheres.assign(m_skeletonSlots.size(), {});
 }
 
-void Mesh::EnsureAnimatedBoundingSpheresBuilt_() const
+bool Mesh::MovesWithWind() const {
+	return !m_skeletonSlots.empty() &&
+		std::ranges::all_of(m_skeletonSlots, [](const MeshSkeletonSlot& slot) { return slot.skeleton->HasWindSimulationGroups(); });
+}
+
+org::clod::BoundingSphere Mesh::GetAnimatedBoundingSphere(std::span<const std::shared_ptr<Skeleton>> skeletons) const
 {
-	if (!m_baseSkeleton) {
-		m_animationBoundingSpheres.clear();
-		return;
+	org::clod::BoundingSphere bounds = m_geometry.boundingSphere;
+	for (size_t slot = 0; slot < (std::min)(skeletons.size(), m_skeletonSlots.size()); ++slot) {
+		const MeshSkeletonSlot& skeletonSlot = m_skeletonSlots[slot];
+		const org::clod::BoundingSphere& rest = skeletonSlot.sphere.sphere.w > 0.0f ? skeletonSlot.sphere : m_geometry.boundingSphere;
+		// The importers add animations to a skeleton that a mesh already has.
+		auto& spheres = m_animationBoundingSpheres[slot];
+		// The wind moves a skeleton with groups, not its animations; culling adds how far (IWindPaletteService::SetWindReach).
+		if (!skeletonSlot.skeleton->HasWindSimulationGroups() && spheres.size() != skeletonSlot.skeleton->animations.size()) spheres = AnimatedBoundingSpheres(*skeletonSlot.skeleton, rest);
+		const size_t animation = skeletons[slot]->GetActiveAnimationIndex();
+		const org::clod::BoundingSphere& moved = animation < spheres.size() ? spheres[animation] : rest;
+		bounds = slot == 0u ? moved : MergeBoundingSpheres(bounds, moved);
 	}
-
-	const size_t animationCount = m_baseSkeleton->animations.size();
-	if (m_animationBoundingSpheres.size() == animationCount) {
-		return;
-	}
-
-	m_animationBoundingSpheres.clear();
-	m_animationBoundingSpheres.reserve(animationCount);
-
-	if (animationCount == 0) {
-		return;
-	}
-
-	const org::clod::BoundingSphere staticSphere = m_geometry.boundingSphere;
-	if (staticSphere.sphere.w <= 0.0f) {
-		m_animationBoundingSpheres.assign(animationCount, staticSphere);
-		return;
-	}
-
-	auto samplingSkeleton = m_baseSkeleton->CopySkeleton();
-	if (!samplingSkeleton) {
-		m_animationBoundingSpheres.assign(animationCount, staticSphere);
-		return;
-	}
-
-	const auto inverseBindMatrices = m_baseSkeleton->GetInverseBindMatrices();
-	const size_t boneCount = m_baseSkeleton->GetBoneCount();
-	if (boneCount == 0 || inverseBindMatrices.size() < boneCount) {
-		m_animationBoundingSpheres.assign(animationCount, staticSphere);
-		return;
-	}
-
-	for (size_t animationIndex = 0; animationIndex < animationCount; ++animationIndex) {
-		const auto& animation = m_baseSkeleton->animations[animationIndex];
-		if (!animation) {
-			m_animationBoundingSpheres.push_back(staticSphere);
-			continue;
-		}
-
-		samplingSkeleton->SetAnimation(animationIndex);
-		const std::vector<float> sampleTimes = BuildAnimationSampleTimes(*animation);
-		org::clod::BoundingSphere animationSphere = staticSphere;
-		float previousSampleTime = 0.0f;
-		bool initialized = false;
-
-		for (float sampleTime : sampleTimes) {
-			const float deltaTime = sampleTime - previousSampleTime;
-			samplingSkeleton->UpdateTransforms(deltaTime, true);
-			previousSampleTime = sampleTime;
-
-			const auto boneMatrices = samplingSkeleton->GetBoneMatrices();
-			if (boneMatrices.size() < boneCount) {
-				continue;
-			}
-
-			org::clod::BoundingSphere sampledSphere{};
-			for (size_t boneIndex = 0; boneIndex < boneCount; ++boneIndex) {
-				const DirectX::XMMATRIX skinMatrix = DirectX::XMMatrixMultiply(inverseBindMatrices[boneIndex], boneMatrices[boneIndex]);
-				const org::clod::BoundingSphere transformedSphere = TransformBoundingSphere(staticSphere, skinMatrix);
-				if (!initialized && boneIndex == 0) {
-					sampledSphere = transformedSphere;
-				}
-				else {
-					sampledSphere = MergeBoundingSpheres(sampledSphere, transformedSphere);
-				}
-			}
-
-			if (!initialized) {
-				animationSphere = sampledSphere;
-				initialized = true;
-			}
-			else {
-				animationSphere = MergeBoundingSpheres(animationSphere, sampledSphere);
-			}
-		}
-
-		if (!initialized) {
-			animationSphere = staticSphere;
-		}
-		animationSphere.sphere.w *= kAnimatedBoundsPaddingScale;
-		m_animationBoundingSpheres.push_back(animationSphere);
-	}
+	return bounds;
 }
 
 void Mesh::SetMaterialDataIndex(unsigned int index) {

@@ -121,13 +121,15 @@ namespace {
 // tables at the CPU/GPU upload boundary so malformed ranges cannot masquerade as a matrix-orientation problem in shaders.
 void LogCLodSkinRemapTelemetry(const Mesh& mesh) {
 	const org::clod::CLodPartView part = mesh.GetCLodAsset()->Part();
-	if (part.BoneRemaps().empty() || !mesh.HasBaseSkin() || !mesh.GetBaseSkin()->HasWindSimulationGroups()) {
+	if (part.BoneRemaps().empty() || !mesh.MovesWithWind()) {
 		return;
 	}
 	const auto transforms = part.Transforms();
 	const auto remaps = part.BoneRemaps();
 	const auto indices = part.BoneRemapIndices();
-	const uint32_t expandedBoneCount = mesh.GetBaseSkin()->GetBoneCount();
+	// By skeleton slot. A remap's joints are of the slot its placement's skin base names.
+	std::vector<uint32_t> boneCounts;
+	for (const MeshSkeletonSlot& slot : mesh.GetSkeletonSlots()) boneCounts.push_back(slot.skeleton->GetBoneCount());
 	size_t emptyRemaps = 0;
 	size_t invalidRanges = 0;
 	size_t invalidTargets = 0;
@@ -150,7 +152,7 @@ void LogCLodSkinRemapTelemetry(const Mesh& mesh) {
 		for (uint32_t localJoint = 0; localJoint < remap.remapIndexCount; ++localJoint) {
 			const uint32_t targetJoint = indices[remap.remapIndexBase + localJoint];
 			maxTargetJoint = std::max(maxTargetJoint, targetJoint);
-			invalidTargets += targetJoint >= expandedBoneCount ? 1u : 0u;
+			invalidTargets += remap.skinBase >= boneCounts.size() || targetJoint >= boneCounts[remap.skinBase] ? 1u : 0u;
 		}
 	}
 
@@ -162,8 +164,8 @@ void LogCLodSkinRemapTelemetry(const Mesh& mesh) {
 		maxVertexJoint = std::max(maxVertexJoint, joint);
 	}
 	spdlog::info(
-		"CLOD skin remap telemetry: mesh={} transforms={} remaps={} indices={} expandedBones={} empty={} invalidRanges={} invalidTargets={} remapCount=[{},{}] maxTarget={} maxVertexJoint={}",
-		mesh.GetGlobalID(), transforms.size(), remaps.size(), indices.size(), expandedBoneCount,
+		"CLOD skin remap telemetry: mesh={} transforms={} remaps={} indices={} skeletons={} empty={} invalidRanges={} invalidTargets={} remapCount=[{},{}] maxTarget={} maxVertexJoint={}",
+		mesh.GetGlobalID(), transforms.size(), remaps.size(), indices.size(), boneCounts.size(),
 		emptyRemaps, invalidRanges, invalidTargets, minRemapCount, maxRemapCount,
 		maxTargetJoint, maxVertexJoint);
 }
@@ -245,12 +247,12 @@ bool MeshManager::AddMesh(std::shared_ptr<Mesh>& mesh, bool useMeshletReorderedV
 	registration.skinned = skinned;
 	registration.vertexFlags = meshData.vertexFlags;
 	// A tree in the wind sways about its rest pose, so rays keep it, at that pose.
-	// What clips of its own move is left out, but not the rest of its asset. A skeleton the application poses has no clips.
-	if (mesh->HasBaseSkin()) {
-		const auto skeleton = mesh->GetBaseSkin();
-		if (skeleton->HasWindSimulationGroups()) registration.vertexFlags |= org::clod::kVertexTracedAtRest;
-		else if (!skeleton->animations.empty()) registration.vertexFlags |= org::clod::kVertexPosedByClips;
-	}
+	// Of an asset with skeletons that clips move, raster keeps what they move, and rays draw the rest (CLodClusterPosedByClips). One whose
+	// skeletons only the application poses has neither flag.
+	if (mesh->MovesWithWind()) registration.vertexFlags |= org::clod::kVertexTracedAtRest;
+	else if (std::ranges::any_of(mesh->GetSkeletonSlots(), [](const MeshSkeletonSlot& slot) {
+		return slot.skeleton->HasWindSimulationGroups() || !slot.skeleton->animations.empty();
+	})) registration.vertexFlags |= org::clod::kVertexPosedByClips;
 	registration.vertexByteSize = meshData.vertexByteSize;
 	registration.numVertices = meshData.numVertices;
 	if (!m_store->RegisterMesh(registration)) {
@@ -469,10 +471,13 @@ void MeshManager::ReleaseMaterialPaletteRows(uint32_t base) {
 
 void MeshManager::ReleaseTemplateResources(const StaticTemplateResources& resources) {
 	if (resources.paletteBase != UINT32_MAX) ReleaseMaterialPaletteRows(resources.paletteBase);
-	const auto type = m_windTypeSkeletons.find(resources.windType);
-	if (type == m_windTypeSkeletons.end() || --type->second.templates != 0u) return;
-	m_skeletonManager->ReleaseSkinningInstance(type->second.skeleton.get());
-	m_windTypeSkeletons.erase(type);
+	for (const uint32_t transform : resources.slotTransforms) m_skeletonManager->ReleaseSlotTransform(transform);
+	for (const Skeleton* windType : resources.windTypes) {
+		const auto type = m_windTypeSkeletons.find(windType);
+		if (--type->second.templates != 0u) continue;
+		m_skeletonManager->ReleaseSkinningInstance(type->second.skeleton.get());
+		m_windTypeSkeletons.erase(type);
+	}
 }
 
 void MeshManager::ReleaseStaticMeshTemplates(const std::vector<uint32_t>& meshTemplateIndices) {
@@ -574,6 +579,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 	std::vector<org::clod::CLodStaticTemplateDesc> descs;
 	std::vector<size_t> validRequestIndices;
 	std::vector<StaticTemplateResources> resources; // like descs
+	std::vector<br::render::SkinnedAssemblySlots> skinnedSlots; // like descs
 	std::vector<uint32_t> voxelRows;
 	descs.reserve(requests.size());
 	validRequestIndices.reserve(requests.size());
@@ -587,6 +593,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			}
 
 			auto& taken = resources.emplace_back();
+			skinnedSlots.emplace_back();
 			taken.mesh = request.mesh;
 			taken.asset = request.mesh->GetCLodAsset()->Id();
 			PerMeshInstanceCB row{};
@@ -594,37 +601,46 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			row.skinningInstanceSlot = 0xFFFFFFFFu;
 			row.deformedBoundsScale = request.mesh->GetSkinnedTraversalBoundsScale();
 			if ((request.mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u &&
-				(!request.mesh->HasBaseSkin() || !request.mesh->GetBaseSkin()->HasWindSimulationGroups())) {
+				!request.mesh->MovesWithWind()) {
 				static std::atomic_uint32_t loggedMissingWindSkin{ 0u };
 				if (loggedMissingWindSkin.fetch_add(1u, std::memory_order_relaxed) < 16u) {
 					spdlog::info("MeshManager: skinned static template hasBaseSkin={} windGroups={}.",
 						request.mesh->HasBaseSkin(),
-						request.mesh->HasBaseSkin() && request.mesh->GetBaseSkin()->HasWindSimulationGroups());
+						request.mesh->MovesWithWind());
 				}
 			}
-			if (m_skeletonManager && request.mesh->HasBaseSkin() &&
-				request.mesh->GetBaseSkin()->HasWindSimulationGroups()) {
-				const auto& base = request.mesh->GetBaseSkin();
-				auto [it, inserted] = m_windTypeSkeletons.try_emplace(base.get());
-				if (inserted) {
-					it->second.base = base;
-					it->second.skeleton = base->CopySkeleton();
-					m_skeletonManager->AcquireSkinningInstance(it->second.skeleton);
+			if (m_skeletonManager && request.mesh->MovesWithWind()) {
+				auto slots = std::make_shared<std::vector<br::render::SkinnedAssemblySlot>>();
+				for (const MeshSkeletonSlot& meshSlot : request.mesh->GetSkeletonSlots()) {
+					const auto& base = meshSlot.skeleton;
+					auto [it, inserted] = m_windTypeSkeletons.try_emplace(base.get());
+					if (inserted) {
+						it->second.base = base;
+						it->second.skeleton = base->CopySkeleton();
+						m_skeletonManager->AcquireSkinningInstances({ &it->second.skeleton, 1u });
+						spdlog::info(
+							"MeshManager: registered static procedural-wind template type slot={} bones={} vertexFlags=0x{:X} skinned={}.",
+							it->second.skeleton->GetSkinningInstanceSlot(),
+							it->second.skeleton->GetBoneCount(),
+							request.mesh->GetGeometryInfo().vertexFlags,
+							(request.mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u);
+					}
+					++it->second.templates;
+					taken.windTypes.push_back(base.get());
+					br::render::SkinnedAssemblySlot& slot = slots->emplace_back();
+					slot.typeSlot = it->second.skeleton->GetSkinningInstanceSlot();
+					slot.bounds = meshSlot.sphere;
+					slot.windSkeleton = base.get();
+					if (!meshSlot.InMeshSpace()) {
+						slot.transformIndex = m_skeletonManager->AcquireSlotTransform(meshSlot.toRoot);
+						taken.slotTransforms.push_back(slot.transformIndex);
+					}
+					row.deformedBoundsScale = (std::max)(
+						row.deformedBoundsScale,
+						it->second.skeleton->GetCurrentAnimationConservativeBoundsScale());
 				}
-				++it->second.templates;
-				taken.windType = base.get();
-				row.skinningInstanceSlot = it->second.skeleton->GetSkinningInstanceSlot();
-				row.deformedBoundsScale = (std::max)(
-					row.deformedBoundsScale,
-					it->second.skeleton->GetCurrentAnimationConservativeBoundsScale());
-				if (inserted) {
-					spdlog::info(
-						"MeshManager: registered static procedural-wind template type slot={} bones={} vertexFlags=0x{:X} skinned={}.",
-						row.skinningInstanceSlot,
-						it->second.skeleton->GetBoneCount(),
-						request.mesh->GetGeometryInfo().vertexFlags,
-						(request.mesh->GetGeometryInfo().vertexFlags & VertexFlags::VERTEX_SKINNED) != 0u);
-				}
+				row.skinningInstanceSlot = slots->front().typeSlot;
+				skinnedSlots.back() = std::move(slots);
 			}
 			if (request.palette.size() > 1u) {
 				row.materialSlotBase = AcquireMaterialPaletteRows(request.palette, request.paletteDisplacementRow);
@@ -672,7 +688,11 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			PerMeshInstanceCB row = descs[rowIndex].row;
 			row.clodMeshMetadataIndex = created[rowIndex].clodMeshMetadataIndex;
 			std::lock_guard displacementLock(m_templateDisplacementMutex);
-			m_templateDisplacement.SetTemplate(registration.meshTemplateIndex, row);
+			std::vector<uint32_t> skinSlots;
+			if (skinnedSlots[rowIndex]) {
+				for (const auto& slot : *skinnedSlots[rowIndex]) skinSlots.push_back(slot.typeSlot);
+			}
+			m_templateDisplacement.SetTemplate(registration.meshTemplateIndex, row, std::move(skinSlots));
 			if (row.displacementBound != descs[rowIndex].row.displacementBound) m_store->WriteTemplateRow(registration.meshTemplateIndex, row);
 		}
 		{
@@ -682,7 +702,7 @@ std::vector<br::render::StaticMeshTemplateRegistration> MeshManager::AddStaticMe
 			else for (const auto& entry : request.palette) materialRows.push_back(MaterialPaletteRecord(entry).materialDataIndex);
 			NoteMeshStreams(registration.meshTemplateIndex, *request.mesh, materialRows);
 		}
-		registration.skinnedAssemblyTypeSlot = descs[rowIndex].row.skinningInstanceSlot;
+		registration.skinnedAssemblySlots = std::move(skinnedSlots[rowIndex]);
 		registration.skinnedAssemblyBounds = descs[rowIndex].row.boundingSphere;
 		registration.skinnedBoundsScale = descs[rowIndex].row.deformedBoundsScale;
 		registration.valid = true;

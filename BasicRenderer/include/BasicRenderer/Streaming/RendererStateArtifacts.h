@@ -42,7 +42,6 @@ struct PublishedObjectBufferState {
     std::vector<ObjectBufferDependencyDTO> buffers;
     std::vector<std::shared_ptr<const PublishedGpuBufferVersion>> versions;
     std::uint64_t coveredMutationGeneration = 0;
-    std::uint32_t residentTransformCount = 0;
     std::shared_ptr<const std::vector<SkinnedAssemblyPlacementGPU>> placementRecords;
     std::shared_ptr<const std::vector<PublishedActiveSkinnedPlacement>> activePlacementEntries;
 

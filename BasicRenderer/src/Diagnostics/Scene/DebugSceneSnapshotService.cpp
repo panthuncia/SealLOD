@@ -40,21 +40,22 @@ std::vector<DebugSkeletonSource> DebugSceneSnapshotService::CaptureSkeletons() c
     m_skeletons.each([&](flecs::entity, Components::Matrix matrix,
         Components::ObjectDrawInfo, Components::MeshInstances meshInstances) {
         for (const auto& instance : meshInstances.meshInstances) {
-            if (!instance || !instance->HasSkin()) continue;
-            const auto skin = instance->GetSkin();
-            if (!skin || !captured.insert(skin.get()).second) continue;
-            const auto boneMatrices = skin->GetBoneMatrices();
-            const auto parents = skin->GetParentIndices();
-            const auto roots = skin->GetRootParentGlobals();
-            const auto names = skin->GetBoneNames();
-            DebugSkeletonSource source{};
-            source.objectMatrix = matrix.matrix;
-            source.boneMatrices.assign(boneMatrices.begin(), boneMatrices.end());
-            source.parentIndices.assign(parents.begin(), parents.end());
-            source.rootParentGlobals.assign(roots.begin(), roots.end());
-            source.boneNames.reserve(names.size());
-            for (const auto& name : names) source.boneNames.emplace_back(name);
-            result.push_back(std::move(source));
+            if (!instance) continue;
+            for (const auto& skin : instance->GetSkins()) {
+                if (!captured.insert(skin.get()).second) continue;
+                const auto boneMatrices = skin->GetBoneMatrices();
+                const auto parents = skin->GetParentIndices();
+                const auto roots = skin->GetRootParentGlobals();
+                const auto names = skin->GetBoneNames();
+                DebugSkeletonSource source{};
+                source.objectMatrix = matrix.matrix;
+                source.boneMatrices.assign(boneMatrices.begin(), boneMatrices.end());
+                source.parentIndices.assign(parents.begin(), parents.end());
+                source.rootParentGlobals.assign(roots.begin(), roots.end());
+                source.boneNames.reserve(names.size());
+                for (const auto& name : names) source.boneNames.emplace_back(name);
+                result.push_back(std::move(source));
+            }
         }
     });
     return result;

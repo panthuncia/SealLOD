@@ -19,6 +19,7 @@
 #include <BasicRenderer/Pipeline/RasterBucketFlags.h>
 #include <BasicRenderer/Streaming/ArtifactTypes.h>
 #include <BasicRenderer/Streaming/RootHandle.h>
+#include <BasicRenderer/Streaming/SkinnedAssemblySlots.h>
 
 class Material;
 class Mesh;
@@ -47,7 +48,7 @@ struct StaticMeshTemplateRef {
 	std::shared_ptr<Mesh> mesh;
 	std::shared_ptr<Material> material;
 	std::vector<DrawWorkloadKey> workloadKeys;
-	std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
+	SkinnedAssemblySlots skinnedAssemblySlots;
 	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
 	// Who draws the template uses this root (RootHandle.h).
@@ -69,7 +70,7 @@ struct PreparedStaticMeshTemplateRef {
 	std::uint64_t meshIdentity = 0;
 	std::vector<DrawWorkloadKey> workloadKeys;
 	std::span<const DrawWorkloadKey> mappedWorkloadKeys;
-	std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
+	SkinnedAssemblySlots skinnedAssemblySlots;
 	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
 	[[nodiscard]] std::span<const DrawWorkloadKey> WorkloadKeys() const {
@@ -247,7 +248,7 @@ struct StaticImportPacket {
 		std::size_t scopeTransformOrdinal = 0;
 		std::uint32_t meshTemplateIndex = 0;
 		std::uint64_t meshIdentity = 0;
-		std::uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
+		SkinnedAssemblySlots skinnedAssemblySlots;
 		org::clod::BoundingSphere skinnedAssemblyBounds{};
 		float skinnedBoundsScale = 1.0f;
 		std::vector<DrawWorkloadKey> workloadKeys;
@@ -406,6 +407,7 @@ using StaticVisibilityUpdateResult = std::unordered_map<
 	DrawWorkloadKey::Hasher>;
 
 struct MaterializedStaticImportTransaction {
+	// An object's records are neighbours, one for each of its skeletons; the first one names the draw records.
 	struct PendingSkinnedAssemblyPlacement {
 		std::size_t groupIndex = 0;
 		SkinnedAssemblyPlacementGPU placement{};

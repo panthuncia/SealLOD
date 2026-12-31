@@ -489,8 +489,9 @@ void Skeleton::UpdateTransforms(float elapsedSeconds, bool force)
     if (boneCount == 0) return;
 
     // Evaluate local -> global in parent-before-children order
-    // local = anim local TRS if clip exists else rest local
+    // local = anim local TRS if clip exists else rest local. What the wind moves stays at rest here, whatever clips it has.
     // global = local * parentGlobal
+    const bool movedByWind = base->HasWindSimulationGroups();
     for (uint32_t idx : base->m_evalOrder) {
         if (idx >= boneCount) continue;
 
@@ -500,7 +501,7 @@ void Skeleton::UpdateTransforms(float elapsedSeconds, bool force)
 
         // If a clip is bound, use animated channels
         auto& ctrl = m_controllers[idx];
-        if (ctrl.animationClip) {
+        if (ctrl.animationClip && !movedByWind) {
             const auto& clip = ctrl.animationClip;
             const auto& trs = ctrl.GetUpdatedTransform(elapsedSeconds, force);
             if (!clip->positionKeyframes.empty()) {

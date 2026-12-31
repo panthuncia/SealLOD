@@ -2,10 +2,13 @@
 
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
 
+#include <array>
 #include <atomic>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -20,6 +23,8 @@
 #include <BasicRenderer/Extensions/Resources/DynamicStructuredBuffer.h>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include "BasicRenderer/Extensions/WindPaletteService.h"
+#include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include "Utilities/RunAllocator.h"
 
 class Skeleton; // base skeleton asset or instance
 namespace org { class BufferView; }
@@ -53,9 +58,14 @@ public:
 
     // Called when a renderable becomes active/inactive and references a skinning instance.
     // Multiple renderables may call Acquire/Release for the same instance. Any thread. Whoever acquired an instance keeps it alive
-    // until its release has returned.
-    uint32_t AcquireSkinningInstance(const std::shared_ptr<Skeleton>& skinningInstance);
+    // until its release has returned. The instances of one renderable get neighbouring slots in their order, the first of which is
+    // returned; an instance belongs to one such run, and whoever acquires it again names the whole run. Each is released by itself.
+    uint32_t AcquireSkinningInstances(std::span<const std::shared_ptr<Skeleton>> skinningInstances);
     void     ReleaseSkinningInstance(Skeleton* skinningInstance);
+    // The row of the inverse bind matrix buffer that holds the transform, for SkinnedAssemblyPlacementGPU::slotTransformIndex. Equal
+    // transforms share one; every acquisition is given back.
+    uint32_t AcquireSlotTransform(const org::clod::ClusterLODAssemblyTransform& toRoot);
+    void     ReleaseSlotTransform(uint32_t index);
     std::weak_ptr<std::atomic_bool> GetLifetimeToken() const noexcept { return m_lifetimeToken; }
     void SetUploadService(std::shared_ptr<org::runtime::IUploadService> uploadService);
 
@@ -82,6 +92,7 @@ public:
 	TransientWindRegion ReserveTransientWindRegion(uint32_t matrixCapacity) override;
 	void EnsureTransientWindInstanceSlots(uint32_t drawRecordCapacity) override;
 	void SetWindReach(uint32_t instanceSlot, float reach) override;
+	bool FindSlotTransform(uint32_t index, org::clod::ClusterLODAssemblyTransform& toRoot) const override;
 
     // IResourceProvider
     std::shared_ptr<org::Resource> ProvideResource(org::ResourceIdentifier const& key) override;
@@ -168,16 +179,21 @@ private:
     std::vector<DirectX::XMMATRIX> m_inverseSkinScratch;
     std::vector<org::runtime::UploadRegion> m_uploadRegionScratch;
 
-    // Free-list for instance slots
-    std::vector<uint32_t> m_freeInstanceSlots;
-    uint32_t m_slotsUsed = 0;
+    RunAllocator m_instanceSlots;
+
+    struct SlotTransformRecord {
+        std::unique_ptr<org::BufferView> view;
+        uint32_t refCount = 0;
+    };
+    using SlotTransformKey = std::array<float, 12>;
+    std::map<SlotTransformKey, SlotTransformRecord> m_slotTransforms;
+    std::unordered_map<uint32_t, SlotTransformKey> m_slotTransformKeys; // by row
 
 private:
     BaseRecord& AcquireBase(const std::shared_ptr<Skeleton>& baseSkeleton);
     void           ReleaseBase(const Skeleton* baseSkeleton);
 
-    uint32_t       AllocateInstanceSlot();
-    void           FreeInstanceSlot(uint32_t slot);
+    void           AddInstance(const std::shared_ptr<Skeleton>& skinningInstance, uint32_t instanceSlot);
 
     static constexpr uint32_t kInvalidSlot = 0xFFFFFFFF;
 };

@@ -23,7 +23,7 @@ namespace br::staticimport
 		bool IsSkinnedPart(const std::vector<std::shared_ptr<Mesh>>& meshes)
 		{
 			return std::ranges::any_of(meshes, [](const std::shared_ptr<Mesh>& mesh) {
-				return mesh && mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups();
+				return mesh && mesh->HasBaseSkin() && !mesh->MovesWithWind();
 			});
 		}
 

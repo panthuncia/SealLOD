@@ -169,20 +169,6 @@ void SkeletonManager::ReleaseBase(const Skeleton* baseSkeleton) {
     m_bases.erase(it);
 }
 
-uint32_t SkeletonManager::AllocateInstanceSlot() {
-    if (!m_freeInstanceSlots.empty()) {
-        uint32_t slot = m_freeInstanceSlots.back();
-        m_freeInstanceSlots.pop_back();
-        return slot;
-    }
-    return m_slotsUsed++; // grows as needed
-}
-
-void SkeletonManager::FreeInstanceSlot(uint32_t slot) {
-    if (slot != kInvalidSlot)
-        m_freeInstanceSlots.push_back(slot);
-}
-
 std::vector<SkeletonManager::ActiveInstanceView> SkeletonManager::GetActiveInstanceViews() const {
     std::scoped_lock lock(m_mutex);
     std::vector<ActiveInstanceView> result;
@@ -282,22 +268,80 @@ void SkeletonManager::EnsureTransientWindInstanceSlots(uint32_t drawRecordCapaci
 
 void SkeletonManager::SetWindReach(uint32_t instanceSlot, float reach) {
 	std::scoped_lock lock(m_mutex);
-	if (instanceSlot >= m_slotsUsed) return;
+	if (instanceSlot >= m_instanceSlots.End()) return;
 	SkinningInstanceGPUInfo info = (*m_instanceInfo)[instanceSlot];
 	info.pad0 = std::bit_cast<uint32_t>(reach);
 	m_instanceInfo->UpdateAt(instanceSlot, info);
 }
 
-uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton>& skinningInstance) {
-    // Expect: skinningInstance is NOT a base skeleton.
-    // It should reference a base skeleton (see "Skeleton type changes" section below).
+uint32_t SkeletonManager::AcquireSkinningInstances(std::span<const std::shared_ptr<Skeleton>> skinningInstances) {
+    if (skinningInstances.empty()) throw std::invalid_argument("SkeletonManager: a renderable without skeletons has no skinning slots");
     std::scoped_lock lock(m_mutex);
-    auto it = m_instances.find(skinningInstance.get());
-    if (it != m_instances.end()) {
-        it->second.refCount++;
-        return it->second.instanceSlot;
+    if (const auto known = m_instances.find(skinningInstances.front().get()); known != m_instances.end()) {
+        const uint32_t firstSlot = known->second.instanceSlot;
+        for (size_t slot = 0; slot < skinningInstances.size(); ++slot) {
+            const auto found = m_instances.find(skinningInstances[slot].get());
+            if (found == m_instances.end() || found->second.instanceSlot != firstSlot + slot) {
+                throw std::logic_error("SkeletonManager: a skeleton instance is already part of another run of skinning slots");
+            }
+        }
+        for (const auto& instance : skinningInstances) m_instances.find(instance.get())->second.refCount++;
+        return firstSlot;
     }
+    for (size_t slot = 0; slot < skinningInstances.size(); ++slot) {
+        const auto before = skinningInstances.first(slot);
+        if (m_instances.contains(skinningInstances[slot].get()) || std::ranges::contains(before, skinningInstances[slot])) {
+            throw std::logic_error("SkeletonManager: a skeleton instance is already part of another run of skinning slots");
+        }
+    }
+    const uint32_t firstSlot = m_instanceSlots.Allocate(static_cast<uint32_t>(skinningInstances.size()));
+    for (size_t slot = 0; slot < skinningInstances.size(); ++slot) {
+        AddInstance(skinningInstances[slot], firstSlot + static_cast<uint32_t>(slot));
+    }
+    ++m_activeInstanceRevision;
+    m_iterationListDirty = true;
+    return firstSlot;
+}
 
+uint32_t SkeletonManager::AcquireSlotTransform(const org::clod::ClusterLODAssemblyTransform& toRoot) {
+    const DirectX::XMFLOAT4& a = toRoot.row0;
+    const DirectX::XMFLOAT4& b = toRoot.row1;
+    const DirectX::XMFLOAT4& c = toRoot.row2;
+    const SlotTransformKey key{ a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w };
+    std::scoped_lock lock(m_mutex);
+    SlotTransformRecord& record = m_slotTransforms[key];
+    if (record.refCount++ == 0u) {
+        // The rows of the 3x4 transform are the columns of the row-vector matrix: the transposed layout that the skin matrices have.
+        const DirectX::XMMATRIX matrix(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w, 0.0f, 0.0f, 0.0f, 1.0f);
+        record.view = m_inverseBindMatrices->AddData(&matrix, sizeof(matrix), sizeof(matrix));
+        m_slotTransformKeys.emplace(BytesToMatrixIndex(record.view->GetOffset()), key);
+    }
+    return BytesToMatrixIndex(record.view->GetOffset());
+}
+
+bool SkeletonManager::FindSlotTransform(uint32_t index, org::clod::ClusterLODAssemblyTransform& toRoot) const {
+    std::scoped_lock lock(m_mutex);
+    const auto found = m_slotTransformKeys.find(index);
+    if (found == m_slotTransformKeys.end()) return false;
+    const SlotTransformKey& key = found->second;
+    toRoot.row0 = { key[0], key[1], key[2], key[3] };
+    toRoot.row1 = { key[4], key[5], key[6], key[7] };
+    toRoot.row2 = { key[8], key[9], key[10], key[11] };
+    return true;
+}
+
+void SkeletonManager::ReleaseSlotTransform(uint32_t index) {
+    std::scoped_lock lock(m_mutex);
+    const auto key = m_slotTransformKeys.find(index);
+    if (key == m_slotTransformKeys.end()) return;
+    const auto record = m_slotTransforms.find(key->second);
+    if (--record->second.refCount != 0u) return;
+    m_inverseBindMatrices->Deallocate(record->second.view.get());
+    m_slotTransforms.erase(record);
+    m_slotTransformKeys.erase(key);
+}
+
+void SkeletonManager::AddInstance(const std::shared_ptr<Skeleton>& skinningInstance, uint32_t instanceSlot) {
     // Identify base skeleton
     auto baseShared = skinningInstance->GetBaseSkeletonShared();
     auto& baseRec = AcquireBase(baseShared);
@@ -319,8 +363,7 @@ uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton
     rec.inverseSkinOffsetMatrices = BytesToMatrixIndex(rec.inverseSkinView->GetOffset());
     rec.invBindOffsetMatrices = baseRec.invBindOffsetMatrices;
 
-    // Allocate instance slot and write GPU info
-    rec.instanceSlot = AllocateInstanceSlot();
+    rec.instanceSlot = instanceSlot;
     SkinningInstanceGPUInfo info;
     info.transformOffsetMatrices = rec.transformOffsetMatrices;
     info.invBindOffsetMatrices = rec.invBindOffsetMatrices;
@@ -346,10 +389,7 @@ uint32_t SkeletonManager::AcquireSkinningInstance(const std::shared_ptr<Skeleton
     // Store slot on the instance so renderables can grab it without querying manager
     skinningInstance->SetSkinningInstanceSlot(rec.instanceSlot);
 
-    auto [insIt, _ok] = m_instances.emplace(skinningInstance.get(), std::move(rec));
-	++m_activeInstanceRevision;
-    m_iterationListDirty = true;
-    return insIt->second.instanceSlot;
+    m_instances.emplace(skinningInstance.get(), std::move(rec));
 }
 
 void SkeletonManager::ReleaseSkinningInstance(Skeleton* skinningInstance) {
@@ -367,7 +407,7 @@ void SkeletonManager::ReleaseSkinningInstance(Skeleton* skinningInstance) {
     if (rec.inverseSkinView)
         m_inverseSkinMatrices->Deallocate(rec.inverseSkinView.get());
 
-    FreeInstanceSlot(rec.instanceSlot);
+    m_instanceSlots.Free(rec.instanceSlot);
 
     // Decrement base usage
     ReleaseBase(rec.base);

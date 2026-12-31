@@ -2504,7 +2504,8 @@ bool WritePayloadCache(
         WriteMaterialDescription(writer, mesh->material->ToCacheDescription());
         WriteMaterialSource(writer, *mesh->material);
         const org::clod::ClusterLODCacheSource& partSource = mesh->GetCLodCacheSource();
-        SkeletonArtifactReference skeletonReference = mesh->GetClusterLODPrebuiltData().assemblySkeletonArtifact;
+        const auto& skeletonSlots = mesh->GetClusterLODPrebuiltData().skeletonSlots;
+        SkeletonArtifactReference skeletonReference = skeletonSlots.empty() ? SkeletonArtifactReference{} : skeletonSlots.front().skeleton;
         if (skeletonReference.Empty() && mesh->HasBaseSkin() &&
             mesh->GetBaseSkin()->HasWindSimulationGroups()) {
             std::string artifactError;
@@ -2697,7 +2698,8 @@ std::optional<USDLoader::ImportedAssetPayload> TryLoadPayloadCache(
             return std::nullopt;
         }
         org::clod::ClusterLODPrebuiltData& prebuilt = *part;
-        prebuilt.assemblySkeletonArtifact = skeletonArtifact;
+        prebuilt.skeletonSlots.clear();
+        if (!skeletonArtifact.Empty()) prebuilt.skeletonSlots = { { .skeleton = skeletonArtifact } };
 		if (desc.objectSurfaceSamplingMode == ObjectSurfaceSamplingMode::AtlasBakedHeight) {
 			const std::string uvIdentityMarker =
 				"#object_reyes_atlas_uv=" + std::to_string(desc.heightMap.uvSetIndex);

@@ -509,13 +509,13 @@ struct SkinningInstanceGPUInfo {
     // Offset into Builtin::SkeletonResources::BoneTransforms, which stores
     // row-vector inverseBind * animatedGlobal skin matrices.
     uint32_t transformOffsetMatrices = 0;
-    // Kept for CPU/debug compatibility; forward skinning no longer reads this in shaders.
+    // Kept for CPU/debug compatibility; forward skinning no longer reads this in shaders. Of a transient slot: the wind type it was made from.
     uint32_t invBindOffsetMatrices = 0;
     uint32_t inverseSkinOffsetMatrices = 0;
     uint32_t boneCount = 0;
     uint32_t flags = 0;
-    // Of a slot procedural wind takes its skeleton from: the bits of a float, how far it moves a point (IWindPaletteService::SetWindReach).
-    // Of a transient slot: the wind type it was made from.
+    // Of a slot procedural wind takes its skeleton from, and of the transient slots it makes of that one: the bits of a float, how far it
+    // moves a point (IWindPaletteService::SetWindReach). 0 for others.
     uint32_t pad0 = 0;
     // The packed bone buffer contains ping-pong palettes. Motion-vector
     // reconstruction reads this offset while ordinary skinning reads the
@@ -549,7 +549,12 @@ struct SkinnedAssemblyPlacementGPU {
     float boundsScale = 1.0f;
     // The wind's phase. Unlike stableSceneID it is the same for all parts of one placed object.
     uint32_t phaseSeed = 0;
-    uint32_t pad[2]{};
+    // The row of the inverse bind matrix buffer with the transform from the skeleton's space to the object's. 0xFFFFFFFF: the
+    // skeleton is in the object's space.
+    uint32_t slotTransformIndex = 0xFFFFFFFFu;
+    // The skeleton slots of the object, in the record of its first one. An object's records lie one after another in the order of
+    // its slots, and its skinning rows follow them.
+    uint32_t slotCount = 1u;
 };
 
 

@@ -315,7 +315,7 @@ static const uint WindDepthDescriptorMask = 0x7fffffffu;
 
 struct WindTypeGPU {
     uint firstBone, boneCount, sourceSkinningSlot, bucketBase;
-    uint bucketCapacity, diagnosticsDescriptor, activeEntriesDescriptor, transformCount;
+    uint bucketCapacity, diagnosticsDescriptor, activeEntriesDescriptor, recordCount;
     uint deferredEntriesDescriptor, processedTypeCountsDescriptor;
 	uint remapDescriptor, remapOffset, sourceBoneCount, lodLevel;
 	uint baseTypeLookupDescriptor, baseTypeLookupCount;
@@ -328,10 +328,11 @@ struct SkinnedAssemblyPlacementGPU {
     float4 localBoundingSphere;
     float boundsScale;
     uint phaseSeed;
-    uint2 pad;
+    uint slotTransformIndex; // From the skeleton's space to the object's: its row among the inverse bind matrices. WindInvalidIndex: the same space.
+    uint slotCount;
 };
 struct WindActiveInstanceGPU {
-	uint instanceTransformIndex, stableSceneId, transformOffsetMatrices, inverseSkinOffsetMatrices;
+	uint instanceTransformIndex, stableSceneId, transformOffsetMatrices, placementIndex; // The inverse matrices lie at the same offset of their own half.
 	float screenFraction;
 	uint priorityKey;
 	float windWeight;
@@ -508,9 +509,9 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
 		}
 	}
 	if (WT_FORCE_LOD >= 0) lodLevel = min((uint)WT_FORCE_LOD, variantCount - 1u);
-	const uint historySlot = WindTransientSlotBase + placement.instanceTransformIndex;
+	const uint historySlot = WindTransientSlotBase + activeEntry.x;
 	OrgSkinningInstanceInfo oldLod = infos[historySlot];
-	if (WT_FORCE_LOD < 0 && oldLod.stableSceneId == placement.stableSceneId && oldLod.pad0 == firstVariant && oldLod.skeletonLodVariant < variantCount) {
+	if (WT_FORCE_LOD < 0 && oldLod.stableSceneId == placement.stableSceneId && oldLod.invBindOffsetMatrices == firstVariant && oldLod.skeletonLodVariant < variantCount) {
 		const uint previousLod = oldLod.skeletonLodVariant;
 		if (lodLevel > previousLod) {
 			// Moving coarser crosses the quality of the next coarser variant. Keep
@@ -590,7 +591,7 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
     active.instanceTransformIndex = placement.instanceTransformIndex;
     active.stableSceneId = placement.stableSceneId;
     active.transformOffsetMatrices = 0u;
-    active.inverseSkinOffsetMatrices = 0u;
+    active.placementIndex = activeEntry.x;
 	active.screenFraction = screenFraction;
 	active.windWeight = windWeight;
 	active.phaseSeed = placement.phaseSeed;
@@ -602,7 +603,7 @@ void ActivateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
 		const float cost = max(1.0f, (float)(selectedType.boneCount - coarser.boneCount));
 		marginalValue *= benefit / cost;
 	}
-	if (oldLod.stableSceneId == placement.stableSceneId && oldLod.pad0 == firstVariant &&
+	if (oldLod.stableSceneId == placement.stableSceneId && oldLod.invBindOffsetMatrices == firstVariant &&
 		oldLod.skeletonLodVariant == lodLevel) marginalValue *= 1.10f;
 	active.priorityKey = asuint(max(0.0f, marginalValue));
     RWStructuredBuffer<WindActiveInstanceGPU> activeInstances = ResourceDescriptorHeap[WT_ACTIVE];
@@ -751,7 +752,7 @@ void BuildWindCommandsCS(uint3 tid : SV_DispatchThreadID)
 			InterlockedAdd(lodDiagnostics[58], demotedCount);
 			for (uint i = 0u; i < demotedCount; ++i) {
 				const WindActiveInstanceGPU rejected = activeInstances[type.bucketBase + processedCount + acceptedCount + i];
-				const uint transientSlot = WindTransientSlotBase + rejected.instanceTransformIndex;
+				const uint transientSlot = WindTransientSlotBase + rejected.placementIndex;
 				OrgSkinningInstanceInfo staticInfo = infos[transientSlot];
 				staticInfo.boneCount = 0u;
 				staticInfo.stableSceneId = rejected.stableSceneId;
@@ -821,11 +822,10 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	WindActiveInstanceGPU active = activeInstances[bucketIndex];
 	const uint matrixOffset = allocation.typeMatrixBase + newInstanceIndex * type.boneCount;
 	active.transformOffsetMatrices = WT_TRANSFORM_BASE + matrixOffset;
-	active.inverseSkinOffsetMatrices = WT_INVERSE_BASE + matrixOffset;
 	activeInstances[bucketIndex] = active;
 
 	const OrgSkinningInstanceInfo source = infos[type.sourceSkinningSlot];
-	const uint transientSlot = WindTransientSlotBase + active.instanceTransformIndex;
+	const uint transientSlot = WindTransientSlotBase + active.placementIndex;
 	const OrgSkinningInstanceInfo oldInfo = infos[transientSlot];
 	if (oldInfo.boneCount != 0u && oldInfo.stableSceneId == active.stableSceneId) {
 		RWStructuredBuffer<uint> lodDiagnostics = ResourceDescriptorHeap[WT_BONES];
@@ -836,7 +836,7 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	}
 	const bool hasMatchingHistory =
 		(oldInfo.flags & WindHistoryValidFlag) != 0u &&
-		oldInfo.pad0 == allocation.baseTypeId &&
+		oldInfo.invBindOffsetMatrices == allocation.baseTypeId &&
 		oldInfo.stableSceneId == active.stableSceneId &&
 		oldInfo.skeletonLodVariant == type.lodLevel;
 	if ((oldInfo.flags & WindHistoryValidFlag) != 0u && oldInfo.stableSceneId == active.stableSceneId &&
@@ -847,13 +847,13 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 
 	OrgSkinningInstanceInfo transientInfo = source;
 	transientInfo.transformOffsetMatrices = active.transformOffsetMatrices;
-	transientInfo.inverseSkinOffsetMatrices = active.inverseSkinOffsetMatrices;
+	transientInfo.inverseSkinOffsetMatrices = WT_INVERSE_BASE + matrixOffset;
 	transientInfo.boneCount = type.boneCount;
 	transientInfo.boneRemapDescriptor = WT_FIELD0;
 	transientInfo.boneRemapOffset = type.remapOffset;
 	transientInfo.sourceBoneCount = type.sourceBoneCount;
 	transientInfo.skeletonLodVariant = type.lodLevel;
-	transientInfo.pad0 = allocation.baseTypeId;
+	transientInfo.invBindOffsetMatrices = allocation.baseTypeId; // history only; pad0 is the source's reach
 	transientInfo.flags |= WindRowVectorSkinMatrix;
 	transientInfo.previousTransformOffsetMatrices = hasMatchingHistory
 		? oldInfo.transformOffsetMatrices
@@ -866,7 +866,7 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	// Early and late allocation phases share this table. Reserve the placement
 	// before allocating a list entry so a placement can be published only once.
 	InterlockedCompareExchange(
-		membership[active.instanceTransformIndex], 0u, 0xFFFFFFFFu, previousMembership);
+		membership[active.placementIndex], 0u, 0xFFFFFFFFu, previousMembership);
 	if (previousMembership == 0u) {
 		RWStructuredBuffer<uint> visibleCounter = ResourceDescriptorHeap[WT_VISIBLE_SKELETON_COUNTER];
 		uint visibleIndex = 0u;
@@ -882,10 +882,10 @@ void FinalizeWindAllocationsCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 		RWStructuredBuffer<DynamicWindVisibleSkeletonGPU> visibleSkeletons =
 			ResourceDescriptorHeap[WT_VISIBLE_SKELETONS];
 		visibleSkeletons[visibleIndex] = visible;
-		membership[active.instanceTransformIndex] = visibleIndex + 1u;
+		membership[active.placementIndex] = visibleIndex + 1u;
 		} else {
 			// Overflow is a performance-only event: leave this placement uncached.
-			membership[active.instanceTransformIndex] = 0u;
+			membership[active.placementIndex] = 0u;
 		}
 	}
 	}
@@ -974,13 +974,23 @@ void SimulateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
         max(WindMaxAbs4(bindIdentity[0]-identityMatrix[0]),WindMaxAbs4(bindIdentity[1]-identityMatrix[1])),
         max(WindMaxAbs4(bindIdentity[2]-identityMatrix[2]),WindMaxAbs4(bindIdentity[3]-identityMatrix[3])));
     WindMatrix pose=bindPose;
-    OrgInstanceTransform objectData=WindLoadInstanceTransform(inst.instanceTransformIndex); float3 rootWS=objectData.model[3].xyz;
+    StructuredBuffer<SkinnedAssemblyPlacementGPU> placements=ResourceDescriptorHeap[WT_GENERATIONS];
+    const uint slotTransformIndex=placements[inst.placementIndex].slotTransformIndex;
+    const bool hasSlotTransform=slotTransformIndex!=WindInvalidIndex;
+    WindMatrix slotToObject=identityMatrix;
+    WindMatrix slotToWorld=WindLoadInstanceTransform(inst.instanceTransformIndex).model;
+    [branch] if (hasSlotTransform) {
+        StructuredBuffer<WindMatrix> inverseBind=ResourceDescriptorHeap[WT_INVERSE_BIND];
+        slotToObject=inverseBind[slotTransformIndex];
+        slotToWorld=mul(slotToObject,slotToWorld);
+    }
+    float3 rootWS=slotToWorld[3].xyz;
     float3 sampled=SampleTransientLevel0(rootWS);
     float2 rawWind = length(sampled.xz) > 1e-5 ? sampled.xz : float2(WT_WIND_X, -WT_WIND_Y);
     float rawWindLength = length(rawWind);
     float2 horizontalWind = rawWindLength > 1e-5 ? rawWind / rawWindLength : float2(1.0f, 0.0f);
     float3 windWS = float3(horizontalWind.x, 0.0f, horizontalWind.y);
-    float3 windOS = WindWorldToObjectDirection(windWS, objectData.model);
+    float3 windOS = WindWorldToObjectDirection(windWS, slotToWorld);
     float response=clamp(length(sampled),0,4);
     float maximumForcing = 0.0f;
     float maximumBendAngle = 0.0f;
@@ -1043,13 +1053,15 @@ void SimulateWindInstancesCS(uint3 tid : SV_DispatchThreadID)
     // Consumers use row vectors (mul(position, skinMatrix)), so the skin
     // transform is inverse bind followed by the animated global pose.
     WindMatrix result=mul(targetInv,pose);
+    // The bones of a slot are posed in its skeleton's space and move vertices in the object's.
+    [branch] if (hasSlotTransform) result=mul(mul(WindInverse(slotToObject),result),slotToObject);
     WindMatrix resultInverse=WindInverse(result);
     RWStructuredBuffer<WindMatrix> forward=ResourceDescriptorHeap[WT_FORWARD],inverse=ResourceDescriptorHeap[WT_INVERSE];
     // The transient palette uses the same shader-native row-vector layout as every
     // other skinning buffer. CPU producers convert before upload; GPU producers write
     // their logical matrices directly, so readers never need orientation branches.
     forward[inst.transformOffsetMatrices+tid.x]=result;
-    inverse[inst.inverseSkinOffsetMatrices+tid.x]=resultInverse;
+    inverse[inst.transformOffsetMatrices-WT_TRANSFORM_BASE+WT_INVERSE_BASE+tid.x]=resultInverse;
     RWStructuredBuffer<uint> diagnostics=ResourceDescriptorHeap[WT_ALLOCATION_RECORDS];
     const bool finiteResult = all(isfinite(result[0])) && all(isfinite(result[1])) && all(isfinite(result[2])) && all(isfinite(result[3]));
     InterlockedAdd(diagnostics[finiteResult ? 12u : 13u], 1u);

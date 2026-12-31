@@ -28,9 +28,13 @@ set_tests_properties(Regression_motion_wind_placements_of_objects PROPERTIES ENV
 # Compute kernels cut from the production shaders at run time, on WARP.
 if(WIN32)
     set(_motion_clod "${_motion_br}/../Plugins/ClusterLOD")
-    foreach(_motion_case rays_of_posed_meshes portals_of_posed_meshes shaded_corners_of_posed_meshes)
+    foreach(_motion_case rays_of_posed_meshes portals_of_posed_meshes shaded_corners_of_posed_meshes poses_of_mixed_assets)
         set(_motion_target Regression_motion_${_motion_case})
-        add_executable(${_motion_target} "${_motion_clod}/tests/Regression/motion_${_motion_case}_gpu.cpp")
+        set(_motion_source "${_motion_clod}/tests/Regression/motion_${_motion_case}_gpu.cpp")
+        if(NOT EXISTS "${_motion_source}") # those that also test BasicRenderer's side of CLodHost
+            set(_motion_source "${_motion_br}/tests/Regression/motion_${_motion_case}_gpu.cpp")
+        endif()
+        add_executable(${_motion_target} "${_motion_source}")
         target_link_libraries(${_motion_target} PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)
         target_include_directories(${_motion_target} PRIVATE "${_motion_br}/tests/Regression" "${_motion_br}/tests" "${_motion_br}/include"
             "${_motion_clod}/include" "${_motion_clod}/tests/Regression")
@@ -40,6 +44,11 @@ if(WIN32)
             "VERTEX_FLAGS=\"${_motion_clod}/shaders/include/vertexFlags.hlsli\""
             "COVERAGE=\"${_motion_clod}/shaders/include/clodRayTracingCoverage.hlsli\""
             "PAGE_WALK=\"${_motion_clod}/shaders/include/clodPageWalk.hlsli\""
+            "BR_SHADER_STRUCTS=\"${_motion_br}/shaders/Include/structs.hlsli\""
+            "HOST_DEFORMATION=\"${_motion_br}/shaders/Include/clodHostDeformation.hlsli\""
+            "CULLING_BOUNDS=\"${_motion_clod}/shaders/include/clodCullingBounds.hlsli\""
+            "CLOD_STRUCTS=\"${_motion_clod}/shaders/include/clodStructs.hlsli\""
+            "MERGE_SPHERE=\"${_motion_clod}/shaders/include/clodReyesTransition.hlsli\""
             "FETCH=\"${_motion_clod}/shaders/include/clodFetch.hlsli\"")
         _motion_register(${_motion_target} ${_motion_target})
         set_tests_properties(${_motion_target} PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1")

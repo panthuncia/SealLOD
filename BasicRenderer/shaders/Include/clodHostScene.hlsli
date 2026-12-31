@@ -60,7 +60,8 @@ ClodInstanceTransform ClodHostLoadInstanceTransform(uint instanceTransformIndex)
 }
 
 // A skinned assembly placement (what procedural wind moves) culls with its own fitted sphere and scale while the placement is live for
-// the draw's instance, grown by how far the wind can move it; everything else uses the template's.
+// the draw's instance; everything else uses the template's. So does an object with several skeletons, whose placements bound what each
+// one moves. Both are grown by how far the wind can move them.
 ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTemplate meshTemplate, out float boundsScale)
 {
     boundsScale = max(meshTemplate.deformedBoundsScale, 1.0f);
@@ -86,12 +87,26 @@ ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTe
         return meshTemplate.boundingSphere;
     }
 
-    ClodBoundingSphere assemblyBounds;
-    assemblyBounds.sphere = placement.localBoundingSphere;
-    boundsScale = max(placement.boundsScale, 1.0f);
+    // Only the wind's skeletons have a reach: the template's sphere holds what clips do.
     StructuredBuffer<SkinningInstanceGPUInfo> skinningInfos =
         ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
-    assemblyBounds.sphere.w += asfloat(skinningInfos[placement.skinningTypeSlot].pad0); // IWindPaletteService::SetWindReach
+    float reach = asfloat(skinningInfos[placement.skinningTypeSlot].pad0); // IWindPaletteService::SetWindReach
+    ClodBoundingSphere assemblyBounds;
+    if (placement.slotCount <= 1u)
+    {
+        assemblyBounds.sphere = placement.localBoundingSphere;
+        boundsScale = max(placement.boundsScale, 1.0f);
+    }
+    else
+    {
+        assemblyBounds = meshTemplate.boundingSphere;
+        const uint slotCount = min(min(placement.slotCount, 1024u), placementCount - record.skinnedAssemblyPlacementIndex); // CLOD_MAX_SKELETON_SLOTS
+        for (uint slot = 1u; slot < slotCount; ++slot)
+        {
+            reach = max(reach, asfloat(skinningInfos[placements[record.skinnedAssemblyPlacementIndex + slot].skinningTypeSlot].pad0));
+        }
+    }
+    assemblyBounds.sphere.w += reach;
     return assemblyBounds;
 }
 

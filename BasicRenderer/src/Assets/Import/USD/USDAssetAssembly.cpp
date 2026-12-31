@@ -396,15 +396,37 @@ namespace USDLoader {
 		return drawn;
 	}
 
-	static std::vector<org::clod::ClusterLODMergeJoint> AssemblyMergeJoints(const ClusterLODAssemblySkeletonData& skeleton)
+	// A skeleton that several placements follow, with what the rest of the assembly attaches to it.
+	struct AssemblySkeletonSlot
 	{
-		std::vector<org::clod::ClusterLODMergeJoint> joints(skeleton.jointNames.size());
-		for (std::size_t j = 0; j < joints.size(); ++j) {
-			const DirectX::XMFLOAT4X4& bind = skeleton.bindGlobalMatrices[j];
-			if (skeleton.parentIndices[j] >= 0) joints[j].parent = static_cast<std::uint32_t>(skeleton.parentIndices[j]);
-			joints[j].pivot = { bind._41, bind._42, bind._43 };
-		}
-		return joints;
+		ClusterLODAssemblySkeletonData skeleton;
+		bool animated = false;   // plays the animations of its skeletons; the wind moves none of it
+		bool inOwnSpace = false; // else in the assembly's
+		GfMatrix4d toRoot{ 1.0 };
+		std::vector<GfMatrix4d> bindGlobals;     // of its joints, in its space
+		std::vector<GfMatrix4d> rootBindGlobals; // the same in the assembly's space
+		std::vector<org::clod::ClusterLODMergeJoint> mergeJoints; // in the assembly's space
+		std::unordered_map<std::string, uint32_t> jointByAuthoredName;
+		std::uint32_t skeletonInstances = 0;
+		std::string placedBy; // what places its first skeleton
+	};
+
+	static std::size_t CommonPathDepth(std::string_view a, std::string_view b)
+	{
+		std::size_t depth = 0;
+		for (std::size_t i = 0; i < (std::min)(a.size(), b.size()) && a[i] == b[i]; ++i) depth += a[i] == '/' ? 1u : 0u;
+		return depth;
+	}
+
+	// The bounds of a part's groups where the placement puts them.
+	static DirectX::XMFLOAT4 PlacedBounds(const org::clod::ClusterLODPrebuiltData& part, const org::clod::ClusterLODAssemblyTransform& transform)
+	{
+		const DirectX::XMFLOAT4 local = part.objectBoundingSphere.sphere;
+		const auto along = [&](const DirectX::XMFLOAT4& row) { return row.x * local.x + row.y * local.y + row.z * local.z + row.w; };
+		const auto column = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
+		const DirectX::XMFLOAT4 &a = transform.row0, &b = transform.row1, &c = transform.row2;
+		const float scale = (std::max)({ column(a.x, b.x, c.x), column(a.y, b.y, c.y), column(a.z, b.z, c.z) });
+		return { along(a), along(b), along(c), local.w * scale };
 	}
 
 	static bool MeshHasUsdSkinningPrimvars(const UsdGeomMesh& mesh)
@@ -617,13 +639,7 @@ namespace USDLoader {
 			return nullptr;
 		}
 		std::string error;
-		std::shared_ptr<Skeleton> baseSkeleton = SkeletonArtifactCache::ResolveSkeleton(prebuilt->assemblySkeletonArtifact, &error);
-		if (!prebuilt->assemblySkeletonArtifact.Empty() && !baseSkeleton) {
-			spdlog::warn("USD CLod skeleton artifact {} could not be resolved: {}",
-				prebuilt->assemblySkeletonArtifact.id.ToString(), error);
-			return nullptr;
-		}
-		auto mesh = CreateClusterLODMergedMesh(std::move(*prebuilt), std::move(palette), &error, std::move(baseSkeleton));
+		auto mesh = CreateClusterLODMergedMesh(std::move(*prebuilt), std::move(palette), &error);
 		if (!mesh) spdlog::warn("USD CLod assembly mesh could not be made: {}", error);
 		return mesh;
 	}
@@ -663,6 +679,8 @@ namespace USDLoader {
 			const AssetAssemblyMesh* mesh = nullptr;
 			GfMatrix4d transform;
 			std::string bindJoint;
+			std::string placedBy;
+			DirectX::XMFLOAT4 sphere{}; // in the assembly's space
 		};
 		std::vector<org::clod::ClusterLODExternalPart> externalParts;
 		std::vector<org::clod::ClusterLODAssemblyInstanceSpec> instances;
@@ -769,16 +787,24 @@ namespace USDLoader {
 						.materialBase = part.firstSlot + static_cast<std::uint32_t>(i),
 						.keepOpen = keepOpen,
 					});
-					placements.push_back({ &assembly.meshes.at(meshPath), transform, meshInstance.assemblyBindJoint });
+					placements.push_back({ &assembly.meshes.at(meshPath), transform, meshInstance.assemblyBindJoint, meshInstance.placedBy,
+						PlacedBounds(*part.entries[i], instances.back().transform) });
 				}
 			}
 		}
 
-		ClusterLODAssemblySkeletonData expandedAssemblySkeleton;
-		std::vector<GfMatrix4d> expandedBindGlobals;
-		std::unordered_map<std::uint64_t, std::vector<uint32_t>> remapByInstanceKey;
-		std::unordered_map<std::string, uint32_t> expandedJointByAuthoredName;
-		// The animations of the assembly's skeletons, by skeleton path; none when the wind moves the assembly.
+		// The skeletons that move by themselves, each with what follows it. One holds all of the assembly's joints unless several of its
+		// skeletons do: trees with a trunk each in the wind, or rigs with an animation each.
+		std::vector<AssemblySkeletonSlot> skeletonSlots;
+		struct SkeletonInstance
+		{
+			std::uint32_t slot = 0;
+			std::vector<uint32_t> remap; // to joints of the slot
+		};
+		std::unordered_map<std::uint64_t, SkeletonInstance> skeletonInstances; // by buildInstanceKey
+		bool severalSlots = false;
+		bool allAnimated = false; // no skeleton that moves by itself does so in the wind, and one is animated
+		// The animations of the assembly's skeletons, by skeleton path; the wind, not its animation, moves a skeleton that has wind data.
 		std::unordered_map<std::string, SampledSkeletonAnimation> animationBySkeleton;
 		UsdGeomXformCache skeletonXformCache(geomTimeCode);
 		auto skeletonInstanceTransform = [&](const PayloadSkeletonBuildMetadata& metadata, const GfMatrix4d& meshInstanceTransform) {
@@ -803,32 +829,98 @@ namespace USDLoader {
 			StableHashCombine64(hash, StableHashString64(std::string(bindJoint)));
 			return hash;
 		};
-		auto appendOrReuseSkeletonInstance = [&](const std::shared_ptr<Skeleton>& sourceSkeleton, const GfMatrix4d& transform, std::string_view bindJoint) -> std::vector<uint32_t> {
-			if (!sourceSkeleton) {
-				return {};
+		struct SkeletonAppendWorkItem
+		{
+			org::clod::ClusterLODAssemblyInstanceSpec* instance = nullptr;
+			const Placement* placement = nullptr;
+			std::shared_ptr<Skeleton> skeleton;
+			const PayloadSkeletonBuildMetadata* metadata = nullptr;
+			std::size_t order = 0;
+		};
+		std::vector<SkeletonAppendWorkItem> skeletonAppendWork;
+		const auto animationOf = [&](const PayloadSkeletonBuildMetadata& metadata) -> const SampledSkeletonAnimation* {
+			const auto found = animationBySkeleton.find(metadata.skeletonPath);
+			return found != animationBySkeleton.end() && found->second.parentIndices.size() == metadata.boneNames.size() ? &found->second : nullptr;
+		};
+		// Whether the skeleton moves by itself. One that is bound to a joint, or that the wind moves without a trunk, follows another.
+		const auto movesByItself = [&](const SkeletonAppendWorkItem& workItem) {
+			if (!workItem.placement->bindJoint.empty()) return false;
+			if (animationOf(*workItem.metadata) != nullptr) return true;
+			const auto& groups = workItem.metadata->dynamicWindMetadata.groups;
+			return std::ranges::any_of(workItem.metadata->windSimulationGroupIndices, [&](uint32_t group) {
+				return group < groups.size() && groups[group].role == DynamicWindSimulationGroupRole::Trunk;
+			});
+		};
+		// The joint that a skeleton without a parent of its own follows: of the slot whose first skeleton is placed nearest to it in the
+		// stage's tree, then in space. By name when one is bound (each slot's first of that name), else the nearest.
+		struct FollowedJoint
+		{
+			std::uint32_t slot = 0;
+			std::int32_t joint = -1;
+		};
+		const auto followedJoint = [&](const Placement& placement, const GfVec3d& at) {
+			FollowedJoint best;
+			std::size_t bestDepth = 0;
+			double bestDistanceSquared = std::numeric_limits<double>::infinity();
+			for (std::uint32_t slotIndex = 0; slotIndex < skeletonSlots.size(); ++slotIndex) {
+				const AssemblySkeletonSlot& slot = skeletonSlots[slotIndex];
+				const std::size_t depth = skeletonSlots.size() > 1u ? CommonPathDepth(slot.placedBy, placement.placedBy) : 0u;
+				const auto consider = [&](std::uint32_t joint) {
+					const GfVec3d delta = at - slot.rootBindGlobals[joint].ExtractTranslation();
+					const double distanceSquared = GfDot(delta, delta);
+					if (best.joint >= 0 && (depth < bestDepth || (depth == bestDepth && distanceSquared >= bestDistanceSquared))) return;
+					best = { slotIndex, static_cast<std::int32_t>(joint) };
+					bestDepth = depth;
+					bestDistanceSquared = distanceSquared;
+				};
+				if (!placement.bindJoint.empty()) {
+					if (const auto named = slot.jointByAuthoredName.find(placement.bindJoint); named != slot.jointByAuthoredName.end()) consider(named->second);
+				}
+				else for (std::uint32_t joint = 0; joint < slot.rootBindGlobals.size(); ++joint) consider(joint);
 			}
-			const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(sourceSkeleton.get());
-			if (metadataIt == loadingCache.payloadSkeletonMetadata.end()) {
-				return {};
-			}
-			const PayloadSkeletonBuildMetadata& metadata = metadataIt->second;
-			const std::uint64_t instanceKey = buildInstanceKey(metadata, transform, bindJoint);
-			if (auto existing = remapByInstanceKey.find(instanceKey); existing != remapByInstanceKey.end()) {
+			return best;
+		};
+		auto appendOrReuseSkeletonInstance = [&](const SkeletonAppendWorkItem& workItem) -> SkeletonInstance {
+			const PayloadSkeletonBuildMetadata& metadata = *workItem.metadata;
+			const std::string& bindJoint = workItem.placement->bindJoint;
+			const GfMatrix4d rootTransform = skeletonInstanceTransform(metadata, workItem.placement->transform);
+			const std::uint64_t instanceKey = buildInstanceKey(metadata, rootTransform, bindJoint);
+			if (auto existing = skeletonInstances.find(instanceKey); existing != skeletonInstances.end()) {
 				return existing->second;
 			}
 
+			const GfMatrix4d rootBind = metadata.bindXforms.empty() ? rootTransform : metadata.bindXforms.front() * rootTransform;
+			const bool follows = !skeletonSlots.empty() && (!bindJoint.empty() || !allAnimated);
+			const FollowedJoint followed = follows ? followedJoint(*workItem.placement, rootBind.ExtractTranslation()) : FollowedJoint{};
+			std::uint32_t slotIndex = followed.slot;
+			if (skeletonSlots.empty() || (severalSlots && movesByItself(workItem))) {
+				slotIndex = static_cast<std::uint32_t>(skeletonSlots.size());
+				AssemblySkeletonSlot& added = skeletonSlots.emplace_back();
+				added.placedBy = workItem.placement->placedBy;
+				added.animated = severalSlots ? animationOf(metadata) != nullptr : allAnimated;
+				// The wind poses a skeleton in its own space, so that equal trees share one. Animated poses are made in the assembly's.
+				added.inOwnSpace = severalSlots && !added.animated;
+				if (added.inOwnSpace) added.toRoot = rootTransform;
+			}
+			AssemblySkeletonSlot& slot = skeletonSlots[slotIndex];
+			ClusterLODAssemblySkeletonData& expandedAssemblySkeleton = slot.skeleton;
+			std::vector<GfMatrix4d>& expandedBindGlobals = slot.bindGlobals;
+			const GfMatrix4d transform = !slot.inOwnSpace ? rootTransform
+				: slot.skeletonInstances == 0u		  ? GfMatrix4d(1.0)
+													  : rootTransform * slot.toRoot.GetInverse();
+
 			std::vector<uint32_t> remap(metadata.boneNames.size(), 0u);
-			const auto animationIt = animationBySkeleton.find(metadata.skeletonPath);
-			const SampledSkeletonAnimation* animation =
-				animationIt != animationBySkeleton.end() && animationIt->second.parentIndices.size() == metadata.boneNames.size()
-				? &animationIt->second
-				: nullptr;
+			const SampledSkeletonAnimation* animation = slot.animated ? animationOf(metadata) : nullptr;
 			const uint32_t baseJoint = static_cast<uint32_t>(expandedAssemblySkeleton.jointNames.size());
 			if (baseJoint == 0u) {
 				expandedAssemblySkeleton.windProfileIdentity = metadata.windProfileIdentity;
 				expandedAssemblySkeleton.dynamicWindMetadata = metadata.dynamicWindMetadata;
 				expandedAssemblySkeleton.dynamicWindMetadata.bones.clear();
 			}
+			// In its own space a skeleton does not name its place in the assembly, so that equal ones are one artifact.
+			const std::string instanceName =
+				(slot.inOwnSpace ? metadata.skeletonPath.substr(metadata.skeletonPath.find_last_of('/') + 1u) : metadata.skeletonPath) +
+				"[" + std::to_string(slot.skeletonInstances) + "]/";
 			std::vector<uint32_t> assemblyGroupByLocal(metadata.dynamicWindMetadata.groups.size(), 0xFFFFFFFFu);
 			for (uint32_t localGroup = 0; localGroup < assemblyGroupByLocal.size(); ++localGroup) {
 				const auto& sourceGroup = metadata.dynamicWindMetadata.groups[localGroup];
@@ -876,8 +968,8 @@ namespace USDLoader {
 				else {
 					parentIndex = -1;
 					if (!bindJoint.empty()) {
-						if (const auto authoredParent = expandedJointByAuthoredName.find(std::string(bindJoint));
-							authoredParent != expandedJointByAuthoredName.end()) {
+						const auto authoredParent = slot.jointByAuthoredName.find(bindJoint);
+						if (authoredParent != slot.jointByAuthoredName.end()) {
 							parentIndex = static_cast<int32_t>(authoredParent->second);
 						}
 						else {
@@ -888,19 +980,17 @@ namespace USDLoader {
 						}
 					}
 					// Skeletons that are animated on their own do not carry each other.
-					else if (!expandedBindGlobals.empty() && animationBySkeleton.empty()) {
+					else if (!expandedBindGlobals.empty() && !slot.animated) {
 						const GfVec3d rootTranslation = expandedBind.ExtractTranslation();
 						double bestDistanceSquared = std::numeric_limits<double>::infinity();
-						int32_t bestParent = -1;
 						for (uint32_t candidateIndex = 0; candidateIndex < static_cast<uint32_t>(expandedBindGlobals.size()); ++candidateIndex) {
 							const GfVec3d delta = rootTranslation - expandedBindGlobals[candidateIndex].ExtractTranslation();
 							const double distanceSquared = GfDot(delta, delta);
 							if (distanceSquared < bestDistanceSquared) {
 								bestDistanceSquared = distanceSquared;
-								bestParent = static_cast<int32_t>(candidateIndex);
+								parentIndex = static_cast<int32_t>(candidateIndex);
 							}
 						}
-						parentIndex = bestParent;
 					}
 				}
 
@@ -910,9 +1000,9 @@ namespace USDLoader {
 				}
 
 				expandedAssemblySkeleton.jointNames.push_back(
-					metadata.skeletonPath + "[" + std::to_string(remapByInstanceKey.size()) + "]/" + metadata.boneNames[jointIndex]);
-				expandedJointByAuthoredName.try_emplace(metadata.boneNames[jointIndex], baseJoint + jointIndex);
-				expandedJointByAuthoredName.try_emplace(
+					instanceName + metadata.boneNames[jointIndex]);
+				slot.jointByAuthoredName.try_emplace(metadata.boneNames[jointIndex], baseJoint + jointIndex);
+				slot.jointByAuthoredName.try_emplace(
 					std::string(UsdJointLeafName(metadata.boneNames[jointIndex])),
 					baseJoint + jointIndex);
 				expandedAssemblySkeleton.parentIndices.push_back(parentIndex);
@@ -952,7 +1042,8 @@ namespace USDLoader {
 					? metadata.windSimulationGroupIndices[jointIndex]
 					: 0xFFFFFFFFu;
 				uint32_t assemblyGroup = localGroup < assemblyGroupByLocal.size() ? assemblyGroupByLocal[localGroup] : 0xFFFFFFFFu;
-				if (assemblyGroup == 0xFFFFFFFFu && !bindJoint.empty() && animationBySkeleton.empty()) {
+				if (slot.animated) assemblyGroup = 0xFFFFFFFFu;
+				else if (assemblyGroup == 0xFFFFFFFFu && !bindJoint.empty()) {
 					assemblyGroup = attachedGroup();
 					generatedAttachedLocals.push_back(jointIndex);
 				}
@@ -967,6 +1058,13 @@ namespace USDLoader {
 				}
 				expandedAssemblySkeleton.dynamicWindMetadata.bones.push_back(windBone);
 				expandedBindGlobals.push_back(expandedBind);
+				const GfMatrix4d expandedRootBind = slot.inOwnSpace ? sourceBind * rootTransform : expandedBind;
+				slot.rootBindGlobals.push_back(expandedRootBind);
+				org::clod::ClusterLODMergeJoint& mergeJoint = slot.mergeJoints.emplace_back();
+				if (parentIndex >= 0) mergeJoint.parent = static_cast<std::uint32_t>(parentIndex);
+				DirectX::XMFLOAT4X4 rootBindMatrix{};
+				StoreMatrix4x4(rootBindMatrix, DirectXMatrixFromUsdMatrix(expandedRootBind, metadata.metersPerUnit));
+				mergeJoint.pivot = { rootBindMatrix._41, rootBindMatrix._42, rootBindMatrix._43 };
 				remap[jointIndex] = baseJoint + jointIndex;
 			}
 			for (uint32_t localJoint : generatedAttachedLocals) {
@@ -1005,27 +1103,17 @@ namespace USDLoader {
 				bone.chainBoneCount = origin.chainBoneCount;
 				bone.chainLength = generatedChainLengths[bone.chainOriginBoneIndex];
 			}
-			remapByInstanceKey.emplace(instanceKey, remap);
-			return remap;
+			++slot.skeletonInstances;
+			return skeletonInstances.emplace(instanceKey, SkeletonInstance{ slotIndex, std::move(remap) }).first->second;
 		};
 
-		struct SkeletonAppendWorkItem
-		{
-			org::clod::ClusterLODAssemblyInstanceSpec* instance = nullptr;
-			const Placement* placement = nullptr;
-			std::shared_ptr<Skeleton> skeleton;
-			const PayloadSkeletonBuildMetadata* metadata = nullptr;
-			std::size_t order = 0;
-		};
-
-		std::vector<SkeletonAppendWorkItem> skeletonAppendWork;
 		for (std::size_t i = 0; i < instances.size(); ++i) {
 			const Placement& placement = placements[i];
 			if (!placement.mesh->skinned) continue;
 			const auto skeleton = assembly.skeletons.find(placement.mesh->skinDomain);
 			if (skeleton == assembly.skeletons.end()) continue;
 			const auto metadataIt = loadingCache.payloadSkeletonMetadata.find(skeleton->second.get());
-			if (metadataIt == loadingCache.payloadSkeletonMetadata.end()) continue;
+			if (metadataIt == loadingCache.payloadSkeletonMetadata.end() || metadataIt->second.boneNames.empty()) continue;
 			skeletonAppendWork.push_back({ &instances[i], &placement, skeleton->second, &metadataIt->second, skeletonAppendWork.size() });
 		}
 		std::ranges::sort(skeletonAppendWork, [](const SkeletonAppendWorkItem& lhs, const SkeletonAppendWorkItem& rhs) {
@@ -1034,54 +1122,80 @@ namespace USDLoader {
 			if (lhs.metadata->skeletonPath != rhs.metadata->skeletonPath) return lhs.metadata->skeletonPath < rhs.metadata->skeletonPath;
 			return lhs.order < rhs.order;
 		});
-		const bool windDriven = std::ranges::any_of(skeletonAppendWork, [](const SkeletonAppendWorkItem& workItem) {
+		const auto movedByWind = [](const SkeletonAppendWorkItem& workItem) {
 			return std::ranges::any_of(workItem.metadata->windSimulationGroupIndices, [](uint32_t group) { return group != 0xFFFFFFFFu; });
-		});
+		};
 		std::unordered_set<std::string> animationsRead;
 		for (const SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
 			const std::string& path = workItem.metadata->skeletonPath;
-			if (windDriven || !animationsRead.insert(path).second) continue;
+			if (movedByWind(workItem) || !animationsRead.insert(path).second) continue;
 			if (auto animation = ReadSkeletonAnimation(UsdSkelSkeleton(stage->GetPrimAtPath(SdfPath(path))), stage)) {
 				animationBySkeleton.emplace(path, std::move(*animation));
 			}
 		}
+		// The skeletons that move by themselves come first, so that the others find what they follow.
+		std::unordered_set<std::uint64_t> independentSkeletons;
+		bool independentAnimated = false, independentInWind = false;
 		for (const SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
-			workItem.instance->boneRemapIndices = appendOrReuseSkeletonInstance(
-				workItem.skeleton, skeletonInstanceTransform(*workItem.metadata, workItem.placement->transform), workItem.placement->bindJoint);
+			if (!movesByItself(workItem)) continue;
+			(animationOf(*workItem.metadata) ? independentAnimated : independentInWind) = true;
+			independentSkeletons.insert(buildInstanceKey(*workItem.metadata, skeletonInstanceTransform(*workItem.metadata, workItem.placement->transform), {}));
+		}
+		allAnimated = !independentInWind &&
+			(independentAnimated || (!animationBySkeleton.empty() && std::ranges::none_of(skeletonAppendWork, movedByWind)));
+		severalSlots = independentSkeletons.size() > 1u && independentSkeletons.size() <= org::clod::CLOD_MAX_SKELETON_SLOTS;
+		if (independentSkeletons.size() > org::clod::CLOD_MAX_SKELETON_SLOTS) {
+			spdlog::warn("USD CLod assembly: {} skeletons move by themselves, more than the {} an asset can tell apart; they are posed as one.",
+				independentSkeletons.size(), org::clod::CLOD_MAX_SKELETON_SLOTS);
+		}
+		if (severalSlots) std::ranges::stable_partition(skeletonAppendWork, movesByItself);
+		std::vector<std::vector<DirectX::XMFLOAT4>> slotSpheres;
+		for (const SkeletonAppendWorkItem& workItem : skeletonAppendWork) {
+			SkeletonInstance instance = appendOrReuseSkeletonInstance(workItem);
+			slotSpheres.resize(skeletonSlots.size());
+			slotSpheres[instance.slot].push_back(workItem.placement->sphere);
+			workItem.instance->skinBase = instance.slot;
+			workItem.instance->boneRemapIndices = std::move(instance.remap);
 		}
 
-		if (!expandedAssemblySkeleton.Empty()) {
+		std::vector<org::clod::ClusterLODSkeletonSlot> savedSlots;
+		for (std::size_t index = 0; index < skeletonSlots.size(); ++index) {
+			const AssemblySkeletonSlot& slot = skeletonSlots[index];
 			spdlog::info(
-				"USD CLod assembly expanded skeleton: joints={} uniqueInstances={} appendJobs={}",
-				expandedAssemblySkeleton.jointNames.size(),
-				remapByInstanceKey.size(),
+				"USD CLod assembly expanded skeleton: slot={} of {} joints={} uniqueInstances={} appendJobs={}",
+				index, skeletonSlots.size(),
+				slot.skeleton.jointNames.size(),
+				slot.skeletonInstances,
 				skeletonAppendWork.size());
-			LogAssemblySkeletonTopologyDiagnostics(expandedAssemblySkeleton, "build");
-		}
-		SkeletonArtifactReference expandedSkeletonArtifact;
-		if (!expandedAssemblySkeleton.Empty()) {
+			LogAssemblySkeletonTopologyDiagnostics(slot.skeleton, "build");
 			std::string artifactError;
-			auto savedArtifact = SkeletonArtifactCache::Save(expandedAssemblySkeleton, &artifactError);
+			const auto savedArtifact = SkeletonArtifactCache::Save(slot.skeleton, &artifactError);
 			if (!savedArtifact) {
 				spdlog::error("USD CLod assembly skeleton artifact save failed: {}", artifactError);
 				return fail("skeleton artifact save failed: " + artifactError);
 			}
-			expandedSkeletonArtifact = *savedArtifact;
+			org::clod::ClusterLODSkeletonSlot& saved = savedSlots.emplace_back();
+			saved.skeleton = *savedArtifact;
+			if (!severalSlots) continue;
+			saved.toRoot = USDGeometryExtractor::AssemblyTransformFromUsdMatrix(slot.toRoot, stageContext.metersPerUnit);
+			const std::vector<DirectX::XMFLOAT4>& spheres = slotSpheres[index];
+			const meshopt_Bounds bounds = meshopt_computeSphereBounds(&spheres.front().x, spheres.size(), sizeof(spheres.front()),
+				&spheres.front().w, sizeof(spheres.front()));
+			saved.sphere = { bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius * (1.0f + 1.0e-5f) };
 		}
 
 		if (instances.empty()) return fail("the assembly has no placements");
 		try {
 			org::clod::ClusterLODMergeStats stats;
 			org::clod::ClusterLODMergeSettings settings = org::clod::ClusterLODAssemblySettings();
-			const std::vector<org::clod::ClusterLODMergeJoint> joints = AssemblyMergeJoints(expandedAssemblySkeleton);
-			settings.joints = joints;
+			std::vector<std::span<const org::clod::ClusterLODMergeJoint>> skeletonJoints;
+			for (const AssemblySkeletonSlot& slot : skeletonSlots) skeletonJoints.push_back(slot.mergeJoints);
+			settings.skeletons = skeletonJoints;
 			settings.materialSlotCount = static_cast<std::uint32_t>(assembly.palette.size());
 			org::clod::ClusterLODPrebuildArtifacts artifacts = org::clod::BuildClusterLODAssembly(externalParts, instances, settings, &stats);
 			spdlog::info("USD CLod assembly: {} placements of {} parts with {} material slots, {} merged nodes in {} levels, {} open at every distance, {} voxel nodes, {} nodes with bones, {} traversal nodes over {} bones; root {} triangles, error {}",
 				instances.size(), externalParts.size(), assembly.palette.size(), stats.nodes, stats.levels, stats.topPortals, stats.voxelNodes, stats.skinnedNodes, stats.boneOverflowNodes, settings.nodeBoneLimit, stats.rootTriangles, stats.rootError);
-			if (std::ranges::any_of(placements, [](const Placement& placement) { return placement.mesh->skinned; })) {
-				artifacts.prebuiltData.assemblySkeletonArtifact = expandedSkeletonArtifact;
-			}
+			artifacts.prebuiltData.skeletonSlots = std::move(savedSlots);
 
 			const auto identity = BuildAssetAssemblyIdentity(stage, sourceIdentifier, geomTimeCode, assembly);
 			if (!identity) return fail("could not derive the assembly's cache identity");

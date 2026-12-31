@@ -5,6 +5,7 @@
 #include <vector>
 #include "BasicRenderer/Extensions/ShaderBuffers.h"
 #include <BasicRenderer/Streaming/RootHandle.h>
+#include <BasicRenderer/Streaming/SkinnedAssemblySlots.h>
 
 class Mesh;
 class Material;
@@ -24,7 +25,7 @@ struct StaticMeshTemplateRequest {
 
 struct StaticMeshTemplateRegistration {
 	uint32_t meshTemplateIndex = 0;
-	uint32_t skinnedAssemblyTypeSlot = 0xFFFFFFFFu;
+	SkinnedAssemblySlots skinnedAssemblySlots;
 	org::clod::BoundingSphere skinnedAssemblyBounds{};
 	float skinnedBoundsScale = 1.0f;
 	bool valid = false;
