@@ -72,14 +72,14 @@ namespace br::staticimport
 		_extensions = extensions;
 	}
 
-	void StaticImportStreamingPump::ScheduleStaticTemplatePublicationRetry()
+	void StaticImportStreamingPump::ScheduleStaticTemplatePublicationRetry(std::chrono::milliseconds delay)
 	{
 		if (_shared->staticImportServiceStop.load(std::memory_order_acquire)) return;
 		bool expected = false;
 		if (!_importState->staticTemplatePublicationRetryScheduled.compare_exchange_strong(
 				expected, true, std::memory_order_acq_rel)) return;
 		const auto submitted = TaskSchedulerManager::GetInstance().ScheduleAfter(
-			_shared->staticStreamingScope, std::chrono::milliseconds(50), TaskLane::Streaming,
+			_shared->staticStreamingScope, delay, TaskLane::Streaming,
 			TaskDomain::StaticImportControl, "SARP::StaticImport::TemplateDependencyWake",
 			[this](const br::TaskContext& context) {
 				_importState->staticTemplatePublicationRetryScheduled.store(false, std::memory_order_release);

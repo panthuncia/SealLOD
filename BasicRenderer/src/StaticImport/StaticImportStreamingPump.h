@@ -69,7 +69,9 @@ namespace br::staticimport
 		// Replaces the registered extensions. Only while the pipeline has not started.
 		void SetExtensions(std::span<br::staticimport::IStaticImportExtension* const> extensions);
 
-		void ScheduleStaticTemplatePublicationRetry();
+		// Its geometry takes some frames to come in, and nothing else tells when it is there.
+		static constexpr std::chrono::milliseconds kWaitingTemplatePoll{ 5 };
+		void ScheduleStaticTemplatePublicationRetry(std::chrono::milliseconds delay = std::chrono::milliseconds(50));
 
 		void UpdateStaticStreaming();
 

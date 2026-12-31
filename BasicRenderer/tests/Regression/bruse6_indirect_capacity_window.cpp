@@ -61,8 +61,8 @@ ArtifactPayload DrawRecords() {
 	return ArtifactPayload::Make<RendererStateFragmentArtifact>(std::move(root));
 }
 
-// The indirect root of one workload with `draws` draws in one view; empty when it was built with them, else why not.
-std::string BuildRoot(std::uint32_t draws) {
+// The indirect root of one workload with `draws` draws of `records` draw records in one view; empty when it was built with them, else why not.
+std::string BuildRoot(std::uint32_t draws, std::uint32_t records) {
 	const ArtifactKey objects{ ArtifactKind::DrawRecordPage, 0, 0 }, active{ ArtifactKind::ActiveDrawList, 1, 0 },
 		arguments{ ArtifactKind::BufferVersion, 1, 1 }, indirect{ ArtifactKind::IndirectWorkload, 0, 0 };
 	AsyncStateGraph graph(br::TaskSchedulerManager::GetInstance(), "bruse_IndirectCapacityWindow");
@@ -76,7 +76,7 @@ std::string BuildRoot(std::uint32_t draws) {
 	IndirectWorkloadInputDTO workload;
 	workload.activeListArtifactKey = active;
 	workload.requestedCount = draws;
-	workload.residentDrawRecordCount = draws;
+	workload.residentDrawRecordCount = records;
 	workload.logicalEntryCount = draws;
 	workload.minimumCapacity = kMinimumCapacity;
 	workload.argumentArtifacts.push_back({ 1, arguments });
@@ -109,7 +109,9 @@ std::string BuildRoot(std::uint32_t draws) {
 int Test() {
 	auto& scheduler = br::TaskSchedulerManager::GetInstance();
 	scheduler.InitializeForPlugin(2);
-	const auto below = BuildRoot(64000), first = BuildRoot(65001), last = BuildRoot(kMinimumCapacity);
+	const auto below = BuildRoot(64000, 64000), first = BuildRoot(65001, 65001), last = BuildRoot(kMinimumCapacity, kMinimumCapacity);
+	// Two records, one of them used again: the list still has the entry of the removed draw.
+	const auto reused = BuildRoot(3, 2);
 	scheduler.Cleanup();
 	if (!bruse::Control(below.empty(), "64000 draws are built")) {
 		std::printf("64000 draws: %s\n", below.c_str());
@@ -118,6 +120,10 @@ int Test() {
 	if (!first.empty() || !last.empty()) {
 		std::printf("BUG F1: expected roots of 65001 and 65250 draws; 65001: %s; 65250: %s\n",
 			first.empty() ? "built" : first.c_str(), last.empty() ? "built" : last.c_str());
+		return bruse::kBug;
+	}
+	if (!reused.empty()) {
+		std::printf("BUG: expected a root of 3 list entries with 2 draw records, one of the entries of a removed draw: %s\n", reused.c_str());
 		return bruse::kBug;
 	}
 	return bruse::kPass;

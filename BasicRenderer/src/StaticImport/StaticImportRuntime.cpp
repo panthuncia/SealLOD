@@ -2593,7 +2593,7 @@ namespace br::staticimport
 				const auto before = _workBus.staticImportTemplateRequestOutput.Size();
 				_importState.staticTemplatePublicationNeedsBackoff.store(false, std::memory_order_release);
 				_pump.DrainTemplateRequests(StaticStreamBudget{});
-				if (_pump.PublishWaitingTemplates()) _pump.ScheduleStaticTemplatePublicationRetry();
+				if (_pump.PublishWaitingTemplates()) _pump.ScheduleStaticTemplatePublicationRetry(StaticImportStreamingPump::kWaitingTemplatePoll);
 				const bool hasRunnableInput = !_workBus.staticImportTemplateRequestOutput.Empty();
 				if (hasRunnableInput) {
 					if (_importState.staticTemplatePublicationNeedsBackoff.load(std::memory_order_acquire)) {

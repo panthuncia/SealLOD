@@ -876,7 +876,7 @@ void PathTraceRayGen()
                     }
                     const CLodRtCandidateThrough through = CLodRtCandidateThroughOf(clasInfo, shadowQuery.CandidateInstanceID(),
                         shadowQuery.CandidateInstanceIndex(), shadowQuery.CandidateClusterID(), shadowQuery.CandidatePrimitiveIndex(),
-                        shadowQuery.CandidateTriangleBarycentrics(), shadowRay.Direction, shadowQuery.CandidateTriangleRayT(), pixelSpread);
+                        shadowQuery.CandidateTriangleBarycentrics(), shadowRay.Direction, shadowQuery.CandidateTriangleRayT(), pixelSpread, false);
                     if (through.translucent) {
                         shadowThrough *= through.translucency.straight ? CLodRtTranslucencyThrough(through.translucency)
                             : (1.0f - through.translucency.opacity).xxx;
@@ -1415,7 +1415,8 @@ bool PathTraceHitIsTransparent(BuiltInTriangleIntersectionAttributes attributes,
     if (PathTraceSkipAlphaTest(InstanceID())) return false;
     StructuredBuffer<CLodRtClasInfo> clasInfo = ResourceDescriptorHeap[CLOD_RT_SEC_CLAS_INFO_SRV];
     const CLodRtCandidateThrough through = CLodRtCandidateThroughOf(clasInfo, InstanceID(), InstanceIndex(), ClusterID(), PrimitiveIndex(),
-        attributes.barycentrics, WorldRayDirection(), RayTCurrent(), coneSpread);
+        attributes.barycentrics, WorldRayDirection(), RayTCurrent(), coneSpread,
+        (RayFlags() & RAY_FLAG_CULL_BACK_FACING_TRIANGLES) != 0u && HitKind() == HIT_KIND_TRIANGLE_BACK_FACE);
     const float u = through.translucent ? float(CLodRtHashUint(seed ^ CLodRtHashUint(PrimitiveIndex() ^ asuint(RayTCurrent()))) >> 8u) * (1.0f / 16777216.0f) : 0.0f;
     return CLodRtThroughPasses(through, u, true);
 }
