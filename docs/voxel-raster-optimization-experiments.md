@@ -138,7 +138,7 @@ readings each, switched by one condition in the shader:
 From the air it finds almost nothing (1% of the clusters): the spheres are too wide on the screen for the gaps between needles. At 58% of their size, about what a perfect box would give, it would be 11%. Last frame's matrices are loaded at the test;
 taken from the camera loaded at the top, they cost 0.5 to 1.1 ms more in every view.
 
-Over all views, still and moving (31 December, two readings a side, wind on, time held still): on `pine_4` no pass differs by more than the readings of one side do (all passes: aerial 6.67, 6.83 off, 6.70, 6.72 on; ground 9.99, 9.97 and 10.02, 9.89). On the whole pines culling 1 costs 0.1 to 0.3 ms more from the air and at mid height, and the sum stays within 0.3 ms: aerial moving 30.83, 30.78 off, 30.80, 31.34 on; mid moving 21.24, 21.47 and 21.21, 21.54; high moving 17.05, 17.18 and 17.09, 17.24. So it is kept for the 5 to 6 ms on the ground.
+Over all views, still and moving (31 December, two readings a side, trees posed but at rest: the wind plugin was on, its displacement scale at the default 0): on `pine_4` no pass differs by more than the readings of one side do (all passes: aerial 6.67, 6.83 off, 6.70, 6.72 on; ground 9.99, 9.97 and 10.02, 9.89). On the whole pines culling 1 costs 0.1 to 0.3 ms more from the air and at mid height, and the sum stays within 0.3 ms: aerial moving 30.83, 30.78 off, 30.80, 31.34 on; mid moving 21.24, 21.47 and 21.21, 21.54; high moving 17.05, 17.18 and 17.09, 17.24. So it is kept for the 5 to 6 ms on the ground.
 
 The GPU hung once during an earlier check of this step, with the test switched off (`docs/open-defects.md` of SARP).
 
