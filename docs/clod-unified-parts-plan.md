@@ -543,7 +543,8 @@ left open.
 | 9R | **Done (2026-12-30).** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Done (2026-12-30).** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
 | Motion | **Done (2026-12-31).** Wind moves imported foliage in every application, posed meshes are shaded where they are, animated assets are path traced (at rest), and culling of posed merged trees is a quarter to a third cheaper at rest. [Results](#motion-results) |
-| 9B | **Built and tested on the CPU (2026-12-30); never drawn.** An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
+| 9B | **Done (2026-12-31).** Checked on the GPU with made assets; an object with one skeleton pays about 2% more in culling. An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
+| 9V | **Cost of voxels: planned.** |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -2377,7 +2378,7 @@ tree bent to the ground. Same pose, no torn or frozen pieces. Without occlusion 
 
 ### Stage 9B results
 
-Built on branch `clod-skeleton-slots`. Never run on a GPU. Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), USD material manifest 31.
+Cache schema 90, assembly settings 29 (28 names the pushed merge that thins its voxel source), USD material manifest 31.
 
 **The format.** `CLodJointName` is slot (10 bits) and joint (22 bits). A cluster record has the slot of its bones in the upper bits of its bone list offset, a
 placement has `skinBase`. No record grew. The decoder refuses a cluster that lists a bone of another slot, and the encoder never writes one.
@@ -2414,13 +2415,55 @@ Compiled shaders, 3,519 variants before and after: 2,327 are the same to the byt
 | Wind simulation | +329 (21%), nearly all in a branch that a slot without a transform of its own skips |
 | Wind skin cache | +1.7 to 5.8% |
 
-Static counts say little about time, so the main lane has to measure it.
+Static counts say little about time; the measurements are below.
 
-**Limits.** A mesh with wind and animated skeletons takes the path of dynamic objects, and its wind skeletons stay at rest. Coarse culling takes the whole object's
-bounds if it has several slots. Wind geometry is still traced at rest.
+**Trees beside animated rigs** (joined with the motion work, 2026-12-31). What motion answered by object is answered by skeleton:
 
-**To check on a GPU:** the two trees sway apart, by different phases and levels, in raster and in virtual shadows; the turned tree bends along the wind and not across it;
-the two rigs play their own animations; an asset with one skeleton looks and costs as before; the skeleton debug views; `Regression_screen7_1_wind_phase_of_parts`.
+- *Row:* the wind writes no row for a skeleton it does not move. `ClodHostSkinningRow` then takes the skeleton's own row from its placement record.
+- *Reach:* it is stored with the row (`ClodHostSkinReach`), and a node is tested by the reach of each skeleton whose bones it has. Before, a rig in an object with
+  wind was culled as if only the wind moved it. A node whose bones are all at rest is now culled by its bind sphere.
+- *Rays:* a mesh is posed by clips if one skeleton is. Beside raster, rays draw the clusters of its trees and raster those of its rigs (`CLodClusterPosedByClips`).
+- *CPU:* a skeleton with wind groups and a clip is moved by the wind alone. It rests on the CPU and is computed once.
+- *Import:* clips are read for skeletons without wind data also if the wind moves others. Before, one tree dropped every animation of the asset.
+
+**Limits.** Coarse culling takes the whole object's bounds if it has several slots. Wind geometry is still traced at rest.
+
+**On the GPU (2026-12-31).** Two trees of different types, two equal trees, two animated rigs, a rig beside a tree, and a rig, a tree and a wind tree with a clip in
+one asset. Seen in pictures near, at 45 m and at 110 m: each tree sways in its own phase, the one placed turned bends downwind, raster shadows follow, each rig
+plays its own clip. Rays pose the rigs and trace the trees at rest. No GPU errors.
+
+The GPU found two bugs the CPU tests had missed:
+
+- The passes that shade did not declare the placement table, which the row of a skeleton now needs. The frame graph refused to build.
+- The compute raster looked bones up by their full name. Merged leaves of every slot but the first stood still.
+
+**What one skeleton pays.** Medians, the build before and this one alternating, 64 copies in view:
+
+| Pass, ms | One tree | Whole pine at 100 m |
+|---|---|---|
+| Culling, at rest | 0.163 to 0.166 | 0.492 to 0.503 |
+| Shadow culling, in wind | 0.204 to 0.213 | 0.491 to 0.487 |
+| Compute raster, at rest | 0.021 to 0.022 | 0.041 to 0.042 |
+| Voxel raster, at rest | 0.012 to 0.012 | 1.262 to 1.266 |
+| Wind simulation, at rest | 0.029 to 0.029 | 0.122 to 0.123 |
+
+Opaque culling at rest is about 2% slower for the small tree in each of three launches, so that is small but real; for the pine, the two launches overlap. Shadow culling moved
+between -2 and +4%, most rasters by 0 to 2%. The wind's pass that builds its commands read 0.025 to 0.028 ms instead of 0.006 in two of three launches of one of four poses; the
+cause was not looked into. No load stood out that a run of one could skip: the old code read the row for each cluster too. The pine keeps one slot, and its import gives the same nodes and errors.
+Of the assets at hand only the five made ones have several slots, judged by their USD text; the Norway spruce is binary and was not counted.
+
+**Skyrim, before and after the merge.** Pictures of the same moves, raster and path traced: no odd tile in 33 comparisons each. Three loads at radius 100 took 3.8, 3.9 and 4.2 s before
+and 3.7, 3.9 and 4.4 s after. In the flight, one launch each, all passes together took 2.445 ms on both sides; the first culling pass went from 0.095 to 0.100 ms.
+The cold preprocess for schema 90 took 11.7 minutes. The pack is 12 GiB now, because 34 GiB of older builds were left out of it.
+
+### Stage 9V: the cost of drawing voxels
+
+The owner asked for this on 2026-12-31. Raster and shading get very expensive when many voxels are visible, most of all when a forest of the pines is seen from the air. Those measurements are from
+before merged trees, which made distant voxel trees much simpler, so the first step is to measure again.
+
+**Goal.** Find where the time goes today, then cut it as far as possible in such a scene, first of all in the voxel raster (`voxelSoftwareRaster.hlsl`, whose time is the DDA trace of the cubes), then in shading.
+**When.** After skeleton slots, cut-out voxels and even thinning are merged: each changes the voxels or this shader. Before the last complete gate. Voxel transparency stays a design pass of its own.
+**How.** A fixed aerial view of a forest, NVPerf for the bottleneck, the statistical sampler for times, and shader hot reload in one session wherever no C++ changes. Brief: `VOXEL_COST.md`.
 
 ### Content
 

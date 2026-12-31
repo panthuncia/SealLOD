@@ -111,7 +111,7 @@ namespace br::render {
 			builder.ShaderResource(Builtin::PerMeshBuffer,
 				Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
 				Builtin::PerObjectBuffer,
-				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
+				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::SkinnedAssemblyPlacements, Builtin::Material::TextureStreamingMetadataBuffer);
 		};
 		// The hit test's variant (org::clod::CLodHostRayHitDefines: the material program table's coverage dispatch, OP6.3c). What it reads
 		// is declared by org::clod::DeclareCLodRayTracing above.

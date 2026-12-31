@@ -196,7 +196,7 @@ PathTraceBindings PathTracePass::Declare(org::PassBuilder& builder) {
     builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
     builder.ShaderResource(Builtin::CameraBuffer, Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer, Builtin::InstanceDrawRecordBuffer,
         Builtin::PerMeshInstanceBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
-        Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo,
+        Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms, Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::SkinnedAssemblyPlacements,
         Builtin::NormalMatrixBuffer,
         Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices, Builtin::Environment::InfoBuffer,
         Builtin::Environment::IrradianceSHBuffer, // the bright cone (pathTracingLights.hlsli)

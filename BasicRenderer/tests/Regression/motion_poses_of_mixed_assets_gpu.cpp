@@ -4,6 +4,7 @@
 //   The rig's clusters are posed by the row of its own placement; the wind writes none for it.
 //   A node of the tree is culled by its bind sphere, grown by the wind's reach. A node of the rig, and one with bones of both, holds
 //   where the clip puts it.
+//   The compute raster takes a vertex's joint without its skeleton: from a merged cluster of any skeleton, and from a part with a bone list.
 //   Controls: an object without the wind has its rows at its own slot, and a tree alone is posed by the wind.
 // The kernel is production text: clodHostDeformation.hlsli's functions and CLodResolveAnimatedNodeCullSphereForPose.
 // WARP with BR_GPU_TESTS_WARP=1. Returns 0 pass, 1 bug, 2 broken control or setup.
@@ -22,7 +23,7 @@ using namespace limits_test;
 constexpr uint32_t kNone = 0xFFFFFFFFu, kTransient = 8u; // the first row of the wind's, instead of 65,536
 constexpr float kBindX = 5.0f, kBindRadius = 100.0f, kReach = 2.0f, kClipX = 1000.0f;
 
-enum Buffer : uint32_t { kInfos, kPlacements, kDraws, kMatrices, kCases, kResults };
+enum Buffer : uint32_t { kInfos, kPlacements, kDraws, kMatrices, kCaseRows, kResults };
 
 // Rows. Of the CPU: a tree's 0, a rig's 1. Of the wind: placement records 0 and 1 are the mixed object near the camera, 2 and 3 the one
 // far away, 4 a tree alone.
@@ -136,7 +137,68 @@ std::string Kernel() {
 	return text + vsm_review::Block(bounds, "uint CLodResolveAnimatedNodeCullSphereForPose(") + kMain;
 }
 
+// A merged cluster's vertices name joint 3 of skeleton 1, a part's vertices bone 0 of its list, which is joint 3 too.
+const char* const kRasterScene = R"(
+static const uint CLOD_PAGE_ATTRIBUTE_WEIGHTS = 1u, CLOD_PAGE_ATTRIBUTE_JOINTS = 2u;
+struct SkinningInfluences { uint4 joints0, joints1; float4 weights0, weights1; };
+struct CLodRasterCluster
+{
+	uint vertexAttributeOffset, attributeMask, pageByteOffset, weightArrayOffset, jointArrayOffset;
+	uint activeBoneRemapIndexCount, activeBoneRemapIndexBase, singleRemappedJoint;
+};
+float4 LoadFloat4(uint at, ByteAddressBuffer slab) { return asfloat(slab.Load4(at)); }
+uint4 LoadUint4(uint at, ByteAddressBuffer slab) { return slab.Load4(at); }
+uint CLodJointOfName(uint name) { return name & 0x3FFFFFu; }
+uint CLodLoadAssemblyBoneRemapIndex(uint index) { return 3u; }
+)";
+const char* const kRasterMain = R"(
+[numthreads(1, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+	ByteAddressBuffer slab = ResourceDescriptorHeap[0];
+	RWStructuredBuffer<uint> results = ResourceDescriptorHeap[3];
+	CLodRasterCluster cluster = (CLodRasterCluster)0;
+	cluster.attributeMask = CLOD_PAGE_ATTRIBUTE_WEIGHTS | CLOD_PAGE_ATTRIBUTE_JOINTS;
+	cluster.jointArrayOffset = 128u;
+	cluster.activeBoneRemapIndexCount = id.x / 2u; // none, one, two
+	cluster.singleRemappedJoint = 3u;
+	// Vertices 0 and 1: one bone, two bones; 2 and 3 the same as bones of a list.
+	const SkinningInfluences got = CLodRasterLoadSkinning(cluster, slab, (id.x & 1u) + (id.x < 2u ? 0u : 2u));
+	results[id.x] = (id.x & 1u) == 0u ? got.joints0.x : got.joints0.y;
+}
+)";
+
+int RasterJoints() {
+	std::vector<uint32_t> slab(64);
+	const uint32_t one = std::bit_cast<uint32_t>(1.0f), half = std::bit_cast<uint32_t>(0.5f), name = (1u << 22u) | 3u;
+	for (uint32_t vertex = 0; vertex < 4u; ++vertex) {
+		uint32_t* const weights = slab.data() + vertex * 8u;
+		uint32_t* const joints = slab.data() + 32u + vertex * 8u;
+		weights[0] = vertex % 2u == 0u ? one : half;
+		weights[1] = vertex % 2u == 0u ? 0u : half;
+		joints[0] = joints[1] = vertex < 2u ? name : 0u;
+	}
+	Gpu gpu;
+	gpu.MakeWords(0, 64u, 0u);
+	gpu.Write(0, slab);
+	gpu.MakeWords(1, 6u);
+	const std::string raster = ReadText(RASTER_CLUSTER);
+	const auto pipeline = gpu.Compile("motion_raster_joints", "CSMain", std::string(kRasterScene) + vsm_review::Block(raster, "uint CLodRasterResolveAssemblyBone(") +
+		vsm_review::Block(raster, "SkinningInfluences CLodRasterLoadSkinning(") + kRasterMain, {});
+	gpu.Run(pipeline.Get(), {}, { 6u, 1u, 1u });
+	const std::vector<uint32_t> got = gpu.Read(1);
+	for (uint32_t i = 0; i < 6u; ++i) {
+		if (got[i] == 3u) continue;
+		std::printf("raster, %u bones in the list, %s: expected joint 3, got %u\n", i / 2u, i % 2u == 0u ? "one influence" : "two influences", got[i]);
+		if (i >= 2u) return 2;
+		std::printf("BUG motion-mixed: merged clusters of a second skeleton are posed by joints that do not exist\n");
+		return 1;
+	}
+	return 0;
+}
+
 int Run() {
+	if (const int result = RasterJoints()) return result;
 	// SkinningInstanceGPUInfo: matrices, inverse bind, inverse skin, bones, flags, pad0, previous matrices, scene id, remap (2), source bones, LOD.
 	const auto info = [](uint32_t matrix, uint32_t bones, uint32_t flags, float reach) {
 		return std::vector<uint32_t>{ matrix, 0u, 0u, bones, flags, std::bit_cast<uint32_t>(reach), matrix, 0u, kNone, 0u, 1u, 0u };
@@ -151,9 +213,10 @@ int Run() {
 	std::vector<uint32_t> placements;
 	for (const uint32_t type : { 0u, 1u, 0u, 1u, 0u }) placements.insert(placements.end(), { 0u, type, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, kNone, 0u });
 
+	// Column by column, as SkeletonManager uploads them: DXC reads a StructuredBuffer of a row_major typedef that way.
 	std::vector<uint32_t> matrices;
 	for (const float x : { 0.0f, kClipX, 1.0f }) {
-		for (int i = 0; i < 16; ++i) matrices.push_back(std::bit_cast<uint32_t>(i == 12 ? x : i % 5 == 0 ? 1.0f : 0.0f));
+		for (int i = 0; i < 16; ++i) matrices.push_back(std::bit_cast<uint32_t>(i == 3 ? x : i % 5 == 0 ? 1.0f : 0.0f));
 	}
 	std::vector<uint32_t> cases;
 	for (const Case& test : kCases) cases.insert(cases.end(), { test.draw, test.sourceRow, test.slot });
@@ -167,7 +230,7 @@ int Run() {
 	make(kPlacements, placements, 12u);
 	make(kDraws, { 0u, 2u, 4u, kNone }, 1u); // by draw, its object's first placement record
 	make(kMatrices, matrices, 16u);
-	make(kCases, cases, 3u);
+	make(kCaseRows, cases, 3u);
 	gpu.MakeWords(kResults, kCaseCount * kResultWords);
 	const auto pipeline = gpu.Compile("motion_poses_of_mixed_assets", "CSMain", Kernel(), {});
 	gpu.Run(pipeline.Get(), {}, { kCaseCount, 1u, 1u });

@@ -40,8 +40,10 @@ std::vector<DebugSkeletonSource> DebugSceneSnapshotService::CaptureSkeletons() c
     m_skeletons.each([&](flecs::entity, Components::Matrix matrix,
         Components::ObjectDrawInfo, Components::MeshInstances meshInstances) {
         for (const auto& instance : meshInstances.meshInstances) {
-            if (!instance) continue;
-            for (const auto& skin : instance->GetSkins()) {
+            if (!instance || !instance->GetMesh()) continue;
+            const auto& meshSlots = instance->GetMesh()->GetSkeletonSlots();
+            for (size_t slot = 0; slot < instance->GetSkins().size(); ++slot) {
+                const auto& skin = instance->GetSkins()[slot];
                 if (!captured.insert(skin.get()).second) continue;
                 const auto boneMatrices = skin->GetBoneMatrices();
                 const auto parents = skin->GetParentIndices();
@@ -49,6 +51,12 @@ std::vector<DebugSkeletonSource> DebugSceneSnapshotService::CaptureSkeletons() c
                 const auto names = skin->GetBoneNames();
                 DebugSkeletonSource source{};
                 source.objectMatrix = matrix.matrix;
+                if (slot < meshSlots.size() && !meshSlots[slot].InMeshSpace()) {
+                    const auto& toRoot = meshSlots[slot].toRoot;
+                    const DirectX::XMMATRIX rows(DirectX::XMLoadFloat4(&toRoot.row0), DirectX::XMLoadFloat4(&toRoot.row1), DirectX::XMLoadFloat4(&toRoot.row2),
+                        DirectX::XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f));
+                    source.objectMatrix = DirectX::XMMatrixTranspose(rows) * matrix.matrix;
+                }
                 source.boneMatrices.assign(boneMatrices.begin(), boneMatrices.end());
                 source.parentIndices.assign(parents.begin(), parents.end());
                 source.rootParentGlobals.assign(roots.begin(), roots.end());

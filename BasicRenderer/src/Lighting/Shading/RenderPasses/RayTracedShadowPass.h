@@ -61,7 +61,7 @@ public:
 			builder.ShaderResource(Builtin::Surface::NormalRoughness, Builtin::Surface::SlabHeader, Builtin::Light::InfoBuffer, Builtin::Light::ActiveLightIndices,
 				Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
 				Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
-				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer);
+				Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::SkinnedAssemblyPlacements, Builtin::Material::TextureStreamingMetadataBuffer);
 		}
 		return bindings;
 	}

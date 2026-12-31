@@ -135,7 +135,7 @@ namespace br::render {
             builder.ShaderResource(Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer,
                 Builtin::PerObjectBuffer, Builtin::PerMeshBuffer, Builtin::CameraBuffer,
                 Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
-                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
+                Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::SkinnedAssemblyPlacements, Builtin::PerMaterialDataBuffer, Builtin::Material::TextureStreamingMetadataBuffer,
                 Builtin::SkeletonResources::InverseSkinMatrices);
             // Compiled programs: the program host interface (BrProgramHostInterface.h: the row records, the program tables and
             // the footprint feedback, which texture streaming's requests come from; materials seen in reflections ask for their

@@ -85,7 +85,7 @@ public:
             Builtin::Environment::InfoBuffer, Builtin::Environment::IrradianceSHBuffer, Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
             Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer,
             Builtin::NormalMatrixBuffer, Builtin::SkeletonResources::InverseBindMatrices, Builtin::SkeletonResources::BoneTransforms,
-            Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::Material::TextureStreamingMetadataBuffer,
+            Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::SkinnedAssemblyPlacements, Builtin::Material::TextureStreamingMetadataBuffer,
             Builtin::Light::DirectionalLightCascadeBuffer,
             Builtin::Noise::BlueNoise2D);
         // Hits are lit through the shared slab closure API: the tables.

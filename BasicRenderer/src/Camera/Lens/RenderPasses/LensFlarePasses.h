@@ -77,7 +77,7 @@ public:
             if (m_slabs) builder.ShaderResource(ResourceGroupResolver(m_slabs));
             builder.ConstantBuffer(br::render::kBrCLodFrameResource); // CLod::Frame (clodFetch reads it)
             builder.ShaderResource(Builtin::PerMeshBuffer, Builtin::PerMaterialDataBuffer, kPerMaterialCoverageBuffer,
-                Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::SkeletonResources::SkinningInstanceInfo,
+                Builtin::PerMeshInstanceBuffer, Builtin::InstanceDrawRecordBuffer, Builtin::PerInstanceTransformBuffer, Builtin::PerObjectBuffer, Builtin::SkeletonResources::SkinningInstanceInfo, Builtin::SkinnedAssemblyPlacements,
                 Builtin::Material::TextureStreamingMetadataBuffer);
         }
         else {

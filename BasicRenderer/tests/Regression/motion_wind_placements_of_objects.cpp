@@ -72,6 +72,7 @@ std::shared_ptr<MeshInstance> MakeInstance(const std::vector<std::shared_ptr<Ske
 	if (!slots.empty()) mesh->SetSkeletonSlots(std::move(slots));
 	auto instance = MeshInstance::CreateShared(mesh);
 	instance->SetPoseRegistrationService(&poses);
+	instance->AcquirePose();
 	instance->SyncSkinningStateFromSkeleton();
 	instance->SetBufferViewUsingBaseMesh(org::BufferView::CreateUnique(std::weak_ptr<org::ViewedDynamicBufferBase>{}, 0u,
 		sizeof(PerMeshInstanceCB), sizeof(PerMeshInstanceCB)));

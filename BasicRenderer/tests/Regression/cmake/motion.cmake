@@ -48,6 +48,7 @@ if(WIN32)
             "HOST_DEFORMATION=\"${_motion_br}/shaders/Include/clodHostDeformation.hlsli\""
             "CULLING_BOUNDS=\"${_motion_clod}/shaders/include/clodCullingBounds.hlsli\""
             "CLOD_STRUCTS=\"${_motion_clod}/shaders/include/clodStructs.hlsli\""
+            "RASTER_CLUSTER=\"${_motion_clod}/shaders/include/clodRasterCluster.hlsli\""
             "MERGE_SPHERE=\"${_motion_clod}/shaders/include/clodReyesTransition.hlsli\""
             "FETCH=\"${_motion_clod}/shaders/include/clodFetch.hlsli\"")
         _motion_register(${_motion_target} ${_motion_target})
