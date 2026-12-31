@@ -50,7 +50,8 @@ namespace USDMaterialCache {
 // Version 28: MaterialDescription::textureClampMode.
 // Version 29: an entry is an assembly with the materials of its slots.
 // Version 30: one assembly.
-inline constexpr std::uint32_t kManifestVersion = 30;
+// Version 31: an assembly has a skeleton for each of its skeleton slots.
+inline constexpr std::uint32_t kManifestVersion = 31;
 
 struct AssemblyMaterialEntry {
 	MaterialDescription material; // the row's description (and the program's, for an entry without a source)

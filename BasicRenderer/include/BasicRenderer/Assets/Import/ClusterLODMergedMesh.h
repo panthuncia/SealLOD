@@ -14,7 +14,6 @@
 
 class Material;
 class Mesh;
-class Skeleton;
 
 // A cut of a part (its CLOD_BRANCH_* branch and largest error), from wherever the caller keeps it (null for none).
 using ClusterLODPartCutResolver = std::function<std::shared_ptr<const org::clod::ClusterLODMergeCut>(const Mesh& part, uint32_t branch, float maxError)>;
@@ -30,12 +29,11 @@ using ClusterLODPartCutResolver = std::function<std::shared_ptr<const org::clod:
 [[nodiscard]] std::string ClusterLODExternalPartMismatch(const org::clod::ClusterLODExternalPart& expected, const Mesh& part);
 
 // The merged mesh from its cache data, drawing with `palette`: the material of each of its paletteParts. CLod loads the parts that its
-// portals open by their names in the cache. `baseSkin` poses the placements that have bones. Null, with the reason, when the palette does not fit.
+// portals open by their names in the cache. Its skeletons are the data's skeletonSlots. Null, with the reason, when the palette does not fit.
 [[nodiscard]] std::shared_ptr<Mesh> CreateClusterLODMergedMesh(
 	org::clod::ClusterLODPrebuiltData prebuiltData,
 	std::vector<std::shared_ptr<Material>> palette,
-	std::string* outReason = nullptr,
-	std::shared_ptr<Skeleton> baseSkin = nullptr);
+	std::string* outReason = nullptr);
 
 // The same with the parts' meshes, for a tool that also reads their geometry (ExtractClusterLODMergeCut): `parts` in externalParts order,
 // which must match the table; their materials make the palette.

@@ -244,7 +244,8 @@ struct SkinnedAssemblyPlacementBuffer {
     float4 localBoundingSphere;
     float boundsScale;
     uint phaseSeed;
-    uint2 pad;
+    uint slotTransformIndex;
+    uint slotCount;
 };
 
 // One active light as the light grid culls it (lightCulling.hlsl, Builtin::Light::CullingRecords).

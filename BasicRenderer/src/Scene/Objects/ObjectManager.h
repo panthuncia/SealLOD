@@ -28,6 +28,7 @@
 #include "BasicRenderer/Assets/TechniqueDescriptor.h"
 #include "Render/Runtime/BufferUploadPolicy.h"
 #include <BasicRenderer/Streaming/VersionedGpuBuffer.h>
+#include "Utilities/RunAllocator.h"
 #include "Runtime/Publication/StateBuildRetry.h"
 #include "Scene/Objects/MovedObjectRows.h"
 #include "Scene/Objects/ObjectBufferStateArtifacts.h"
@@ -154,11 +155,6 @@ public:
 	// The same for the draw records' visibility generations (kObjectVisibilityGenerationVariant), which every removal advances:
 	// culling with a published version at or past it draws no object removed so far.
 	std::uint64_t DrawSetWriteSequence() const { return m_visibilityGenerationJournal.DesiredSequence(); }
-	std::uint64_t GetResidentInstanceTransformCount() const {
-		return m_perInstanceTransformBuffers
-			? m_perInstanceTransformBuffers->GetBufferSize() / sizeof(PerInstanceTransformCB)
-			: 0u;
-	}
 	std::span<const std::uint32_t> GetDrawRecordVisibilityGenerations() const {
 		return m_drawRecordVisibilityGenerations;
 	}
@@ -228,7 +224,8 @@ public:
 private:
 	void PublishSkinnedAssemblyPlacements(br::render::MaterializedStaticImportTransaction& transaction);
 	void PublishSkinnedPlacementSourceVersionLocked();
-	std::uint32_t AllocateSkinnedAssemblyPlacement(SkinnedAssemblyPlacementGPU placement);
+	// The records of one object, one for each of its skeletons: their first index. Sets their generations.
+	std::uint32_t AllocateSkinnedAssemblyPlacements(std::span<SkinnedAssemblyPlacementGPU> placements);
 	void FreeSkinnedAssemblyPlacement(std::uint32_t placementIndex);
 	ObjectManager();
 	struct GraphBufferBinding {
@@ -251,7 +248,6 @@ private:
 		br::render::VersionedGpuBufferJournal::Capture visibility;
 		br::render::VersionedGpuBufferJournal::Capture skinnedPlacements;
 		br::render::VersionedGpuBufferJournal::Capture activeSkinnedPlacements;
-		std::uint32_t residentTransformCount = 0;
 		std::shared_ptr<const std::vector<SkinnedAssemblyPlacementGPU>> placementRecords;
 		std::shared_ptr<const std::vector<br::render::PublishedActiveSkinnedPlacement>> activePlacementEntries;
 		std::uint64_t fingerprint = 0;
@@ -347,8 +343,7 @@ private:
 	// runs of `indices`) instead of re-uploading the whole table per publish.
 	void StageSkinnedAssemblyPlacementRows(std::vector<std::uint32_t> indices);
 	std::vector<SkinnedAssemblyPlacementGPU> m_skinnedAssemblyPlacementCPU;
-	std::vector<std::uint32_t> m_freeSkinnedAssemblyPlacementIndices;
-	std::vector<std::uint8_t> m_skinnedAssemblyPlacementFree;
+	RunAllocator m_skinnedAssemblyPlacementRows;
 	std::shared_ptr<const std::vector<SkinnedAssemblyPlacementGPU>> m_publishedSkinnedPlacementRecords;
 	std::shared_ptr<const std::vector<br::render::PublishedActiveSkinnedPlacement>>
 		m_publishedActiveSkinnedPlacementEntries;

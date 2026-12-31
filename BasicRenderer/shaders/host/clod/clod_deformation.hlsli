@@ -1,19 +1,21 @@
 #ifndef HOST_CLOD_DEFORMATION_HLSLI
 #define HOST_CLOD_DEFORMATION_HLSLI
 
-// The CLod host deformation interface. The host maps a draw record's skinning slot to the slot CLod reads bones from:
-//   uint ClodHostResolveSkinningSlot(uint drawRecordIndex, uint sourceSlot);
-//   uint ClodHostResolveAssemblySkinningSlot(uint drawRecordIndex, uint sourceSlot, uint assemblyTransformIndex);
-// Both return sourceSlot when the host does not redirect it, and 0xFFFFFFFF when the redirected slot is not ready.
+// The CLod host deformation interface. The host maps a draw record's skinning slot to the rows CLod reads
+// bones from, one for each skeleton of the object, consecutive:
+//   uint ClodHostFirstSkinningRow(uint drawRecordIndex, uint sourceSlot);
+//   uint ClodHostSkinningRow(uint firstRow, uint skeletonSlot);
+// The first returns sourceSlot when the host does not redirect it. Both return 0xFFFFFFFF for a rigid object, and the second
+// for a skeleton whose pose is not ready: its bones are at rest.
 //
 // It also gives CLod read access to a skinning instance and its bone matrices (row-vector skin matrices):
 //   ClodSkinningInfo                                      the host's skinning instance record (opaque to CLod)
-//   uint ClodHostSkinningInstanceCount()                  slots below this are in range
 //   uint ClodHostBoneMatrixCount()                        matrix indices below this are in range
 //   float4x4 ClodHostLoadBoneMatrix(uint matrixIndex)     a bone matrix by its index (a matrix offset plus a bone index)
 //   bool ClodHostIsValidSkinningSlot(uint slot)
 //   ClodSkinningInfo ClodHostLoadSkinningInfo(uint slot)
-//   uint ClodHostSkinFlags(info), CLOD_HOST_SKIN_FLAG_DYNAMIC_WIND
+//   bool ClodHostSkinningRowIsDynamicWind(uint row)       procedural wind writes the row
+//   uint ClodHostDynamicWindRowIndex(uint row)            such a row in the wind's visible membership table
 //   uint ClodHostSkinBoneCount(info)                      matrices the instance holds (0 when not ready)
 //   uint ClodHostSkinSourceBoneCount(info)                joints the source skeleton defines
 //   uint ClodHostSkinMatrixOffset(info), ClodHostSkinPrevMatrixOffset(info)

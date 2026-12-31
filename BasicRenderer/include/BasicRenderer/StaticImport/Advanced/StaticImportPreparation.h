@@ -131,7 +131,7 @@ inline std::vector<ClassifiedDirectStaticPart> ClassifyDirectStaticGroupFromRead
 		const auto& part = parts[partIndex];
 		if (part.meshes.empty()) continue;
 		const bool hasUnsupportedSkin = std::ranges::any_of(part.meshes, [](const auto& mesh) {
-			return mesh && mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups();
+			return mesh && mesh->HasBaseSkin() && !mesh->MovesWithWind();
 		});
 		if (hasUnsupportedSkin) continue;
 
@@ -144,7 +144,7 @@ inline std::vector<ClassifiedDirectStaticPart> ClassifyDirectStaticGroupFromRead
 		classified.buildInfo.allocationScopeID = allocationScopeID;
 		for (std::size_t meshIndex = 0; meshIndex < part.meshes.size(); ++meshIndex) {
 			const auto& mesh = part.meshes[meshIndex];
-			if (!mesh || (mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups())) continue;
+			if (!mesh || (mesh->HasBaseSkin() && !mesh->MovesWithWind())) continue;
 			auto material = mesh->material ? mesh->material : Material::GetDefaultMaterial();
 			if (!material) continue;
 			br::render::StaticMeshTemplateRef meshTemplate;

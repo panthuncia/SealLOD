@@ -2,8 +2,9 @@
 #define CLOD_HOST_DEFORMATION_HLSLI
 
 // BasicRenderer's implementation of CLodHost/clod_deformation.hlsli: which skinning instance CLod reads for a draw record,
-// and how CLod reads that instance's skinning data. Procedural wind gives some skinned instances a transient skeleton at
-// SKINNING_TRANSIENT_SLOT_BASE plus the instance's transform index; every other instance keeps its own slot.
+// and how CLod reads that instance's skinning data. An object has a run of rows, one for each of its skeletons. Procedural
+// wind writes an object's rows at SKINNING_TRANSIENT_SLOT_BASE plus the object's first placement record; the rows of every
+// other object start at its own slot.
 //
 // The accessors are macros over the raw loads below (SkinningInstanceInfo, BoneTransforms, InverseSkinMatrices). The
 // raw loads call IdentitySkinMatrix, which CLod skinning (clod/clodSkinningBlend.hlsli) defines.
@@ -21,15 +22,10 @@ bool IsValidSkinningInstanceSlot(uint skinningInstanceSlot)
 #define ClodSkinningInfo SkinningInstanceGPUInfo
 #define ClodSkinMatrix SkinningMatrix
 
-// Set on instances whose skeleton procedural wind animates into a transient slot.
-#define CLOD_HOST_SKIN_FLAG_DYNAMIC_WIND 2u
-
-
 #define ClodHostIsValidSkinningSlot(slot) IsValidSkinningInstanceSlot(slot)
 #define ClodHostLoadSkinningInfo(slot) LoadSkinningInstanceInfo(slot)
 // Field accessors expand without parentheses so the expanded text matches the field reads they replace; pass a
 // name or a call, not an arbitrary expression.
-#define ClodHostSkinFlags(info) info.flags
 #define ClodHostSkinBoneCount(info) info.boneCount
 #define ClodHostSkinSourceBoneCount(info) info.sourceBoneCount
 #define ClodHostSkinMatrixOffset(info) info.transformOffsetMatrices
@@ -49,16 +45,6 @@ bool IsValidSkinningInstanceSlot(uint skinningInstanceSlot)
 #endif
 
 float4x4 IdentitySkinMatrix();
-
-uint ClodHostSkinningInstanceCount()
-{
-    StructuredBuffer<SkinningInstanceGPUInfo> infos =
-        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
-    uint count = 0u;
-    uint stride = 0u;
-    infos.GetDimensions(count, stride);
-    return count;
-}
 
 uint ClodHostBoneMatrixCount()
 {
@@ -154,7 +140,7 @@ float4x4 LoadPreviousBoneSkinMatrixFromInfo(SkinningInstanceGPUInfo skinningInfo
 	return jointIndex == 0xFFFFFFFFu ? IdentitySkinMatrix() : boneSkinMatricesBuffer[skinningInfo.previousTransformOffsetMatrices + jointIndex];
 }
 
-uint ClodHostResolveSkinningSlot(uint drawRecordIndex, uint sourceSlot)
+uint ClodHostFirstSkinningRow(uint drawRecordIndex, uint sourceSlot)
 {
     if (!IsValidSkinningInstanceSlot(sourceSlot)) return sourceSlot;
     StructuredBuffer<SkinningInstanceGPUInfo> infos =
@@ -175,27 +161,33 @@ uint ClodHostResolveSkinningSlot(uint drawRecordIndex, uint sourceSlot)
 	if (effectiveSourceSlot >= infoCount) return 0xFFFFFFFFu;
 	const SkinningInstanceGPUInfo source = infos[effectiveSourceSlot];
 	if ((source.flags & 2u) == 0u) return sourceSlot;
-	if (drawRecord.instanceTransformIndex > 0xFFFFFFFFu - SKINNING_TRANSIENT_SLOT_BASE) return 0xFFFFFFFFu;
-	const uint transientSlot = SKINNING_TRANSIENT_SLOT_BASE + drawRecord.instanceTransformIndex;
-	if (transientSlot >= infoCount) return 0xFFFFFFFFu;
-	const SkinningInstanceGPUInfo transientInfo = infos[transientSlot];
-	return transientInfo.boneCount != 0u ? transientSlot : 0xFFFFFFFFu;
+	if (drawRecord.skinnedAssemblyPlacementIndex > 0xFFFFFFFFu - SKINNING_TRANSIENT_SLOT_BASE) return 0xFFFFFFFFu;
+	return SKINNING_TRANSIENT_SLOT_BASE + drawRecord.skinnedAssemblyPlacementIndex;
 }
 
-uint ClodHostResolveAssemblySkinningSlot(
-    uint drawRecordIndex,
-    uint sourceSlot,
-    uint assemblyTransformIndex)
+uint ClodHostSkinningRow(uint firstRow, uint skeletonSlot)
 {
-    // Procedural-wind transient skeletons are created only for skinned
-    // assembly placements. Keep ordinary rigid/skinned instances entirely
-    // off the descriptor-heavy resolution path.
-    if (assemblyTransformIndex == CLOD_ASSEMBLY_TRANSFORM_SENTINEL ||
-        !IsValidSkinningInstanceSlot(sourceSlot))
-    {
-        return sourceSlot;
-    }
-    return ClodHostResolveSkinningSlot(drawRecordIndex, sourceSlot);
+    if (!IsValidSkinningInstanceSlot(firstRow)) return firstRow;
+    const uint row = firstRow + skeletonSlot;
+    StructuredBuffer<SkinningInstanceGPUInfo> infos =
+        ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::SkeletonResources::SkinningInstanceInfo)];
+	uint infoCount = 0u;
+	uint infoStride = 0u;
+	infos.GetDimensions(infoCount, infoStride);
+	if (row >= infoCount) return 0xFFFFFFFFu;
+	if (row < SKINNING_TRANSIENT_SLOT_BASE) return row;
+	return infos[row].boneCount != 0u ? row : 0xFFFFFFFFu;
+}
+
+// Rows that procedural wind writes; the index is that of the tables it keeps by row.
+bool ClodHostSkinningRowIsDynamicWind(uint row)
+{
+    return IsValidSkinningInstanceSlot(row) && row >= SKINNING_TRANSIENT_SLOT_BASE;
+}
+
+uint ClodHostDynamicWindRowIndex(uint row)
+{
+    return row - SKINNING_TRANSIENT_SLOT_BASE;
 }
 
 #endif // CLOD_HOST_DEFORMATION_HLSLI

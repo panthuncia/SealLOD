@@ -741,13 +741,11 @@ void SceneRenderBridge::IngestSnapshot(const SceneFrameSnapshot& snapshot,
             mix(material ? material->GetMaterialID() : 0);
             const auto& instanceData = instance->GetPerMeshInstanceBufferData();
             mixBytes(&instanceData, sizeof(instanceData));
-            const auto skeleton = instance->GetSkin();
-            if (skeleton) {
+            mix(instance->GetSkins().size());
+            for (const auto& skeleton : instance->GetSkins()) {
                 mix(skeleton->GetBoneCount());
                 mixBytes(skeleton->GetBoneMatrices().data(),
                     skeleton->GetBoneMatrices().size_bytes());
-            } else {
-                mix(0);
             }
         }
         mix(value.instanceTransforms.transforms.size());

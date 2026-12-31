@@ -14,12 +14,16 @@ void PoseInstanceRegistrationService::Configure(SkeletonManager* storage, std::w
 }
 
 std::shared_ptr<const void> PoseInstanceRegistrationService::Acquire(
-    const std::shared_ptr<Skeleton>& instance) const {
-    if (m_storage == nullptr || !instance) return {};
-    m_storage->AcquireSkinningInstance(instance);
-    return std::shared_ptr<const void>(instance.get(), [storage = m_storage, retirements = m_retirements, instance](const void*) {
-        if (const auto queue = retirements.lock())
-            queue->Retire([storage, instance] { storage->ReleaseSkinningInstance(instance.get()); });
+    std::vector<std::shared_ptr<Skeleton>> instances) const {
+    if (m_storage == nullptr || instances.empty()) return {};
+    m_storage->AcquireSkinningInstances(instances);
+    const void* const first = instances.front().get();
+    return std::shared_ptr<const void>(first, [storage = m_storage, retirements = m_retirements, instances = std::move(instances)](const void*) mutable {
+        if (const auto queue = retirements.lock()) {
+            queue->Retire([storage, instances = std::move(instances)] {
+                for (const auto& instance : instances) storage->ReleaseSkinningInstance(instance.get());
+            });
+        }
     });
 }
 

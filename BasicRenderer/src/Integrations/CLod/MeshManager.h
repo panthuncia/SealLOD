@@ -183,7 +183,8 @@ private:
 	// What a registered static template took. Under the store's authoring mutex.
 	struct StaticTemplateResources {
 		uint32_t paletteBase = UINT32_MAX;
-		const Skeleton* windType = nullptr;
+		std::vector<const Skeleton*> windTypes;
+		std::vector<uint32_t> slotTransforms;
 		std::weak_ptr<Mesh> mesh;
 		uint64_t asset = 0; // CLodMeshAsset::Id
 	};

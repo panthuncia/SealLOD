@@ -60,7 +60,8 @@ ClodInstanceTransform ClodHostLoadInstanceTransform(uint instanceTransformIndex)
 }
 
 // A skinned assembly placement (a skinned actor's merged parts) culls with its own fitted sphere and scale while the
-// placement is live for the draw's instance; everything else uses the template's.
+// placement is live for the draw's instance; everything else uses the template's. So does an object with several skeletons, whose
+// placements bound what each one moves.
 ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTemplate meshTemplate, out float boundsScale)
 {
     boundsScale = max(meshTemplate.deformedBoundsScale, 1.0f);
@@ -81,7 +82,7 @@ ClodBoundingSphere ClodHostLoadCoarseCullBounds(uint drawRecordIndex, ClodMeshTe
     }
 
     const SkinnedAssemblyPlacementBuffer placement = placements[record.skinnedAssemblyPlacementIndex];
-    if (placement.generation == 0u || placement.instanceTransformIndex != record.instanceTransformIndex)
+    if (placement.generation == 0u || placement.slotCount > 1u || placement.instanceTransformIndex != record.instanceTransformIndex)
     {
         return meshTemplate.boundingSphere;
     }

@@ -5,6 +5,7 @@
 #include <memory>
 #include <atomic>
 #include <optional>
+#include <span>
 #include <string>
 #include <stdexcept>
 #include <unordered_map>
@@ -31,6 +32,17 @@ struct MeshGeometryInfo {
 	unsigned int numVertices = 0u;
 	org::clod::BoundingSphere boundingSphere{};
 	uint32_t clodNumMeshlets = 0u;
+};
+
+// A skeleton that poses some of a mesh's placements; the clusters name it by its place in Mesh::GetSkeletonSlots.
+struct MeshSkeletonSlot {
+	std::shared_ptr<Skeleton> skeleton;
+	// From the skeleton's space to the mesh's. The identity unless the wind moves the skeleton.
+	org::clod::ClusterLODAssemblyTransform toRoot{};
+	// What the skeleton moves, at rest, in the mesh's space. Radius 0: all of the mesh.
+	org::clod::BoundingSphere sphere{};
+
+	[[nodiscard]] bool InMeshSpace() const;
 };
 namespace org { class Buffer; }
 
@@ -84,9 +96,17 @@ public:
 
     std::shared_ptr<Material> material;
 
+	// The skeletons of the mesh, by slot. Throws when a slot has no skeleton, or has a transform while its poses do not come from
+	// the wind, which alone applies it.
+	void SetSkeletonSlots(std::vector<MeshSkeletonSlot> slots);
+	const std::vector<MeshSkeletonSlot>& GetSkeletonSlots() const { return m_skeletonSlots; }
+	// One skeleton in the mesh's space for all of it; null for none.
 	void SetBaseSkin(std::shared_ptr<Skeleton> skeleton);
-	bool HasBaseSkin() const { return m_baseSkeleton != nullptr; }
-	std::shared_ptr<Skeleton> GetBaseSkin() const { return m_baseSkeleton; }
+	bool HasBaseSkin() const { return !m_skeletonSlots.empty(); }
+	// The first slot's skeleton.
+	std::shared_ptr<Skeleton> GetBaseSkin() const { return m_skeletonSlots.empty() ? nullptr : m_skeletonSlots.front().skeleton; }
+	// Whether the wind moves all of the mesh's skeletons. A mesh with any other skeleton takes its poses from its instances.
+	bool MovesWithWind() const;
 	void SetSkinJointNames(std::vector<std::string> names) { m_skinJointNames = std::move(names); }
 	const std::vector<std::string>& GetSkinJointNames() const { return m_skinJointNames; }
 	void SetSkinJointSourceIndices(std::vector<std::uint32_t> indices) { m_skinJointSourceIndices = std::move(indices); }
@@ -125,7 +145,8 @@ public:
 		return m_skinningVertexSize;
 	}
 
-	org::clod::BoundingSphere GetAnimatedBoundingSphere(size_t animationIndex) const;
+	// The bounds of the mesh in the active animations of `skeletons`, which pose its slots.
+	org::clod::BoundingSphere GetAnimatedBoundingSphere(std::span<const std::shared_ptr<Skeleton>> skeletons) const;
 	void SetSkinnedTraversalBoundsScale(float scale) { m_skinnedTraversalBoundsScale = scale; }
 	float GetSkinnedTraversalBoundsScale() const { return m_skinnedTraversalBoundsScale; }
 
@@ -267,7 +288,6 @@ public:
 private:
 	Mesh(std::unique_ptr<std::vector<std::byte>> vertices, unsigned int vertexSize, std::optional<std::unique_ptr<std::vector<std::byte>>> skinningVertices, unsigned int skinningVertexSize, const std::vector<UINT32>& indices, std::vector<MeshUvSetData>&& uvSets, const std::shared_ptr<Material>, unsigned int flags, std::optional<org::clod::ClusterLODPrebuiltData>&& prebuiltClusterLOD, MeshCpuDataPolicy cpuDataPolicy, bool deferResourceCreation = false);
     void CreateBuffers(const std::vector<UINT32>& indices);
-	void EnsureAnimatedBoundingSpheresBuilt_() const;
 	static SparseChunkViewTable ToSparseChunkViewTable(std::vector<std::unique_ptr<org::BufferView>>&& denseViews) {
 		SparseChunkViewTable sparseViews;
 		sparseViews.reserve(denseViews.size());
@@ -311,12 +331,12 @@ private:
 	DirectX::XMFLOAT2 m_reyesUvDensityBySet[8] = {};
 	std::vector<MeshUvSetData> m_uvSets;
 	std::shared_ptr<const ObjectReyesAtlasBakeData> m_objectReyesAtlasBakeData;
-	mutable std::vector<org::clod::BoundingSphere> m_animationBoundingSpheres;
+	mutable std::vector<std::vector<org::clod::BoundingSphere>> m_animationBoundingSpheres; // by skeleton slot, then animation
 	float m_skinnedTraversalBoundsScale = 1.0f;
 	std::unique_ptr<org::BufferView> m_perMeshBufferView;
 	MeshManager* m_pCurrentMeshManager = nullptr;
 
-	std::shared_ptr<Skeleton> m_baseSkeleton = nullptr;
+	std::vector<MeshSkeletonSlot> m_skeletonSlots;
 	std::vector<std::string> m_skinJointNames;
 	std::vector<std::uint32_t> m_skinJointSourceIndices;
 	std::vector<DirectX::XMMATRIX> m_skinInverseBindMatrices;

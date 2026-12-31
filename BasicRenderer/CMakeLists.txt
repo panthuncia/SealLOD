@@ -866,6 +866,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Streaming_PublishedTypes.cpp"
     "tests/PublicHeaders/Streaming_PoseState.cpp"
     "tests/PublicHeaders/Streaming_PublishedRendererState.cpp"
+    "tests/PublicHeaders/Streaming_SkinnedAssemblySlots.cpp"
     "tests/PublicHeaders/Streaming_StaticObjectRequestService.cpp"
     "tests/PublicHeaders/Streaming_StaticSceneArtifacts.cpp"
     "tests/PublicHeaders/Streaming_RendererStateArtifacts.cpp"

@@ -710,14 +710,14 @@ namespace br::staticimport
 					candidate->preparedTemplatesByPart[partIndex].reserve(part.meshes.size());
 					candidate->templateOrdinalsByPart[partIndex].reserve(part.meshes.size());
 					const bool unsupportedSkin = std::ranges::any_of(part.meshes, [](const auto& mesh) {
-						return mesh && mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups();
+						return mesh && mesh->HasBaseSkin() && !mesh->MovesWithWind();
 					});
 					if (unsupportedSkin) continue;
 					br::render::StaticGroupBuildInfo shaderBuild;
 					shaderBuild.meshTemplates.reserve(part.meshes.size());
 					for (std::size_t meshIndex = 0; meshIndex < part.meshes.size(); ++meshIndex) {
 						const auto& mesh = part.meshes[meshIndex];
-						if (!mesh || (mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups())) continue;
+						if (!mesh || (mesh->HasBaseSkin() && !mesh->MovesWithWind())) continue;
 						auto material = mesh->material ? mesh->material : Material::GetDefaultMaterial();
 						if (!material) continue;
 						const auto* found = AcquireStaticTemplate(templateRefs, MakeDirectStaticTemplateKey(*mesh, *material), *candidateUses);
@@ -734,7 +734,7 @@ namespace br::staticimport
 						// Draw records use this to validate that later CLOD/page-map evaluation
 						// still resolves to geometry owned by the template that authored the row.
 						prepared.meshIdentity = resolved.meshIdentity;
-						prepared.skinnedAssemblyTypeSlot = resolved.skinnedAssemblyTypeSlot;
+						prepared.skinnedAssemblySlots = resolved.skinnedAssemblySlots;
 						prepared.skinnedAssemblyBounds = resolved.skinnedAssemblyBounds;
 						prepared.skinnedBoundsScale = resolved.skinnedBoundsScale;
 						prepared.mappedWorkloadKeys = resolved.workloadKeys;
@@ -895,13 +895,13 @@ namespace br::staticimport
 					continue;
 				}
 				const bool hasSkinnedMesh = std::any_of(part.meshes.begin(), part.meshes.end(), [](const auto& mesh) {
-					return mesh && mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups();
+					return mesh && mesh->HasBaseSkin() && !mesh->MovesWithWind();
 				});
 				if (hasSkinnedMesh) {
 					continue;
 				}
 				for (const auto& mesh : part.meshes) {
-					if (!mesh || (mesh->HasBaseSkin() && !mesh->GetBaseSkin()->HasWindSimulationGroups())) {
+					if (!mesh || (mesh->HasBaseSkin() && !mesh->MovesWithWind())) {
 						continue;
 					}
 					auto material = mesh->material ? mesh->material : Material::GetDefaultMaterial();

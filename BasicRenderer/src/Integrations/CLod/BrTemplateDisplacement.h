@@ -33,7 +33,9 @@ namespace br::render {
 		}
 
 		// The template's row is (about to be) written: gives it its bound and follows its record from now on.
-		void SetTemplate(uint32_t index, Row& row) {
+		// `skinSlots`: the skinning slots that pose the template, when they are more than the row's.
+		void SetTemplate(uint32_t index, Row& row, std::vector<uint32_t> skinSlots = {}) {
+			if (skinSlots.empty()) skinSlots.push_back(row.skinningInstanceSlot);
 			row.displacementBound = BoundOf(row);
 			if (index >= m_templates.size()) m_templates.resize(size_t{ index } + 1u);
 			Template& entry = m_templates[index];
@@ -46,9 +48,10 @@ namespace br::render {
 				entry.place = static_cast<uint32_t>(m_records[record].templates.size());
 				m_records[record].templates.push_back(index);
 			}
-			if (entry.row.skinningInstanceSlot != row.skinningInstanceSlot) NoteSkinBound(index, entry.row.skinningInstanceSlot, 0.0f);
+			if (entry.skinSlots != skinSlots) NoteSkinBounds(index, entry.skinSlots, 0.0f);
 			entry.row = row;
-			NoteSkinBound(index, row.skinningInstanceSlot, row.displacementBound);
+			entry.skinSlots = std::move(skinSlots);
+			NoteSkinBounds(index, entry.skinSlots, row.displacementBound);
 		}
 
 		void RemoveTemplate(uint32_t index) {
@@ -59,7 +62,7 @@ namespace br::render {
 			m_templates[templates[entry.place]].place = entry.place;
 			templates.pop_back();
 			entry.used = false;
-			NoteSkinBound(index, entry.row.skinningInstanceSlot, 0.0f);
+			NoteSkinBounds(index, entry.skinSlots, 0.0f);
 		}
 
 		float TemplateBound(uint32_t index) const {
@@ -118,6 +121,7 @@ namespace br::render {
 		static constexpr uint32_t kNone = 0xFFFFFFFFu;
 		struct Template {
 			Row row{};
+			std::vector<uint32_t> skinSlots;
 			uint32_t record = 0;
 			uint32_t place = 0; // in the record's templates
 			bool used = false;
@@ -131,6 +135,10 @@ namespace br::render {
 		float RowBound(uint32_t materialRow) const {
 			const auto found = m_bounds.find(materialRow);
 			return found != m_bounds.end() ? found->second : 0.0f;
+		}
+
+		void NoteSkinBounds(uint32_t index, const std::vector<uint32_t>& skinSlots, float bound) {
+			for (const uint32_t skinSlot : skinSlots) NoteSkinBound(index, skinSlot, bound);
 		}
 
 		void NoteSkinBound(uint32_t index, uint32_t skinSlot, float bound) {
@@ -149,7 +157,7 @@ namespace br::render {
 				Row& row = m_templates[index].row;
 				if (row.displacementBound == bound) continue;
 				row.displacementBound = bound;
-				NoteSkinBound(index, row.skinningInstanceSlot, bound);
+				NoteSkinBounds(index, m_templates[index].skinSlots, bound);
 				changed.emplace_back(index, row);
 			}
 		}

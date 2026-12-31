@@ -76,7 +76,7 @@ typedef row_major float4x4 WindDebugMatrix;
 
 struct WindDebugType {
     uint firstBone, boneCount, sourceSkinningSlot, bucketBase;
-    uint bucketCapacity, diagnosticsDescriptor, activeEntriesDescriptor, transformCount;
+    uint bucketCapacity, diagnosticsDescriptor, activeEntriesDescriptor, recordCount;
     uint deferredEntriesDescriptor, processedTypeCountsDescriptor;
 	uint remapDescriptor, remapOffset, sourceBoneCount, lodLevel;
 	uint baseTypeLookupDescriptor, baseTypeLookupCount;
@@ -94,7 +94,7 @@ struct WindDebugBone {
     WindDebugMatrix inverseBind;
 };
 struct WindDebugActiveInstance {
-	uint instanceTransformIndex, stableSceneId, transformOffsetMatrices, inverseSkinOffsetMatrices;
+	uint instanceTransformIndex, stableSceneId, transformOffsetMatrices, placementIndex;
 	float screenFraction;
 	uint priorityKey;
 	float windWeight;
@@ -116,7 +116,8 @@ struct WindDebugPlacement {
     float4 localBoundingSphere;
     float boundsScale;
     uint phaseSeed;
-    uint2 pad;
+    uint slotTransformIndex;
+    uint slotCount;
 };
 
 struct WindSphereVertex {

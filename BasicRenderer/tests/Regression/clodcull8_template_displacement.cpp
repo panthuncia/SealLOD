@@ -123,6 +123,14 @@ int main() {
 	Expect(templates.SkinBounds() && templates.SkinBounds()->at(2) == 2.0f, "a removed template no longer counts");
 	templates.RemoveTemplate(6u);
 	Expect(!templates.SkinBounds(), "none once no skinned template displaces");
+	// An object that several skeletons pose: each of their slots counts, until the template has others.
+	templates.SetTemplate(6u, leaves, { 2u, 4u });
+	const auto both = templates.SkinBounds();
+	Expect(both && *both == std::vector<float>{ 0.0f, 0.0f, 2.0f, 0.0f, 2.0f }, "every skeleton of a template has its bound");
+	templates.SetTemplate(6u, leaves, { 4u });
+	Expect(templates.SkinBounds() && templates.SkinBounds()->at(2) == 0.0f && templates.SkinBounds()->at(4) == 2.0f, "a slot the template left no longer counts");
+	templates.RemoveTemplate(6u);
+	Expect(!templates.SkinBounds(), "none once the last skeletons are gone");
 
 	if (templates.TemplateBound(1u) != 0.0f) {
 		std::printf("CONTROL broken: a template whose material does not displace has a bound\n");

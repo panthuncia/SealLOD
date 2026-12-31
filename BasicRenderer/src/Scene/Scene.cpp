@@ -389,10 +389,11 @@ void Scene::ActivateRenderable(flecs::entity& entity) {
 			if (meshInstance->HasSkin()) {
 				const auto skinBegin = std::chrono::steady_clock::now();
 				meshInstance->SetPoseRegistrationService(m_sceneIngestionServices.poseInstances);
-				auto skinInst = meshInstance->GetSkin();
 				meshInstance->AcquirePose();
-				if (skinInst->GetAnimationCount() > 0u && skinInst->GetActiveAnimationIndex() == size_t(-1)) {
-					skinInst->SetAnimation(0); // TODO: Animation selection
+				for (const auto& skinInst : meshInstance->GetSkins()) {
+					if (skinInst->GetAnimationCount() > 0u && skinInst->GetActiveAnimationIndex() == size_t(-1)) {
+						skinInst->SetAnimation(0); // TODO: Animation selection
+					}
 				}
 				meshInstance->SyncSkinningStateFromSkeleton();
 				m_renderableActivationSkinUs += ElapsedUs(skinBegin);

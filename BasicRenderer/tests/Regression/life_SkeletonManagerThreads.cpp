@@ -75,7 +75,7 @@ int main() {
 
 	{
 		const auto one = MakeInstance(true);
-		const uint32_t slot = manager->AcquireSkinningInstance(one);
+		const uint32_t slot = manager->AcquireSkinningInstances({ &one, 1u });
 		const bool listed = manager->GetActiveInstanceViews().size() == 1 && one->GetSkinningInstanceSlot() == slot && one->IsPoseDirty();
 		manager->UpdateAllDirtyInstances();
 		const bool uploaded = !one->IsPoseDirty();
@@ -87,13 +87,56 @@ int main() {
 		std::puts("CONTROL ok");
 	}
 
+	// The skeletons of one renderable have neighbouring slots in their order, also where single ones were freed before.
+	{
+		const auto refused = [&](std::vector<std::shared_ptr<Skeleton>> run) {
+			try {
+				manager->AcquireSkinningInstances(run);
+			} catch (const std::logic_error&) {
+				return true;
+			}
+			return false;
+		};
+		std::vector<std::shared_ptr<Skeleton>> singles, run;
+		for (int i = 0; i < 5; ++i) singles.push_back(MakeInstance(false));
+		for (int i = 0; i < 3; ++i) run.push_back(MakeInstance(i == 1));
+		for (const auto& single : singles) manager->AcquireSkinningInstances({ &single, 1u });
+		manager->ReleaseSkinningInstance(singles[1].get()); // a hole that is too small
+		const uint32_t first = manager->AcquireSkinningInstances(run);
+		bool ok = SlotsAreDistinct(*manager);
+		for (uint32_t slot = 0; slot < run.size(); ++slot) ok = ok && run[slot]->GetSkinningInstanceSlot() == first + slot;
+		ok = ok && manager->AcquireSkinningInstances(run) == first;
+		ok = ok && refused({ run[1], run[0] }) && refused({ run[0], singles[1] }) && refused({ singles[1], run[1] }) && refused({ singles[1], singles[1] });
+		for (int holder = 0; holder < 2; ++holder) {
+			ok = ok && run[2]->GetSkinningInstanceSlot() == first + 2u;
+			for (const auto& instance : run) manager->ReleaseSkinningInstance(instance.get());
+		}
+		ok = ok && manager->GetActiveInstanceViews().size() == 4u;
+		for (int i : { 0, 2, 3, 4 }) manager->ReleaseSkinningInstance(singles[i].get());
+
+		org::clod::ClusterLODAssemblyTransform here, there;
+		here.row0.w = 2.0f;
+		there.row0.w = 3.0f;
+		const uint32_t a = manager->AcquireSlotTransform(here), b = manager->AcquireSlotTransform(there);
+		ok = ok && a != b && manager->AcquireSlotTransform(here) == a;
+		manager->ReleaseSlotTransform(a);
+		ok = ok && manager->AcquireSlotTransform(here) == a;
+		manager->ReleaseSlotTransform(a);
+		manager->ReleaseSlotTransform(a);
+		manager->ReleaseSlotTransform(b);
+		if (!ok || !manager->GetActiveInstanceViews().empty()) {
+			std::puts("BUG: the skeletons of one renderable do not have neighbouring slots of their own");
+			return 1;
+		}
+	}
+
 	std::atomic<bool> rendering = false, registered = false;
 	std::deque<std::shared_ptr<Skeleton>> types;
 	std::thread lane([&] {
 		while (!rendering) std::this_thread::yield();
 		for (int i = 0; i < kRegistrations; ++i) {
 			types.push_back(MakeInstance(true));
-			manager->AcquireSkinningInstance(types.back());
+			manager->AcquireSkinningInstances({ &types.back(), 1u });
 			if (types.size() <= kLiveTypes) continue;
 			manager->ReleaseSkinningInstance(types.front().get());
 			types.pop_front();
@@ -108,7 +151,7 @@ int main() {
 		manager->BeginFrame(frames);
 		rendering = true;
 		poses.push_back(MakeInstance(false));
-		manager->AcquireSkinningInstance(poses.back());
+		manager->AcquireSkinningInstances({ &poses.back(), 1u });
 		for (const auto& posed : poses) posed->SetExternalPose(pose);
 		if (poses.size() > kLivePoses) {
 			manager->ReleaseSkinningInstance(poses.front().get());

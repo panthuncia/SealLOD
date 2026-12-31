@@ -14,6 +14,7 @@
 #include <BasicRenderer/Assets/Import/ClusterLODMergeHierarchy.h>
 #include <BasicRenderer/Assets/Import/CLodCache.h>
 #include <BasicRenderer/Assets/ClusterLODShaderTypes.h>
+#include <ORGClusterLOD/CLodPageDecoder.h>
 #include <ORGClusterLOD/CLodCacheStore.h>
 #include <ORGClusterLOD/CLodMeshAsset.h>
 #include <ORGClusterLOD/CLodVertexFormat.h>
@@ -1092,7 +1093,8 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 		}
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
-	settings.joints = joints;
+	const std::span<const ClusterLODMergeJoint> skeleton(joints);
+	settings.skeletons = { &skeleton, 1u };
 	ClusterLODMergeStats stats{}, open{};
 	uint32_t nodesSeen = 0, cubesOfManyJoints = 0, wrongJoints = 0, wrongSums = 0, wrongCubeCounts = 0;
 	settings.onNode = [&](const ClusterLODMergeNodeView& node) {
@@ -1138,6 +1140,96 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 	instances[1].keepOpen = true;
 	(void)BuildClusterLODAssembly(parts, instances, settings, &open);
 	CHECK(open.topPortals == 2u && open.nodes != 0u);
+}
+
+// Placements that follow two skeletons, every other one the same: no cluster names bones of both, and each skeleton's merge among themselves.
+void TestMergedBonesOfTwoSkeletons(const char* name, org::clod::ClusterLODVoxelForkMode fork)
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case merged bones of two skeletons, %s\n", name);
+	const std::array parts{ SavedPart(std::format("/two skeletons {}", name), BuildBall(64, 0.3f, fork, true)) };
+	constexpr uint32_t kBalls = 64u;
+	std::array<std::vector<ClusterLODMergeJoint>, 2> joints; // a root, and two joints for each of its balls
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(kBalls);
+	for (std::vector<ClusterLODMergeJoint>& skeleton : joints) skeleton.resize(1u);
+	for (uint32_t i = 0; i < kBalls; ++i) {
+		const uint32_t slot = (i + i / 8u) % 2u;
+		instances[i].transform.row0.w = 1.5f * static_cast<float>(i % 8u);
+		instances[i].transform.row2.w = 1.5f * static_cast<float>(i / 8u);
+		instances[i].skinBase = slot;
+		for (uint32_t half = 0; half < 2u; ++half) {
+			instances[i].boneRemapIndices.push_back(static_cast<uint32_t>(joints[slot].size()));
+			joints[slot].push_back({ .parent = 0u, .pivot = { instances[i].transform.row0.w, 0.0f, instances[i].transform.row2.w } });
+		}
+	}
+	const std::array<std::span<const ClusterLODMergeJoint>, 2> skeletons{ joints[0], joints[1] };
+	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.skeletons = skeletons;
+	ClusterLODMergeStats stats{};
+	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
+	CHECK(stats.nodes != 0u && stats.topPortals == 0u);
+	CheckPagesRefineInside(built);
+
+	std::array<uint32_t, 2> clusters{}, voxelClusters{};
+	uint32_t wrong = 0, unposed = 0;
+	for (const std::vector<std::byte>& bytes : built.cacheBuildData.meshPageBlobs) {
+		std::string error;
+		if (CLodCache::GetPageKind(bytes) == CLodCache::PageKind::Triangle) {
+			CLodCache::TrianglePage page;
+			CHECK(CLodCache::TrianglePage::Parse(bytes, page, &error)); // with the slots of the listed bones
+			std::vector<std::byte> mixed = bytes; // a bone that the first cluster lists, in another slot
+			CLodPageHeader header;
+			std::memcpy(&header, mixed.data(), sizeof(header));
+			mixed[header.boneIndexStreamOffset + size_t{ CLodDescBoneListOffset(page.Meshlet(0).descriptor) } * sizeof(uint32_t) + 3u] ^= std::byte{ 0x80 };
+			CLodCache::TrianglePage refused;
+			CHECK(!CLodCache::TrianglePage::Parse(mixed, refused, &error));
+			for (uint32_t m = 0; m < page.MeshletCount(); ++m) {
+				const CLodCache::TriangleMeshlet meshlet = page.Meshlet(m);
+				const uint32_t slot = CLodDescSkeletonSlot(meshlet.descriptor);
+				if (slot < 2u) ++clusters[slot];
+				for (uint32_t v = 0; v < meshlet.vertexCount; ++v) {
+					const auto [names, weights] = page.Influences(meshlet, v);
+					float sum = 0.0f;
+					for (uint32_t k = 0; k < 8u; ++k) {
+						if (weights[k] <= 0.0f) continue;
+						sum += weights[k];
+						wrong += slot < 2u && CLodJointNameSlot({ names[k] }) == slot && CLodJointNameJoint({ names[k] }) < joints[slot].size() ? 0u : 1u;
+					}
+					unposed += sum > 0.99f ? 0u : 1u;
+				}
+			}
+			continue;
+		}
+		if (CLodCache::GetPageKind(bytes) != CLodCache::PageKind::Voxel) continue;
+		CLodCache::VoxelPage page;
+		CHECK(CLodCache::VoxelPage::Parse(bytes, page, &error));
+		for (uint32_t c = 0; c < page.ClusterCount(); ++c) {
+			const uint32_t slot = CLodVoxelClusterSkeletonSlot(page.Cluster(c));
+			if (slot < 2u) ++voxelClusters[slot];
+		}
+	}
+	CHECK(wrong == 0u && unposed == 0u && clusters[0] != 0u && clusters[1] != 0u);
+	CHECK(stats.voxelNodes == 0u || (voxelClusters[0] != 0u && voxelClusters[1] != 0u));
+
+	const CLodCacheLoader::MeshCacheIdentity identity{ "merge_test.two_skeletons", std::format("/{}", name), "", false };
+	CHECK(CLodCacheLoader::SavePrebuilt(identity, built.prebuiltData, built.cacheBuildData.AsPayload()));
+	const auto loaded = CLodCacheLoader::TryLoadPrebuilt(identity);
+	CHECK(loaded && loaded->assemblyBoneRemaps.size() == built.prebuiltData.assemblyBoneRemaps.size());
+	if (!loaded) return;
+	std::array<uint32_t, 2> placements{};
+	for (size_t i = 0; i < loaded->assemblyBoneRemaps.size(); ++i) {
+		const ClusterLODAssemblyBoneRemap& remap = loaded->assemblyBoneRemaps[i];
+		CHECK(remap.skinBase == built.prebuiltData.assemblyBoneRemaps[i].skinBase);
+		if (remap.remapIndexCount != 0u && remap.skinBase < 2u) ++placements[remap.skinBase];
+	}
+	CHECK(placements[0] != 0u && placements[1] != 0u);
+
+	instances[0].skinBase = 2u; // no such skeleton
+	try {
+		(void)BuildClusterLODAssembly(parts, instances, settings, &stats);
+		CHECK(false);
+	} catch (const std::runtime_error&) {
+	}
 }
 
 // Parts with further UV sets merge, with others that have fewer: a node's vertices have each item's sets, and (0, 0) in those it has not.
@@ -1607,6 +1699,8 @@ int main()
 		TestAssemblyPalette();
 	TestMergedBones("triangles", org::clod::ClusterLODVoxelForkMode::Off);
 	TestMergedBones("voxels", org::clod::ClusterLODVoxelForkMode::Forced);
+	TestMergedBonesOfTwoSkeletons("triangles", org::clod::ClusterLODVoxelForkMode::Off);
+	TestMergedBonesOfTwoSkeletons("voxels", org::clod::ClusterLODVoxelForkMode::Forced);
 	TestMergedUvSets();
 	TestLinkPages();
 		TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() });

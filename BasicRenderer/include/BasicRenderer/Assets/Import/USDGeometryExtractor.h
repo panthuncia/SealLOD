@@ -28,6 +28,8 @@ struct AssemblyMeshInstance {
 	// Authored Nanite assembly joint for this PointInstancer element. Empty for
 	// ordinary meshes and assets which do not provide assembly binding metadata.
 	std::string assemblyBindJoint;
+	// The path of the prim that places the mesh: its PointInstancer, else the mesh.
+	std::string placedBy;
 };
 
 // Enumerate drawn (visible, of a drawn purpose) root meshes and expanded PointInstancer

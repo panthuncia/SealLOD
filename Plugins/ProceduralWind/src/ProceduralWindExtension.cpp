@@ -155,7 +155,7 @@ struct WindTypeGPU {
     std::uint32_t bucketCapacity = 0u;
     std::uint32_t diagnosticsDescriptor = 0u;
     std::uint32_t activeEntriesDescriptor = 0u;
-    std::uint32_t transformCount = 0u;
+    std::uint32_t recordCount = 0u;
     std::uint32_t deferredEntriesDescriptor = 0u;
     std::uint32_t processedTypeCountsDescriptor = 0u;
 	std::uint32_t remapDescriptor = 0u;
@@ -175,7 +175,7 @@ struct WindActiveInstanceGPU {
     std::uint32_t instanceTransformIndex = 0u;
     std::uint32_t stableSceneId = 0u;
     std::uint32_t transformOffsetMatrices = 0u;
-    std::uint32_t inverseSkinOffsetMatrices = 0u;
+    std::uint32_t placementIndex = 0u;
 	float screenFraction = 0.0f;
 	std::uint32_t priorityKey = 0u;
 	float windWeight = 1.0f;
@@ -320,7 +320,7 @@ struct WindSharedResources {
         }
         // The membership table follows the resident transforms whether or not any wind type is registered: sized here as the
         // first UpdateTypes would, so a recording of the new graph made ahead (staged, M6 step 9) still binds its backing.
-        visibleSkeletonMembership->EnsureSize((std::max)(1u, frame.residentTransformCount));
+        visibleSkeletonMembership->EnsureSize((std::max)(1u, frame.placementRecordCount));
     }
     bool seeded = false;
     // The buffers UpdateTypes grows to the scene's wind types and placements.
@@ -777,8 +777,8 @@ struct WindSharedResources {
         WindHostFrame hostFrame;
         scene->ReadFrame(context.hostData, hostFrame);
         const WindFrameSettings& frameSettings = hostFrame.settings;
-        const auto transformCount = sceneFrame.residentTransformCount;
-        residentTransformCount = transformCount;
+        const auto recordCount = sceneFrame.placementRecordCount;
+        placementRecordCount = recordCount;
         skinnedPlacements = sceneFrame.skinnedPlacements;
         activeSkinnedPlacements = sceneFrame.activeSkinnedPlacements;
         activeSkinnedPlacementResidentSize = static_cast<std::uint32_t>(
@@ -795,7 +795,7 @@ struct WindSharedResources {
             instanceRevision != lastActiveInstanceRevision ||
             profileRevision != lastProfileRevision;
         const bool bucketsChanged = layoutChanged ||
-            transformCount != lastStructuralTransformCount ||
+            recordCount != lastStructuralRecordCount ||
             placementCapacity != lastStructuralPlacementCapacity ||
             placementCount != lastStructuralPlacementCount ||
             activeSkinnedPlacements.get() != lastActivePlacementsBuffer ||
@@ -807,7 +807,7 @@ struct WindSharedResources {
             // layout is unchanged, or compact LODs address the wrong half every other
             // frame and visibly alternate between current and stale animation poses.
             transientRegion = scene->ReserveTransientRegion(context.hostData, TransientBoneCapacity());
-            scene->EnsureTransientInstanceSlots(context.hostData, transformCount);
+            scene->EnsureTransientInstanceSlots(context.hostData, recordCount);
         }
         if (!bucketsChanged) {
             AdvanceAndPublishFrame(context.deltaTime, frameSettings);
@@ -817,7 +817,7 @@ struct WindSharedResources {
         }
         lastActiveInstanceRevision = instanceRevision;
         lastProfileRevision = profileRevision;
-        lastStructuralTransformCount = transformCount;
+        lastStructuralRecordCount = recordCount;
         lastStructuralPlacementCapacity = placementCapacity;
         lastStructuralPlacementCount = placementCount;
         lastActivePlacementsBuffer = activeSkinnedPlacements.get();
@@ -866,7 +866,7 @@ struct WindSharedResources {
             totalBucketCapacity += bucketCapacity;
             type.diagnosticsDescriptor = diagnostics->GetUAVShaderVisibleInfo(0).slot.index;
             type.activeEntriesDescriptor = activeSkinnedPlacements ? activeSkinnedPlacements->GetSRVInfo(0).slot.index : 0u;
-            type.transformCount = transformCount;
+            type.recordCount = recordCount;
             type.deferredEntriesDescriptor = deferredEntries->GetUAVShaderVisibleInfo(0).slot.index;
             type.processedTypeCountsDescriptor = processedTypeCounts->GetUAVShaderVisibleInfo(0).slot.index;
             type.remapDescriptor = remapDescriptor;
@@ -882,7 +882,7 @@ struct WindSharedResources {
         registeredTypeCount = registeredTypes;
         if (registeredTypes != 0u) {
             transientRegion = scene->ReserveTransientRegion(context.hostData, TransientBoneCapacity());
-            scene->EnsureTransientInstanceSlots(context.hostData, transformCount);
+            scene->EnsureTransientInstanceSlots(context.hostData, recordCount);
             residentPlacementCount = activeSkinnedPlacementResidentSize;
         }
         else {
@@ -895,7 +895,7 @@ struct WindSharedResources {
         allocationRecords->EnsureSize(std::max(1u, typeCount));
         activeInstances->EnsureSize((std::max)(1u, boundedBucketCapacity));
         visibleSkeletons->EnsureSize((std::max)(1u, residentPlacementCount));
-        visibleSkeletonMembership->EnsureSize((std::max)(1u, residentTransformCount));
+        visibleSkeletonMembership->EnsureSize((std::max)(1u, placementRecordCount));
         activeBoneCount = std::min(lastRequestedBoneCount, boneEntries->ResidentCapacity());
         {
             std::vector<std::uint32_t> capacities;
@@ -973,11 +973,11 @@ struct WindSharedResources {
     std::uint32_t typeCount = 0u;
     std::uint32_t residentPlacementCount = 0u;
     std::uint32_t activeSkinnedPlacementResidentSize = 0u;
-    std::uint32_t residentTransformCount = 0u;
+    std::uint32_t placementRecordCount = 0u;
 	std::uint32_t registeredTypeCount = 0u;
 	std::uint64_t lastActiveInstanceRevision = ~0ull;
 	std::uint64_t lastProfileRevision = ~0ull;
-	std::uint32_t lastStructuralTransformCount = ~0u;
+	std::uint32_t lastStructuralRecordCount = ~0u;
 	std::uint32_t lastStructuralPlacementCapacity = ~0u;
 	std::uint32_t lastStructuralPlacementCount = ~0u;
 	const org::GloballyIndexedResource* lastActivePlacementsBuffer = nullptr;
@@ -1286,9 +1286,9 @@ private:
         WindDispatchFrame frame{};
         if (!m_resources->transientRegion.valid || !m_inverseBind || !m_pipeline) return frame;
         frame.constants = MakeTransientConstants(*m_resources, m_inputs.settings);
-        frame.constants.placementCount = m_resources->residentTransformCount;
+        frame.constants.placementCount = m_resources->placementRecordCount;
         SetVisibleSkeletonCount(frame.constants, m_resources->residentPlacementCount);
-        frame.groups = ((std::max)({m_resources->residentTransformCount, frame.constants.typeCount, 64u}) + 63u) / 64u;
+        frame.groups = ((std::max)({m_resources->placementRecordCount, frame.constants.typeCount, 64u}) + 63u) / 64u;
         return frame;
     }
     std::shared_ptr<WindSharedResources> m_resources;

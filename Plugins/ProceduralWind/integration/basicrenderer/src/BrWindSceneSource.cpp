@@ -47,7 +47,7 @@ bool ReadPublishedScene(const UpdateContext& update, WindSceneFrame& out)
     const auto activePlacementVersion = publishedObjects->FindVersion(br::render::kObjectActiveSkinnedPlacementVariant);
     if (!placementVersion || !activePlacementVersion) return false;
     out.activeInstanceRevision = update.poses->activeInstanceRevision;
-    out.residentTransformCount = publishedObjects->residentTransformCount;
+    out.placementRecordCount = static_cast<std::uint32_t>(placementVersion->elementCount);
     out.skinnedPlacements = placementVersion->resource;
     out.activeSkinnedPlacements = activePlacementVersion->resource;
     out.activeSkinnedPlacementElementCount = static_cast<std::uint64_t>(activePlacementVersion->elementCount);
@@ -139,10 +139,10 @@ WindTransientRegion BrWindSceneSource::ReserveTransientRegion(const org::IHostEx
     return out;
 }
 
-void BrWindSceneSource::EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t transformCount) const
+void BrWindSceneSource::EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t rowCount) const
 {
     const auto* update = FrameUpdate(hostData);
-    if (update && update->windPaletteService) update->windPaletteService->EnsureTransientWindInstanceSlots(transformCount);
+    if (update && update->windPaletteService) update->windPaletteService->EnsureTransientWindInstanceSlots(rowCount);
 }
 
 std::uint32_t BrWindSceneSource::TransientSkinSlotBase() const

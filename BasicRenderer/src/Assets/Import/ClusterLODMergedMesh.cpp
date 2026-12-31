@@ -7,6 +7,7 @@
 #include <BasicRenderer/Assets/Geometry/Mesh.h>
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
 #include <BasicRenderer/Scene/VertexFlags.h>
+#include "Assets/Cache/Skeleton/SkeletonArtifactCache.h"
 
 namespace
 {
@@ -40,8 +41,7 @@ std::string ClusterLODExternalPartMismatch(const org::clod::ClusterLODExternalPa
 	return org::clod::ClusterLODExternalPartMismatch(expected, *part.GetCLodAsset());
 }
 
-std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltData prebuiltData, std::vector<std::shared_ptr<Material>> palette, std::string* outReason,
-	std::shared_ptr<Skeleton> baseSkin)
+std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltData prebuiltData, std::vector<std::shared_ptr<Material>> palette, std::string* outReason)
 {
 	const auto fail = [&](std::string reason) {
 		if (outReason) *outReason = std::move(reason);
@@ -53,12 +53,19 @@ std::shared_ptr<Mesh> CreateClusterLODMergedMesh(org::clod::ClusterLODPrebuiltDa
 	for (std::size_t slot = 0; slot < palette.size(); ++slot) {
 		if (!palette[slot]) return fail(std::format("palette slot {} has no material", slot));
 	}
-	const unsigned int vertexFlags = kMergedMeshVertexFlags | (baseSkin ? VertexFlags::VERTEX_SKINNED : 0u);
+	std::vector<MeshSkeletonSlot> skeletonSlots;
+	for (const org::clod::ClusterLODSkeletonSlot& slot : prebuiltData.skeletonSlots) {
+		std::string error;
+		auto skeleton = SkeletonArtifactCache::ResolveSkeleton(slot.skeleton, &error);
+		if (!skeleton) return fail(std::format("the skeleton artifact {} could not be resolved: {}", slot.skeleton.id.ToString(), error));
+		skeletonSlots.push_back({ .skeleton = std::move(skeleton), .toRoot = slot.toRoot, .sphere = { slot.sphere } });
+	}
+	const unsigned int vertexFlags = kMergedMeshVertexFlags | (!skeletonSlots.empty() ? VertexFlags::VERTEX_SKINNED : 0u);
 	MeshIngestBuilder builder(MeshVertexLayout::VertexSize(kMergedMeshVertexFlags), 0u, vertexFlags);
 	auto mesh = builder.Build(palette.front(), std::move(prebuiltData));
 	if (!mesh) return fail("the mesh could not be built from its cache");
 	mesh->SetMaterialPalette(std::move(palette));
-	if (baseSkin) mesh->SetBaseSkin(std::move(baseSkin));
+	mesh->SetSkeletonSlots(std::move(skeletonSlots));
 	return mesh;
 }
 

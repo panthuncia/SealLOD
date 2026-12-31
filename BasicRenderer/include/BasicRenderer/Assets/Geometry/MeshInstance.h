@@ -29,12 +29,15 @@ public:
 	void SetBufferViews(std::unique_ptr<org::BufferView> perMeshInstanceBufferView);
     void SetBufferViewUsingBaseMesh(std::unique_ptr<org::BufferView> perMeshInstanceBufferView);
 
-    void SetSkeleton(std::shared_ptr<Skeleton> skeleton);
+    // The skeletons that pose the instance, in the order of the mesh's skeleton slots.
+    void SetSkeletons(std::vector<std::shared_ptr<Skeleton>> skeletons);
     void SyncSkinningStateFromSkeleton();
 
+    // The first slot's skeleton.
     std::shared_ptr<Skeleton> GetSkin() const {
-        return m_skeleton;
+        return m_skeletons.empty() ? nullptr : m_skeletons.front();
     }
+    const std::vector<std::shared_ptr<Skeleton>>& GetSkins() const { return m_skeletons; }
 
     std::shared_ptr<Mesh>& GetMesh() {
         return m_mesh;
@@ -49,7 +52,7 @@ public:
 		return m_perMeshInstanceBufferView->GetOffset();
 	}
 
-    bool HasSkin() const { return m_skeleton != nullptr; }
+    bool HasSkin() const { return !m_skeletons.empty(); }
 
     // lifetime: expires with the manager, so that an instance that outlives it does not give its row back to it.
     void SetCurrentMeshManager(MeshManager* manager, std::weak_ptr<const void> lifetime) {
@@ -58,7 +61,7 @@ public:
     }
 
     void SetPoseRegistrationService(br::render::PoseInstanceRegistrationService* service);
-    // Takes a skinning slot for the skeleton from the service, in place of the one held before.
+    // Takes neighbouring skinning slots for the skeletons from the service, in place of those held before.
     void AcquirePose();
     // Gives back everything the instance holds in the renderer's stores: the template row, the material use and the skinning
     // slot. The only way they are released: a scene that is deactivated calls it, and the destructor does. A second call does
@@ -71,8 +74,8 @@ public:
 
 	void SetAnimationSpeed(float speed) {
 		m_animationSpeed = speed;
-		if (m_skeleton != nullptr) {
-			m_skeleton->SetAnimationSpeed(speed);
+		if (!m_skeletons.empty()) {
+			for (const auto& skeleton : m_skeletons) skeleton->SetAnimationSpeed(speed);
             SyncSkinningStateFromSkeleton();
 		}
 	}
@@ -82,7 +85,6 @@ public:
     // The mesh's CLod::MeshMetadata row (the geometry store's PartOf), which the template row carries to CLod.
     void SetClodMeshMetadataIndex(uint32_t index);
     uint32_t GetPerMeshBufferIndex() const { return m_perMeshInstanceBufferData.materialSlotBase; }
-	void SetSkinningInstanceSlot(uint32_t slot);
 
     // Null while the instance is not resident. Setting another one drops this instance's share of the old.
     const std::shared_ptr<br::render::MeshMaterialUse>& GetMaterialUse() const { return m_materialUse; }
@@ -95,13 +97,15 @@ private:
         : m_mesh(mesh) {
         InitializeBoundsFromMesh_();
         if (mesh->HasBaseSkin()) {
-            SetSkeleton(mesh->GetBaseSkin()->CopySkeleton());
+            std::vector<std::shared_ptr<Skeleton>> skeletons;
+            for (const MeshSkeletonSlot& slot : mesh->GetSkeletonSlots()) skeletons.push_back(slot.skeleton->CopySkeleton());
+            SetSkeletons(std::move(skeletons));
         }
     }
     PerMeshInstanceCB m_perMeshInstanceBufferData = {};
     std::shared_ptr<Mesh> m_mesh;
     std::shared_ptr<Material> m_materialOverride;
-    std::shared_ptr<Skeleton> m_skeleton; // Runtime skeleton; may be shared by a skeleton variant set.
+    std::vector<std::shared_ptr<Skeleton>> m_skeletons; // Runtime skeletons, by slot; may be shared by a skeleton variant set.
     MeshManager* m_pCurrentMeshManager = nullptr;
     std::weak_ptr<const void> m_meshManagerLifetime;
     br::render::PoseInstanceRegistrationService* m_poseRegistration = nullptr;

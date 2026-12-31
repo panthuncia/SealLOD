@@ -417,7 +417,7 @@ namespace br::staticimport
 					br::render::StaticMeshTemplateRef ref;
 					ref.meshTemplateIndex = registrations[i].meshTemplateIndex;
 					ref.meshIdentity = meshes[i] ? meshes[i]->GetGlobalID() : 0u;
-					ref.skinnedAssemblyTypeSlot = registrations[i].skinnedAssemblyTypeSlot;
+					ref.skinnedAssemblySlots = registrations[i].skinnedAssemblySlots;
 					ref.skinnedAssemblyBounds = registrations[i].skinnedAssemblyBounds;
 					ref.skinnedBoundsScale = registrations[i].skinnedBoundsScale;
 					ref.root = registrations[i].root;

@@ -541,6 +541,7 @@ left open.
 | 9A | **Built and tested on the CPU (2026-12-30); not yet drawn.** An asset is one assembly for all materials and skeletons: a mesh's materials are slots of one part, and the assembly's host has the palette. The test branch is 1 assembly with 16 placements instead of 2 with 32, and draws the same triangles. Results below |
 | 9R | **Built and tested on the CPU (2026-12-30); never drawn.** Each cluster takes the route of its own material: one walk, a late list for clusters that write no depth, one test of it against the finished depth. The import makes one assembly again. Results at the end of 9R |
 | 9c | **Built and tested on the CPU (2026-12-30); not yet drawn.** Placements with bones merge in the ordinary import, with a voxel cube for each bone. 390 of them cost 8 portals instead of 390 at 200 m, in 7.5 MiB. [Results](#stage-9c-results) |
+| 9B | **Built and tested on the CPU (2026-12-30); never drawn.** An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
 
 #### Stage 0 results
 
@@ -2036,8 +2037,9 @@ a slot only; across slots they stay separate or go by weight. It follows 9B, and
 3. *A row is found by the object's placement record,* not by its transform: `SKINNING_TRANSIENT_SLOT_BASE + placement index + slot` for wind and
    `the object's skinning slot + slot` for animated skeletons. An object's placement records are contiguous. Two skeletons under one transform
    no longer write the same row, and rigid objects no longer have one.
-4. *The slot's transform* is in the placement record and is used where the pose is evaluated. Two trees of one type in a root therefore share the
-   skeleton type, which matters because the wind passes compare the types with each other.
+4. *The slot's transform* is a row of the inverse bind matrix buffer that the placement record names, so the record keeps its 48 bytes and an object
+   with one skeleton stores nothing. It is used where the pose is evaluated. Two trees of one type in a root therefore share the skeleton type,
+   which matters because the wind passes compare the types with each other. Animated poses are made in root space, so their slots have the identity.
 5. *A slot without a pose is at rest.* In a node's bounds its bones count with the bind sphere. Only a node none of whose slots has a row falls
    back as before.
 6. *Both caches of posed data* have the resolved row in the key, which with one slot for each cluster is every row that the entry reads. Whether an
@@ -2214,6 +2216,53 @@ level 1 alone and multiplies level 2's by 3 to 6. The triangle branch then draws
 of 417 at 1600 m. The voxel branch does not change, and it is what foliage draws from afar. It would also raise the errors of rigid merges. Not built.
 
 **For 9B and 9C:** joints are plain 32-bit names here, and giving up a joint only walks to its parents. So a slot in the high 10 bits fits, and joints never merge across slots.
+
+### Stage 9B results
+
+Built on branch `clod-skeleton-slots`. Never run on a GPU. Cache schema 90, assembly settings 28, USD material manifest 31.
+
+**The format.** `CLodJointName` is slot (10 bits) and joint (22 bits). A cluster record has the slot of its bones in the upper bits of its bone list offset, a
+placement has `skinBase`. No record grew. The decoder refuses a cluster that lists a bone of another slot, and the encoder never writes one.
+
+**The runtime.** An object has one `SkinnedAssemblyPlacementGPU` for each slot, one after another, the count in the first. Its skinning row is
+`65,536 + index of the first record + skinBase + slot of the cluster`. Animated instances take neighbouring rows of `SkeletonManager` the same way.
+An object with one skeleton is a run of one in the same code. The wind finds rows and visible skeletons by that record too, no longer by transform:
+two skeleton types under one transform wrote the same row before. Rigid objects have no row any more.
+
+**The import.** A skeleton without a bind joint starts a slot if it has an animation of its own or, under wind, a trunk group in its wind data (`unreal:dynamicWind:data`).
+Two such skeletons are needed, else all is one skeleton as before. What follows a skeleton is joined to the one placed nearest to it in the stage's tree, then in space.
+Two equal trees share the skeleton artifact and all parts. Assets with several trunks or several animations therefore get several slots now, and
+their placements no longer merge across them (that is 9C).
+
+**Culling took the rest pose before.** Clusters outside an assembly were culled with the type's resting row and drawn with the object's. All paths take the
+row from one function now.
+
+**Measured on the CPU.**
+
+| Test asset (`tools/make_two_trees.py`) | Slots (joints) | Placements, parts | Merged nodes | Open at the top |
+|---|---|---|---|---|
+| one tree | 1 (8) | 29, 29 | 3 | 0 |
+| two trees of different types | 2 (12, 8) | 74, 46 | 10 | 0 |
+| two equal trees, one turned by 90 degrees | 2 (8, 8) | 58, 29 | 6 | 0 |
+| two rigs with an animation each | 2 (12, 8) | 74, 46 | 10 | 0 |
+
+Compiled shaders, 3,519 variants before and after: 2,327 are the same to the byte. The rest, in DXIL instructions:
+
+| Shader | Change |
+|---|---|
+| Mesh shader raster | 205 skinned variants +28 (1.0 to 1.4%, one more buffer load); the 1,022 others are unchanged |
+| Compute raster | +20 to 31 (0.7 to 1.9%) |
+| Cluster and node culling | +0.2 to 6.8%; the largest is the pass for skinned voxel leaves |
+| Wind simulation | +329 (21%), nearly all in a branch that a slot without a transform of its own skips |
+| Wind skin cache | +1.7 to 5.8% |
+
+Static counts say little about time, so the main lane has to measure it.
+
+**Limits.** A mesh with wind and animated skeletons takes the path of dynamic objects, and its wind skeletons stay at rest. Coarse culling takes the whole object's
+bounds if it has several slots. Wind geometry is still traced at rest.
+
+**To check on a GPU:** the two trees sway apart, by different phases and levels, in raster and in virtual shadows; the turned tree bends along the wind and not across it;
+the two rigs play their own animations; an asset with one skeleton looks and costs as before; the skeleton debug views; `Regression_screen7_1_wind_phase_of_parts`.
 
 ### Content
 

@@ -191,7 +191,8 @@ namespace USDLoader {
 					palette.push_back(Material::CreateShared(entry.material, MaterialSourceFamily::Usd));
 				}
 			}
-			const auto cachedJointCount = prebuilt->assemblySkeletonArtifact.jointCount;
+			std::uint32_t cachedJointCount = 0;
+			for (const auto& slot : prebuilt->skeletonSlots) cachedJointCount += slot.skeleton.jointCount;
 			auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
 			if (!mesh) {
 				loadingCache.Clear();
@@ -199,9 +200,9 @@ namespace USDLoader {
 			}
 			if (cachedJointCount != 0u) {
 				spdlog::info(
-					"USD cached material assembly skeleton restored: source='{}' materials={} joints={} hasBaseSkin={} windEnabled={}.",
-					options.sourceIdentifier, assembly->palette.size(), cachedJointCount,
-					mesh->HasBaseSkin(), mesh->HasBaseSkin() && mesh->GetBaseSkin()->HasWindSimulationGroups());
+					"USD cached material assembly skeleton restored: source='{}' materials={} skeletons={} joints={} windEnabled={}.",
+					options.sourceIdentifier, assembly->palette.size(), mesh->GetSkeletonSlots().size(), cachedJointCount,
+					mesh->MovesWithWind());
 			}
 			payload.meshes.push_back(mesh);
 			part.meshes.push_back(std::move(mesh));

@@ -64,7 +64,7 @@ struct WindTransientRegion {
 // The scene a frame (or, at a graph build, the last frame before it) publishes to the wind passes.
 struct WindSceneFrame {
     std::uint64_t activeInstanceRevision = 0u;   // changes with the set of live skeleton instances
-    std::uint32_t residentTransformCount = 0u;   // rows of the per-instance transform buffer
+    std::uint32_t placementRecordCount = 0u;     // rows of skinnedPlacements; a skeleton's transient row has its record's index
     // The skinned placement records (one per skinned assembly) and the active placement list, as GPU buffers.
     std::shared_ptr<org::GloballyIndexedResource> skinnedPlacements;
     std::shared_ptr<org::GloballyIndexedResource> activeSkinnedPlacements;
@@ -171,12 +171,12 @@ public:
     virtual bool HasBuildFrame() const = 0;
     virtual bool ReadBuildScene(WindSceneFrame& out) const = 0;
 
-    // The transient palette range for this frame (capacity in matrices), and room for `transformCount` instance slots.
+    // The transient palette range for this frame (capacity in matrices), and room for `rowCount` transient skinning rows.
     // Render thread, during Update; hostData is the frame's.
     virtual WindTransientRegion ReserveTransientRegion(const org::IHostExecutionData* hostData, std::uint32_t capacityMatrices) const = 0;
-    virtual void EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t transformCount) const = 0;
+    virtual void EnsureTransientInstanceSlots(const org::IHostExecutionData* hostData, std::uint32_t rowCount) const = 0;
     // The first skinning-instance slot of the host's transient range: an instance's transient skeleton is written at this base
-    // plus its transform index, where the host's skinning reads it.
+    // plus the index of its placement record, where the host's skinning reads it.
     virtual std::uint32_t TransientSkinSlotBase() const { return 65536u; }
 
     // Every live skeleton instance with wind simulation groups, in the host's instance order.

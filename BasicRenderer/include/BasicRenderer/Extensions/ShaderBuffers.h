@@ -547,7 +547,12 @@ struct SkinnedAssemblyPlacementGPU {
     float boundsScale = 1.0f;
     // The wind's phase. Unlike stableSceneID it is the same for all parts of one placed object.
     uint32_t phaseSeed = 0;
-    uint32_t pad[2]{};
+    // The row of the inverse bind matrix buffer with the transform from the skeleton's space to the object's. 0xFFFFFFFF: the
+    // skeleton is in the object's space.
+    uint32_t slotTransformIndex = 0xFFFFFFFFu;
+    // The skeleton slots of the object, in the record of its first one. An object's records lie one after another in the order of
+    // its slots, and its skinning rows follow them.
+    uint32_t slotCount = 1u;
 };
 
 
