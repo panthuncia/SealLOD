@@ -41,6 +41,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <numeric>
 #include <memory>
 #include <set>
 #include <span>
@@ -415,6 +416,7 @@ struct VoxelField
 		geometries.push_back(MakeBlob(8, 0.02f, 0));
 		geometries.push_back(MakeBlob(16, 0.004f, 0));
 		geometries[1].cuts = std::move(cuts);
+		settings.voxelMergeBytes = 64.0f; // the field is about how nodes merge
 		for (int i = 0; i < side * side; ++i) {
 			org::clod::ClusterLODMergeItem& item = items.emplace_back();
 			item.voxelGeometry = 1u;
@@ -1189,6 +1191,56 @@ void TestJoinedMesh(const char* name, bool skinned)
 }
 
 // Placements with bones that merge: far nodes stand for them and name the joints of the mesh's skeleton, and a voxel cube has one joint.
+// Every cube follows a bone that its cluster lists and lies in the cluster's sphere at rest, so the union of that sphere under each listed bone
+// (CLodComputeSkinnedMeshletBounds) holds it in any pose, however far from those that decided which bone it follows. `follows`: the joint that
+// stands for each one at a distance.
+void CheckPosedCubes(const org::clod::ClusterLODPrebuildArtifacts& built, std::span<const uint32_t> follows)
+{
+	using namespace org::clod;
+	using namespace DirectX;
+	std::mt19937 random(7u);
+	const auto between = [&](float least, float most) { return std::uniform_real_distribution<float>(least, most)(random); };
+	for (const float turn : { 0.25f, 1.5f, XM_PI }) {
+		std::vector<XMFLOAT4X4> poses(follows.size());
+		for (XMFLOAT4X4& pose : poses) {
+			const XMVECTOR axis = XMVectorSet(between(-1.0f, 1.0f), between(-1.0f, 1.0f), 0.1f + between(0.0f, 1.0f), 0.0f);
+			XMStoreFloat4x4(&pose, XMMatrixRotationAxis(axis, between(-turn, turn)) * XMMatrixTranslation(between(-turn, turn) * 20.0f, between(-turn, turn) * 20.0f, between(-turn, turn) * 20.0f));
+		}
+		uint32_t cubes = 0, unlisted = 0, outside = 0, tooManyBones = 0;
+		for (const std::vector<std::byte>& bytes : built.cacheBuildData.meshPageBlobs) {
+			CLodCache::VoxelPage page;
+			if (CLodCache::GetPageKind(bytes) != CLodCache::PageKind::Voxel || !CLodCache::VoxelPage::Parse(bytes, page)) continue;
+			for (uint32_t c = 0; c < page.ClusterCount(); ++c) {
+				const CLodVoxelClusterRecord cluster = page.Cluster(c);
+				std::vector<uint32_t> bones(CLodVoxelClusterBoneCount(cluster));
+				std::memcpy(bones.data(), bytes.data() + page.Header().boneIndexStreamOffset + size_t{ CLodVoxelClusterBoneListOffset(cluster) } * sizeof(uint32_t), bones.size() * sizeof(uint32_t));
+				tooManyBones += bones.size() > 64u ? 1u : 0u;
+				const XMVECTOR center = XMVectorSetW(XMLoadFloat4(&cluster.bounds), 1.0f);
+				const auto poseOf = [&](uint32_t bone) { return bone == CLOD_VOXEL_STATIC_BONE_INDEX ? XMMatrixIdentity() : XMLoadFloat4x4(&poses[follows[CLodJointNameJoint({ bone })]]); };
+				const float cube = 4.0f * cluster.aabbMinAndVoxelWidth.w;
+				for (uint32_t k = 0; k < cluster.cubeCount; ++k) {
+					const CLodVoxelCubeRecord record = page.Cube(cluster.firstCube + k);
+					++cubes;
+					const bool rigid = record.dominantBoneIndex == CLOD_VOXEL_STATIC_BONE_INDEX;
+					if (rigid ? (CLodVoxelClusterFlags(cluster) & CLOD_CLUSTER_CULL_FLAG_RIGID_COMPONENT) == 0u && !bones.empty() : std::ranges::find(bones, record.dominantBoneIndex) == bones.end()) {
+						++unlisted;
+						continue;
+					}
+					const XMMATRIX pose = poseOf(record.dominantBoneIndex);
+					const XMVECTOR posedCenter = XMVector3TransformCoord(center, pose);
+					for (uint32_t corner = 0; corner < 8u; ++corner) {
+						const auto at = [&](float least, uint32_t axis) { return least + (static_cast<float>(record.cubeCoord >> (10u * axis) & 0x3FFu) + static_cast<float>(corner >> axis & 1u)) * cube; };
+						const XMVECTOR p = XMVectorSet(at(cluster.aabbMinAndVoxelWidth.x, 0u), at(cluster.aabbMinAndVoxelWidth.y, 1u), at(cluster.aabbMinAndVoxelWidth.z, 2u), 1.0f);
+						outside += XMVectorGetX(XMVector3Length(XMVectorSubtract(XMVector3TransformCoord(p, pose), posedCenter))) <= cluster.bounds.w * 1.001f + 1e-3f ? 0u : 1u;
+					}
+				}
+			}
+		}
+		if (unlisted + outside + tooManyBones != 0u) std::fprintf(stderr, "turned up to %.2f: %u cubes, %u of a bone that is not listed, %u corners outside, %u clusters of too many bones\n", turn, cubes, unlisted, outside, tooManyBones);
+		CHECK(cubes != 0u && unlisted == 0u && outside == 0u && tooManyBones == 0u);
+	}
+}
+
 void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 {
 	using namespace org::clod;
@@ -1245,6 +1297,13 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 	CHECK(forked == (stats.voxelNodes != 0u) && forked == (cubesOfManyJoints != 0u));
 	CHECK(wrongJoints == 0u && wrongSums == 0u && wrongCubeCounts == 0u);
 	CheckPagesRefineInside(built);
+	if (forked) {
+		std::vector<uint32_t> own(joints.size()), few(joints.size(), 0u);
+		std::iota(own.begin(), own.end(), 0u);
+		for (uint32_t j = 1; j < few.size(); ++j) few[j] = joints[j].parent; // a smaller skeleton at a distance: all follow the root
+		CheckPosedCubes(built, own);
+		CheckPosedCubes(built, few);
+	}
 	const ClusterLODMergeCut top = ExtractClusterLODMergeCut(built, CLOD_BRANCH_TRIANGLE, std::numeric_limits<float>::infinity());
 	CHECK(top.valid && !top.geometry.indices.empty() && top.geometry.influences.size() == top.geometry.positions.size());
 	for (const ClusterLODMergeInfluences& of : top.geometry.influences) {
@@ -1252,6 +1311,45 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 	}
 	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_bones", std::format("/{}", name), "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
 	CHECK(CLodCacheLoader::TryLoadPrebuilt({ "merge_test.merged_bones", std::format("/{}", name), "", false }).has_value());
+
+	// Cubes follow one bone where that is near enough, however the balls are cut; and no cube is drawn for a few cells that others can show.
+	if (forked) {
+		struct Seen
+		{
+			size_t cells = 0, cubes = 0, tooFew = 0, places = 0;
+		};
+		const auto build = [&](float stray, uint32_t cellsPerCube) {
+			Seen seen;
+			settings.voxelBoneStray = stray;
+			settings.voxelCellsPerCube = cellsPerCube;
+			settings.onNode = [&](const ClusterLODMergeNodeView& node) {
+				for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
+					std::map<std::array<uint32_t, 5>, std::pair<uint32_t, bool>> cubes; // cells, and whether one of them hides what is behind it
+					std::set<std::array<uint32_t, 4>> places;
+					for (const VoxelCell& cell : voxels.payload->activeCells) {
+						const std::array<uint32_t, 4> place{ static_cast<uint32_t>(cell.refinedGroup), cell.x / 4u, cell.y / 4u, cell.z / 4u };
+						auto& [count, solid] = cubes[{ place[0], place[1], place[2], place[3], cell.dominantBoneIndex }];
+						++count;
+						solid |= cell.opacity >= 0.5f;
+						places.insert(place);
+					}
+					seen.cells += voxels.payload->activeCells.size();
+					seen.cubes += cubes.size();
+					seen.places += places.size();
+					for (const auto& [key, of] : cubes) seen.tooFew += !of.second && of.first < 3u ? 1u : 0u;
+				}
+			};
+			(void)BuildClusterLODAssembly(parts, instances, settings, &open);
+			return seen;
+		};
+		const Seen apart = build(0.0f, 1u), shared = build(1000.0f, 1u), full = build(1000.0f, 3u);
+		std::fprintf(stdout, "  a cube for each bone %zu, one a place %zu of %zu places, of three cells %zu; cells %zu and %zu, cubes of fewer than three %zu and %zu\n", apart.cubes, shared.cubes, shared.places, full.cubes, shared.cells, full.cells, shared.tooFew, full.tooFew);
+		CHECK(apart.cubes > apart.places && shared.cubes == shared.places);
+		CHECK(full.tooFew < shared.tooFew / 2u && full.cubes < shared.cubes); // some have no more to show
+		CHECK(std::fabs(static_cast<double>(full.cells) - static_cast<double>(shared.cells)) < 0.02 * static_cast<double>(shared.cells)); // as much is covered
+		settings.voxelBoneStray = ClusterLODMergeSettings{}.voxelBoneStray;
+		settings.voxelCellsPerCube = ClusterLODMergeSettings{}.voxelCellsPerCube;
+	}
 
 	// A placement that says nothing of its bones cannot follow the skeleton, and one that its host keeps open does not merge either.
 	settings.onNode = {};
@@ -1398,12 +1496,12 @@ void TestLinkPages()
 	const ClusterLODPrebuildArtifacts ball = BuildBall(48, 0.1f, ClusterLODVoxelForkMode::Forced); // what a node's voxels replace is one set
 	CHECK(ball.prebuiltData.voxelPageCount != 0u);
 	std::vector<ClusterLODExternalPart> parts;
-	std::vector<ClusterLODAssemblyInstanceSpec> instances(64u);
+	std::vector<ClusterLODAssemblyInstanceSpec> instances(36u); // near enough to be one node, over more parts than a link can name
 	for (uint32_t i = 0; i < instances.size(); ++i) {
 		parts.push_back(SavedPart(std::format("/link pages {}", i), ball));
 		instances[i].partIndex = i;
-		instances[i].transform.row0.w = 0.75f * static_cast<float>(i % 8u);
-		instances[i].transform.row2.w = 0.75f * static_cast<float>(i / 8u);
+		instances[i].transform.row0.w = 0.5f * static_cast<float>(i % 6u);
+		instances[i].transform.row2.w = 0.5f * static_cast<float>(i / 6u);
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
 	settings.fanout = 2u * CLOD_LINK_MAX_TARGETS;
@@ -1646,6 +1744,7 @@ void TestEntryLevels()
 	base.materialSlotCount = 2;
 	base.externalParts = { DescribeClusterLODExternalPart(*parts[0]), DescribeClusterLODExternalPart(*parts[1]) };
 	base.paletteParts = { 0u, 1u };
+	base.voxelMergeBytes = 64.0f; // nodes over few small parts, some with several sets
 	std::map<std::string, bool> brokenRules; // CheckPartFile
 	std::vector<std::shared_ptr<const CLodMeshAsset>> merged;
 	std::vector<std::vector<std::pair<DirectX::XMFLOAT3, float>>> mergedItems; // center and scale
