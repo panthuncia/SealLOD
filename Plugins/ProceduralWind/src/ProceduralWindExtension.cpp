@@ -1435,6 +1435,8 @@ public:
             ? recording.Index(bindings.activeSkinnedPlacements) : 0u;
         constants.fieldSlice1 = recording.Index(bindings.deferredEntries);
         constants.fieldDimensions = recording.Index(bindings.baseTypeLookup);
+        // ResolveTransientViews put a descriptor index here; this pass's shader reads the number of skinning slots.
+        constants.allocationRecords = frame.constants.allocationRecords;
         org::modules::record::DispatchCompute(recording, bindings.pipeline, PackTransientConstants(constants), frame.groups);
     }
 private:

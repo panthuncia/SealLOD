@@ -367,6 +367,15 @@ void Renderer::Update(float elapsedSeconds) {
     }
     // A capture after a pass the graph has no copy for yet adds one: a structural change.
     if (m_readbackCaptures && m_readbackCaptures->ConsumeRebuildRequest()) RequestGraphRebuild("readback capture site added");
+    // For tests: BASICRENDERER_REBUILD_GRAPH_EVERY=<N> rebuilds the graph every N frames.
+    {
+        static const unsigned long every = [] {
+            const char* value = std::getenv("BASICRENDERER_REBUILD_GRAPH_EVERY");
+            return value ? std::strtoul(value, nullptr, 10) : 0ul;
+        }();
+        static unsigned long frames = 0ul;
+        if (every != 0ul && currentRenderGraph && ++frames % every == 0ul) RequestGraphRebuild("forced by BASICRENDERER_REBUILD_GRAPH_EVERY");
+    }
     // The consolidation point: a finished graph build is attached here, and the graph changes requested since the last build
     // started start one (ConsolidateFrameGraph). The build itself runs on the build thread while this graph keeps rendering.
     runCapturedStage("RenderGraphBuild", [&]() {

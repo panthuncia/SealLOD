@@ -131,3 +131,9 @@ add_test(NAME WindModuleBoundaryAudit
         "-DWIND_ROOT=${CMAKE_CURRENT_LIST_DIR}"
         "-DWIND_LINKS=$<JOIN:$<TARGET_PROPERTY:ProceduralWindModule,LINK_LIBRARIES>;$<TARGET_PROPERTY:ProceduralWindOffline,LINK_LIBRARIES>,|>"
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/WindModuleBoundaryAudit.cmake")
+
+# A wind pass's frame values survive the descriptors its Record writes into the same constants.
+add_test(NAME WindConstantsAudit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DWIND_SOURCE=${CMAKE_CURRENT_LIST_DIR}/src/ProceduralWindExtension.cpp"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/WindConstantsAudit.cmake")

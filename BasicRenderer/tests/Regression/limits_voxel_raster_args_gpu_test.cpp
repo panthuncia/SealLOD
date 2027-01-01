@@ -14,7 +14,7 @@ namespace {
 using namespace limits_test;
 
 constexpr uint32_t kCapacity = 4'000'000u; // CLodDefaultVisibleClusterCapacity: the queue is as long as the visible list
-constexpr uint32_t kCounter = 0, kArgs = 1, kVisits = 2; // buffers
+constexpr uint32_t kCounter = 0, kArgs = 1, kVisits = 2, kTiles = 3; // buffers
 
 class VoxelDispatch {
 public:
@@ -36,6 +36,7 @@ public:
 			includes);
 		m_gpu.MakeWords(kCounter, 1u);
 		m_gpu.MakeWords(kArgs, 3u, 3u);
+		m_gpu.MakeWords(kTiles, 4u, 4u); // the counts of the large cubes' tiles, which the kernel clears
 	}
 
 	Groups Build(uint32_t records) {
@@ -59,6 +60,7 @@ private:
 		constants[15] = Gpu::Srv(kCounter); // WORK_COUNTER_DESCRIPTOR_INDEX
 		constants[16] = Gpu::Uav(kArgs); // INDIRECT_ARGS_DESCRIPTOR_INDEX
 		constants[17] = kCapacity;
+		constants[19] = Gpu::Uav(kTiles); // TILES_DESCRIPTOR_INDEX
 		return constants;
 	}
 

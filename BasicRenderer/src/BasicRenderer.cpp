@@ -472,7 +472,8 @@ void RegisterRawInputDevices(HWND hwnd) {
 }
 
 
-HWND InitWindow(HINSTANCE hInstance, int nCmdShow) {
+// size: of the window, at the corner of the monitor; without one it fills the monitor.
+HWND InitWindow(HINSTANCE hInstance, int nCmdShow, std::optional<SIZE> size) {
     const wchar_t CLASS_NAME[] = L"DX12WindowClass";
 
     WNDCLASS wc = { };
@@ -518,7 +519,7 @@ HWND InitWindow(HINSTANCE hInstance, int nCmdShow) {
         hwnd,
         HWND_TOP,           // or HWND_TOPMOST if you want to stay above every other window
         monX, monY,        // top-left corner of the monitor
-        monWidth, monHeight,  // exactly fill it
+        size ? size->cx : monWidth, size ? size->cy : monHeight,
         0
     );
 
@@ -2439,13 +2440,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (g_rendererInputDisabled) spdlog::info("--no-input: keyboard and mouse input are ignored");
     // --preprocess (OP9.7): no window and no renderer (RunDemoPreprocess).
     const bool demoPreprocess = HasCommandLineOption(commandLine, "--preprocess");
-    HWND hwnd = demoPreprocess ? nullptr : InitWindow(hInstance, nShowCmd);
+    // --window-size <width>x<height>: a small window instead of the whole monitor.
+    std::optional<SIZE> windowSize;
+    if (const auto text = FindCommandLineOptionValue(commandLine, "--window-size")) {
+        SIZE size{};
+        if (std::sscanf(text->c_str(), "%ldx%ld", &size.cx, &size.cy) == 2 && size.cx > 0 && size.cy > 0) windowSize = size;
+        else spdlog::error("--window-size '{}': expected <width>x<height>", *text);
+    }
+    HWND hwnd = demoPreprocess ? nullptr : InitWindow(hInstance, nShowCmd, windowSize);
 
     spdlog::info(demoPreprocess ? "preprocessing..." : "initializing renderer...");
     RECT clientRect{};
     if (hwnd) GetClientRect(hwnd, &clientRect);
     UINT x_res = clientRect.right - clientRect.left;
     UINT y_res = clientRect.bottom - clientRect.top;
+    if (windowSize) spdlog::info("--window-size: the window shows {}x{}", x_res, y_res);
 
     // Initialize Nvidia Streamline
 

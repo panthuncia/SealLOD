@@ -21,8 +21,9 @@ namespace org { class Resource; }
 //
 // Two kinds of capture:
 // - After a named pass: the contents as that pass left them. The first request for a (pass, resource) pair adds a copy
-//   pass after the anchor, which rebuilds the frame graph once; later requests for the pair reuse it. A request whose
-//   anchor never runs is never answered, so callers that can lose their anchor need a timeout.
+//   pass after the anchor, which rebuilds the frame graph once; later requests for the pair reuse it. A buffer that every
+//   graph makes anew is another resource after each rebuild: ask for it by identifier, or every request rebuilds the graph.
+//   A request whose anchor never runs is never answered, so callers that can lose their anchor need a timeout.
 //   An anchor written kReadbackBeforePrefix + <pass> places the copy right before <pass> instead, after every other pass
 //   the graph can order ahead of it: the contents as <pass> will read them.
 // - After the graph (kReadbackAfterGraph): the end-of-frame contents, copied after the frame's submission without

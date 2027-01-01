@@ -649,6 +649,8 @@ foreach(_area IN ITEMS bruse clodbuild clodrt hair matcore matrt oms orggraph or
     film
     d281
     motion
+    capture
+    voxelguard
     drows_clod drows_core drows_files drows_material drows_scene drows_shadows drows_tools)
     include("${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression/cmake/${_area}.cmake")
 endforeach()

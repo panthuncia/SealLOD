@@ -185,6 +185,17 @@ struct CLodBuildContextScope {
     }
 };
 
+// The CLod diagnostic buffer an identifier names (CLodDiagnosticBufferIdentifier) in the build on this thread: the one the build made,
+// or the attached graph's when the build leaves that graph as it is. Null for other identifiers.
+std::shared_ptr<org::Resource> FindCLodDiagnosticForBuild(const std::string& identifier) {
+    const auto name = org::clod::ParseCLodDiagnosticBufferIdentifier(identifier);
+    if (!name) return nullptr;
+    const auto* build = br::render::CurrentFrameBuild();
+    const uint32_t epoch = name->variant == org::clod::CLodDiagnosticVariant::AlphaBlend ? br::render::kShadingEpoch : br::render::kVisibilityEpoch;
+    if (build && build->clod && build->Declares(epoch)) return build->clod->RecordedDiagnostic(name->variant, name->buffer);
+    return org::clod::FindCLodDiagnosticBuffer(name->variant, name->buffer);
+}
+
 // Commits a published build's CLod diagnostics records (CLodBuildContext::TakeDiagnostics) the way its ECS directory writes were
 // made before CLod kept its own directory: every declared frame epoch's records, in frame epoch order and each epoch's in the order
 // they were made (a record's scope is the frame epoch it was made in, CLodBuildContext::Inputs::diagnosticScope). An entry of a
@@ -2717,7 +2728,7 @@ void Renderer::MakeFrameExtensions(br::render::FrameBuild& build) {
     ids.push_back("ReadbackCaptures");
     epochs["ReadbackCaptures"] = br::render::kNoFrameEpoch;
     if (m_readbackCaptures) {
-        makers["ReadbackCaptures"] = [captures = m_readbackCaptures]() -> ExtensionPtr { return captures->CreateExtension(); };
+        makers["ReadbackCaptures"] = [captures = m_readbackCaptures]() -> ExtensionPtr { return captures->CreateExtension(FindCLodDiagnosticForBuild); };
     }
 }
 

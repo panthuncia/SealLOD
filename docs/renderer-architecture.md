@@ -102,7 +102,8 @@ held back for publications (`SubmitUploadsWithoutFrame`).
   (`PublishFrameBuild`). The finished set attaches as one staged set
   (`GraphHost::AttachStagedEpochGraphs`), so a frame never mixes graphs from two builds. A
   replaced graph is destroyed on the runtime's deleter thread. `BASICRENDERER_SYNC_FRAME_BUILD=1`
-  runs the same build on the render thread, for debugging.
+  runs the same build on the render thread, for debugging. `BASICRENDERER_REBUILD_GRAPH_EVERY=<N>`
+  asks for a rebuild every N frames, to test what goes wrong around one.
 - **Placement.** ORG plans a layout of the frame's transients from the epochs' usage summaries and
   proposes it when it saves enough memory (`GraphHost::ProposedFramePlacement`). The renderer looks
   once a frame, with no build in flight, and builds the epochs the layout changes for it
