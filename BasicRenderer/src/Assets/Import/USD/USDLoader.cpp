@@ -432,15 +432,22 @@ namespace USDLoader {
 				options.sourceIdentifier,
 				true);
 			std::string assemblyBuildFailureReason;
-			if (auto mesh = BuildAssetAssemblyMeshFromPreprocessedData(
-				stage,
-				stageContext,
-				options.sourceIdentifier,
-				assemblyTimeCode,
-				assembly,
-				&assemblyBuildFailureReason)) {
-				return makeAssemblyPayload(std::move(mesh), "built");
+			std::shared_ptr<Mesh> builtAssembly;
+			try {
+				builtAssembly = BuildAssetAssemblyMeshFromPreprocessedData(
+					stage,
+					stageContext,
+					options.sourceIdentifier,
+					assemblyTimeCode,
+					assembly,
+					&assemblyBuildFailureReason);
 			}
+			catch (const std::bad_alloc&) {
+				spdlog::error("USD payload whole-asset assembly of '{}' ran out of memory.", options.sourceIdentifier);
+				loadingCache.Clear();
+				throw;
+			}
+			if (builtAssembly) return makeAssemblyPayload(std::move(builtAssembly), "built");
 			spdlog::error(
 				"USD payload whole-asset assembly build failed for '{}': {}",
 				options.sourceIdentifier,

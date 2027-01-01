@@ -80,6 +80,7 @@
 #include "Assets/Cache/Skeleton/SkeletonArtifactCache.h"
 #include "BasicRenderer/Scene/Components.h"
 #include "Runtime/Settings/SettingsManager.h"
+#include <BasicRenderer/Streaming/MemoryBoundedTasks.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include "Assets/Textures/Processing/TextureProcessingManager.h"
 
@@ -801,8 +802,17 @@ namespace USDLoader {
 			}
 		}
 
-		TaskSchedulerManager::GetInstance().ParallelFor("USDLoader::AssetAssembly::Parts", parts.size(), [&](std::size_t index) {
+		// A part took 10 to 37 KB a triangle to build (the parts of a pine, 0.2 to 1.1 million triangles).
+		constexpr std::uint64_t kPartBytesPerTriangle = 40'000u;
+		std::vector<br::MemoryBoundedItem> partBuilds;
+		for (const MeshPart& part : parts) {
+			std::uint64_t triangles = 0;
+			for (const MeshPreprocessResult* material : part.materials) triangles += material->ingest.GetIndices().size() / 3u;
+			partBuilds.push_back({ .bytes = triangles * kPartBytesPerTriangle, .work = triangles });
+		}
+		(void)br::RunWithinMemory("USDLoader::AssetAssembly::Parts", partBuilds, { .budgetBytes = br::DefaultBuildMemoryBudget() }, [&](std::size_t index, bool) {
 			MeshPart& part = parts[index];
+			part.entries.clear();
 			if (part.materials.size() == 1u && part.materials[0]->HasPartEntry()) {
 				part.entries.push_back(part.materials[0]->prebuiltData);
 				return;
@@ -1285,6 +1295,9 @@ namespace USDLoader {
 			if (!prebuilt) return fail("the assembly's cache entry could not be reopened after save");
 			auto mesh = BuildMeshFromAssetAssemblyPrebuilt(std::move(prebuilt), std::move(palette));
 			return mesh ? mesh : fail("the assembly's cache entry could not create a mesh");
+		}
+		catch (const std::bad_alloc&) {
+			throw; // another asset without the assembly would be no answer to short memory
 		}
 		catch (const std::exception& e) {
 			spdlog::warn("USD whole-asset CLod assembly build failed: {}", e.what());

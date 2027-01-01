@@ -392,6 +392,7 @@ set(SOURCES
     "src/Pipeline/ShaderCompilation/RendererShaderStore.h"
     "src/Pipeline/ShaderCompilation/RendererShaderStore.cpp"
     "src/Runtime/Scheduling/GraphSchedulerAdapter.cpp"
+    "src/Runtime/Scheduling/MemoryBoundedTasks.cpp"
     # src/Mesh
     "src/Assets/Geometry/Mesh.cpp"
     "src/Assets/Import/ClusterLODMergedMesh.cpp"
@@ -879,6 +880,7 @@ add_library(BasicRendererPublicHeaderSmoke OBJECT
     "tests/PublicHeaders/Streaming_WorkloadRequests.cpp"
     "tests/PublicHeaders/Streaming_VersionedGpuBuffer.cpp"
     "tests/PublicHeaders/Streaming_RendererStateRequestService.cpp"
+    "tests/PublicHeaders/Streaming_MemoryBoundedTasks.cpp"
     "tests/PublicHeaders/Streaming_TaskScheduler.cpp"
     "tests/PublicHeaders/Streaming_SerializedTaskPump.cpp"
     "tests/PublicHeaders/Extensions_EnvironmentWorkService.cpp"
@@ -1022,6 +1024,9 @@ target_compile_features(TextureStreamingPolicyTests PRIVATE cxx_std_20)
 add_executable(TaskSchedulerManagerTests "tests/TaskSchedulerManagerTests.cpp")
 target_link_libraries(TaskSchedulerManagerTests PRIVATE ${PROJECT_NAME})
 target_compile_features(TaskSchedulerManagerTests PRIVATE cxx_std_23)
+add_executable(MemoryBoundedTasksTests "tests/MemoryBoundedTasksTests.cpp")
+target_link_libraries(MemoryBoundedTasksTests PRIVATE ${PROJECT_NAME})
+target_compile_features(MemoryBoundedTasksTests PRIVATE cxx_std_23)
 
 add_executable(Ktx2TextureTests "tests/Ktx2TextureTests.cpp")
 target_link_libraries(Ktx2TextureTests PRIVATE ${PROJECT_NAME} KTX::ktx)
@@ -2289,6 +2294,7 @@ add_test(NAME VirtualShadowBudgetTests COMMAND VirtualShadowBudgetTests)
 add_test(NAME BoundedSpscQueueTests COMMAND BoundedSpscQueueTests)
 add_test(NAME TextureStreamingPolicyTests COMMAND TextureStreamingPolicyTests)
 add_test(NAME TaskSchedulerManagerTests COMMAND TaskSchedulerManagerTests)
+add_test(NAME MemoryBoundedTasksTests COMMAND MemoryBoundedTasksTests)
 add_test(NAME CachePackTests COMMAND CachePackTests)
 add_test(NAME Ktx2TextureTests COMMAND Ktx2TextureTests)
 add_test(NAME CLodCacheFormatTests COMMAND CLodCacheFormatTests)
@@ -2333,6 +2339,7 @@ if(WIN32)
         VirtualShadowBudgetTests
         BoundedSpscQueueTests
         TaskSchedulerManagerTests
+        MemoryBoundedTasksTests
         CachePackTests
         Ktx2TextureTests
         CLodCacheFormatTests

@@ -119,7 +119,7 @@ MeshPreprocessResult ExtractSubMeshGroup(
 
 // The cache entry of an assembly's part, loaded or built: one mesh's materials, each extracted with ExtractOptions::nameByContent and
 // deferClusterLODBuild, become its material slots in the order given. A single one is an ordinary mesh. Nothing, and the reason, when it
-// cannot be built or the materials are too much for one mesh.
+// cannot be built or the materials are too much for one mesh. Throws std::bad_alloc when memory runs out.
 std::optional<org::clod::ClusterLODPrebuiltData> LoadOrBuildPart(std::span<const MeshPreprocessResult* const> materials, std::string& outReason);
 
 // Whether a mesh prim is drawn by its computed purpose: default and render are, proxies (stand-ins for viewports) and guides

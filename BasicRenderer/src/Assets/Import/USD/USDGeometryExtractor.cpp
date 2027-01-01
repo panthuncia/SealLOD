@@ -1986,6 +1986,9 @@ std::optional<org::clod::ClusterLODPrebuiltData> LoadOrBuildPart(std::span<const
 		});
 		return part;
 	}
+	catch (const std::bad_alloc&) {
+		throw; // not the part's fault: with memory it is built as it should be
+	}
 	catch (const std::exception& e) {
 		outReason = e.what();
 		return std::nullopt;

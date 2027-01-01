@@ -20,6 +20,7 @@
 #include <BasicRenderer/Assets/Import/GlTFGeometryExtractor.h>
 #include <BasicRenderer/Assets/Import/CLodCacheLoader.h>
 #include <BasicRenderer/Assets/Import/SceneManifest.h>
+#include <BasicRenderer/Streaming/MemoryBoundedTasks.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicRenderer/Assets/TexturePipeline.h>
 
@@ -32,13 +33,6 @@ namespace
 	using Kind = GlTFGeometryExtractor::PrimitiveOutcome::Kind;
 
 	// The default budget: three quarters of the memory available now, so the build leaves room for what else runs.
-	std::uint64_t DefaultMemoryBudgetBytes()
-	{
-		MEMORYSTATUSEX status{};
-		status.dwLength = sizeof(status);
-		return GlobalMemoryStatusEx(&status) ? status.ullAvailPhys / 4u * 3u : 0ull;
-	}
-
 	std::uint64_t PeakWorkingSetBytes()
 	{
 		PROCESS_MEMORY_COUNTERS counters{};
@@ -210,7 +204,7 @@ bool BuildGltfScene(const fs::path& scenePath, const GltfSceneBuildOptions& opti
 	};
 	extract.cacheOnly = options.cacheOnly;
 	extract.continueOnError = true;
-	extract.memoryBudgetBytes = options.memoryBudgetBytes != 0 ? options.memoryBudgetBytes : DefaultMemoryBudgetBytes();
+	extract.memoryBudgetBytes = options.memoryBudgetBytes != 0 ? options.memoryBudgetBytes : br::DefaultBuildMemoryBudget();
 	extract.bytesPerTriangle = options.bytesPerTriangle;
 	extract.jobs = options.jobs;
 	spdlog::info("  Memory budget {:.1f} GiB at {} bytes/triangle{}", Gib(extract.memoryBudgetBytes), extract.bytesPerTriangle,

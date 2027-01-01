@@ -31,7 +31,6 @@
 #include <vector>
 
 #include <windows.h>
-#include <psapi.h>
 
 #include <DirectXMath.h>
 #include <meshoptimizer.h>
@@ -39,6 +38,7 @@
 #include <spdlog/spdlog.h>
 
 #include <BasicRenderer/Assets/Import/CLodCacheLoader.h>
+#include <BasicRenderer/Streaming/MemoryBoundedTasks.h>
 #include <BasicRenderer/Streaming/TaskScheduler.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
 #include "BasicRenderer/Assets/Geometry/VertexLayout.h"
@@ -2095,11 +2095,6 @@ ExtractionResult ExtractAll(const std::string& filePath, const ExtractOptions& o
 
 	std::mutex failureMutex;
 	std::exception_ptr firstFailure;
-	// Primitives that ran out of memory while others were building: retried alone once everything else is done, so one
-	// allocation failure does not cascade into every primitive building beside it.
-	std::vector<size_t> outOfMemory;
-	// Set by an allocation failure: nothing more is admitted until the primitives still building have finished.
-	std::atomic<bool> draining = false;
 	constexpr uint64_t kIdleDecodedViewBytes = 4ull << 30;
 	// Called with the view mutex held.
 	auto releaseView = [&](size_t view, bool finished) {
@@ -2130,7 +2125,7 @@ ExtractionResult ExtractAll(const std::string& filePath, const ExtractOptions& o
 			}
 		}
 	};
-	auto runItem = [&](size_t workIndex, bool retryOutOfMemory) {
+	auto runItem = [&](size_t workIndex, bool alone) {
 		const PrimitiveWorkItem& workItem = workItems[workIndex];
 		if (!workItem.compressedViews.empty()) {
 			std::lock_guard lock(*doc.decompressedViewsMutex);
@@ -2167,20 +2162,15 @@ ExtractionResult ExtractAll(const std::string& filePath, const ExtractOptions& o
 			}
 		}
 		catch (const std::bad_alloc& error) {
-			if (retryOutOfMemory) {
+			if (!alone) {
 				spdlog::warn("glTF mesh {} primitive {} ({} triangles) ran out of memory ({}); it is retried alone at the end",
 					workItem.meshIndex, workItem.primitiveIndex, workItem.triangles, error.what());
-				draining = true;
-				{
-					std::lock_guard lock(failureMutex);
-					outOfMemory.push_back(workIndex);
-				}
 				// Not finished: it runs again, so its views stay pending.
 				if (!workItem.compressedViews.empty()) {
 					std::lock_guard lock(*doc.decompressedViewsMutex);
 					for (const size_t view : workItem.compressedViews) releaseView(view, false);
 				}
-				return;
+				throw;
 			}
 			outcome.kind = PrimitiveOutcome::Kind::Failed;
 			outcome.error = error.what();
@@ -2205,86 +2195,14 @@ ExtractionResult ExtractAll(const std::string& filePath, const ExtractOptions& o
 		if (options.onOutcome) options.onOutcome(outcome);
 	};
 
-	if (options.memoryBudgetBytes == 0) {
-		TaskSchedulerManager::GetInstance().ParallelFor("GlTFGeometryExtractor::PreprocessPrimitives", workItems.size(),
-			[&](size_t workIndex) { runItem(workIndex, true); });
-	}
-	else {
-		// Largest first, so the biggest builds do not end up alone at the tail. A primitive is admitted while the admitted
-		// ones fit the budget (the first one in any case); each one finishing admits what then fits. Admitted primitives
-		// are tasks on the scheduler's workers, so their own ParallelFors share those workers instead of oversubscribing.
-		std::vector<size_t> order(workItems.size());
-		for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-		// Build time is about 2.1 us per triangle plus 4 us per vertex (Zorah, all cores busy): disconnected geometry,
-		// with more vertices than triangles, costs twice as much per triangle and would otherwise start last.
-		auto work = [&](size_t workIndex) { return workItems[workIndex].triangles + 2u * workItems[workIndex].vertices; };
-		std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return work(a) > work(b); });
-		std::vector<bool> taken(order.size(), false);
-		size_t firstUntaken = 0;
-		uint64_t admittedBytes = 0;
-		size_t running = 0;
-		std::mutex mutex;
-		const size_t jobLimit = options.jobs != 0u ? options.jobs : SIZE_MAX;
-		const size_t workerCount = (std::max)(1u, TaskSchedulerManager::GetInstance().WorkerCount() + 1u);
-		auto cost = [&](size_t workIndex) { return workItems[workIndex].triangles * options.bytesPerTriangle; };
-		// The estimate is checked against what the process really holds: nothing more is admitted while its private
-		// bytes are over the budget, whatever the estimates say.
-		auto overBudget = [&] {
-			PROCESS_MEMORY_COUNTERS_EX counters{};
-			counters.cb = sizeof(counters);
-			return GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)) &&
-				counters.PrivateUsage > options.memoryBudgetBytes;
-		};
-
-		std::function<void(const TaskSchedulerManager::SpawnFunction&)> admit = [&](const TaskSchedulerManager::SpawnFunction& spawn) {
-			std::vector<size_t> admitted;
-			{
-				std::lock_guard lock(mutex);
-				while (firstUntaken < order.size() && taken[firstUntaken]) ++firstUntaken;
-				if (running == 0) draining = false;
-				const bool memoryFull = running != 0 && firstUntaken < order.size() && (draining || overBudget());
-				// A smaller primitive may overtake one that does not fit yet only while there are idle workers: letting
-				// small ones keep the budget full starved the large ones until the end, where they ran alone.
-				bool largerWaiting = false;
-				for (size_t i = firstUntaken; i < order.size() && running < jobLimit && !memoryFull; ++i) {
-					if (taken[i]) continue;
-					const uint64_t itemCost = cost(order[i]);
-					if (running != 0 && admittedBytes + itemCost > options.memoryBudgetBytes) {
-						largerWaiting = true;
-						continue;
-					}
-					if (largerWaiting && running >= workerCount) break;
-					taken[i] = true;
-					++running;
-					admittedBytes += itemCost;
-					result.peakAdmittedTriangles = (std::max)(result.peakAdmittedTriangles, admittedBytes / (std::max<uint64_t>)(1u, options.bytesPerTriangle));
-					admitted.push_back(order[i]);
-				}
-			}
-			for (const size_t workIndex : admitted) {
-				spawn([&, workIndex] {
-					runItem(workIndex, true);
-					{
-						std::lock_guard lock(mutex);
-						admittedBytes -= cost(workIndex);
-						--running;
-					}
-					admit(spawn);
-				});
-			}
-		};
-		TaskSchedulerManager::GetInstance().RunTaskGroup("GlTFGeometryExtractor::PreprocessPrimitives", admit);
-	}
-
-	// Each primitive that ran out of memory beside others, alone now that nothing else holds memory (its own ParallelFors still
-	// use every worker). A second failure is final.
-	std::sort(outOfMemory.begin(), outOfMemory.end());
-	if (!outOfMemory.empty()) {
-		spdlog::info("glTF: retrying {} primitive(s) that ran out of memory, one at a time", outOfMemory.size());
-	}
-	for (const size_t workIndex : outOfMemory) {
-		runItem(workIndex, false);
-	}
+	std::vector<br::MemoryBoundedItem> items;
+	items.reserve(workItems.size());
+	// Build time is about 2.1 us per triangle plus 4 us per vertex (Zorah, all cores busy): disconnected geometry, with more vertices than triangles, costs
+	// twice as much per triangle and would otherwise start last.
+	for (const PrimitiveWorkItem& item : workItems) items.push_back({ .bytes = item.triangles * options.bytesPerTriangle, .work = item.triangles + 2u * item.vertices });
+	const br::MemoryBoundedResult ran = br::RunWithinMemory("GlTFGeometryExtractor::PreprocessPrimitives", items,
+		{ .budgetBytes = options.memoryBudgetBytes, .jobs = options.jobs }, runItem);
+	result.peakAdmittedTriangles = ran.peakEstimatedBytes / (std::max<uint64_t>)(1u, options.bytesPerTriangle);
 
 	if (firstFailure) std::rethrow_exception(firstFailure);
 

@@ -20,8 +20,9 @@ The run has four stages:
 1. **Geometry.** Every primitive's CLod data is loaded from the cache if current, or built and saved.
    - Primitives are built largest first.
    - They are admitted while their estimated memory (`--bytes-per-triangle`, default 1800) fits `--memory-budget-gb`. The
-     default budget is three quarters of the RAM available when the run starts. A live check of the process's committed
-     memory also holds admission back.
+     default budget is three quarters of the RAM available when the run starts, or of the memory limit of the process's job
+     if that is less. A live check of the process's committed memory also holds admission back (`br::RunWithinMemory`, which
+     the parts of a USD assembly use too, at 40,000 bytes per triangle).
    - 1800 bytes per triangle is the default build's peak committed memory per admitted triangle on Zorah's dense meshes:
      about 1.7 kB private and 1.5 kB working set, against about 0.6 kB with the old defaults. See "Memory" under
      [Build cost](clod-appearance-stage6.md#build-cost). The run's summary line "At most N M triangles admitted at once: B

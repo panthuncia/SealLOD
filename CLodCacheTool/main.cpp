@@ -1614,7 +1614,7 @@ int main(int argc, char* argv[]) {
                 "  --skip-meshes=regex        glTF: leave out meshes whose name matches\n"
                 "  --only-mesh-index=i,j,...  glTF: only meshes with these indices (the N in /glTF/Mesh/N)\n"
                 "  --shard-index=i --shard-count=n  glTF: meshes whose index % n == i\n"
-                "  --memory-budget-gb=N       glTF: bound primitives building at once (default 3/4 of available RAM)\n"
+                "  --memory-budget-gb=N       glTF: bound primitives building at once (default 3/4 of available RAM and of the job limit)\n"
                 "  --bytes-per-triangle=N     glTF: build memory estimate per triangle (default 1800)\n"
                 "  --jobs=N                   glTF: primitives building at once at most (default hardware threads)\n"
                 "  --cache-only               report misses instead of building\n"
