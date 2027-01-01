@@ -2592,6 +2592,9 @@ The trunk part of the pines, cells and cubes of all groups of a width, and how m
 | 0.138 m | 1,229 to 1,410 | 489 to 347 | 11.3 to 1.4% |
 | 0.206 m | 500 to 563 | 215 to 124 | 16.9 to 5.8% |
 
+- **The table looks along good directions only** (25, 70 and 145 degrees). On the GPU, 12 degrees off an axis of the trunk's grid, 8% of the trunk is see-through at 100 and 140 m, in a slit down its middle. Offline, over 16 directions, it is 3 to 4%, and 13 to 17% along that one axis.
+  *Cause:* a cell's coverage is the share of its 8 rays that hit, and 4 of them go along x, 2 along y and 2 along z (`GenerateCellRays`). A wall facing y so hides 0.25 to 0.4 by this measure where one facing x hides 0.5, and two such rows beside each other do not add up to a whole cell, which `CloseSurfaces` asks for.
+  *Tried:* asking the rays along an axis alone whether a row is closed along it. 0.3% see-through at 100 and 140 m, and the trunk as wide as before (within 1%). But both small pines take 2 to 8% more cubes from 50 to 170 m and up to 40% more at 15 m, as foliage is closed too, so it was left out.
 - *The outline of a closed trunk is wider.* In the lowest fifth of both pines it has 1.17, 1.25 and 1.34 times the area of the triangles' at 100, 140 and 200 m, and 1.10, 1.14 and 1.20 to 1.23 before. Merged levels, which were closed already, have 1.33 to 1.36 at 280 m.
 - *The limit on cells* (`VoxelsFit`). The first voxel level of a part may have as many cells as its source has vertices, and takes wider voxels until it does. Cells that only close a surface do not count: with them the trunk's first level had 49,194 of 48,235
   and became a tenth wider, and with it every coarser one, which was then drawn 5 m further out. Two bounds hold: the level takes no more cubes than the coverage alone asks for, taken evenly along the curve as before, and no more than one and a half times the limit.
