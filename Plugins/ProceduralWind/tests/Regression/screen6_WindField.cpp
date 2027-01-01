@@ -3,6 +3,7 @@
 // in a process of its own.
 //   screen-3  A world whose wind cache cannot be loaded keeps the previous world's wind field.
 //   screen-4  A new graph's wind clock starts at zero again.
+//   first-frame  A new graph's first frame simulated with wind tables that held whatever their memory held before.
 //   reach     Instances are culled with bounds grown by WindPoseReach, which must hold every pose the simulation can make.
 // Returns 0: passed, 1: the bug, 2: a control or the setup failed, 77: no WARP adapter.
 
@@ -10,6 +11,7 @@
 #include "../../src/ProceduralWindExtension.cpp"
 
 #include <Render/Runtime/IUploadPolicyService.h>
+#include <Render/Runtime/IUploadService.h>
 #include <Render/Runtime/RuntimeDevice.h>
 #include <Render/Runtime/UploadPolicyServiceAccess.h>
 #include <rhi.h>
@@ -20,12 +22,69 @@
 #include <cstdio>
 #include <exception>
 #include <random>
+#include <unordered_map>
 
 namespace {
 
 using namespace br::wind;
 
 #define SETUP(condition) do { if (!(condition)) { std::printf("SETUP FAILED line %d: %s\n", __LINE__, #condition); return 2; } } while (false)
+
+// What the GPU's buffers would hold once the uploads queued so far have run.
+class MirrorUploads final : public org::runtime::IUploadService {
+public:
+    void Initialize() override {}
+    void SetUploadResolveContext(org::runtime::UploadResolveContext) override {}
+    std::shared_ptr<org::RenderPass> GetUploadPass() const override { return {}; }
+    void UploadData(const void* data, std::size_t size, org::runtime::UploadTarget target, std::size_t offset, const char*, int) override {
+        auto& bytes = buffers[target.pinned.get()];
+        bytes.resize((std::max)(bytes.size(), offset + size));
+        std::memcpy(bytes.data() + offset, data, size);
+    }
+    void UploadTextureSubresources(org::runtime::UploadTarget, rhi::Format, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+        const rhi::helpers::SubresourceData*, std::uint32_t, const char*, int) override {}
+    void QueueResourceCopy(const std::shared_ptr<org::Resource>&, const std::shared_ptr<org::Resource>&, std::size_t) override {}
+    void ProcessDeferredReleases(std::uint32_t) override {}
+    std::shared_ptr<org::TrackedUploadTicket> QueueTrackedStreamingUploadSegments(std::span<const org::StreamingUploadSegment>, std::size_t,
+        org::WorkerOwnedDestination, std::size_t) override { return {}; }
+    void Cleanup() override {}
+
+    std::unordered_map<const org::Resource*, std::vector<std::byte>> buffers;
+};
+
+std::shared_ptr<MirrorUploads> g_uploads;
+
+// One live skeleton of one bone.
+class OneSkeleton final : public IWindSceneSource {
+public:
+    bool ReadFrame(const org::IHostExecutionData*, WindHostFrame&) const override { return true; }
+    bool ReadScene(const org::IHostExecutionData*, WindSceneFrame& out) const override {
+        out.activeInstanceRevision = 1u;
+        out.placementRecordCount = 1u;
+        out.activeSkinnedPlacementElementCount = 1u;
+        out.activePlacementEntryCount = 1u;
+        return true;
+    }
+    bool HasBuildFrame() const override { return false; }
+    bool ReadBuildScene(WindSceneFrame&) const override { return false; }
+    WindTransientRegion ReserveTransientRegion(const org::IHostExecutionData*, std::uint32_t capacity) const override { return { 4096u, 8192u, 64u, capacity, true }; }
+    void EnsureTransientInstanceSlots(const org::IHostExecutionData*, std::uint32_t) const override {}
+    void SetWindReach(const org::IHostExecutionData*, std::uint32_t, float) const override {}
+    void ForEachWindSkeleton(const org::IHostExecutionData*, const std::function<void(const WindSkeletonInstance&)>& visit) const override { visit({ m_skeleton, 0u }); }
+    void ForEachActivePlacement(const org::IHostExecutionData*, const std::function<void(std::uint32_t, const DirectX::XMFLOAT4&, float)>&) const override {}
+    bool DescribeSkeleton(const void*, WindSkeletonDescription& out) const override {
+        out.boneCount = 1u;
+        out.windSimulationGroupIndices = m_groups;
+        out.parentIndices = m_parents;
+        return true;
+    }
+    void PublishVisibilityTelemetry(const WindVisibilityTelemetry&) const override {}
+
+private:
+    std::shared_ptr<const void> m_skeleton = std::make_shared<int>(0);
+    std::array<std::uint32_t, 1> m_groups{ 0u };
+    std::array<std::int32_t, 1> m_parents{ -1 };
+};
 
 // The scene and the services are read by UpdateTypes and the passes only, which this test does not run.
 std::shared_ptr<WindSharedResources> MakeGraphResources(const std::shared_ptr<ProceduralWindRuntime>& runtime,
@@ -110,6 +169,38 @@ int RestartedClock()
     }
     std::puts("PASS screen-4");
     return 0;
+}
+
+// Expected value: the tables as UpdateTypes makes them. The passes that read them run in the same frame, so the uploads have to be queued
+// when UpdateTypes returns: what a buffer only stages is flushed before the next frame's graph runs.
+int FirstFrame()
+{
+    auto host = std::make_shared<ProceduralWindExtension::PassHost>();
+    host->scene = std::make_shared<OneSkeleton>();
+    const auto runtime = std::make_shared<ProceduralWindRuntime>();
+    const auto shared = std::make_shared<WindTypeBlockCache>();
+    int result = 0;
+    for (const char* graph : { "first graph", "rebuilt graph" }) {
+        const auto resources = std::make_shared<WindSharedResources>(runtime, host, shared);
+        resources->UpdateFieldPair();
+        resources->UpdateTypes(org::UpdateExecutionContext{});
+        SETUP(resources->typeCount == 1u && resources->transientRegion.valid);
+        const auto check = [&](const char* table, const auto& buffer) {
+            const auto expected = buffer->CaptureCpuShadowBytes();
+            const auto& uploaded = g_uploads->buffers[buffer.get()];
+            if (!expected.empty() && uploaded == expected) return;
+            std::printf("BUG first-frame: %s, %s: expected %zu bytes uploaded for the frame that reads them, got %zu\n", graph, table, expected.size(),
+                uploaded.size());
+            result = 1;
+        };
+        check("types", resources->windTypes);
+        check("bones", resources->boneEntries);
+        check("bone remaps", resources->boneRemaps);
+        check("type lookup", resources->baseTypeLookup);
+        check("frame state", resources->frameState);
+    }
+    if (result == 0) std::puts("PASS first-frame");
+    return result;
 }
 
 // A trunk of eight joints with a branch of four on every other one. Points anywhere in the bind sphere, moved as SimulateWindInstancesCS moves
@@ -200,7 +291,7 @@ int Reach()
 int main(int argc, char** argv)
 {
     if (argc != 2) {
-        std::puts("usage: screen6_WindField screen-3|screen-4|reach");
+        std::puts("usage: screen6_WindField screen-3|screen-4|first-frame|reach");
         return 2;
     }
     if (std::strcmp(argv[1], "reach") == 0) return Reach();
@@ -219,11 +310,12 @@ int main(int argc, char** argv)
     int result = 2;
     try {
         org::runtime::InitializeRuntimeDevice(device.Get());
-        // The wind buffers stage their writes here; nothing flushes them, so no upload service is needed.
-        const auto uploads = org::runtime::CreateDefaultUploadPolicyService(nullptr);
+        g_uploads = std::make_shared<MirrorUploads>();
+        const auto uploads = org::runtime::CreateDefaultUploadPolicyService(g_uploads);
         org::runtime::SetActiveUploadPolicyService(uploads.get());
         if (std::strcmp(argv[1], "screen-3") == 0) result = StaleField();
         else if (std::strcmp(argv[1], "screen-4") == 0) result = RestartedClock();
+        else if (std::strcmp(argv[1], "first-frame") == 0) result = FirstFrame();
         org::runtime::SetActiveUploadPolicyService(nullptr);
     } catch (const std::exception& error) {
         std::printf("SETUP FAILED: %s\n", error.what());
