@@ -51,6 +51,7 @@
 #include <random>
 #include <optional>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <process.h>
@@ -1481,6 +1482,7 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 			Seen seen;
 			settings.voxelBoneStray = stray;
 			settings.voxelCellsPerCube = cellsPerCube;
+			settings.voxelRaysPerCell = 16u; // with more, how many a coarse node gets depends on how many cells stay
 			settings.onNode = [&](const ClusterLODMergeNodeView& node) {
 				for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
 					std::map<std::array<uint32_t, 5>, std::pair<uint32_t, bool>> cubes; // cells, and whether one of them hides what is behind it
@@ -1510,6 +1512,16 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 		// A cell that closes a surface stays, however few cubes may be drawn.
 		const Seen surfaces = build(1000.0f, 64u);
 		CHECK(surfaces.solid == shared.solid && shared.solid != 0u);
+		// A cube has its one bone before it is thinned: where all may follow any bone, cells and cubes are those of a skeleton of one joint.
+		const std::vector<ClusterLODAssemblyInstanceSpec> ofTwoJoints = instances;
+		const float bytes = std::exchange(settings.voxelMergeBytes, 1e6f); // the same nodes, whatever bones cost
+		const Seen halves = build(1000.0f, 4u);
+		for (ClusterLODAssemblyInstanceSpec& instance : instances) instance.boneRemapIndices = { 1u, 1u };
+		const Seen whole = build(1000.0f, 4u);
+		std::fprintf(stdout, "  two joints a ball: %zu cells in %zu cubes, one for all %zu in %zu\n", halves.cells, halves.cubes, whole.cells, whole.cubes);
+		CHECK(halves.cells == whole.cells && halves.cubes == whole.cubes && whole.cells != 0u);
+		instances = ofTwoJoints;
+		settings.voxelMergeBytes = bytes;
 		settings.voxelBoneStray = ClusterLODMergeSettings{}.voxelBoneStray;
 		settings.voxelCellsPerCube = ClusterLODMergeSettings{}.voxelCellsPerCube;
 	}

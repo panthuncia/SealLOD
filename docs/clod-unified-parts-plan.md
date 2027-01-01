@@ -2526,7 +2526,7 @@ before merged trees, which made distant voxel trees much simpler, so the first s
 **One bone a cube** (`ShareBones`). All cells of a cube follow its heaviest bone if the skeleton's stand-in poses (each joint turned by 0.25 rad) move none of them more than `voxelBoneStray` voxels from where its own bone does; then the cubes
 of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster spheres move by the bones that the cubes have. A test poses joints by up to 180 degrees.
 
-**Thinning by cubes** (`ThinByCubes`). Cells that close a surface stay. Of the others, as many stay as their coverage adds up to, in cubes of four or more (`voxelCellsPerCube`). Foliage keeps its number of cells within 0.2% and takes 2.6 to 4 times fewer cubes.
+**Thinning by cubes** (`ThinByCubes`, `VoxelThinning.cpp`; for a part's own levels too, see "One thinning for all voxel levels" below). Cells that close a surface stay. Of the others, as many stay as their coverage adds up to, in cubes of four or more (`voxelCellsPerCube`). Foliage keeps its number of cells within 0.2% and takes 2.6 to 4 times fewer cubes.
 - *A surface* is a cell that hides at least half of what is behind it, or one of two neighbouring rows of five cells, seen along an axis, that together hide as much as a whole cell (`CloseSurfaces`). Of two such rows one cell stays, in the cube that is fullest. What is a cell wide or more
   hides that much wherever the grid cuts it. Nothing asks for the material.
 - *Why rows.* The first version looked at single cells. `pine_q`'s trunk at the width drawn at 280 m (0.24 m) is four cells side by side with a coverage of 0.3 to 0.5 each: 162 cells, none of them over a half. 20 of its 40 cubes were due 1.3 to 1.8 cells,
@@ -2576,17 +2576,35 @@ of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster sph
 *The whole pine* is closer to its triangles than its quarter: from 100 to 600 m the area is 1.07, 1.08, 1.10 (200 m), 1.13 (280 m), 1.14 and 1.17 times theirs, and 1.08 to 1.23 from 20 degrees above. Its foot is 1.3 times as wide at 280 m and
 1.6 at 600 m. Gaps in what is solid: 21, 15, 3, 2, 1 and 1 pixels at 100, 140, 200, 280, 400 and 600 m. There are no such figures of the old builder.
 
-**Open: a part's own levels have gaps in solid surfaces.** On the GPU 12 to 13% of `pine_q`'s bare trunk is see-through at 100 to 140 m, with the merge as before it: the trunk is drawn there from the part's own levels, and `PruneCellsByPureCoverage`
-thins those without regard for surfaces. In a simulation of both rules on the trunk part's cells, 11 to 14% is open at cells of 0.05 to 0.13 m, and about 1 to 3% with the rule for rows of `ThinByCubes`, for up to 48% more cells. One rule for all levels
-is planned with material lists, since it rebuilds every part.
+**One thinning for all voxel levels** (builder revision 14; entries with voxels are rebuilt, those without stay). A part's own levels, its tail, grass and the trial that decides whether a group may be voxels follow the rule of merged levels too.
+Before, they kept as many cells as the coverage adds up to, evenly, without regard for surfaces. Two things changed in the rule:
+- What a refined group is due is drawn in it, since it is replaced alone: nothing is carried from one into the next. What is left at its end goes to the cube with most coverage left, and no group is without a cell.
+- The tail of a part starts from the cells before thinning. Those that are drawn leave places out now, and levels made from them lost up to a fifth of their area.
+
+The trunk part of the pines, cells and cubes of all groups of a width, and how much of the bare trunk (1.5 to 6 m up, three turns, without its edges) is see-through:
+
+| Width | Cells | Cubes | See-through |
+|---:|---:|---:|---:|
+| 0.038 m | 42,329 to 49,194 | 9,585 to 8,758 | 12.6 to 5.0% |
+| 0.051 m | 10,714 to 12,850 | 2,557 to 2,349 | 11.9 to 3.2% |
+| 0.061 m | 7,142 to 8,497 | 1,821 to 1,592 | 11.4 to 2.5% |
+| 0.092 m | 3,007 to 3,490 | 954 to 752 | 10.3 to 0.9% |
+| 0.138 m | 1,229 to 1,410 | 489 to 347 | 11.3 to 1.4% |
+| 0.206 m | 500 to 563 | 215 to 124 | 16.9 to 5.8% |
+
+- *The outline of a closed trunk is wider.* In the lowest fifth of both pines it has 1.17, 1.25 and 1.34 times the area of the triangles' at 100, 140 and 200 m, and 1.10, 1.14 and 1.20 to 1.23 before. Merged levels, which were closed already, have 1.33 to 1.36 at 280 m.
+- *The limit on cells* (`VoxelsFit`). The first voxel level of a part may have as many cells as its source has vertices, and takes wider voxels until it does. Cells that only close a surface do not count: with them the trunk's first level had 49,194 of 48,235
+  and became a tenth wider, and with it every coarser one, which was then drawn 5 m further out. Two bounds hold: the level takes no more cubes than the coverage alone asks for, taken evenly along the curve as before, and no more than one and a half times the limit.
+- *Thin posts.* A post from 1.4 cells wide on is drawn in its every row. One that is just a cell wide and stands between the lines can miss a row in twenty, since no two cells beside each other fill it.
+- *Grass* (made-up tufts of three cards in one cell, 200 to 50,000 of them): 1 to 32% more cells, most where it is dense, in 5 to 37% fewer cubes. Thin grass keeps its cells but in fewer, fuller cubes. Not seen in a picture yet.
 
 Tried and left out: closing every row that hides 60% by itself. It costs 4% more cubes and 7% more voxels and closes about half of the gaps in the trunk's middle.
 
 Look along turned views only. Along an axis of the grid every cube shows one face, which flattered the old levels: 1.11 at 0 degrees, 1.24 at 25, 1.28 at 45 (`pine_q` at 200 m).
 
 **Open figures:**
-- *`voxelMergeBytes`: 16, and 48 in assemblies. Open for the owner: it trades disk for near levels.* The caller says which, because the builder cannot know how often a mesh is placed: a region is placed once, an asset any number of times, and its
-  placements share the bytes. The pine's first useful width (0.028 m) needs 36 bytes a unit, the rocks' three finest 60, 50 and 28, the canopy's 48. Beyond 50 m the limits give the same levels. Nearer:
+- *`voxelMergeBytes`: 16, and 60 in assemblies, provisionally. Open for the owner: it trades disk for near levels.* It was 48 until parts were thinned by cubes too: their levels got cheaper, and the finest merged level of `pine_4` saves a unit for 54 to 58 bytes. The caller says which, because the builder cannot know how often a mesh is placed: a region is placed once, an asset any number of times, and its
+  placements share the bytes. Before that, the pine's first useful width (0.028 m) needed 36 bytes a unit, the rocks' three finest 60, 50 and 28, the canopy's 48. Beyond 50 m the limits give the same levels. Nearer:
 
   | Bytes | `pine_4` 30 m: clusters, cubes, inner nodes | 40 m | `pine_q` 30 m | 40 m | 800 `rocks` at 36 m: clusters, triangles | Disk: `pine_4`, `pine_q`, `rocks` |
   |---:|---|---|---|---|---|---|
