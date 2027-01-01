@@ -546,6 +546,7 @@ left open.
 | 9B | **Done (2026-12-31).** Checked on the GPU with made assets; an object with one skeleton pays about 2% more in culling. An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
 | Voxel sources | **Done (2026-12-31).** Voxels of cut-out USD, glTF and merged geometry follow the cut-outs too, and thinned voxel sources keep their cover. Checked on the GPU and in Skyrim. [Results](#cut-out-voxels-and-even-thinning-results) |
 | 9V | **Cost of voxels: raster 4 to 5 times faster, lists of culling grow; shading and the last checks open.** |
+| Voxel levels | **Built (2026-12-31) on branch `clod-tree-levels`, pictures on the GPU to be judged.** Voxels merge by the ordinary merge, in regions, for every asset that has them. Past 100 m the pines take a third of the cubes and a third to a tenth of the clusters. [Results](#voxel-levels-of-merged-meshes) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -1034,7 +1035,7 @@ result with the tables, field by field.
   | The part's triangles where it changes to voxels | 10.18% | 7.10% | 5.02% |
   | The part's full triangles | 10.05% | 7.12% | 4.84% |
 
-  With 8 rays, the regions' setting, the error is 14.4%, and with 64 it is 10.6%. 512 rays add 0.3 s to an 11 s build. The full triangles are hardly better and cost much more to load. Merged regions keep 8 rays (SARP `docs/open-defects.md`).
+  With 8 rays, the regions' setting, the error is 14.4%, and with 64 it is 10.6%. 512 rays add 0.3 s to an 11 s build. Since the voxel levels of 2026-12-31 an assembly takes 64, and up to 512 in nodes of few cells. The full triangles are hardly better and cost much more to load. Merged regions keep 8 rays (SARP `docs/open-defects.md`).
 - Every item is drawn exactly once: `MergeHierarchyTests` takes a rigid, a forked, a partly skinned and a skinned assembly through 210,000 states a branch, with any pages missing. None is undrawn and none is drawn twice.
 
 **What readers use:**
@@ -2067,6 +2068,7 @@ skeleton costs what it did.
 
 **9C. Merged geometry over several skeletons.** A vertex, a voxel cube or a node may name joints of several slots. Influences collapse within
 a slot only; across slots they stay separate or go by weight. It follows 9B, and only if 9c holds up in motion.
+*Decided by the owner (2026-12-31):* 9C is built, but only once the cost of culling, raster and evaluation is under control. The [voxel levels](#voxel-levels-of-merged-meshes) come first.
 *Done when* two trees with skeletons of their own merge into shared far geometry whose posed error stays within the node errors.
 
 **Checked against the code** (2026-12-30, on `clod-bone-merge`, after routes and bone merges).
@@ -2506,6 +2508,89 @@ before merged trees, which made distant voxel trees much simpler, so the first s
 **When.** After skeleton slots, cut-out voxels and even thinning are merged: each changes the voxels or this shader. Before the last complete gate. Voxel transparency stays a design pass of its own.
 **How.** A fixed aerial view of a forest, NVPerf for the bottleneck, the statistical sampler for times, and shader hot reload in one session wherever no C++ changes. Brief: `VOXEL_COST.md`.
 
+### Voxel levels of merged meshes
+
+**Built on branch `clod-tree-levels`, compared offline; the picture on the GPU and frame times are still to be judged.** Raster and culling cost of whole trees came from their voxel nodes: 8 children each, cut off at
+512 cubes, so small, each on a grid of its own, and 2 to 5 times coarser than what they replaced. The same merge now makes levels of voxels for every asset with voxels, as the triangle merge does for triangles. Nothing asks what the asset is.
+
+**The merge** (`BuildVoxelLevels`, `ClusterLODMergeHierarchy.cpp`):
+- Widths rise by 1.41. At each, whatever has an error under width / 1.2 is divided in space into regions of at most 200 voxels in radius (`voxelRegionRadius`). Seen at a pixel a voxel, the far side of such a region is then at most
+  1.43 times as far as the near side, one step. `pine_4` becomes one region at 0.16 m: 1 pixel a voxel at its near side when it takes over at 150 m, 0.77 at its far side.
+- A region is voxelized from its source triangles, on a lattice through the asset's origin that all nodes share. It replaces its children if it pays (`VoxelMergePays`), or else the next width asks again.
+  It must be 1.25 times cheaper, in cubes: one a cube or triangle, 64 a cluster, 64 a leaf or portal. It may take `voxelMergeBytes` for each unit it saves, and half of its children's bytes on top.
+- Most fine widths are refused before a ray is traced, by an estimate that is off by about 5% (`VoxelMergeCouldPay`), and others after 8 rays a cell. What stays takes 64 rays in an assembly, up to 512 in nodes of few cells, and 8 in a region.
+- What a node replaces is divided into sets of at most 16 targets. Every cluster refines into one set, so a set that waits for pages keeps only its own clusters.
+- A portal enters its part at the coarsest cut whose error is under its node's. The node's sphere and error alone decide which of the two is drawn.
+- Items without voxels merge by the triangle loop beside them, so a mixed asset has two tops. In the pines that is one item, drawn by its portal up to 100 m. Not changed.
+
+**One bone a cube** (`ShareBones`). All cells of a cube follow its heaviest bone if the skeleton's stand-in poses (each joint turned by 0.25 rad) move none of them more than `voxelBoneStray` voxels from where its own bone does; then the cubes
+of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster spheres move by the bones that the cubes have. A test poses joints by up to 180 degrees.
+
+**Thinning by cubes** (`ThinByCubes`). Cells that close a surface stay. Of the others, as many stay as their coverage adds up to, in cubes of four or more (`voxelCellsPerCube`). Foliage keeps its number of cells within 0.2% and takes 2.6 to 4 times fewer cubes.
+- *A surface* is a cell that hides at least half of what is behind it, or one of two neighbouring rows of five cells, seen along an axis, that together hide as much as a whole cell (`CloseSurfaces`). Of two such rows one cell stays, in the cube that is fullest. What is a cell wide or more
+  hides that much wherever the grid cuts it. Nothing asks for the material.
+- *Why rows.* The first version looked at single cells. `pine_q`'s trunk at the width drawn at 280 m (0.24 m) is four cells side by side with a coverage of 0.3 to 0.5 each: 162 cells, none of them over a half. 20 of its 40 cubes were due 1.3 to 1.8 cells,
+  less than the three that were asked for, and were skipped. On the GPU that was a trunk with gaps several rows high.
+- What a surface takes beyond its coverage is not taken from later cubes. When it was, the thin branches beside a trunk went missing.
+
+**Results,** before and after, one asset seen from the side, 1080 lines, a threshold of 1 pixel:
+
+| Distance | `pine_4` clusters | cubes | `pine_q` clusters | cubes |
+|---:|---:|---:|---:|---:|
+| 30 m | 4,549 to 3,973 | 43,367 to 31,452 | 4,712 to 4,321 | 72,485 to 55,236 |
+| 50 m | 883 to 199 | 43,823 to 21,816 | 942 to 211 | 55,034 to 23,358 |
+| 100 m | 109 to 35 | 8,374 to 3,628 | 187 to 38 | 10,219 to 3,889 |
+| 140 m | 27 to 22 | 2,747 to 1,942 | 120 to 19 | 6,890 to 1,915 |
+| 200 m | 25 to 9 | 2,448 to 927 | 64 to 11 | 2,423 to 985 |
+| 280 m | 25 to 5 | 2,448 to 493 | 60 to 8 | 2,079 to 520 |
+| 400 m | 23 to 4 | 2,306 to 263 | 36 to 4 | 1,025 to 272 |
+| 600 m | 23 to 3 | 2,238 to 123 | 36 to 3 | 957 to 139 |
+
+- By step, `pine_4` at 200 m: the merge 19 clusters and 1,909 cubes, shared bones 18 and 1,738, thinning 13 and 1,016, blocks and a stray of 2 voxels 10 and 872, closed surfaces 9 and 927.
+- **A forest from the air,** 4,098 trees past 100 m, each turned at random: cubes 11.4 to 3.1 million with `pine_4` and 13.1 to 3.7 with `pine_q`; clusters 113 to 33 thousand and 299 to 42; rectangle pixels within 1%.
+- **On the GPU**, before surfaces were closed (72 x 72 `pine_q`, at rest, aerial, 2560 x 1600): voxel raster 4.45 to 2.13 ms, first culling pass 0.70 to 0.52. Of the raster about 1.1 ms went with cubes and 0.7 with pixels, and nothing measurable with clusters.
+- Inner nodes visited at 15 m: 1,351 to 1,380 in `pine_4` and 1,410 to 1,186 in `pine_q`; at 50 m both fall from about 1,300 to 33.
+- **Assets that are no trees.** 800 `rocks` at 66 m: 30,610 to 1,293 clusters; at 196 m, 401 to 78. At 36 m, 2.7 million triangles and 21 thousand cubes become 0.19 million and 473 thousand. 400 `canopy` plants at 69 m: 20,696 to 903; at 199 m, 200 to 61.
+- The triangle branch is the same: triangles, clusters, portals and pages of both pines at 10 to 800 m.
+- Skyrim's 6,445 merged regions hold no voxel items today (preprocess logs of 2026-12-27), so nothing changes there.
+- Regions of one width share few places: 1.05 to 1.19 cubes a place in `pine_4`, all of different bones or materials, 1.00 in `rocks` and `canopy`.
+- **Import:** `pine_4` 216 to 219 s and 16.4 to 13.5 GB, `pine_q` 288 to 406 s and 32.3 to 18.4 GB, `rocks` 10 to 63 s (450 MB more on disk), `canopy` 3 to 23 s (85 MB more). One run each, and the same program differs by a tenth or more between runs.
+  Beside a program without closed surfaces, run right after: `pine_4` 178 s and `pine_q` 379 s. The step itself takes 11 s of thread time in `pine_q`; where the rest of the difference goes was not looked for.
+  The whole pine was not imported again yet.
+
+**Where the picture can be worse** (`CLodEval voxel-outline`, mean of turns by 25, 70 and 145 degrees). From 140 to 400 m the outline has 1.19 to 1.28 times the area of the triangles', 1.21 to 1.28 before, and from 20 degrees above 1.25 to 1.38, 1.26 to 1.40 before. Worse are:
+- Small gaps in what is solid, `pine_q` at 140, 200, 280 and 400 m: 20, 11, 6 and 4 pixels of about 5,000, 2,450, 1,240 and 600, where there were at most 2. Nearly all are in the crown. `pine_4` has as few as before.
+- Trunks at 600 m, thinner than a voxel there: 1.75 to 2 times as wide as the triangles', 1.3 to 1.5 before.
+- The error of single pixels rises a little, since fewer and larger cubes stand for the same foliage.
+
+Tried and left out: closing every row that hides 60% by itself. It costs 4% more cubes and 7% more voxels and closes about half of the gaps in the trunk's middle.
+
+Look along turned views only. Along an axis of the grid every cube shows one face, which flattered the old levels: 1.11 at 0 degrees, 1.24 at 25, 1.28 at 45 (`pine_q` at 200 m).
+
+**Open figures:**
+- *`voxelMergeBytes`: 16, and 48 in assemblies. Open for the owner: it trades disk for near levels.* The caller says which, because the builder cannot know how often a mesh is placed: a region is placed once, an asset any number of times, and its
+  placements share the bytes. The pine's first useful width (0.028 m) needs 36 bytes a unit, the rocks' three finest 60, 50 and 28, the canopy's 48. Beyond 50 m the limits give the same levels. Nearer:
+
+  | Bytes | `pine_4` 30 m: clusters, cubes, inner nodes | 40 m | `pine_q` 30 m | 40 m | 800 `rocks` at 36 m: clusters, triangles | Disk: `pine_4`, `pine_q`, `rocks` |
+  |---:|---|---|---|---|---|---|
+  | 40 | 4,549, 43,367, 1,317 | 417, 37,787, 251 | 4,547, 63,969, 1,078 | 577, 51,429, 449 | 14,504, 451,200 | 12, 17, 423 MB |
+  | 44 | 4,451, 41,332, 1,132 | 459, 39,375, 312 | 4,359, 56,303, 697 | 504, 48,795, 267 | 11,513, 315,840 | 12, 26, 441 MB |
+  | 48 | 3,973, 31,452, 156 | 331, 36,387, 45 | 4,321, 55,236, 594 | 459, 47,882, 139 | 8,658, 189,504 | 16, 34, 473 MB |
+
+  Import times do not differ.
+- *`voxelBoneStray`: 2, with blocks.* Clusters of four widths on both pines: 62 with 1 voxel and no blocks, 58 with 2, 47 with 2 and blocks, one or two fewer a width with 4. In a strong wind 99% of the voxels stray by under 0.17 of a voxel and the worst
+  by 0.6; in a gale 0.57 and 2.1. At 4 the worst are 1.0 and 3.1.
+- *Halved and doubled.* Before surfaces were closed, on `pine_4` and `rocks`, beyond 50 m: a cluster's cost, a leaf's cost and the gain change cubes by under 10%. A cluster's cost of 32, or 20 bytes, refuse the finest level. 80 bytes take 50% more disk for `rocks`.
+  A radius of 100 gives up to 20% fewer cubes in some views and more in others; 400 gives `rocks` up to 1.6 times as many.
+
+**Dropped:** a chain of whole-asset levels on top of the old nodes (a layer for trees), an entry by the median of the parts' errors, and 512 rays everywhere (the outline is the same within 0.005 and the import of `rocks` three times as long).
+
+**Order, decided by the owner:** 9C is built, but only once the cost of culling, raster and evaluation is under control. This redesign comes first. 9C can hand the same merge the entities of several skeletons.
+
+**Tests:** `MergeHierarchyTests` (`TestVoxelLevels`, `TestThinnedFoliage`, `TestThinSolids`, `TestClusterBones`, `TestMergedBones`, `TestLinkPages`, `TestEntryLevels`). Each of 16 planted mistakes fails one of them. No test fails without the fix for exceptions in nested loops (`TaskSchedulerManager::ParallelForImpl`): the crash was seen in an import only.
+
+Merged meshes with voxels are rebuilt once (builder revision 13; the schema stays 91).
+
 ### Content
 
 | Stage | Content | Size | Risk |
@@ -2633,7 +2718,7 @@ the combined phase clearly cheaper than both run separately.
 - *9A, 9B, 9C, added the same day:* one assembly for all materials and skeletons of an asset, skeleton slots, and merged geometry over
   several skeletons ([design](#stage-9-one-assembly-many-materials-and-skeletons)).
 
-The order is 9a, 9A, 9c, 9B, 9C, and 9b when it is needed.
+The order is 9a, 9A, 9c, 9B, 9V with the voxel levels, 9C, and 9b when it is needed.
 
 Stages 2 and 4 are useful without the rest. Stages 5 to 7 are one effort and should not be left half done.
 
@@ -2700,6 +2785,6 @@ allows all three, so nothing in this plan waits for the result.
 - The cache is from 2026-12-16; later merge settings may shift the numbers.
 - Zorah and other large scans: entries per part, and hierarchy sizes, against the limits in section 4.
 - Whether ORG's synchronisation covers in-place directory writes as it does today's bits.
-- Voxel merges in real SARP content: no part that merges today has a voxel branch, so only the unit tests cover that side of stage 0b.
+- Voxel merges in real SARP content: no part that merges today has a voxel branch, so only the unit tests cover that side of stage 0b, and only USD assemblies show the voxel levels.
 - Portals within portals were reasoned through, not prototyped.
 - How many parts are both placed directly and reached through portals. The table in 1.3 counts them as named by a root.
