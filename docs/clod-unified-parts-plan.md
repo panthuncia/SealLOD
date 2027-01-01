@@ -2517,7 +2517,7 @@ before merged trees, which made distant voxel trees much simpler, so the first s
 - Widths rise by 1.41. At each, whatever has an error under width / 1.2 is divided in space into regions of at most 200 voxels in radius (`voxelRegionRadius`). Seen at a pixel a voxel, the far side of such a region is then at most
   1.43 times as far as the near side, one step. `pine_4` becomes one region at 0.16 m: 1 pixel a voxel at its near side when it takes over at 150 m, 0.77 at its far side.
 - A region is voxelized from its source triangles, on a lattice through the asset's origin that all nodes share. It replaces its children if it pays (`VoxelMergePays`), or else the next width asks again.
-  It must be 1.25 times cheaper, in cubes: one a cube or triangle, 64 a cluster, 64 a leaf or portal. It may take `voxelMergeBytes` for each unit it saves, and half of its children's bytes on top.
+  It must be 1.25 times cheaper, in cubes: one a cube or triangle, 64 a cluster, 64 a leaf or portal; the clusters and leaves that both have are left out (see "The last levels" below). It may take `voxelMergeBytes` for each unit it saves, and half of its children's bytes on top.
 - Most fine widths are refused before a ray is traced, by an estimate that is off by about 5% (`VoxelMergeCouldPay`), and others after 8 rays a cell. What stays takes 64 rays in an assembly, up to 512 in nodes of few cells, and 8 in a region.
 - What a node replaces is divided into sets of at most 16 targets. Every cluster refines into one set, so a set that waits for pages keeps only its own clusters.
 - A portal enters its part at the coarsest cut whose error is under its node's. The node's sphere and error alone decide which of the two is drawn.
@@ -2616,12 +2616,40 @@ Cubes after against before, one asset seen from the side, 1 pixel, 1080 lines:
 - *Near it is the crown,* and none of it the trunk. In `pine_4` the needles add 74% of the cubes at 15 m and 58% at 20 m, the bark of the boughs the rest. Needles hide little (7 to 17% of their cells hide half or more), so this is not a surface that was open, but rows that happen to add up.
 - *What is drawn there.* In the levels of a bough, the cells of the needles that stay are 1.45 to 1.8 times what the coverage of all its cells adds up to, 1.05 to 1.23 before; the finest ones 1.26 to 1.33, 1.16 to 1.2 before. Bark of the boughs: about 1.3, 1.16 to 1.19 before.
   The covered area of the picture grows by 7% (`pine_4`) and 10% (`pine_q`) at 15 and 20 m, 4 and 2% at 100 m, 6 and 3% at 125 m. So near crowns get denser; whether they get brighter is to be seen on the GPU.
+  Against the triangles (`voxel-outline`, 15 and 20 m) that is closer than before, 0.90 to 0.99 of their area in `pine_q` and 0.77 to 0.83 in `pine_4`, whose remaining triangle parts are not counted. But the lowest fifth goes from 1.05 to 1.13.
 - *If near crowns cost too much or look wrong:* ask for closed rows only in a level whose cells hide enough on average, say 0.3. Not built. Needles average 0.21 to 0.28 in the levels of a bough, bark and trunk 0.32 to 0.45 in the levels drawn near. It would save most of the needles' share at 15 and 20 m and keep that of the bark.
   But the average also falls where a solid thing gets thinner than a cell: the trunk has 0.29 at 0.28 m and 0.23 at 0.42 m, and merged bark 0.26 to 0.29. Merged levels would have to keep the rule as it is. No other mark in the builder separates them: no material of the pines is cut out by its opacity, and being double-sided is stated for a mesh, needles and bark together.
 - *Walls between two axes stay partly open.* A wall at 45 degrees crosses two cells of a row, and what each hides is taken to lie anywhere in it, so together they seem to let some through. 11% of the rows stay open with 8 rays and some with any number. What the rule does promise is that of two neighbouring rows one is closed: always with 384 rays,
   and with 8 rays but for 4 pairs in 400 rows. A single sheet at 45 degrees therefore lets some light through; a trunk, which has more behind it, at most 2.5% from its worst direction.
 - *Test:* `ClosedWalls` (`clodvox6_findings.cpp`): walls facing all six ways, a trunk along each axis from 16 directions, walls between two axes. It fails with the old measure, with any two axes swapped, and with an axis's hits set against all rays.
-- *Import:* `pine_4` 250 s and 14.3 GB, `pine_q` 812 s and 17.9 GB (both ran side by side). The whole pine has not been imported with it.
+- *Import:* `pine_4` 250 s and 14.3 GB, `pine_q` 812 s and 17.9 GB (both ran side by side). The whole pine: below.
+
+**The last levels** (also builder revision 15, `VoxelMergePays`). The gain of 1.25 was asked of the whole cost. A node has at least a cluster and a leaf for each material, so with three materials both sides carry 384 and with four 512, whatever their cubes.
+Logged in `pine_q`: 138 cubes to 68, 31, 17 and 13, at 0.68 to 1.93 m, cost 650 against 580 to 525 and were all refused for the gain, never for the bytes. Its next level was 2.7 m. The whole pine went from 0.65 m straight to 3.66 m, and its coarse shadows drew 173 cubes a tree.
+- *Now* the clusters and leaves that node and children both have are left out, and the gain is asked of the rest. A node with no more of them than its children is judged by its cubes, and what it has more counts in full. The limit on bytes is as before.
+- *No chains:* a level must save at least 16, a quarter of a cluster (the gain on one). So 27 to 13 cubes is refused and 27 to 9 is made.
+- *Test:* `CoarseLevels` (`clodvox6_findings.cpp`), 96 clumps of four materials. With the old rule no level lies between 1.1 and 12.3 m. It fails then, and also without the least saving.
+
+Cubes and clusters by the limit on a cell (1 pixel at 1080 lines is 1.07 mm a metre), old pine `m48` or `whole2`, revision 14, revision 15:
+
+| Limit, m | Distance | `pine_4` | `pine_q` | whole pine |
+|---:|---:|---|---|---|
+| 0.50 | 468 m | 123/3, 122/3, 123/3 | 272/4, 273/5, 274/5 | 349/5, 345/6, 342/6 |
+| 0.70 | 655 | 123/3, 122/3, 64/3 | 139/3, 140/4, 138/4 | 175/3, 173/3, 170/4 |
+| 0.90 | 842 | 123/3, 122/3, 64/3 | 139/3, 140/4, 68/4 | 175/3, 173/3, 170/4 |
+| 1.0, 1.2 | 935, 1,122 | 123/3, 122/3, 27/3 | 34/3, 140/4, 31/4 | 175/3, 173/3, 72/4 |
+| 1.4, 1.65 | 1,309, 1,543 | 11/3, 12/3, 27/3 | 34/3, 140/4, 31/4 | 35/3, 173/3, 36/4 |
+| 2.0, 2.5 | 1,871, 2,339 | 8/2, 12/3, 9/3 | 34/3, 140/4, 13/4 | 35/3, 173/3, 36/4 |
+| 3.0, 3.5 | 2,806, 3,274 | 4/1, 12/3, 9/3 | 5/1, 8/4, 13/4 | 13/2, 173/3, 14/4 |
+| 4.0, 5.0 | 3,742, 4,677 | 4/1, 5/2, 5/2 | 5/1, 5/3, 5/3 | 13/2, 11/3, 11/3 |
+| 6.0 | 5,612 | 4/1, 5/2, 5/2 | 5/1, 5/3, 5/3 | 4/1, 11/3, 11/3 |
+
+- Levels of the pines nearer than these are the same file for file with the old rule. `rocks` and `canopy` gain one level: 30 cubes in place of 68 from 2.9 m, and 23 in place of 49 from 2.0 m.
+- *Left over:* `pine_4` draws 27 cubes at 1.4 to 1.65 m where it drew 12, as the level of 13 no longer saves enough. Above 3 m there are two to three clusters where the old pines had one, since a material now keeps at least one cell.
+- **Every table of distances goes on to 5,612 m from now on** (842, 1,122, 1,309, 1,871, 2,806, 3,742 and 5,612 m: cells of 0.9 to 6 m). Sun clips draw these levels at any distance, and the tables here ended at 600 m, which is why nobody saw them go.
+
+*The whole pine at revision 15,* against revision 14, 1080 lines: cubes 1.39 at 15 m (564,117 to 784,299), 1.35 at 20, 1.11 at 27, 1.02 at 30 and 36, 1.03 at 42, 50, 60, 1.03 at 70 and 100, 1.07 at 125, 0.96 at 140, 0.92 at 170, 1.02 at 200 to 280 m, 1.01 at 400 m. Clusters 2,244 to 1,374 at 36 m, else within 11%.
+Import: 2,889 s with other imports beside it, 22.1 GB, 2,921 MB. Disk: `pine_4` 16 and `pine_q` 23 MB as before, `rocks` 537 to 584 MB (from closing surfaces, not from this rule), `canopy` 147 to 121 MB.
 
 **Each place is drawn once** (`DrawPlacesOnce`, `ClusterLODVoxelOnly.cpp`; also builder revision 14). Materials are thinned one by one, and closing surfaces kept the same rows for needles and bark, so both had a cell in the same place and only one of them was seen.
 Now one of them draws it: in each cube, along the curve, the material that is owed most. Each is owed its share of the cells kept there, and at most 4 cells carry over to the next cube, none to another refined set. No cell is added and no place is lost, so the outline is the same.
