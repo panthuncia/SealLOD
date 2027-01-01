@@ -2527,7 +2527,7 @@ before merged trees, which made distant voxel trees much simpler, so the first s
 of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster spheres move by the bones that the cubes have. A test poses joints by up to 180 degrees.
 
 **Thinning by cubes** (`ThinByCubes`, `VoxelThinning.cpp`; for a part's own levels too, see "One thinning for all voxel levels" below). Cells that close a surface stay. Of the others, as many stay as their coverage adds up to, in cubes of four or more (`voxelCellsPerCube`). Foliage keeps its number of cells within 0.2% and takes 2.6 to 4 times fewer cubes.
-- *A surface* is a cell that hides at least half of what is behind it, or one of two neighbouring rows of five cells, seen along an axis, that together hide as much as a whole cell (`CloseSurfaces`). Of two such rows one cell stays, in the cube that is fullest. What is a cell wide or more
+- *A surface* is a cell that hides at least half of what is behind it, or one of two neighbouring rows of five cells, seen along an axis, that together hide as much as a whole cell (`CloseSurfaces`). What a cell hides along an axis is asked of the rays along that axis (revision 15). Of two such rows one cell stays, in the cube that is fullest. What is a cell wide or more
   hides that much wherever the grid cuts it. Nothing asks for the material.
 - *Why rows.* The first version looked at single cells. `pine_q`'s trunk at the width drawn at 280 m (0.24 m) is four cells side by side with a coverage of 0.3 to 0.5 each: 162 cells, none of them over a half. 20 of its 40 cubes were due 1.3 to 1.8 cells,
   less than the three that were asked for, and were skipped. On the GPU that was a trunk with gaps several rows high.
@@ -2592,14 +2592,36 @@ The trunk part of the pines, cells and cubes of all groups of a width, and how m
 | 0.138 m | 1,229 to 1,410 | 489 to 347 | 11.3 to 1.4% |
 | 0.206 m | 500 to 563 | 215 to 124 | 16.9 to 5.8% |
 
-- **The table looks along good directions only** (25, 70 and 145 degrees). On the GPU, 12 degrees off an axis of the trunk's grid, 8% of the trunk is see-through at 100 and 140 m, in a slit down its middle. Offline, over 16 directions, it is 3 to 4%, and 13 to 17% along that one axis.
-  *Cause:* a cell's coverage is the share of its 8 rays that hit, and 4 of them go along x, 2 along y and 2 along z (`GenerateCellRays`). A wall facing y so hides 0.25 to 0.4 by this measure where one facing x hides 0.5, and two such rows beside each other do not add up to a whole cell, which `CloseSurfaces` asks for.
-  *Tried:* asking the rays along an axis alone whether a row is closed along it. 0.3% see-through at 100 and 140 m, and the trunk as wide as before (within 1%). But both small pines take 2 to 8% more cubes from 50 to 170 m and up to 40% more at 15 m, as foliage is closed too, so it was left out.
+- **The table looks along good directions only** (25, 70 and 145 degrees). On the GPU, 12 degrees off an axis of the trunk's grid, 8% of the trunk was see-through at 100 and 140 m, in a slit down its middle. That is fixed in revision 15, below.
 - *The outline of a closed trunk is wider.* In the lowest fifth of both pines it has 1.17, 1.25 and 1.34 times the area of the triangles' at 100, 140 and 200 m, and 1.10, 1.14 and 1.20 to 1.23 before. Merged levels, which were closed already, have 1.33 to 1.36 at 280 m.
 - *The limit on cells* (`VoxelsFit`). The first voxel level of a part may have as many cells as its source has vertices, and takes wider voxels until it does. Cells that only close a surface do not count: with them the trunk's first level had 49,194 of 48,235
   and became a tenth wider, and with it every coarser one, which was then drawn 5 m further out. Two bounds hold: the level takes no more cubes than the coverage alone asks for, taken evenly along the curve as before, and no more than one and a half times the limit.
 - *Thin posts.* A post from 1.4 cells wide on is drawn in its every row. One that is just a cell wide and stands between the lines can miss a row in twenty, since no two cells beside each other fill it.
 - *Grass* (made-up tufts of three cards in one cell, 200 to 50,000 of them): 1 to 32% more cells, most where it is dense, in 5 to 37% fewer cubes. Thin grass keeps its cells but in fewer, fuller cubes. Not seen in a picture yet.
+
+**Each axis asks its own rays** (builder revision 15; entries with voxels are rebuilt). A cell's coverage is the share of its 8 rays that hit, and 4 of them go along x, 2 along y and 2 along z (`GenerateCellRays`). So a wall facing y hid 0.25 to 0.4 by this measure where one facing x hid 0.5,
+and two such rows beside each other did not add up to a whole cell. Now a cell also keeps what it hides along each axis (`VoxelCell::hides`), and `CloseSurfaces` asks that. A cell without such rays is judged by its coverage. It holds for every voxel mesh, and nothing asks for the material.
+
+See-through share of the bare trunk, before and after, from the GPU's camera (offline): `pine_4` 7.5 to 0.3% at 100 m, 7.2 to 0.3% at 140 m, 6.5 to 1.2% at 200 m; `pine_q` 3.3 to 0.2% at 200 m. Over 16 directions at 100 m the mean goes from 3.5 to 0.3% and the worst from 17 to 1.1%.
+The trunk is as wide as before within 1%, `pine_q` at 200 m 8% wider.
+
+Cubes after against before, one asset seen from the side, 1 pixel, 1080 lines:
+
+| Distance | 15 m | 20 | 27 | 30 | 36 | 42 | 50 | 60 | 63 | 70 | 80 | 100 | 125 | 140 | 170 | 200 | 280 | 400 | 600 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `pine_4` | 1.29 | 1.28 | 1.16 | 1.04 | 1.04 | 1.02 | 1.03 | 1.02 | 1.04 | 1.04 | 1.05 | 1.06 | 1.08 | 1.07 | 1.07 | 0.99 | 0.99 | 1.00 | 1.01 |
+| `pine_q` | 1.39 | 1.36 | 1.18 | 1.07 | 1.02 | 1.04 | 1.02 | 0.96 | 1.05 | 1.04 | 1.05 | 1.05 | 1.06 | 0.99 | 0.99 | 0.99 | 1.00 | 1.00 | 0.99 |
+
+- *Far away it is the trunk:* 78 and 85% of the added cubes at 100 m, 91 and 79% at 125 m, and hardly anything in the merged crown (1 to 2% more cells).
+- *Near it is the crown,* and none of it the trunk. In `pine_4` the needles add 74% of the cubes at 15 m and 58% at 20 m, the bark of the boughs the rest. Needles hide little (7 to 17% of their cells hide half or more), so this is not a surface that was open, but rows that happen to add up.
+- *What is drawn there.* In the levels of a bough, the cells of the needles that stay are 1.45 to 1.8 times what the coverage of all its cells adds up to, 1.05 to 1.23 before; the finest ones 1.26 to 1.33, 1.16 to 1.2 before. Bark of the boughs: about 1.3, 1.16 to 1.19 before.
+  The covered area of the picture grows by 7% (`pine_4`) and 10% (`pine_q`) at 15 and 20 m, 4 and 2% at 100 m, 6 and 3% at 125 m. So near crowns get denser; whether they get brighter is to be seen on the GPU.
+- *If near crowns cost too much or look wrong:* ask for closed rows only in a level whose cells hide enough on average, say 0.3. Not built. Needles average 0.21 to 0.28 in the levels of a bough, bark and trunk 0.32 to 0.45 in the levels drawn near. It would save most of the needles' share at 15 and 20 m and keep that of the bark.
+  But the average also falls where a solid thing gets thinner than a cell: the trunk has 0.29 at 0.28 m and 0.23 at 0.42 m, and merged bark 0.26 to 0.29. Merged levels would have to keep the rule as it is. No other mark in the builder separates them: no material of the pines is cut out by its opacity, and being double-sided is stated for a mesh, needles and bark together.
+- *Walls between two axes stay partly open.* A wall at 45 degrees crosses two cells of a row, and what each hides is taken to lie anywhere in it, so together they seem to let some through. 11% of the rows stay open with 8 rays and some with any number. What the rule does promise is that of two neighbouring rows one is closed: always with 384 rays,
+  and with 8 rays but for 4 pairs in 400 rows. A single sheet at 45 degrees therefore lets some light through; a trunk, which has more behind it, at most 2.5% from its worst direction.
+- *Test:* `ClosedWalls` (`clodvox6_findings.cpp`): walls facing all six ways, a trunk along each axis from 16 directions, walls between two axes. It fails with the old measure, with any two axes swapped, and with an axis's hits set against all rays.
+- *Import:* `pine_4` 250 s and 14.3 GB, `pine_q` 812 s and 17.9 GB (both ran side by side). The whole pine has not been imported with it.
 
 **Each place is drawn once** (`DrawPlacesOnce`, `ClusterLODVoxelOnly.cpp`; also builder revision 14). Materials are thinned one by one, and closing surfaces kept the same rows for needles and bark, so both had a cell in the same place and only one of them was seen.
 Now one of them draws it: in each cube, along the curve, the material that is owed most. Each is owed its share of the cells kept there, and at most 4 cells carry over to the next cube, none to another refined set. No cell is added and no place is lost, so the outline is the same.
@@ -2684,7 +2706,7 @@ Look along turned views only. Along an axis of the grid every cube shows one fac
 
 **Tests:** `MergeHierarchyTests` (`TestVoxelLevels`, `TestThinnedFoliage`, `TestThinSolids`, `TestClusterBones`, `TestMergedBones`, `TestLinkPages`, `TestEntryLevels`). Each of 16 planted mistakes fails one of them. No test fails without the fix for exceptions in nested loops (`TaskSchedulerManager::ParallelForImpl`): the crash was seen in an import only.
 
-Merged meshes with voxels are rebuilt once (builder revision 13, then 14; the schema stays 91).
+Merged meshes with voxels are rebuilt once (builder revision 13, then 14 and 15; the schema stays 91).
 
 ### Content
 

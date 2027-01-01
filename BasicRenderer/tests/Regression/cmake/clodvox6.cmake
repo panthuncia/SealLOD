@@ -25,13 +25,13 @@ function(_regression_clodvox6_test test)
   endif()
 endfunction()
 
-# F1, F4, F5, CutOut, PageRoom, Thinning, CellLimit, PlacesOnce, OldVoxels: CPU. Modelled on Regression_clodbuild_findings (clodbuild.cmake there).
+# F1, F4, F5, CutOut, PageRoom, Thinning, ClosedWalls, CellLimit, PlacesOnce, OldVoxels: CPU. Modelled on Regression_clodbuild_findings (clodbuild.cmake there).
 if(TARGET CLodBuildCore AND TARGET CLodCacheFormat)
   _regression_clodvox6_target(Regression_clodvox6_findings "${_regression_clodvox6_clod}/tests/Regression/clodvox6_findings.cpp")
   target_link_libraries(Regression_clodvox6_findings PRIVATE CLodBuildCore CLodCacheFormat)
   target_compile_definitions(Regression_clodvox6_findings PRIVATE _UNICODE UNICODE)
   target_include_directories(Regression_clodvox6_findings PRIVATE "${_regression_clodvox6_clod}/include" "${_regression_clodvox6_clod}/src")
-  foreach(_finding F1 F4 F5 CutOut PageRoom Thinning CellLimit PlacesOnce OldVoxels)
+  foreach(_finding F1 F4 F5 CutOut PageRoom Thinning ClosedWalls CellLimit PlacesOnce OldVoxels)
     _regression_clodvox6_test(Regression_clodvox6_${_finding} Regression_clodvox6_findings ${_finding})
   endforeach()
 endif()

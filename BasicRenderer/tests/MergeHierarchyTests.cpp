@@ -1541,7 +1541,7 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 		const Seen apart = build(0.0f, 1u), shared = build(1000.0f, 1u), full = build(1000.0f, 3u);
 		std::fprintf(stdout, "  a cube for each bone %zu, one a place %zu of %zu places, of three cells %zu; cells %zu and %zu, cubes of fewer than three %zu and %zu\n", apart.cubes, shared.cubes, shared.places, full.cubes, shared.cells, full.cells, shared.tooFew, full.tooFew);
 		CHECK(apart.cubes > apart.places && shared.cubes == shared.places);
-		CHECK(full.tooFew < shared.tooFew / 2u && full.cubes < shared.cubes); // some have no more to show
+		CHECK(3u * full.tooFew < 2u * shared.tooFew && full.cubes < shared.cubes); // some have no more to show, and a cell that closes a row stays alone
 		CHECK(std::fabs(static_cast<double>(full.cells) - static_cast<double>(shared.cells)) < 0.02 * static_cast<double>(shared.cells)); // as much is covered
 		// A cell that closes a surface stays, however few cubes may be drawn.
 		const Seen surfaces = build(1000.0f, 64u);
