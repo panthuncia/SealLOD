@@ -78,6 +78,13 @@ view's axis. With it, 48 to 55 ms where the cubes used to be missing, and 32 ms,
 trees within arm's reach; no ordinary view has such cubes. In a shadow map, which is 16,384 texels wide, a cube over a page's worth of
 texels is walked page by page, and only pages that take it are traced.
 
+Since 1 January 2027 a cluster's group traces no cube of more than 16,384 pixels. It cuts the cube into tiles (256 x 256 pixels, in a shadow
+1,024 x 1,024 texels walked page by page), and a second dispatch has a group for each. The picture stays the same to the bit
+(`voxel_raster_guard_gpu.cpp`, on WARP). Before, one cluster of 128 cubes with a bone matrix of 1e15 traced 128 whole views, 32.8 million
+pixels at 640 x 400. Such cubes are now rejected: for large cubes only, the group checks that the numbers of the cube's rays are finite. A pass holds
+32,768 tiles for rigid and as many for skinned clusters, 242 cubes over a whole 3840 x 2160 view each; cubes past that lose tiles. The log warns of rejected
+cubes and of lost tiles (`CLodVoxelRasterGuard.h`). A cube of 32 pixels or less runs no instruction more. The time on the GPU is not measured yet.
+
 ## Shadow pages are tested before the trace (kept)
 
 The page of a texel was looked at after its ray was traced. In wind, voxel shadow raster, ms, swapped in one session:
