@@ -2116,6 +2116,8 @@ void TestEntryLevels()
 }
 
 // What a loop's body throws comes out of the loop, also of loops inside loops, on whatever threads: a build that runs out of memory says so.
+// Not covered: ParallelForImpl keeps exceptions out of TBB because nested loops crashed in an import when TBB cancelled them. This test passes either way, also
+// with several threads and several exceptions at once.
 void TestFailureInLoops()
 {
 	uint32_t caught = 0;

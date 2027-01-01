@@ -2916,8 +2916,8 @@ ResultSet AnalyzeWithRules(const fs::path& metadata, const std::string& build, c
 	return results;
 }
 
-// Error channels (stage 3): off, nothing is stored and nothing changes; on, groups and pages are the same as without them (only
-// the nodes' spare words differ), and the runtime rule with weight 0 and the quadric channel selects exactly the stored errors.
+// Error channels (stage 3): off, nothing is stored and nothing changes; on, groups, pages and leaves are the same as without them (only
+// the nodes' spare words and the leaves' order differ), and the runtime rule with weight 0 and the quadric channel selects exactly the stored errors.
 void TestErrorChannelsOffAndWeightZero(const fs::path& root)
 {
 	const SourceMesh sheet = MakeSheet(256u, 0.0f);
@@ -2936,8 +2936,12 @@ void TestErrorChannelsOffAndWeightZero(const fs::path& root)
 	const auto& nodesOff = off->Prebuilt().nodes;
 	const auto& nodesOn = on->Prebuilt().nodes;
 	CHECK(nodesOff.size() == nodesOn.size());
-	bool nodesMatch = nodesOff.size() == nodesOn.size();
-	for (size_t index = 0; nodesMatch && index < nodesOff.size(); ++index) {
+	// The tree above the leaves is laid out by the errors that culling tests, which the channels are part of. So the leaves are the same, in another order.
+	std::vector<std::array<uint32_t, sizeof(org::clod::ClusterLODNode) / 4u>> leavesOff, leavesOn;
+	const auto addLeaf = [](auto& leaves, const org::clod::ClusterLODNode& node) {
+		if (node.range.kind != org::clod::CLOD_NODE_INTERNAL) std::memcpy(leaves.emplace_back().data(), &node, sizeof(node));
+	};
+	for (size_t index = 0; index < (std::min)(nodesOff.size(), nodesOn.size()); ++index) {
 		const org::clod::ClusterLODNode& a = nodesOff[index];
 		org::clod::ClusterLODNode b = nodesOn[index];
 		CHECK(a.traversalMetric.channelFlags == 0u && a.traversalMetric.maxMeasuredGeometricError == 0.0f && a.traversalMetric.maxAppearanceError == 0.0f);
@@ -2945,9 +2949,12 @@ void TestErrorChannelsOffAndWeightZero(const fs::path& root)
 		b.traversalMetric.maxMeasuredGeometricError = 0.0f;
 		b.traversalMetric.maxAppearanceError = 0.0f;
 		b.traversalMetric.channelFlags = 0u;
-		nodesMatch = std::memcmp(&a, &b, sizeof(org::clod::ClusterLODNode)) == 0;
+		addLeaf(leavesOff, a);
+		addLeaf(leavesOn, b);
 	}
-	CHECK(nodesMatch);
+	std::ranges::sort(leavesOff);
+	std::ranges::sort(leavesOn);
+	CHECK(!leavesOff.empty() && leavesOff == leavesOn);
 
 	// Weight 0 on the quadric channel is the stored errors: every cut metric equal to the untagged sweep's.
 	const ResultSet results = AnalyzeWithRules(on->MetadataPath(), "channels-on", { { "q0", CutGeometricChannel::Quadric, 0.0f } });
