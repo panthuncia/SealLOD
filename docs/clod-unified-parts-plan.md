@@ -2598,12 +2598,42 @@ The trunk part of the pines, cells and cubes of all groups of a width, and how m
 - *Thin posts.* A post from 1.4 cells wide on is drawn in its every row. One that is just a cell wide and stands between the lines can miss a row in twenty, since no two cells beside each other fill it.
 - *Grass* (made-up tufts of three cards in one cell, 200 to 50,000 of them): 1 to 32% more cells, most where it is dense, in 5 to 37% fewer cubes. Thin grass keeps its cells but in fewer, fuller cubes. Not seen in a picture yet.
 
+**Each place is drawn once** (`DrawPlacesOnce`, `ClusterLODVoxelOnly.cpp`; also builder revision 14). Materials are thinned one by one, and closing surfaces kept the same rows for needles and bark, so both had a cell in the same place and only one of them was seen.
+Now one of them draws it: in each cube, along the curve, the material that is owed most. Each is owed its share of the cells kept there, and at most 4 cells carry over to the next cube, none to another refined set. No cell is added and no place is lost, so the outline is the same.
+It holds for merged levels. A part's own levels still draw such places twice, since their materials are voxelized on grids that do not line up.
+
+Share of bark among the nearest merged cells, seen from the side (`CLodEval voxel-limits`): the merge with shared bones alone, with one thinning, and with each place drawn once:
+
+| Distance | `pine_4` | `pine_q` |
+|---:|---|---|
+| 60 m | 15.3, 15.7, 17.5% | not measured, 15.9, 17.4% |
+| 100 m | 14.5, 13.7, 16.3% | not measured, 15.6, 17.1% |
+| 140 m | 13.9, 13.6, 16.1% | 15.9, 15.1, 17.3% |
+| 200 m | 12.6, 11.7, 14.2% | 13.1, 11.8, 13.6% |
+| 400 m | 7.7, 8.7, 11.8% | 12.3, 11.2, 14.0% |
+
+What is right in this measure is not known; no picture has been taken.
+
+**Results of revision 14,** against the merged levels before it (`voxelMergeBytes` 48, parts thinned evenly), one asset seen from the side, 1 pixel. Ratio of cubes:
+
+| Distance | 15 m | 20 | 27 | 30 | 36 | 42 | 50 | 60 | 63 | 70 | 100 | 140 | 200 | 400 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `pine_4` | 0.77 | 0.71 | 0.93 | 0.96 | 0.96 | 0.95 | 0.96 | 0.95 | 0.96 | 0.96 | 0.94 | 0.91 | 1.00 | 1.00 |
+| `pine_q` | 0.74 | 0.72 | 0.83 | 0.87 | 0.92 | 0.95 | 0.96 | 0.97 | 1.10 | 0.97 | 0.95 | 1.00 | 1.00 | 1.00 |
+
+- At 63 m `pine_q` is the one distance with more: 8,938 to 9,846 cubes. The cause was not looked for. At steps of 1 m from 24 to 75 m nothing else was over 1.02.
+- At 36 m `pine_q` draws more clusters, 455 to 488, and more pages, 175 to 214; `pine_4` fewer, 382 to 343 and 144 to 134.
+- *Outline,* area against the triangles' at 100, 140, 200, 280 and 400 m: `pine_4` 1.18, 1.21, 1.24, 1.21, 1.26 (1.17, 1.19, 1.22, 1.21, 1.26 before); `pine_q` 1.17, 1.20, 1.22, 1.24, 1.28 (1.16, 1.19, 1.21, 1.24, 1.28 before).
+- *`rocks` and `canopy`* have one material each, so only the thinning and the limit of 60 bytes show. `rocks` takes 537 MB, 473 before, for more nodes in its three finest levels, which gain little: at 27 m 4 to 7% fewer triangles, at 37 m 5 to 10% more (the camera stands up to a metre apart). At 66 m it has 1,333 clusters and 151 thousand cubes, at 196 m 81 and 8.9 thousand.
+  `canopy` takes 147 MB and has 966 clusters at 69 m and 69 at 199 m.
+- *Import,* 12 cores below normal priority, one run each: `pine_4` 257 s and 13.3 GB, `pine_q` 597 s and 16.9 GB, `rocks` 121 s and 8.7 GB, `canopy` 86 s and 6.3 GB. Other builds ran beside some of them, so the times do not compare with those above.
+
 Tried and left out: closing every row that hides 60% by itself. It costs 4% more cubes and 7% more voxels and closes about half of the gaps in the trunk's middle.
 
 Look along turned views only. Along an axis of the grid every cube shows one face, which flattered the old levels: 1.11 at 0 degrees, 1.24 at 25, 1.28 at 45 (`pine_q` at 200 m).
 
 **Open figures:**
-- *`voxelMergeBytes`: 16, and 60 in assemblies, provisionally. Open for the owner: it trades disk for near levels.* It was 48 until parts were thinned by cubes too: their levels got cheaper, and the finest merged level of `pine_4` saves a unit for 54 to 58 bytes. The caller says which, because the builder cannot know how often a mesh is placed: a region is placed once, an asset any number of times, and its
+- *`voxelMergeBytes`: 16, and 60 in assemblies, provisionally. Open for the owner: it trades disk for near levels.* `rocks` grows from 473 to 537 MB with 60 and gains little by it. It was 48 until parts were thinned by cubes too: their levels got cheaper, and the finest merged level of `pine_4` saves a unit for 54 to 58 bytes. The caller says which, because the builder cannot know how often a mesh is placed: a region is placed once, an asset any number of times, and its
   placements share the bytes. Before that, the pine's first useful width (0.028 m) needed 36 bytes a unit, the rocks' three finest 60, 50 and 28, the canopy's 48. Beyond 50 m the limits give the same levels. Nearer:
 
   | Bytes | `pine_4` 30 m: clusters, cubes, inner nodes | 40 m | `pine_q` 30 m | 40 m | 800 `rocks` at 36 m: clusters, triangles | Disk: `pine_4`, `pine_q`, `rocks` |
@@ -2624,7 +2654,7 @@ Look along turned views only. Along an axis of the grid every cube shows one fac
 
 **Tests:** `MergeHierarchyTests` (`TestVoxelLevels`, `TestThinnedFoliage`, `TestThinSolids`, `TestClusterBones`, `TestMergedBones`, `TestLinkPages`, `TestEntryLevels`). Each of 16 planted mistakes fails one of them. No test fails without the fix for exceptions in nested loops (`TaskSchedulerManager::ParallelForImpl`): the crash was seen in an import only.
 
-Merged meshes with voxels are rebuilt once (builder revision 13; the schema stays 91).
+Merged meshes with voxels are rebuilt once (builder revision 13, then 14; the schema stays 91).
 
 ### Content
 

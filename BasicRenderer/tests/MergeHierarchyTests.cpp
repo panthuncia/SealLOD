@@ -548,6 +548,40 @@ void TestVoxelLevels()
 	CHECK(worse != 0u && fine != 0u && tooFine == 0u && enteredTooCoarse == 0u && apart == 0u);
 }
 
+// Two materials on the same surface, every other triangle: a merged node draws no place twice.
+void TestPlacesOnce()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case places once\n");
+	VoxelField field(8, 1.5f, { { 0.004f, 40u, 4000u, { 0u } } });
+	ClusterLODMergeGeometry& ball = field.geometries[1];
+	ball.triangleSlots.resize(ball.indices.size() / 3u);
+	for (size_t t = 0; t < ball.triangleSlots.size(); ++t) ball.triangleSlots[t] = static_cast<uint16_t>(t / 2u % 2u);
+	field.settings.materialSlotCount = 2u;
+	field.settings.maxNodeError = 1.0f;
+	size_t twice = 0, nodes = 0, cells = 0; // of nodes that draw both
+	field.settings.onNode = [&](const ClusterLODMergeNodeView& node) {
+		std::set<std::array<int64_t, 4>> places;
+		size_t of = 0;
+		for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
+			const VoxelGroupPayload& payload = *voxels.payload;
+			const auto at = [&](float from, uint32_t cell) { return std::llround(from / payload.voxelWidth) + static_cast<int64_t>(cell); };
+			for (const VoxelCell& cell : payload.activeCells) {
+				places.insert({ cell.refinedGroup, at(payload.aabbMin.x, cell.x), at(payload.aabbMin.y, cell.y), at(payload.aabbMin.z, cell.z) });
+				++of;
+			}
+		}
+		if (node.voxels.size() < 2u) return;
+		++nodes;
+		cells += of;
+		twice += of - places.size();
+	};
+	ClusterLODMergeStats stats;
+	(void)field.Build(stats);
+	std::fprintf(stdout, "  %zu nodes, %zu cells, %zu in a place that is drawn already\n", nodes, cells, twice);
+	CHECK(nodes != 0u && twice == 0u);
+}
+
 // Foliage, whose cells are all seen through: cubes are emptied, and together they cover what they did.
 void TestThinnedFoliage()
 {
@@ -2190,6 +2224,7 @@ int main(int argc, char** argv)
 		run("TestLinkPages", [] { TestLinkPages(); });
 		run("TestVoxelLevels", [] { TestVoxelLevels(); });
 		run("TestClusterBones", [] { TestClusterBones(); });
+		run("TestPlacesOnce", [] { TestPlacesOnce(); });
 		run("TestThinnedFoliage", [] { TestThinnedFoliage(); });
 		run("TestThinSolids", [] { TestThinSolids(); });
 		run("TestHierarchy", [] { TestHierarchy({ "uncapped", 8, 6, 0.02f, 0.03f, std::numeric_limits<float>::infinity() }); });
