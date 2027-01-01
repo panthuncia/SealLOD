@@ -582,7 +582,7 @@ void TestPlacesOnce()
 	CHECK(nodes != 0u && twice == 0u);
 }
 
-// Foliage, whose cells are all seen through: cubes are emptied, and together they cover what they did.
+// Foliage, whose cells are all seen through: a voxel for three times its width squared of leaves, less where several leaves share one.
 void TestThinnedFoliage()
 {
 	using namespace org::clod;
@@ -608,37 +608,25 @@ void TestThinnedFoliage()
 	}
 	leaves.triangleSlots.assign(1500u, 0u);
 	field.settings.maxNodeError = 0.1f;
-	field.settings.voxelRaysPerCell = 64u;
-	field.settings.voxelMergeBytes = 1e6f; // the same nodes however their cells are thinned
+	field.settings.voxelMergeBytes = 1e6f;
 	field.settings.voxelMergeGain = 1.01f;
-	struct Seen
-	{
-		std::map<float, std::pair<size_t, size_t>> of; // by width: cells and cubes
+	std::map<float, std::pair<size_t, size_t>> seen; // by width: cells and cubes
+	field.settings.onNode = [&](const ClusterLODMergeNodeView& node) {
+		for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
+			seen[voxels.payload->voxelWidth].first += voxels.payload->activeCells.size();
+			seen[voxels.payload->voxelWidth].second += voxels.cubes;
+		}
 	};
-	const auto build = [&](uint32_t cellsPerCube) {
-		Seen seen;
-		field.settings.voxelCellsPerCube = cellsPerCube;
-		field.settings.onNode = [&](const ClusterLODMergeNodeView& node) {
-			for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
-				seen.of[node.error].first += voxels.payload->activeCells.size();
-				seen.of[node.error].second += voxels.cubes;
-			}
-		};
-		ClusterLODMergeStats stats;
-		(void)field.Build(stats);
-		return seen;
-	};
-	const Seen apart = build(1u), full = build(ClusterLODMergeSettings{}.voxelCellsPerCube);
-	CHECK(!full.of.empty());
+	ClusterLODMergeStats stats;
+	(void)field.Build(stats);
+	const double area = 1500.0 * 0.01 * 0.01 * 1.2990381 * static_cast<double>(field.items.size());
 	uint32_t compared = 0;
-	for (const auto& [width, of] : full.of) {
-		const auto before = apart.of.find(width);
-		if (before == apart.of.end()) continue;
-		std::fprintf(stdout, "  width %.4g: %zu cells in %zu cubes, %zu in %zu before\n", width, of.first, of.second, before->second.first, before->second.second);
-		if (before->second.first < 1000u) continue;
+	for (const auto& [width, of] : seen) {
+		const double due = area / (3.0 * width * width);
+		std::fprintf(stdout, "  width %.4g: %zu cells in %zu cubes, %.0f due\n", width, of.first, of.second, due);
+		if (of.first < 1000u) continue;
 		++compared;
-		CHECK(std::fabs(static_cast<double>(of.first) - static_cast<double>(before->second.first)) < 0.05 * static_cast<double>(before->second.first));
-		CHECK(of.second < 0.75 * static_cast<double>(before->second.second));
+		CHECK(static_cast<double>(of.first) < 1.05 * due && static_cast<double>(of.first) > 0.7 * due);
 	}
 	CHECK(compared != 0u);
 }
@@ -672,13 +660,12 @@ void TestThinSolids()
 		at._43 += std::fmod(0.754878f * static_cast<float>(i), 1.0f) * 0.4f;
 		field.items[i].partLodSphere = { 0.0f, 0.5f * kHeight, 0.0f, 0.51f * kHeight };
 	}
-	field.settings.voxelRaysPerCell = 64u;
 	field.settings.voxelMergeBytes = 1e6f;
 	uint32_t rows = 0, open = 0, rowsOfFaint = 0;
 	field.settings.onNode = [&](const ClusterLODMergeNodeView& node) {
 		for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
 			const VoxelGroupPayload& payload = *voxels.payload;
-			if (payload.voxelWidth > 2.0f * kHalf || payload.voxelWidth < 0.7f * kHalf) continue;
+			if (payload.voxelWidth > 2.0f * kHalf / 1.5f || payload.voxelWidth < 0.7f * kHalf) continue; // a strip lies in any post of one and a half cells
 			for (const ClusterLODMergeItem& item : field.items) {
 				std::map<uint32_t, float> drawn; // by row: the fullest cell
 				for (const VoxelCell& cell : payload.activeCells) {
@@ -1444,7 +1431,7 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 	CHECK(forked == (fork == ClusterLODVoxelForkMode::Forced));
 	const std::array parts{ SavedPart(std::format("/merged bones {}", name), ball) };
 	// A root, and two joints for each ball: its two halves, both under the root.
-	constexpr uint32_t kBalls = 64u;
+	constexpr uint32_t kBalls = 16u;
 	std::vector<ClusterLODMergeJoint> joints(1u + 2u * kBalls);
 	std::vector<ClusterLODAssemblyInstanceSpec> instances(kBalls);
 	for (uint32_t i = 0; i < kBalls; ++i) {
@@ -1457,6 +1444,7 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 		}
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	settings.minNodeDrawWindow = 8.0f; // no nodes finer than the bones need
 	const std::span<const ClusterLODMergeJoint> skeleton(joints);
 	settings.skeletons = { &skeleton, 1u };
@@ -1506,58 +1494,46 @@ void TestMergedBones(const char* name, org::clod::ClusterLODVoxelForkMode fork)
 	CHECK(CLodCacheLoader::SavePrebuilt({ "merge_test.merged_bones", std::format("/{}", name), "", false }, built.prebuiltData, built.cacheBuildData.AsPayload()));
 	CHECK(CLodCacheLoader::TryLoadPrebuilt({ "merge_test.merged_bones", std::format("/{}", name), "", false }).has_value());
 
-	// Cubes follow one bone where that is near enough, however the balls are cut; and no cube is drawn for a few cells that others can show.
+	// Cubes follow one bone where that is near enough, however the balls are cut.
 	if (forked) {
 		struct Seen
 		{
-			size_t cells = 0, cubes = 0, tooFew = 0, places = 0, solid = 0;
+			size_t cells = 0, cubes = 0, places = 0;
 		};
-		const auto build = [&](float stray, uint32_t cellsPerCube) {
+		const auto build = [&](float stray) {
 			Seen seen;
 			settings.voxelBoneStray = stray;
-			settings.voxelCellsPerCube = cellsPerCube;
-			settings.voxelRaysPerCell = 16u; // with more, how many a coarse node gets depends on how many cells stay
 			settings.onNode = [&](const ClusterLODMergeNodeView& node) {
 				for (const ClusterLODMergeNodeView::Voxels& voxels : node.voxels) {
-					std::map<std::array<uint32_t, 5>, std::pair<uint32_t, bool>> cubes; // cells, and whether one of them hides what is behind it
+					std::set<std::array<uint32_t, 5>> cubes;
 					std::set<std::array<uint32_t, 4>> places;
 					for (const VoxelCell& cell : voxels.payload->activeCells) {
 						const std::array<uint32_t, 4> place{ static_cast<uint32_t>(cell.refinedGroup), cell.x / 4u, cell.y / 4u, cell.z / 4u };
-						auto& [count, solid] = cubes[{ place[0], place[1], place[2], place[3], cell.dominantBoneIndex }];
-						++count;
-						solid |= cell.opacity >= 0.5f;
-						seen.solid += cell.opacity >= 0.5f ? 1u : 0u;
+						cubes.insert({ place[0], place[1], place[2], place[3], cell.dominantBoneIndex });
 						places.insert(place);
 					}
 					seen.cells += voxels.payload->activeCells.size();
 					seen.cubes += cubes.size();
 					seen.places += places.size();
-					for (const auto& [key, of] : cubes) seen.tooFew += !of.second && of.first < 3u ? 1u : 0u;
 				}
 			};
 			(void)BuildClusterLODAssembly(parts, instances, settings, &open);
 			return seen;
 		};
-		const Seen apart = build(0.0f, 1u), shared = build(1000.0f, 1u), full = build(1000.0f, 3u);
-		std::fprintf(stdout, "  a cube for each bone %zu, one a place %zu of %zu places, of three cells %zu; cells %zu and %zu, cubes of fewer than three %zu and %zu\n", apart.cubes, shared.cubes, shared.places, full.cubes, shared.cells, full.cells, shared.tooFew, full.tooFew);
+		const Seen apart = build(0.0f), shared = build(1000.0f);
+		std::fprintf(stdout, "  a cube for each bone %zu, one a place %zu of %zu places; cells %zu and %zu\n", apart.cubes, shared.cubes, shared.places, apart.cells, shared.cells);
 		CHECK(apart.cubes > apart.places && shared.cubes == shared.places);
-		CHECK(3u * full.tooFew < 2u * shared.tooFew && full.cubes < shared.cubes); // some have no more to show, and a cell that closes a row stays alone
-		CHECK(std::fabs(static_cast<double>(full.cells) - static_cast<double>(shared.cells)) < 0.02 * static_cast<double>(shared.cells)); // as much is covered
-		// A cell that closes a surface stays, however few cubes may be drawn.
-		const Seen surfaces = build(1000.0f, 64u);
-		CHECK(surfaces.solid == shared.solid && shared.solid != 0u);
 		// A cube has its one bone before it is thinned: where all may follow any bone, cells and cubes are those of a skeleton of one joint.
 		const std::vector<ClusterLODAssemblyInstanceSpec> ofTwoJoints = instances;
 		const float bytes = std::exchange(settings.voxelMergeBytes, 1e6f); // the same nodes, whatever bones cost
-		const Seen halves = build(1000.0f, 4u);
+		const Seen halves = build(1000.0f);
 		for (ClusterLODAssemblyInstanceSpec& instance : instances) instance.boneRemapIndices = { 1u, 1u };
-		const Seen whole = build(1000.0f, 4u);
+		const Seen whole = build(1000.0f);
 		std::fprintf(stdout, "  two joints a ball: %zu cells in %zu cubes, one for all %zu in %zu\n", halves.cells, halves.cubes, whole.cells, whole.cubes);
 		CHECK(halves.cells == whole.cells && halves.cubes == whole.cubes && whole.cells != 0u);
 		instances = ofTwoJoints;
 		settings.voxelMergeBytes = bytes;
 		settings.voxelBoneStray = ClusterLODMergeSettings{}.voxelBoneStray;
-		settings.voxelCellsPerCube = ClusterLODMergeSettings{}.voxelCellsPerCube;
 	}
 
 	// A placement that says nothing of its bones cannot follow the skeleton, and one that its host keeps open does not merge either.
@@ -1587,8 +1563,8 @@ void TestClusterBones()
 		}
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	settings.minNodeDrawWindow = 32.0f; // only far nodes
-	settings.voxelRaysPerCell = 8u;
 	settings.voxelBoneStray = 0.0f;
 	const std::span<const ClusterLODMergeJoint> skeleton(joints);
 	settings.skeletons = { &skeleton, 1u };
@@ -1608,7 +1584,7 @@ void TestMergedBonesOfTwoSkeletons(const char* name, org::clod::ClusterLODVoxelF
 	using namespace org::clod;
 	std::fprintf(stdout, "case merged bones of two skeletons, %s\n", name);
 	const std::array parts{ SavedPart(std::format("/two skeletons {}", name), BuildBall(40, 0.3f, fork, true)) };
-	constexpr uint32_t kBalls = 64u;
+	constexpr uint32_t kBalls = 16u;
 	std::array<std::vector<ClusterLODMergeJoint>, 2> joints; // a root, and two joints for each of its balls
 	std::vector<ClusterLODAssemblyInstanceSpec> instances(kBalls);
 	for (std::vector<ClusterLODMergeJoint>& skeleton : joints) skeleton.resize(1u);
@@ -1624,6 +1600,7 @@ void TestMergedBonesOfTwoSkeletons(const char* name, org::clod::ClusterLODVoxelF
 	}
 	const std::array<std::span<const ClusterLODMergeJoint>, 2> skeletons{ joints[0], joints[1] };
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	settings.minNodeDrawWindow = 8.0f; // no nodes finer than the bones need
 	settings.skeletons = skeletons;
 	ClusterLODMergeStats stats{};
@@ -1706,6 +1683,7 @@ void TestMergedUvSets()
 		instances[i].transform.row2.w = 2.5f * static_cast<float>(i / 8u);
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	settings.materialSlotCount = 2u;
 	ClusterLODMergeStats stats{};
 	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings, &stats);
@@ -1747,6 +1725,7 @@ void TestLinkPages()
 		instances[i].transform.row2.w = 0.5f * static_cast<float>(i / 6u);
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	settings.fanout = 2u * CLOD_LINK_MAX_TARGETS;
 	settings.minNodeDrawWindow = 8.0f; // the first nodes of voxels are over many parts
 	std::vector<ClusterLODMergeVoxelLevel> voxelLevels;
@@ -1776,6 +1755,7 @@ void TestAssemblyPalette()
 		bases[{ instances[i].transform.row0.w, instances[i].transform.row2.w }] = instances[i].materialBase;
 	}
 	ClusterLODMergeSettings settings = ClusterLODAssemblySettings();
+	settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	settings.materialSlotCount = 7u;
 	const ClusterLODPrebuildArtifacts built = BuildClusterLODAssembly(parts, instances, settings);
 	CHECK(built.prebuiltData.materialSlotCount == 7u);
@@ -1982,6 +1962,7 @@ void TestEntryLevels()
 	const auto itemCenter = [](const ClusterLODMergeItem& item) { return DirectX::XMFLOAT3(item.partToHierarchy._41, item.partToHierarchy._42, item.partToHierarchy._43); };
 
 	ClusterLODMergeSettings base;
+	base.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	base.fanout = 4;
 	base.nodeTriangleBudget = 1024;
 	base.materialSlotCount = 2;

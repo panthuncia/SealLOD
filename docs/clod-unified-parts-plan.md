@@ -2308,7 +2308,7 @@ everything below it: 119 million for the 390 placements, 614 million for the who
 above are for automatic voxels, whose source is about 18 million.) Now a node takes up to three million triangles (a million at first).
 Its surfaces are simplified. Of the rest, an even share of whole pieces stays, and each grows to keep the area, but not past half a voxel. The voxels of four nodes are made side by side (eight at first), and the ray tree of a node serves every
 width that is tried. No Skyrim region has that many triangles, so none is thinned.
-The limit is `ClusterLODMergeSettings::nodeVoxelSourceTriangles`. Surfaces and foliage keep their cover to within 5% in the nodes that were measured (SARP's `docs/open-defects.md`).
+*Superseded 2027-01-01:* nothing is thinned or copied any more, placements are traced as instances of their full meshes ([clod-voxel-rays.md](clod-voxel-rays.md)), and the limit (`ClusterLODMergeSettings::nodeVoxelSourceTriangles`) is gone. With it, surfaces and foliage kept their cover to within 5% in the nodes that were measured (SARP's `docs/open-defects.md`).
 
 | 390 placements, voxels forced | Time | Largest memory |
 |---|---|---|
@@ -2526,6 +2526,9 @@ before merged trees, which made distant voxel trees much simpler, so the first s
 **One bone a cube** (`ShareBones`). All cells of a cube follow its heaviest bone if the skeleton's stand-in poses (each joint turned by 0.25 rad) move none of them more than `voxelBoneStray` voxels from where its own bone does; then the cubes
 of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster spheres move by the bones that the cubes have. A test poses joints by up to 180 degrees.
 
+**Superseded 2027-01-01 by [clod-voxel-rays.md](clod-voxel-rays.md):** which cells are drawn is now measured with rays. What this section says of closing surfaces, of four cells a cube (`voxelCellsPerCube`), of rays a cell and of 8 rays in regions
+describes builder revisions 14 and 15 and stays for the figures.
+
 **Thinning by cubes** (`ThinByCubes`, `VoxelThinning.cpp`; for a part's own levels too, see "One thinning for all voxel levels" below). Cells that close a surface stay. Of the others, as many stay as their coverage adds up to, in cubes of four or more (`voxelCellsPerCube`). Foliage keeps its number of cells within 0.2% and takes 2.6 to 4 times fewer cubes.
 - *A surface* is a cell that hides at least half of what is behind it, or one of two neighbouring rows of five cells, seen along an axis, that together hide as much as a whole cell (`CloseSurfaces`). What a cell hides along an axis is asked of the rays along that axis (revision 15). Of two such rows one cell stays, in the cube that is fullest. What is a cell wide or more
   hides that much wherever the grid cuts it. Nothing asks for the material.
@@ -2599,7 +2602,7 @@ The trunk part of the pines, cells and cubes of all groups of a width, and how m
 - *Thin posts.* A post from 1.4 cells wide on is drawn in its every row. One that is just a cell wide and stands between the lines can miss a row in twenty, since no two cells beside each other fill it.
 - *Grass* (made-up tufts of three cards in one cell, 200 to 50,000 of them): 1 to 32% more cells, most where it is dense, in 5 to 37% fewer cubes. Thin grass keeps its cells but in fewer, fuller cubes. Not seen in a picture yet.
 
-**Each axis asks its own rays** (builder revision 15; entries with voxels are rebuilt). A cell's coverage is the share of its 8 rays that hit, and 4 of them go along x, 2 along y and 2 along z (`GenerateCellRays`). So a wall facing y hid 0.25 to 0.4 by this measure where one facing x hid 0.5,
+**Each axis asks its own rays** (builder revision 15; entries with voxels are rebuilt; superseded by [clod-voxel-rays.md](clod-voxel-rays.md), where walls between two axes are closed too). A cell's coverage is the share of its 8 rays that hit, and 4 of them go along x, 2 along y and 2 along z (`GenerateCellRays`). So a wall facing y hid 0.25 to 0.4 by this measure where one facing x hid 0.5,
 and two such rows beside each other did not add up to a whole cell. Now a cell also keeps what it hides along each axis (`VoxelCell::hides`), and `CloseSurfaces` asks that. A cell without such rays is judged by its coverage. It holds for every voxel mesh, and nothing asks for the material.
 
 See-through share of the bare trunk, before and after, from the GPU's camera (offline): `pine_4` 7.5 to 0.3% at 100 m, 7.2 to 0.3% at 140 m, 6.5 to 1.2% at 200 m; `pine_q` 3.3 to 0.2% at 200 m. Over 16 directions at 100 m the mean goes from 3.5 to 0.3% and the worst from 17 to 1.1%.
