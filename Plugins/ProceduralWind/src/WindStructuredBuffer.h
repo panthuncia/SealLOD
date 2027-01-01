@@ -22,8 +22,8 @@
 #include "Render/Runtime/UploadPolicyServiceAccess.h"
 
 // ProceduralWind's copy of BasicRenderer's DynamicStructuredBuffer (its Extensions/Resources/DynamicStructuredBuffer.h),
-// so that the module names no renderer header. It depends only on OpenRenderGraph. Keep the two in step until the type moves
-// into OpenRenderGraph.
+// so that the module names no renderer header. It depends only on OpenRenderGraph. Its writes are uploaded at once, which the
+// original's are not (see the constructor). Keep the two in step otherwise until the type moves into OpenRenderGraph.
 
 namespace br::wind {
 
@@ -256,7 +256,9 @@ private:
         : m_capacity(capacity), m_UAV(UAV), m_needsUpdate(false) {
 		// Rows are written now and then, by uploads, and read across frames.
 		SetContentLifetime(rhi::ContentLifetime::Persistent);
-		SetUploadPolicyTag(org::runtime::UploadPolicyTag::Coalesced);
+		// Written in the wind passes' Update and read by the same frame's passes. A host flushes coalesced writes before its graph's passes
+		// update, so those would reach the GPU a frame late, and a new graph's first frame would read whatever the memory held before.
+		SetUploadPolicyTag(org::runtime::UploadPolicyTag::Immediate);
 		name = bufName;
         CreateBuffer(capacity);
         RegisterDeferredBackingResizeClient(this);

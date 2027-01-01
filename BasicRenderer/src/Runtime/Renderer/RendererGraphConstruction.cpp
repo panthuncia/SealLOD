@@ -571,6 +571,7 @@ std::shared_ptr<br::render::FrameBuildJob> Renderer::StartFrameBuild(br::render:
         // The build reads one snapshot of the settings (M3, docs/frame_graph_composition_plan.md): what it builds is consistent,
         // and it runs on the build thread while the render thread keeps writing the live values.
         auto settings = SettingsManager::GetInstance().Snapshot();
+        TakeRecipeSettings(*settings, m_pipelineRecipe);
         // The sizes come from the upscaler configuration the build captures (M5 step 4), as CreateTextures' do: a build never mixes
         // two sizes, whatever the live settings say (a pipe write of renderResolution, a request recorded since).
         {

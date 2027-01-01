@@ -158,6 +158,14 @@ void Renderer::SyncPipelineTopologySettings() {
     m_syncingPipelineTopologySettings = false;
 }
 
+void Renderer::TakeRecipeSettings(SettingsSnapshot& settings, const br::pipeline::PipelineRecipe& recipe) {
+    const bool pathTraced = recipe.Contains<br::pipeline::PathTracingTechnique>();
+    for (const auto& setting : RecipeSettings()) {
+        if (pathTraced && !setting.pathTraced) continue;
+        SettingsManager::GetInstance().OverrideInSnapshot(settings, setting.name, setting.read(recipe));
+    }
+}
+
 void Renderer::ConfirmPipelineReplacement() {
     // The raster recipe path tracing replaced is needed only until raster is back, unless path tracing was asked for again
     // while raster was being built: then it is that switch's.

@@ -721,6 +721,26 @@ struct WindSharedResources {
         return block;
     }
 
+    // Asks for room for `count` elements and returns how many there are now. A table grows at once or a few frames later
+    // (WindStructuredBuffer::TryResize); until then only what fits may be written, and what is left out stays at rest.
+    template <class Buffer>
+    std::size_t RoomFor(const Buffer& buffer, std::size_t count)
+    {
+        (void)buffer->TryEnsureCapacityForIndex((std::max)(count, std::size_t{ 1 }) - 1u);
+        const std::size_t room = buffer->Capacity();
+        if (room < count) tablesShort = true;
+        return room;
+    }
+
+    // Whether tables that were too small have grown since (or failed to, and are asked again).
+    bool ShortTablesGrew()
+    {
+        if (!tablesShort) return false;
+        bool pending = false;
+        ForEachSizedBuffer([&](auto& buffer) { pending = pending || buffer->HasPendingBackingResize(); });
+        return !pending;
+    }
+
     // Concatenates cached blocks for the current instance set and uploads the
     // bone/remap/lookup tables. Type rows are kept in lastTypes for bucket
     // assignment, which runs independently whenever placement counts move.
@@ -749,6 +769,33 @@ struct WindSharedResources {
         std::vector<std::uint32_t> sourceSlotToBaseType((std::max)(1u, lookupCount), 0xFFFFFFFFu);
         std::unordered_map<const void*, std::uint32_t> firstVariantByBaseSkeleton;
         std::unordered_set<const void*> liveSkeletons;
+        const auto findBlock = [&](const WindSkeletonInstance& instance) -> const WindTypeBlock* {
+            const void* skeleton = instance.skeleton.get();
+            auto& cached = typeBlocks->blocks[skeleton];
+            if (!cached.block || cached.skeleton.expired()) {
+                WindSkeletonDescription description;
+                if (!scene->DescribeSkeleton(skeleton, description)) {
+                    typeBlocks->blocks.erase(skeleton);
+                    return nullptr;
+                }
+                cached = { instance.skeleton, BuildTypeBlock(description) };
+            }
+            return cached.block.get();
+        };
+        std::size_t wantedTypes = 0u, wantedBones = 0u, wantedRemaps = 0u;
+        for (const auto& instance : activeInstancesView) {
+            if (liveSkeletons.contains(instance.skeleton.get())) continue;
+            const auto* block = findBlock(instance);
+            if (!block) continue;
+            liveSkeletons.insert(instance.skeleton.get());
+            wantedTypes += block->types.size();
+            wantedBones += block->bones.size();
+            wantedRemaps += block->remaps.size();
+        }
+        const std::size_t boneRoom = RoomFor(boneEntries, wantedBones);
+        const std::size_t remapRoom = RoomFor(boneRemaps, wantedRemaps);
+        const std::size_t typeRoom = (std::min)({ RoomFor(windTypes, wantedTypes), RoomFor(typeCounters, wantedTypes),
+            RoomFor(processedTypeCounts, wantedTypes), RoomFor(indirectCommands, wantedTypes), RoomFor(allocationRecords, wantedTypes) });
         for (const auto& instance : activeInstancesView) {
             const void* typeSkeleton = instance.skeleton.get();
             if (const auto existing = firstVariantByBaseSkeleton.find(typeSkeleton);
@@ -756,17 +803,13 @@ struct WindSharedResources {
                 sourceSlotToBaseType[instance.instanceSlot] = existing->second;
                 continue;
             }
-            auto& cached = typeBlocks->blocks[typeSkeleton];
-            if (!cached.block || cached.skeleton.expired()) {
-                WindSkeletonDescription description;
-                if (!scene->DescribeSkeleton(typeSkeleton, description)) {
-                    typeBlocks->blocks.erase(typeSkeleton);
-                    continue;
-                }
-                cached = { instance.skeleton, BuildTypeBlock(description) };
+            if (!liveSkeletons.contains(typeSkeleton)) continue;
+            const auto& block = *typeBlocks->blocks.at(typeSkeleton).block;
+            if (types.size() + block.types.size() > typeRoom || next.size() + block.bones.size() > boneRoom ||
+                nextRemaps.size() + block.remaps.size() > remapRoom) {
+                firstVariantByBaseSkeleton.emplace(typeSkeleton, 0xFFFFFFFFu);
+                continue;
             }
-            liveSkeletons.insert(typeSkeleton);
-            const auto& block = *cached.block;
             const std::uint32_t firstVariant = static_cast<std::uint32_t>(types.size());
             firstVariantByBaseSkeleton.emplace(typeSkeleton, firstVariant);
             sourceSlotToBaseType[instance.instanceSlot] = firstVariant;
@@ -794,6 +837,8 @@ struct WindSharedResources {
             if (liveSkeletons.contains(it->first) || !it->second.skeleton.expired()) ++it;
             else it = typeBlocks->blocks.erase(it);
         }
+        lookupCount = static_cast<std::uint32_t>((std::min)(std::size_t{ lookupCount }, RoomFor(baseTypeLookup, sourceSlotToBaseType.size())));
+        sourceSlotToBaseType.resize((std::max)(1u, lookupCount));
         lastTypes = std::move(types);
         lastSourceSlotToBaseType = sourceSlotToBaseType;
         lastLookupCount = lookupCount;
@@ -834,7 +879,8 @@ struct WindSharedResources {
         // independently so streaming placements never re-derive bones.
         const bool layoutChanged =
             instanceRevision != lastActiveInstanceRevision ||
-            profileRevision != lastProfileRevision;
+            profileRevision != lastProfileRevision ||
+            ShortTablesGrew();
         const bool bucketsChanged = layoutChanged ||
             recordCount != lastStructuralRecordCount ||
             placementCapacity != lastStructuralPlacementCapacity ||
@@ -864,7 +910,10 @@ struct WindSharedResources {
         lastStructuralPlacementCount = placementCount;
         lastActivePlacementsBuffer = activeSkinnedPlacements.get();
         lastDisplacementBounds = sceneFrame.displacementBounds;
-        if (layoutChanged) RebuildLayout(context.hostData, profileRevision);
+        if (layoutChanged) {
+            tablesShort = false;
+            RebuildLayout(context.hostData, profileRevision);
+        }
 
         BT_ZONE_SCOPE("ProceduralWind::UpdateTypes::Buckets");
         std::vector<WindTypeGPU> types = lastTypes;
@@ -899,16 +948,22 @@ struct WindSharedResources {
                 bound = (std::max)(bound, (*lastDisplacementBounds)[slot]);
             }
         }
+        const auto bucketSize = [&](std::uint32_t firstVariant) {
+            return firstVariant < placementCountByFirstVariant.size() ? (std::max)(1u, placementCountByFirstVariant[firstVariant]) : 1u;
+        };
+        const auto firstVariantOf = [&](const WindTypeGPU& type) {
+            return type.sourceSkinningSlot < sourceSlotToBaseType.size() ? sourceSlotToBaseType[type.sourceSkinningSlot] : 0xFFFFFFFFu;
+        };
+        std::size_t wantedBuckets = 0u;
+        for (const auto& type : types) wantedBuckets += bucketSize(firstVariantOf(type));
+        const std::uint64_t bucketRoom = RoomFor(activeInstances, wantedBuckets);
         std::uint64_t totalBucketCapacity = 0u;
         const std::uint32_t remapDescriptor = boneRemaps->GetSRVInfo(0).slot.index;
         const std::uint32_t baseTypeLookupDescriptor = baseTypeLookup->GetSRVInfo(0).slot.index;
         for (auto& type : types) {
-            const auto firstVariant = type.sourceSkinningSlot < sourceSlotToBaseType.size()
-                ? sourceSlotToBaseType[type.sourceSkinningSlot]
-                : 0xFFFFFFFFu;
-            const auto bucketCapacity = firstVariant < placementCountByFirstVariant.size()
-                ? (std::max)(1u, placementCountByFirstVariant[firstVariant])
-                : 1u;
+            const auto firstVariant = firstVariantOf(type);
+            const auto bucketCapacity = static_cast<std::uint32_t>(
+                (std::min<std::uint64_t>)(bucketSize(firstVariant), bucketRoom - totalBucketCapacity));
             type.bucketBase = static_cast<std::uint32_t>(totalBucketCapacity);
             type.bucketCapacity = bucketCapacity;
             type.displacementBound = firstVariant < displacementByFirstVariant.size() ? displacementByFirstVariant[firstVariant] : 0.0f;
@@ -935,7 +990,8 @@ struct WindSharedResources {
         if (registeredTypes != 0u) {
             transientRegion = scene->ReserveTransientRegion(context.hostData, TransientBoneCapacity());
             scene->EnsureTransientInstanceSlots(context.hostData, recordCount);
-            residentPlacementCount = activeSkinnedPlacementResidentSize;
+            residentPlacementCount = static_cast<std::uint32_t>((std::min)({ std::size_t{ activeSkinnedPlacementResidentSize },
+                RoomFor(deferredEntries, activeSkinnedPlacementResidentSize), RoomFor(visibleSkeletons, activeSkinnedPlacementResidentSize) }));
         }
         else {
             residentPlacementCount = 0u;
@@ -1020,6 +1076,7 @@ struct WindSharedResources {
     std::uint32_t lastLookupCount = 0u;
     std::uint32_t lastRegisteredTypes = 0u;
     std::uint32_t lastRequestedBoneCount = 0u;
+    bool tablesShort = false; // a table had no room for all the scene needs: what did not fit is at rest until it has grown
     std::shared_ptr<ProceduralWindRuntime> runtime;
     std::shared_ptr<const ProceduralWindExtension::PassHost> host;
     std::shared_ptr<const IWindSceneSource> scene;

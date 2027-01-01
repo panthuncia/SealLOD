@@ -50,6 +50,8 @@ public:
     explicit DebugSkeletonPass(std::shared_ptr<br::render::DebugSceneSnapshotService> snapshots)
         : m_snapshots(std::move(snapshots)) {
         m_lineBuffer = DynamicStructuredBuffer<SkeletonDebugLine>::CreateShared(65536, "Debug Skeleton Lines");
+        // Written in Update for the same frame's draw: the coalesced writes of a frame are flushed before its passes update.
+        m_lineBuffer->SetUploadPolicyTag(org::runtime::UploadPolicyTag::Immediate);
     }
 
     DebugSkeletonBindings Declare(org::PassBuilder& declaration)
