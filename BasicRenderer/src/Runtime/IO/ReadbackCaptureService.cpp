@@ -58,6 +58,7 @@ struct FrameReadbackCaptures::Site {
 	std::weak_ptr<org::Resource> resource; // Otherwise the resource itself.
 	std::mutex mutex;
 	std::vector<std::shared_ptr<Request>> pending;
+	uint32_t preparedFrames = 0; // frames that took requests and were not submitted or dropped yet: they may give them back
 	// Where a recording's copies go to wait for the frame's fence. Shared with the service.
 	std::shared_ptr<std::mutex> recordedMutex;
 	std::weak_ptr<std::vector<std::shared_ptr<Request>>> recorded;
@@ -73,7 +74,8 @@ bool IsTexture(const org::Resource& resource) {
 // there is nothing to copy or no buffer to copy to: the request is then answered as failed.
 bool RecordCapture(rhi::CommandList& commands, rhi::ResourceHandle source, const org::Resource& resource,
 	FrameReadbackCaptures::Request& request) {
-	auto device = DeviceManager::GetInstance().GetDevice();
+	// The graph's device. Copies are recorded only by a graph that runs, so there is a runtime.
+	auto device = org::Runtime::Current()->Device();
 	auto& result = request.result;
 	result.desc.resourceId = resource.GetGlobalResourceID();
 	std::vector<rhi::CopyableFootprint> footprints;
@@ -150,9 +152,9 @@ struct TakenCaptures {
 	std::weak_ptr<FrameReadbackCaptures::Site> site;
 	std::vector<std::shared_ptr<FrameReadbackCaptures::Request>> requests;
 	~TakenCaptures() {
-		if (requests.empty()) return;
 		if (auto owner = site.lock()) {
 			std::scoped_lock lock(owner->mutex);
+			--owner->preparedFrames;
 			for (const auto& request : requests) request->taken->store(false, std::memory_order_release);
 			owner->pending.insert(owner->pending.begin(), requests.begin(), requests.end());
 		}
@@ -181,6 +183,7 @@ public:
 		if (site.pending.empty()) return {};
 		auto taken = std::make_shared<TakenCaptures>();
 		taken->site = bindings.site;
+		++site.preparedFrames;
 		taken->requests.swap(site.pending);
 		for (const auto& request : taken->requests) request->taken->store(true, std::memory_order_release);
 		auto resource = bindings.resource;
@@ -224,14 +227,16 @@ std::shared_ptr<org::IResourceResolver> VersionedOwnerOf(const org::RenderGraph&
 
 class ReadbackCaptureExtension final : public org::IRenderGraphExtension {
 public:
-	explicit ReadbackCaptureExtension(FrameReadbackCaptures& owner) : m_owner(owner) {}
+	ReadbackCaptureExtension(FrameReadbackCaptures& owner, FrameReadbackCaptures::ResourceLookup lookup) : m_owner(owner), m_lookup(std::move(lookup)) {}
 
 	void GatherStructuralPasses(org::RenderGraph& graph, std::vector<org::ExternalPassDesc>& out) override {
 		std::vector<std::shared_ptr<FrameReadbackCaptures::Site>> sites;
 		{
 			std::scoped_lock lock(m_owner.m_mutex);
 			for (auto it = m_owner.m_sites.begin(); it != m_owner.m_sites.end();) {
-				if (it->second->identifier.empty() && it->second->resource.expired()) it = m_owner.m_sites.erase(it);
+				// A site of a resource goes into a new graph only for requests that wait. The graph that runs holds the resource, so
+				// one of an older graph is still alive here: with a copy in each new graph it would stay so for ever.
+				if (it->second->identifier.empty() && !Waiting(*it->second)) it = m_owner.m_sites.erase(it);
 				else sites.push_back((it++)->second);
 			}
 		}
@@ -240,8 +245,8 @@ public:
 			// joins only the graph that builds its anchor: placed before nothing, it would belong to no frame epoch.
 			const bool before = site->anchor.starts_with(kReadbackBeforePrefix);
 			if (before && !graph.FindPassBuilder(site->anchor.substr(kReadbackBeforePrefix.size()))) continue;
-			const org::ResourceIdentifier id{site->identifier};
-			auto resource = site->identifier.empty() ? site->resource.lock() : graph.RequestCurrentResource(id, true);
+			auto resource = site->identifier.empty() ? site->resource.lock() : m_lookup ? m_lookup(site->identifier) : nullptr;
+			if (!resource && !site->identifier.empty()) resource = graph.RequestCurrentResource(org::ResourceIdentifier{site->identifier}, true);
 			if (!resource) continue;
 			auto resolver = VersionedOwnerOf(graph, *resource);
 			out.push_back(org::ExternalPassDesc::Render(site->passName, std::make_shared<ReadbackCapturePass>(site, std::move(resource), std::move(resolver)))
@@ -251,7 +256,13 @@ public:
 	}
 
 private:
+	static bool Waiting(FrameReadbackCaptures::Site& site) {
+		std::scoped_lock lock(site.mutex);
+		return !site.pending.empty() || site.preparedFrames != 0;
+	}
+
 	FrameReadbackCaptures& m_owner;
+	FrameReadbackCaptures::ResourceLookup m_lookup;
 };
 
 FrameReadbackCaptures::FrameReadbackCaptures()
@@ -365,8 +376,13 @@ ReadbackCaptureTaken FrameReadbackCaptures::AddPendingLocked(const std::string& 
 	return taken;
 }
 
-std::unique_ptr<org::IRenderGraphExtension> FrameReadbackCaptures::CreateExtension() {
-	return std::make_unique<ReadbackCaptureExtension>(*this);
+std::unique_ptr<org::IRenderGraphExtension> FrameReadbackCaptures::CreateExtension(ResourceLookup lookup) {
+	return std::make_unique<ReadbackCaptureExtension>(*this, std::move(lookup));
+}
+
+size_t FrameReadbackCaptures::SiteCount() {
+	std::scoped_lock lock(m_mutex);
+	return m_sites.size();
 }
 
 bool FrameReadbackCaptures::ConsumeRebuildRequest() {

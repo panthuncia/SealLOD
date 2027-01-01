@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -26,8 +27,9 @@ namespace br {
 //
 // After-pass captures go through capture sites: one copy pass per (anchor pass, resource), placed after the anchor by the
 // extension this service makes. A request for a pair with no site adds one and asks the renderer for a graph rebuild
-// (ConsumeRebuildRequest). Each frame's recording of a site's pass copies into the readback buffers of the requests waiting
-// on it, which complete with that frame's fence. After-graph captures are submitted through the graph's external client
+// (ConsumeRebuildRequest). A site by identifier stays, and each graph copies what the identifier names in it. A site of a resource
+// leaves at the first graph build that finds no request waiting on it. Each frame's recording of a site's pass copies into the
+// readback buffers of the requests waiting on it, which complete with that frame's fence. After-graph captures are submitted through the graph's external client
 // once the frame graph is submitted (SubmitAfterGraph).
 class FrameReadbackCaptures final : public ReadbackCaptureService {
 public:
@@ -40,8 +42,12 @@ public:
 		ReadbackCaptureCallback callback) override;
 	void RequestReadbackAndFillAfterGraph(org::Resource* buffer, uint32_t word, ReadbackCaptureCallback callback) override;
 
+	// What an identifier names in the graph that is being built, for names that are not in its registry. Null: ask the registry.
+	using ResourceLookup = std::function<std::shared_ptr<org::Resource>(const std::string& identifier)>;
 	// The graph extension that places the capture sites. One per graph; it reads the sites at each build.
-	std::unique_ptr<org::IRenderGraphExtension> CreateExtension();
+	std::unique_ptr<org::IRenderGraphExtension> CreateExtension(ResourceLookup lookup = {});
+	// The sites the next graph would look at.
+	size_t SiteCount();
 	// Render thread, once a frame: true once after a request added a site the graph does not have yet.
 	bool ConsumeRebuildRequest();
 	// Render thread, after the frame graph was submitted: copies the after-graph requests through the graph's client.

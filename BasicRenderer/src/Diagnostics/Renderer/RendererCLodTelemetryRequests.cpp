@@ -544,7 +544,7 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
 
     // The rays' own culling view, which a frame with one walk for both does not have.
     if (const auto rays = org::clod::FindCLodDiagnosticBuffer(org::clod::CLodDiagnosticVariant::RayTracing, CLodDiagnosticBuffer::WorkGraphTelemetry)) {
-        readbackService->RequestReadbackCapture("CLodRayTracing::HierarchicalCullingPass1", rays.get(), org::RangeSpec{},
+        readbackService->RequestGraphResourceCapture("CLodRayTracing::HierarchicalCullingPass1", org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::RayTracing, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry), org::RangeSpec{},
             [requestedFrame](br::ReadbackCaptureResult&& result) {
                 org::clod::CLodWorkGraphTelemetryCounters decoded{};
                 if (result.data.size() < sizeof(decoded.counters)) return;
@@ -553,9 +553,9 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             });
     }
 
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "CLodOpaque::RasterizeClustersPass2",
-        telemetryResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry),
         org::RangeSpec{},
         [this, requestedFrame, primaryActiveSetWorkloads, primaryActiveSetMembers](br::ReadbackCaptureResult&& result) {
             m_clodTelemetryReadbackPending = false;
@@ -885,9 +885,9 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
     hwRasterBuckets->frame = requestedFrame;
     hwRasterBuckets->flags = rasterBucketFlags;
     if (hwHistogramResource) {
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodOpaque::RasterizeClustersPass1",
-            hwHistogramResource.get(),
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::Phase1RasterHistogram),
             org::RangeSpec{},
             [hwRasterBuckets](br::ReadbackCaptureResult&& result) {
                 hwRasterBuckets->SetHistogram(std::move(result.data));
@@ -907,25 +907,25 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         swRasterBuckets->frame = requestedFrame;
         swRasterBuckets->flags = std::move(rasterBucketFlags);
         swRasterBuckets->inFlight = std::make_shared<ReadbackInFlightRelease>(swRasterBucketsInFlight);
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodOpaque::RasterBucketsCompactAndArgsPassSW1",
-            swHistogramResource.get(),
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::Phase1SwRasterHistogram),
             org::RangeSpec{},
             [swRasterBuckets](br::ReadbackCaptureResult&& result) {
                 swRasterBuckets->SetHistogram(std::move(result.data));
             });
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodOpaque::RasterBucketsCompactAndArgsPassSW1",
-            swArgsResource.get(),
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::Phase1SwRasterIndirectArgs),
             org::RangeSpec{},
             [swRasterBuckets](br::ReadbackCaptureResult&& result) {
                 swRasterBuckets->SetArgs(std::move(result.data));
             });
     }
 
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "CLodOpaque::RasterizeClustersPass1",
-        rasterArgsResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::Phase1RasterIndirectArgs),
         org::RangeSpec{},
         [this, requestedFrame, hwRasterBuckets](br::ReadbackCaptureResult&& result) {
             m_clodRasterArgsReadbackPending = false;
@@ -986,9 +986,9 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         });
 
     if (swVisibleCounterResource) {
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodOpaque::HierarchicalCullingPass2",
-            swVisibleCounterResource.get(),
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::Phase1SwVisibleClustersCounter),
             org::RangeSpec{},
             [requestedFrame, visibleTransformAudit](br::ReadbackCaptureResult&& result) {
                 std::uint32_t swVisibleClusters = 0;
@@ -1005,9 +1005,9 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
         visibleTransformAudit->swCount = 0u;
     }
 
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "CLodOpaque::HierarchicalCullingPass2",
-        visibleCounterResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::VisibleClustersCounter),
         org::RangeSpec{},
         [this, requestedFrame, visibleTransformAudit](br::ReadbackCaptureResult&& result) {
             m_clodVisibleCounterReadbackPending = false;
@@ -1033,9 +1033,9 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
                 visibleClusters);
         });
 
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "CLodOpaque::HierarchicalCullingPass2",
-        visibleRecordsResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::VisibleClusters),
         org::RangeSpec{},
         [this, requestedFrame, visibleTransformAudit](br::ReadbackCaptureResult&& result) {
             m_clodVisibleRecordsReadbackPending = false;
@@ -1046,9 +1046,9 @@ void Renderer::MaybeRequestCLodVisibilityTelemetry() {
             visibleTransformAudit->TryReport(requestedFrame);
         });
 
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "CLodOpaque::HierarchicalCullingPass2",
-        replayStateResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::OcclusionReplayState),
         org::RangeSpec{},
         [this, requestedFrame](br::ReadbackCaptureResult&& result) {
             m_clodReplayStateReadbackPending = false;
@@ -1131,9 +1131,9 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
     const uint64_t requestedFrame = m_totalFramesRendered;
     m_lastCLodVirtualShadowTelemetryRequestFrame = requestedFrame;
     m_clodVirtualShadowTelemetryReadbackPending = true;
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "DeferredShadingPass",
-        statsResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VirtualShadowStats),
         org::RangeSpec{},
         [this, requestedFrame](br::ReadbackCaptureResult&& result) {
             m_clodVirtualShadowTelemetryReadbackPending = false;
@@ -1290,9 +1290,9 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
 
     if (workTelemetryResource) {
         m_clodVirtualShadowWorkTelemetryReadbackPending = true;
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodShadow::RasterizeClustersPass1",
-            workTelemetryResource.get(),
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry),
             org::RangeSpec{},
             [requestedFrame](br::ReadbackCaptureResult&& result) {
                 constexpr size_t telemetryBytes =
@@ -1312,12 +1312,12 @@ void Renderer::MaybeRequestCLodVirtualShadowTelemetry()
                     .writes = counter(org::clod::CLodWorkGraphCounterIndex::RasterPixelVirtualShadowWrites),
                 });
             });
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             // Compose consumes the completed static and dynamic shadow layers,
             // so it is the first stable cross-queue attribution point. Reading
             // at either raster pass can observe only graphics or only compute.
             "Vsm::ComposePagesPass",
-            workTelemetryResource.get(),
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry),
             org::RangeSpec{},
             [this, requestedFrame](br::ReadbackCaptureResult&& result) {
                 m_clodVirtualShadowWorkTelemetryReadbackPending = false;
@@ -1540,9 +1540,9 @@ void Renderer::MaybeRequestCLodVirtualShadowFrameTelemetry()
     auto release = std::shared_ptr<void>(nullptr, [state](void*) {
         state->inFlight.fetch_sub(1u, std::memory_order_acq_rel);
     });
-    readbackService->RequestReadbackCapture(
+    readbackService->RequestGraphResourceCapture(
         "DeferredShadingPass",
-        statsResource.get(),
+        org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VirtualShadowStats),
         org::RangeSpec{},
         [state, release, requestedFrame, camera](br::ReadbackCaptureResult&& result) {
             if (result.data.size() < sizeof(org::vsm::VsmStats)) {

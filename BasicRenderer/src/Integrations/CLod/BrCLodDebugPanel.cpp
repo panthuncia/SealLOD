@@ -1000,9 +1000,9 @@ void CLodDebugPanel::DrawTelemetry() {
         }
 
         if (readbackService) {
-            readbackService->RequestReadbackCapture(
+            readbackService->RequestGraphResourceCapture(
                 "CLodOpaque::RasterizeClustersPass2",
-                clodTelemetryResource,
+                org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry),
                 org::RangeSpec{},
                 [this](br::ReadbackCaptureResult&& result) {
                 m_clodTelemetry.capturePending = false;
@@ -1097,9 +1097,9 @@ void CLodDebugPanel::DrawTelemetry() {
             const uint64_t captureId = m_clodTelemetry.captureStatsId;
 
             if (readbackService) {
-                readbackService->RequestReadbackCapture(
+                readbackService->RequestGraphResourceCapture(
                     "CLodOpaque::HierarchicalCullingPass2",
-                    clodVisibleCounterResource,
+                    org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::VisibleClustersCounter),
                     org::RangeSpec{},
                     [this, captureId](br::ReadbackCaptureResult&& result) {
                     if (!m_clodTelemetry.captureStatsPending || m_clodTelemetry.captureStatsId != captureId) {
@@ -1117,9 +1117,9 @@ void CLodDebugPanel::DrawTelemetry() {
                     TryFinalizeCLodCaptureStats(m_clodTelemetry, captureId, "CLod primary WG");
                     });
 
-                readbackService->RequestReadbackCapture(
+                readbackService->RequestGraphResourceCapture(
                     "CLodOpaque::HierarchicalCullingPass2",
-                    clodVisibleClustersResource,
+                    org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::VisibleClusters),
                     org::RangeSpec{},
                     [this, captureId](br::ReadbackCaptureResult&& result) {
                     if (!m_clodTelemetry.captureStatsPending || m_clodTelemetry.captureStatsId != captureId) {
@@ -1169,9 +1169,9 @@ void CLodDebugPanel::DrawTelemetry() {
         }
 
         if (readbackService) {
-            readbackService->RequestReadbackCapture(
+            readbackService->RequestGraphResourceCapture(
                 "CLodShadow::RasterizeClustersPass1",
-                shadowClodTelemetryResource,
+                org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::WorkGraphTelemetry),
                 org::RangeSpec{},
                 [this](br::ReadbackCaptureResult&& result) {
                 m_shadowClodTelemetry.capturePending = false;
@@ -1266,9 +1266,9 @@ void CLodDebugPanel::DrawTelemetry() {
             const uint64_t captureId = m_shadowClodTelemetry.captureStatsId;
 
             if (readbackService) {
-                readbackService->RequestReadbackCapture(
+                readbackService->RequestGraphResourceCapture(
                     "CLodShadow::HierarchicalCullingPass1",
-                    shadowClodVisibleCounterResource,
+                    org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VisibleClustersCounter),
                     org::RangeSpec{},
                     [this, captureId](br::ReadbackCaptureResult&& result) {
                     if (!m_shadowClodTelemetry.captureStatsPending || m_shadowClodTelemetry.captureStatsId != captureId) {
@@ -1286,9 +1286,9 @@ void CLodDebugPanel::DrawTelemetry() {
                     TryFinalizeCLodCaptureStats(m_shadowClodTelemetry, captureId, "CLod shadow WG");
                     });
 
-                readbackService->RequestReadbackCapture(
+                readbackService->RequestGraphResourceCapture(
                     "CLodShadow::HierarchicalCullingPass1",
-                    shadowClodVisibleClustersResource,
+                    org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VisibleClusters),
                     org::RangeSpec{},
                     [this, captureId](br::ReadbackCaptureResult&& result) {
                     if (!m_shadowClodTelemetry.captureStatsPending || m_shadowClodTelemetry.captureStatsId != captureId) {
@@ -1336,9 +1336,9 @@ void CLodDebugPanel::DrawTelemetry() {
 
         const uint64_t captureId = m_shadowVirtualShadowTelemetry.captureId;
 
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "Vsm::ClearDirtyBitsPass",
-            shadowVirtualShadowStatsResource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VirtualShadowStats),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_shadowVirtualShadowTelemetry.capturePending || m_shadowVirtualShadowTelemetry.captureId != captureId) {
@@ -1356,9 +1356,9 @@ void CLodDebugPanel::DrawTelemetry() {
                 TryFinalizeCLodVirtualShadowCapture(captureId);
             });
 
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "Vsm::SetupPass",
-            shadowVirtualShadowFrameResource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::VirtualShadowFrame),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_shadowVirtualShadowTelemetry.capturePending || m_shadowVirtualShadowTelemetry.captureId != captureId) {
@@ -1400,9 +1400,9 @@ void CLodDebugPanel::DrawTelemetry() {
         m_clodReyesTelemetryStatus = "Reyes capture requested.";
 
         const uint64_t captureId = m_clodReyesTelemetryCaptureId;
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodOpaque::ReyesPatchRasterPass1",
-            reyesTelemetryPhase1Resource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::ReyesTelemetryPhase1),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_clodReyesTelemetryCapturePending || m_clodReyesTelemetryCaptureId != captureId) {
@@ -1420,9 +1420,9 @@ void CLodDebugPanel::DrawTelemetry() {
                 TryFinalizeCLodReyesTelemetryCapture(captureId);
             });
 
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodOpaque::ReyesPatchRasterPass2",
-            reyesTelemetryPhase2Resource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::VisibilityBuffer, org::clod::CLodDiagnosticBuffer::ReyesTelemetryPhase2),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_clodReyesTelemetryCapturePending || m_clodReyesTelemetryCaptureId != captureId) {
@@ -1461,9 +1461,9 @@ void CLodDebugPanel::DrawTelemetry() {
         m_shadowClodReyesTelemetryStatus = "Shadow Reyes capture requested.";
 
         const uint64_t captureId = m_shadowClodReyesTelemetryCaptureId;
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "Vsm::ClearDirtyBitsPass",
-            shadowReyesTelemetryPhase1Resource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::Shadow, org::clod::CLodDiagnosticBuffer::ReyesTelemetryPhase1),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_shadowClodReyesTelemetryCapturePending || m_shadowClodReyesTelemetryCaptureId != captureId) {
@@ -1519,9 +1519,9 @@ void CLodDebugPanel::DrawTelemetry() {
         m_clodAlphaTelemetryStatus = "Alpha capture requested.";
 
         const uint64_t captureId = m_clodAlphaTelemetryCaptureId;
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodAlpha::DeepVisibilityResolvePass",
-            alphaNodeCounterResource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::AlphaBlend, org::clod::CLodDiagnosticBuffer::DeepVisibilityCounter),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_clodAlphaTelemetryCapturePending || m_clodAlphaTelemetryCaptureId != captureId) {
@@ -1539,9 +1539,9 @@ void CLodDebugPanel::DrawTelemetry() {
                 TryFinalizeCLodAlphaTelemetryCapture(captureId);
             });
 
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodAlpha::DeepVisibilityResolvePass",
-            alphaOverflowCounterResource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::AlphaBlend, org::clod::CLodDiagnosticBuffer::DeepVisibilityOverflowCounter),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_clodAlphaTelemetryCapturePending || m_clodAlphaTelemetryCaptureId != captureId) {
@@ -1559,9 +1559,9 @@ void CLodDebugPanel::DrawTelemetry() {
                 TryFinalizeCLodAlphaTelemetryCapture(captureId);
             });
 
-        readbackService->RequestReadbackCapture(
+        readbackService->RequestGraphResourceCapture(
             "CLodAlpha::DeepVisibilityResolvePass",
-            alphaStatsResource,
+            org::clod::CLodDiagnosticBufferIdentifier(org::clod::CLodDiagnosticVariant::AlphaBlend, org::clod::CLodDiagnosticBuffer::DeepVisibilityStats),
             org::RangeSpec{},
             [this, captureId](br::ReadbackCaptureResult&& result) {
                 if (!m_clodAlphaTelemetryCapturePending || m_clodAlphaTelemetryCaptureId != captureId) {
