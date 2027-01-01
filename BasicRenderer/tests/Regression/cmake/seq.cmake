@@ -3,7 +3,8 @@
 
 set(_regression_seq_dir "${BR_REGRESSION_ROOT}/BasicRenderer/tests/Regression")
 
-foreach(_test technique_toggle_keeps_place raster_settings_survive_path_tracing rvt_rebuilds_path_tracer recipe_setting_sequences)
+foreach(_test technique_toggle_keeps_place raster_settings_survive_path_tracing rvt_rebuilds_path_tracer recipe_setting_sequences
+    build_reads_recipe_settings)
     add_executable(Regression_seq_${_test} "${_regression_seq_dir}/seq_${_test}.cpp")
     target_link_libraries(Regression_seq_${_test} PRIVATE BasicRenderer)
     target_compile_features(Regression_seq_${_test} PRIVATE cxx_std_23)
@@ -28,11 +29,13 @@ add_test(NAME Regression_seq_4c_ChangesValidTogether COMMAND Regression_seq_reci
 add_test(NAME Regression_seq_4d_ChangesValidTogetherReversed COMMAND Regression_seq_recipe_setting_sequences order_reversed)
 add_test(NAME Regression_seq_4e_ReyesAcrossPathTracing COMMAND Regression_seq_recipe_setting_sequences reyes)
 add_test(NAME Regression_seq_4f_PathTracingAskedAgain COMMAND Regression_seq_recipe_setting_sequences path_tracing_again)
+add_test(NAME Regression_seq_5_BuildReadsRecipeSettings COMMAND Regression_seq_build_reads_recipe_settings)
 set(_regression_seq_tests Regression_seq_1a_AmbientOcclusionToggle Regression_seq_1b_LightGridToggle Regression_seq_1c_TerrainRvtToggle
     Regression_seq_2a_BloomAcrossPathTracing Regression_seq_2b_AmbientOcclusionAcrossPathTracing Regression_seq_2c_LightGridAcrossPathTracing
     Regression_seq_2d_TerrainRvtAcrossPathTracing Regression_seq_2e_AmbientOcclusionLeavingPathTracing
     Regression_seq_3_TerrainRvtRebuildsPathTracer Regression_seq_4a_RefusedSettingGoesBack Regression_seq_4b_RefusedSettingGoesBackPathTracing Regression_seq_4c_ChangesValidTogether
-    Regression_seq_4d_ChangesValidTogetherReversed Regression_seq_4e_ReyesAcrossPathTracing Regression_seq_4f_PathTracingAskedAgain)
+    Regression_seq_4d_ChangesValidTogetherReversed Regression_seq_4e_ReyesAcrossPathTracing Regression_seq_4f_PathTracingAskedAgain
+    Regression_seq_5_BuildReadsRecipeSettings)
 set_tests_properties(${_regression_seq_tests} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 if(WIN32)
     set_tests_properties(${_regression_seq_tests} PROPERTIES

@@ -4,6 +4,7 @@
 //   screen-3  A world whose wind cache cannot be loaded keeps the previous world's wind field.
 //   screen-4  A new graph's wind clock starts at zero again.
 //   first-frame  A new graph's first frame simulated with wind tables that held whatever their memory held before.
+//   growth    Wind tables that were too small for a grown scene were simulated from before they had grown.
 //   reach     Instances are culled with bounds grown by WindPoseReach, which must hold every pose the simulation can make.
 // Returns 0: passed, 1: the bug, 2: a control or the setup failed, 77: no WARP adapter.
 
@@ -54,15 +55,16 @@ public:
 
 std::shared_ptr<MirrorUploads> g_uploads;
 
-// One live skeleton of one bone.
+// Live skeletons of one bone, each with one placement.
 class OneSkeleton final : public IWindSceneSource {
 public:
     bool ReadFrame(const org::IHostExecutionData*, WindHostFrame&) const override { return true; }
     bool ReadScene(const org::IHostExecutionData*, WindSceneFrame& out) const override {
-        out.activeInstanceRevision = 1u;
-        out.placementRecordCount = 1u;
-        out.activeSkinnedPlacementElementCount = 1u;
-        out.activePlacementEntryCount = 1u;
+        const auto count = static_cast<std::uint32_t>(m_skeletons.size());
+        out.activeInstanceRevision = count;
+        out.placementRecordCount = count;
+        out.activeSkinnedPlacementElementCount = count;
+        out.activePlacementEntryCount = count;
         return true;
     }
     bool HasBuildFrame() const override { return false; }
@@ -70,7 +72,9 @@ public:
     WindTransientRegion ReserveTransientRegion(const org::IHostExecutionData*, std::uint32_t capacity) const override { return { 4096u, 8192u, 64u, capacity, true }; }
     void EnsureTransientInstanceSlots(const org::IHostExecutionData*, std::uint32_t) const override {}
     void SetWindReach(const org::IHostExecutionData*, std::uint32_t, float) const override {}
-    void ForEachWindSkeleton(const org::IHostExecutionData*, const std::function<void(const WindSkeletonInstance&)>& visit) const override { visit({ m_skeleton, 0u }); }
+    void ForEachWindSkeleton(const org::IHostExecutionData*, const std::function<void(const WindSkeletonInstance&)>& visit) const override {
+        for (std::uint32_t slot = 0u; slot < m_skeletons.size(); ++slot) visit({ m_skeletons[slot], slot });
+    }
     void ForEachActivePlacement(const org::IHostExecutionData*, const std::function<void(std::uint32_t, const DirectX::XMFLOAT4&, float)>&) const override {}
     bool DescribeSkeleton(const void*, WindSkeletonDescription& out) const override {
         out.boneCount = 1u;
@@ -79,9 +83,10 @@ public:
         return true;
     }
     void PublishVisibilityTelemetry(const WindVisibilityTelemetry&) const override {}
+    void Grow(std::size_t count) { while (m_skeletons.size() < count) m_skeletons.push_back(std::make_shared<int>(0)); }
 
 private:
-    std::shared_ptr<const void> m_skeleton = std::make_shared<int>(0);
+    std::vector<std::shared_ptr<const void>> m_skeletons{ std::make_shared<int>(0) };
     std::array<std::uint32_t, 1> m_groups{ 0u };
     std::array<std::int32_t, 1> m_parents{ -1 };
 };
@@ -203,6 +208,54 @@ int FirstFrame()
     return result;
 }
 
+// Expected value: nothing the frame's passes read names an element past the end of its table. A table grows a few frames after it is asked to;
+// the skeletons that fit keep moving until then, and all of them move once it has grown.
+int Growth()
+{
+    constexpr std::uint32_t kSkeletons = 5u;
+    const auto scene = std::make_shared<OneSkeleton>();
+    auto host = std::make_shared<ProceduralWindExtension::PassHost>();
+    host->scene = scene;
+    const auto r = std::make_shared<WindSharedResources>(std::make_shared<ProceduralWindRuntime>(), host, std::make_shared<WindTypeBlockCache>());
+    r->UpdateTypes(org::UpdateExecutionContext{});
+    SETUP(r->typeCount == 1u && r->boneEntries->Capacity() < kSkeletons);
+    int result = 0;
+    const auto inside = [&](int frame, const char* table, std::uint64_t end, std::uint64_t capacity) {
+        if (end <= capacity) return;
+        std::printf("BUG growth: frame %d reads %s up to %llu of %llu\n", frame, table, static_cast<unsigned long long>(end),
+            static_cast<unsigned long long>(capacity));
+        result = 1;
+    };
+    scene->Grow(kSkeletons);
+    for (int frame = 0; frame < 4; ++frame) {
+        r->UpdateTypes(org::UpdateExecutionContext{});
+        inside(frame, "types", r->typeCount, r->windTypes->Capacity());
+        inside(frame, "type counters", r->typeCount, r->typeCounters->Capacity());
+        inside(frame, "commands", r->typeCount, r->indirectCommands->Capacity());
+        inside(frame, "deferred entries", r->residentPlacementCount, r->deferredEntries->Capacity());
+        inside(frame, "visible skeletons", r->residentPlacementCount, r->visibleSkeletons->Capacity());
+        for (const auto& type : r->windTypes->Data()) {
+            inside(frame, "type lookup", type.baseTypeLookupCount, r->baseTypeLookup->Capacity());
+            inside(frame, "bones", type.firstBone + type.boneCount, r->boneEntries->Capacity());
+            inside(frame, "remaps", type.remapOffset + 1u, r->boneRemaps->Capacity());
+            inside(frame, "instances", std::uint64_t{ type.bucketBase } + type.bucketCapacity, r->activeInstances->Capacity());
+        }
+        if (r->typeCount == 0u) {
+            std::printf("BUG growth: nothing moves in frame %d\n", frame);
+            result = 1;
+        }
+        const org::BufferBase::ScopedBackingMutation mutation;
+        (void)org::PublishReadyDeferredBackingResizes(true);
+    }
+    if (r->typeCount != kSkeletons || r->residentPlacementCount != kSkeletons || r->windTypes->Data().back().bucketCapacity != 1u) {
+        std::printf("BUG growth: expected %u types and placements once the tables had grown, got %u and %u\n", kSkeletons, r->typeCount,
+            r->residentPlacementCount);
+        result = 1;
+    }
+    if (result == 0) std::puts("PASS growth");
+    return result;
+}
+
 // A trunk of eight joints with a branch of four on every other one. Points anywhere in the bind sphere, moved as SimulateWindInstancesCS moves
 // them (three turns about each joint on the way to the root) with axes at random and angles as large as the wind allows.
 int Reach()
@@ -291,7 +344,7 @@ int Reach()
 int main(int argc, char** argv)
 {
     if (argc != 2) {
-        std::puts("usage: screen6_WindField screen-3|screen-4|first-frame|reach");
+        std::puts("usage: screen6_WindField screen-3|screen-4|first-frame|growth|reach");
         return 2;
     }
     if (std::strcmp(argv[1], "reach") == 0) return Reach();
@@ -316,6 +369,7 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[1], "screen-3") == 0) result = StaleField();
         else if (std::strcmp(argv[1], "screen-4") == 0) result = RestartedClock();
         else if (std::strcmp(argv[1], "first-frame") == 0) result = FirstFrame();
+        else if (std::strcmp(argv[1], "growth") == 0) result = Growth();
         org::runtime::SetActiveUploadPolicyService(nullptr);
     } catch (const std::exception& error) {
         std::printf("SETUP FAILED: %s\n", error.what());

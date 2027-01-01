@@ -806,6 +806,9 @@ private:
     bool WriteRecipeSetting(const RecipeSetting& setting, bool value, std::vector<std::string>& errors);
     // Writes the recipe-backed settings from m_pipelineRecipe.
     void SyncPipelineTopologySettings();
+    // Gives a build's settings the values of the recipe it is made from. A setting written since then asks for a recipe that waits for
+    // the next build, and passes that read the new value would declare resources this build does not make.
+    static void TakeRecipeSettings(SettingsSnapshot& settings, const br::pipeline::PipelineRecipe& recipe);
     // After the recipe changed without the user's asking: the path tracing setting and its upscaler follow it.
     void SyncPathTracingMode();
     br::pipeline::PipelineRecipe GetPipelineRecipeForMutation() const;
