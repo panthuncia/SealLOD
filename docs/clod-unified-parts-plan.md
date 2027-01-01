@@ -2566,6 +2566,7 @@ of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster sph
 - **Import:** `pine_4` 216 to 219 s and 16.4 to 13.5 GB, `pine_q` 288 to 406 s and 32.3 to 18.4 GB, `rocks` 10 to 63 s (450 MB more on disk), `canopy` 3 to 23 s (85 MB more). One run each, and the same program differs by a tenth or more between runs.
   Beside a program without closed surfaces, run right after: `pine_4` 178 s and `pine_q` 379 s. The step itself takes 11 s of thread time in `pine_q`; where the rest of the difference goes was not looked for.
   The whole pine (1,666 placements, 614 million triangles) takes 2,001 s from cached parts and 19.4 GB, on 18 of 24 cores below normal priority with builds beside it. The old builder took 1,477 s and 31.7 GB on all.
+  From an empty cache, parts and textures included, it takes 2,804 s and 21.9 GB on 12 cores under a limit of 32 GB, and gives the same CLod files byte for byte.
 
 **Where the picture can be worse** (`CLodEval voxel-outline`, mean of turns by 25, 70 and 145 degrees). From 140 to 400 m the outline has 1.19 to 1.28 times the area of the triangles', 1.21 to 1.28 before, and from 20 degrees above 1.25 to 1.38, 1.26 to 1.40 before. Worse are:
 - Small gaps in what is solid, `pine_q` at 140, 200, 280 and 400 m: 20, 11, 6 and 4 pixels of about 5,000, 2,450, 1,240 and 600, where there were at most 2. Nearly all are in the crown. `pine_4` has as few as before.
