@@ -546,7 +546,7 @@ left open.
 | 9B | **Done (2026-12-31).** Checked on the GPU with made assets; an object with one skeleton pays about 2% more in culling. An assembly keeps skeletons that move by themselves apart: a slot, a row, a level, a phase and an animation each. Clusters name bones of one slot. Skinned shaders grow by 1 to 6%, the wind's simulation by 21%, unskinned mesh shaders not at all. [Results](#stage-9b-results) |
 | Voxel sources | **Done (2026-12-31).** Voxels of cut-out USD, glTF and merged geometry follow the cut-outs too, and thinned voxel sources keep their cover. Checked on the GPU and in Skyrim. [Results](#cut-out-voxels-and-even-thinning-results) |
 | 9V | **Cost of voxels: raster 4 to 5 times faster, lists of culling grow; shading and the last checks open.** |
-| Voxel levels | **Built (2026-12-31) on branch `clod-tree-levels`, pictures on the GPU to be judged.** Voxels merge by the ordinary merge, in regions, for every asset that has them. Past 100 m the pines take a third of the cubes and a third to a tenth of the clusters. [Results](#voxel-levels-of-merged-meshes) |
+| Voxel levels | **Built (2026-12-31) on branch `clod-tree-levels`, pictures on the GPU accepted past 100 m, nearer ones open.** Voxels merge by the ordinary merge, in regions, for every asset that has them. Past 100 m the pines take a third of the cubes and a third to a tenth of the clusters. [Results](#voxel-levels-of-merged-meshes) |
 | Before 9R | **Done (2026-12-30).** Voxels of alpha tested NIF meshes follow the alpha test, and far voxel pixels are shaded with the cell their ray hits. Only two Skyrim meshes have voxels of their own (`tundrashrub04`, `floracanisroot01`). The rebuild took 4 minutes and 9.9 GiB |
 
 #### Stage 0 results
@@ -2510,7 +2510,7 @@ before merged trees, which made distant voxel trees much simpler, so the first s
 
 ### Voxel levels of merged meshes
 
-**Built on branch `clod-tree-levels`, compared offline; the picture on the GPU and frame times are still to be judged.** Raster and culling cost of whole trees came from their voxel nodes: 8 children each, cut off at
+**Built on branch `clod-tree-levels`, compared offline and, for both small pines, by pictures on the GPU; near levels (30 to 40 m) and frame times are still to be judged.** Raster and culling cost of whole trees came from their voxel nodes: 8 children each, cut off at
 512 cubes, so small, each on a grid of its own, and 2 to 5 times coarser than what they replaced. The same merge now makes levels of voxels for every asset with voxels, as the triangle merge does for triangles. Nothing asks what the asset is.
 
 **The merge** (`BuildVoxelLevels`, `ClusterLODMergeHierarchy.cpp`):
@@ -2546,6 +2546,15 @@ of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster sph
 | 400 m | 23 to 4 | 2,306 to 263 | 36 to 4 | 1,025 to 272 |
 | 600 m | 23 to 3 | 2,238 to 123 | 36 to 3 | 957 to 139 |
 
+*The whole pine*, from the side, 1600 lines, 1 pixel, one tree alone (before: the old builder):
+
+| Distance | Cubes | Clusters | Voxels |
+|---:|---:|---:|---:|
+| 40 m | 298,969 to 239,112 | | 982,620 to 1,019,143 |
+| 100 m | 86,388 to 27,109 | 2,070 to 245 | 213,845 to 143,980 |
+| 200 m | 26,319 to 6,524 | 1,390 to 62 | 60,647 to 32,733 |
+| 400 m | 6,130 to 1,383 | 503 to 15 | 11,116 to 7,536 |
+
 - By step, `pine_4` at 200 m: the merge 19 clusters and 1,909 cubes, shared bones 18 and 1,738, thinning 13 and 1,016, blocks and a stray of 2 voxels 10 and 872, closed surfaces 9 and 927.
 - **A forest from the air,** 4,098 trees past 100 m, each turned at random: cubes 11.4 to 3.1 million with `pine_4` and 13.1 to 3.7 with `pine_q`; clusters 113 to 33 thousand and 299 to 42; rectangle pixels within 1%.
 - **On the GPU**, before surfaces were closed (72 x 72 `pine_q`, at rest, aerial, 2560 x 1600): voxel raster 4.45 to 2.13 ms, first culling pass 0.70 to 0.52. Of the raster about 1.1 ms went with cubes and 0.7 with pixels, and nothing measurable with clusters.
@@ -2556,12 +2565,19 @@ of a block of 4 x 4 x 4 in the same way. No bound uses the 0.25 rad: cluster sph
 - Regions of one width share few places: 1.05 to 1.19 cubes a place in `pine_4`, all of different bones or materials, 1.00 in `rocks` and `canopy`.
 - **Import:** `pine_4` 216 to 219 s and 16.4 to 13.5 GB, `pine_q` 288 to 406 s and 32.3 to 18.4 GB, `rocks` 10 to 63 s (450 MB more on disk), `canopy` 3 to 23 s (85 MB more). One run each, and the same program differs by a tenth or more between runs.
   Beside a program without closed surfaces, run right after: `pine_4` 178 s and `pine_q` 379 s. The step itself takes 11 s of thread time in `pine_q`; where the rest of the difference goes was not looked for.
-  The whole pine was not imported again yet.
+  The whole pine (1,666 placements, 614 million triangles) takes 2,001 s from cached parts and 19.4 GB, on 18 of 24 cores below normal priority with builds beside it. The old builder took 1,477 s and 31.7 GB on all.
 
 **Where the picture can be worse** (`CLodEval voxel-outline`, mean of turns by 25, 70 and 145 degrees). From 140 to 400 m the outline has 1.19 to 1.28 times the area of the triangles', 1.21 to 1.28 before, and from 20 degrees above 1.25 to 1.38, 1.26 to 1.40 before. Worse are:
 - Small gaps in what is solid, `pine_q` at 140, 200, 280 and 400 m: 20, 11, 6 and 4 pixels of about 5,000, 2,450, 1,240 and 600, where there were at most 2. Nearly all are in the crown. `pine_4` has as few as before.
 - Trunks at 600 m, thinner than a voxel there: 1.75 to 2 times as wide as the triangles', 1.3 to 1.5 before.
 - The error of single pixels rises a little, since fewer and larger cubes stand for the same foliage.
+
+*The whole pine* is closer to its triangles than its quarter: from 100 to 600 m the area is 1.07, 1.08, 1.10 (200 m), 1.13 (280 m), 1.14 and 1.17 times theirs, and 1.08 to 1.23 from 20 degrees above. Its foot is 1.3 times as wide at 280 m and
+1.6 at 600 m. Gaps in what is solid: 21, 15, 3, 2, 1 and 1 pixels at 100, 140, 200, 280, 400 and 600 m. There are no such figures of the old builder.
+
+**Open: a part's own levels have gaps in solid surfaces.** On the GPU 12 to 13% of `pine_q`'s bare trunk is see-through at 100 to 140 m, with the merge as before it: the trunk is drawn there from the part's own levels, and `PruneCellsByPureCoverage`
+thins those without regard for surfaces. In a simulation of both rules on the trunk part's cells, 11 to 14% is open at cells of 0.05 to 0.13 m, and about 1 to 3% with the rule for rows of `ThinByCubes`, for up to 48% more cells. One rule for all levels
+is planned with material lists, since it rebuilds every part.
 
 Tried and left out: closing every row that hides 60% by itself. It costs 4% more cubes and 7% more voxels and closes about half of the gaps in the trunk's middle.
 
