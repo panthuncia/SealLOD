@@ -2628,6 +2628,33 @@ What is right in this measure is not known; no picture has been taken.
   `canopy` takes 147 MB and has 966 clusters at 69 m and 69 at 199 m.
 - *Import,* 12 cores below normal priority, one run each: `pine_4` 257 s and 13.3 GB, `pine_q` 597 s and 16.9 GB, `rocks` 121 s and 8.7 GB, `canopy` 86 s and 6.3 GB. Other builds ran beside some of them, so the times do not compare with those above.
 
+*The whole pine,* from an empty cache, against the merged levels before. Both caches were read by the same `CLodEval`. From the side, 1 pixel, **1600 lines** (at 1080 lines the same levels are drawn at 0.675 of the distance):
+
+| Distance | Cubes | Clusters | Pages | Inner nodes |
+|---:|---:|---:|---:|---:|
+| 15 m | 1,782,007 to 1,240,640 (0.70) | 23,756 to 19,576 (0.82) | 7,757 to 7,063 (0.91) | 5,242 to 5,424 (1.03) |
+| 20 m | 969,319 to 711,372 (0.73) | 17,516 to 15,467 (0.88) | 5,817 to 5,574 (0.96) | 4,499 to 5,254 (1.17) |
+| 30 m | 422,813 to 320,519 (0.76) | 12,300 to 11,961 (0.97) | 3,858 to 3,759 (0.97) | 3,745 to 4,866 (1.30) |
+| 40 m | 239,112 to 191,126 (0.80) | 7,829 to 7,542 (0.96) | 2,638 to 2,404 (0.91) | 3,036 to 3,821 (1.26) |
+| 50 m | 153,154 to 131,228 (0.86) | 2,602 to 2,824 (1.09) | 1,484 to 1,191 (0.80) | 2,525 to 3,064 (1.21) |
+| 60 m | 91,896 to 87,621 (0.95) | 951 to 1,005 (1.06) | 375 to 342 (0.91) | 497 to 628 (1.26) |
+| 70 m | 62,804 to 61,577 (0.98) | 583 to 565 (0.97) | 133 to 133 (1.00) | 88 to 88 (1.00) |
+| 80 m | 50,886 to 50,240 (0.99) | 478 to 464 (0.97) | 113 to 113 (1.00) | 77 to 81 (1.05) |
+| 100 m | 27,109 to 26,674 (0.98) | 245 to 240 (0.98) | 65 to 63 (0.97) | 47 to 47 (1.00) |
+| 140 m | 13,742 to 13,400 (0.98) | 124 to 126 (1.02) | 37 to 34 (0.92) | 30 to 26 (0.87) |
+| 200 m | 6,524 to 6,845 (1.05) | 62 to 65 (1.05) | 17 to 19 (1.12) | 16 to 20 (1.25) |
+| 280 m | 3,027 to 2,968 (0.98) | 31 to 29 (0.94) | 10 to 8 (0.80) | 13 to 11 (0.85) |
+| 400 m | 1,383 to 1,356 (0.98) | 15 to 15 (1.00) | 7 to 5 (0.71) | 10 to 8 (0.80) |
+| 600 m | 694 to 686 (0.99) | 9 to 9 (1.00) | 6 to 4 (0.67) | 9 to 7 (0.78) |
+
+- No distance has over 10% more cubes or clusters here. At 200 m it takes 19 pages in place of 17. At 1080 lines, measured at the same distances: 19 pages in place of 17 at 140 m, and 6 clusters in place of 5 at 600 m.
+- The traversal visits up to 30% more inner nodes up to 60 m: fewer fine levels are merged now (68.5 to 23.3 MB in levels under 0.03 m), probably since parts cost less by themselves.
+- *Outline* from the side at 100, 140, 200, 280, 400 and 600 m: 1.07, 1.09, 1.12, 1.12, 1.15 and 1.17 times the area of the triangles', 1.07, 1.08, 1.10, 1.13, 1.14 and 1.17 before.
+  *Foot:* 1.18, 1.25, 1.35, 1.31, 1.21 and 1.58, and 1.10, 1.14, 1.19, 1.32, 1.21 and 1.58 before. Up to 40 m the trunk is triangles, which this figure leaves out.
+- *Holes* in what is solid, pixels of three turns together: 73, 39, 10, 9, 4 and 1, and 64, 46, 10, 5, 4 and 2 before. In the lowest two fifths 10, 8, 0, 2, 2 and 0, and 11, 8, 4, 1, 2 and 0 before. So this measure hardly sees the trunk. The trunk part is the one of the small pines, byte for byte, so the table of its see-through share above holds here.
+- *Bark of the branches* among the nearest merged cells at 60, 80, 100, 140, 400 and 600 m: 17.7, 16.2, 16.8, 16.0, 13.4 and 16.2%, and 15.3, 14.1, 14.3, 13.0, 9.6 and 9.0% before.
+- *Import:* 1,934 s and 22.0 GB on 12 cores, 2,853 MB. From an empty cache before: 2,804 s, 21.9 GB and 2,891 MB. Why it is faster was not looked for. The tree's own file, which holds the merged levels, falls from 110 to 64 MB.
+
 Tried and left out: closing every row that hides 60% by itself. It costs 4% more cubes and 7% more voxels and closes about half of the gaps in the trunk's middle.
 
 Look along turned views only. Along an axis of the grid every cube shows one face, which flattered the old levels: 1.11 at 0 degrees, 1.24 at 25, 1.28 at 45 (`pine_q` at 200 m).
