@@ -9,6 +9,7 @@
 #include "Resources/PixelBuffer.h"
 #include <Resources/Buffers/Buffer.h>
 #include "Render/Runtime/IDescriptorService.h"
+#include "Resources/Sampler.h"
 #include "Render/Runtime/UploadTypes.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include <array>
@@ -120,6 +121,6 @@ private:
         samplerDesc.borderPreset = rhi::BorderPreset::TransparentBlack;
         samplerDesc.minLod = 0.0f;
         samplerDesc.maxLod = 0.0f;
-        m_samplerIndex = DescriptorService().CreateIndexedSampler(samplerDesc);
+        m_samplerIndex = org::Sampler::CreateSampler(samplerDesc)->GetDescriptorIndex(DescriptorService());
     }
 };

@@ -8,6 +8,7 @@
 #include "Runtime/Device/DeviceManager.h"
 #include "Interfaces/IDynamicDeclaredResources.h"
 #include "Render/Runtime/IDescriptorService.h"
+#include "Resources/Sampler.h"
 #include "Utilities/Utilities.h"
 #include "../../../../generated/BuiltinResources.h"
 
@@ -48,7 +49,7 @@ public:
 		shSamplerDesc.minLod = 0.0f;
 		shSamplerDesc.maxLod = (std::numeric_limits<float>::max)();
 
-		m_samplerIndex = DescriptorService().CreateIndexedSampler(shSamplerDesc);
+		m_samplerIndex = org::Sampler::CreateSampler(shSamplerDesc)->GetDescriptorIndex(DescriptorService());
 	}
 
 	~EnvironmentSHPass() {

@@ -6,6 +6,7 @@
 #include "Pipeline/PipelineState/PipelineDescs.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "Render/Runtime/IDescriptorService.h"
+#include "Resources/Sampler.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "ThirdParty/XeGTAO.h"
 
@@ -85,6 +86,6 @@ private:
         samplerDesc.borderPreset = rhi::BorderPreset::TransparentBlack;
         samplerDesc.minLod = 0.0f;
         samplerDesc.maxLod = 0.0f;
-        m_samplerIndex = DescriptorService().CreateIndexedSampler(samplerDesc);
+        m_samplerIndex = org::Sampler::CreateSampler(samplerDesc)->GetDescriptorIndex(DescriptorService());
     }
 };

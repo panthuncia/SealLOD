@@ -5,6 +5,7 @@
 #include "Resources/PixelBuffer.h"
 #include "ThirdParty/XeGTAO.h"
 #include "Render/Runtime/IDescriptorService.h"
+#include "Resources/Sampler.h"
 #include "Pipeline/PassSupport/RecordHelpers.h"
 #include "Pipeline/PipelineState/PipelineDescs.h"
 
@@ -94,6 +95,6 @@ private:
         samplerDesc.minLod = 0.0f;
         // The filter pass writes this many mips; the texture has a full chain, and the shader asks for one more.
         samplerDesc.maxLod = static_cast<float>(XE_GTAO_DEPTH_MIP_LEVELS - 1);
-        m_samplerIndex = DescriptorService().CreateIndexedSampler(samplerDesc);
+        m_samplerIndex = org::Sampler::CreateSampler(samplerDesc)->GetDescriptorIndex(DescriptorService());
     }
 };
