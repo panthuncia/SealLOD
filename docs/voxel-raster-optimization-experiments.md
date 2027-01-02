@@ -220,7 +220,7 @@ A cell's place, the depth read and the ray done twice alone add nothing that can
 
 **NVPerf** (aerial / up, after a rebuild): 9.9 / 11.1 of 32 lanes at work in an average instruction, issue active 56 / 53%, occupancy 43%, 80 registers, L1 hits 68 / 78%, L2 95%, DRAM 10.5 / 5.5%. Most stalls wait for memory.
 
-**What the work was good for** (metrics, 8 x 8 trees at rest, phase 1; no voxels in *mid* and *wide*, and the shares in 72 x 72 trees are not known):
+**What the work was good for** (metrics, 8 x 8 trees at rest, phase 1; no voxels in *mid* and *wide*, in 72 x 72 trees many of these are quite different, see "The 8 x 8 forest was not like the large one" below):
 
 | | aerial | ground | up | inside | one tree, 30 m |
 |---|---:|---:|---:|---:|---:|
@@ -258,7 +258,7 @@ What fits all of this, though it is not proven by a test of its own: 32 cubes ar
 
 ### Remedies, ranked
 
-Gains are of the voxel raster's time. "Bound" is measured, "guess" is not. None is built.
+Gains are of the voxel raster's time. "Bound" is measured, "guess" is not. 1 is built and 2 was tried: see "The cells are dealt out" below.
 
 | | Remedy | Gain | How sure | Cost to build | Picture | Metric that should move |
 |---|---|---|---|---|---|---|
@@ -279,3 +279,92 @@ Proposals for the builder, none tried:
 - **Fuller cubes**: 4 of 64 cells are occupied and the box has 3.7 times the pixels its cells cover. Twice the cells a cube halves the cubes, and placing and testing them is 0.8 ms (aerial) to 1.9 ms (up). `cells_per_cube`, `box_per_covered_pixel`.
 - **Larger cells far away**: cells are 0.5 to 1 pixel wide, 2 visible pixels for each visible cube. One pixel a cell would be up to half the cells, but this is a choice of quality: it changes the picture.
 - **Smaller clusters: not worth it.** 76% of the clusters are visible with 16% of their cubes, but better culling is under the bound of 3, and each cluster costs.
+
+## The cells are dealt out (kept, 2027-01-02)
+
+Remedy 1 of the ranking, `VoxelRasterDrawCells`. The lanes place and test 32 cubes as before. Then the cells of the cubes that passed are one row, and lane *i* takes cells *i*, *i* + 32, ... of it, whichever cube they belong to. A
+lane finds the cell's cube from a prefix sum of the cells, and reads the cube's place and rays from the lane that placed it (`WaveReadLaneAt`). Traced cubes, tiles and shadows are as before.
+
+- **No limit and no memory.** Nothing is stored, so no row is too long (the most is 32 cubes of 64 cells, 64 rounds) and no cell can be dropped. Groupshared memory stays unused: the cubes' places would take 4.2 KB a group, which leaves room for
+  about 11 groups in 48 KiB.
+- **Bones** are read in one place, as before.
+
+Whole Baltic pine, revision 16, 72 x 72 trees, 2560x1600, RTX 5070 Laptop. The same program with the two shaders, two launches a side in the order before, now, now, before, 58 graph builds in each (one tree: 16 in each). GPU ms, averages:
+
+| | voxel raster, before > now | | all passes, before > now |
+|---|---:|---:|---:|
+| aerial | 5.38 > 3.58 | -33% | 18.68 > 16.99 |
+| mid | 4.29 > 2.75 | -36% | 17.62 > 16.34 |
+| high | 1.92 > 1.25 | -35% | 14.96 > 14.47 |
+| sixty | 4.94 > 3.21 | -35% | 18.15 > 16.65 |
+| wide | 4.18 > 2.66 | -36% | 17.70 > 16.46 |
+| ground | 5.43 > 4.09 | -25% | 21.96 > 20.76 |
+| up | 9.58 > 6.67 | -30% | 28.84 > 26.24 |
+| inside | 8.02 > 6.08 | -24% | 29.59 > 27.81 |
+| gale, aerial | 5.08 > 3.55 | -30% | 20.89 > 19.43 |
+| gale, ground | 6.77 > 5.01 | -26% | 30.90 > 29.17 |
+| one tree, 15 m | 0.51 > 0.38 | -25% | 9.10 > 8.83 |
+| one tree, 30 m | 0.28 > 0.19 | -32% | 8.00 > 7.78 |
+| one tree, 60 m | 0.14 > 0.11 | -21% | 7.12 > 6.97 |
+| one tree, 125 m | 0.09 > 0.07 | | 6.96 > 6.78 |
+
+The shadow raster reads 1.37 > 1.29 (gale, aerial) and 4.74 > 4.69 (gale, ground). That is noise: DXC gives the same code as before for all shadow and tile variants.
+
+**The picture.** At rest the depth is the same to the bit in all pixels of 72 x 72 trees (aerial, mid, high, ground, up, inside).
+
+**Lanes with a pixel to do** (`lanes_at_work_share`, at rest):
+
+| | aerial | ground | up | inside | mid |
+|---|---:|---:|---:|---:|---:|
+| 72 x 72, before > now | 0.18 > 0.45 | 0.15 > 0.45 | 0.16 > 0.46 | 0.16 > 0.45 | 0.20 > 0.45 |
+| 8 x 8, before > now | 0.19 > 0.44 | 0.18 > 0.44 | 0.19 > 0.46 | 0.18 > 0.45 | |
+
+Clusters, cubes, cells, covered and final pixels are the same as before. Counts that depend on which cluster is drawn first move a little: in 72 x 72 trees rays and writes by +6 to +7% in *aerial* and *mid*, by less than 1.5% in the others. The share
+stays under the 0.6 that was hoped for, probably because a cell has one to four pixels and 32 lanes wait for the cell with the most.
+
+**So the guess about the cause was right**: the same cells, dealt out evenly, take 24 to 36% less time in the large views.
+
+### A trap: `&&` in a wave operation
+
+The first version lost cells: 4 to 9% of the pixels at rest had another depth, most of them farther away. It asked `WaveActiveBallot(cellCount != 0u && firstCell < base)`. `&&` is a branch in HLSL 2021, and DXC moved the ballot into both sides of it, so lanes
+without cells counted only each other. WARP did not show it, since the tests there replace the wave operations. So: no `&&`, `||` or `?:` in a wave operation's argument, but `select`, or a value computed before.
+`Regression_voxel_raster_cells` now also counts the wave operations in the compiled kernel. In the other variants of the voxel raster DXC left as many ballots as their text has.
+
+Only the comparison of depths found it. The times looked good.
+
+### Tried and dropped
+
+Against the raster before (B) or against the kept version (K), voxel raster, one launch a row, the base timed between the variants:
+
+| | | aerial | up | ground |
+|---|---|---:|---:|---:|
+| Remedy 2: each lane goes on with its own next cube, one cell a step | B | +23% | +31% | +28% |
+| the same, looking for the next cube that passes in an inner loop | B | +45% | +56% | +51% |
+| Cubes' places in groupshared memory instead of lane reads (*) | B | +18% | +29% | +39% |
+| The pixels that pass the depth test dealt out once more | K | +49% | +47% | +46% |
+| One loop over a cell's pixels in place of two | K | +9% | +10% | +10% |
+| Cells clamped to the screen, not to the cube's rectangle (2 words less to read) | K | 0 | -1% | -1% |
+| Without the test of the cube's rectangle | K | -4% | -6% | +8% |
+
+(*) Measured with the faulty ballot, so with cells missing. The pictures of remedy 2's variants were not compared.
+
+- Remedy 2 is no cheap version of remedy 1. My guess at the reason: lanes that place a cube while others draw cost more than waiting did.
+- Fewer words to read and fewer alive at a time pay: the first version took 21 to 23% off in *aerial*, the rectangle in two words instead of four made it 29 to 30%, the rays read after the cell's pixels are known 32% (all three with the faulty ballot).
+- The rectangle's test was left in: what it costs from the air it saves on the ground.
+
+## The 8 x 8 forest was not like the large one (2027-01-02)
+
+The metrics in 72 x 72 trees (`voxel-raster-metrics.md` has the table). The small forest was right about the lanes, the size of the cells, rays that miss and how empty the boxes are. It was wrong about what is hidden:
+
+- **Views from among the trees are far more covered.** Layers of voxels: *ground* 26, not 5; *up* 21, not 8; *inside* 31, not 12. From the air 11, not 7. The small forest ends after eight trees, and behind it there is sky.
+- **Most cubes there are for nothing.** 4 to 7% have a visible pixel, not 14 to 24%. 27 to 41% of the clusters do, not 63 to 77%, so the earlier verdict that culling clusters more finely has little to gain holds only from the air (73%).
+- **The test of a cube's rectangle does most of the work there**: 22 to 34% of the cubes pass, not 51 to 64%.
+- **Size does not follow the view.** *inside* has 3.4 times the cubes of the small forest, *ground* 21 times, and *mid* has no voxels at all in the small one.
+
+The bound on hidden work (all depths known in advance: 8 to 15% less time) was measured in 72 x 72 trees, so it stands for the raster as it was then. That raster waited for its longest lane whatever the others did. **It has to be measured again with
+the cells dealt out** before remedy 3 and a finer culling of clusters are ruled out for the ground. Not done.
+
+### What is left
+
+- 45% of the places have a pixel. Cubes of like cost beside each other (a proposal for the builder above) matters little now: only the test of the rectangle still goes cube by cube.
+- Small traced cubes still wait for the one with the most pixels. In shadows all cubes are traced: `lanes_at_work_share` is 0.05 in the one view that has small ones (8 x 8). Not studied.

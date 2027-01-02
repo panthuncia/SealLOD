@@ -1,7 +1,7 @@
 # The voxel raster with large cubes and bad data, and its metrics against cubes counted by hand. WARP only: the test picks it itself.
 if(WIN32 AND TARGET BasicRenderer)
     set(_voxelguard_clod "${BR_REGRESSION_ROOT}/Plugins/ClusterLOD")
-    foreach(_voxelguard_source voxel_raster_guard voxel_raster_metrics)
+    foreach(_voxelguard_source voxel_raster_guard voxel_raster_cells voxel_raster_metrics)
         set(_voxelguard_test Regression_${_voxelguard_source})
         add_executable(${_voxelguard_test} "${_voxelguard_clod}/tests/Regression/${_voxelguard_source}_gpu.cpp")
         target_link_libraries(${_voxelguard_test} PRIVATE Microsoft::DirectX-Headers d3d12 dxgi)
