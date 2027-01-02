@@ -377,7 +377,7 @@ raster's time, without the cost of the test:
 - **Among the trees a finer culling of clusters is worth building next**: half of the raster, if the test were perfect and free. From the air it is not.
 - The skipped clusters still had their group start in these figures (an earlier estimate: 0.15 ms *aerial*, 0.30 *up*), so a list without them saves a little more.
 - The second picture was not compared bit for bit with the first. The passes after it cost the same.
-- A test of each cluster's sphere is built (`culling-optimization-experiments.md`, "Each voxel cluster is tested for occlusion"), its gain not yet measured. A simulation gives it a third of the perfect test's.
+- A test of each cluster's sphere is built (`culling-optimization-experiments.md`, "Each voxel cluster is tested for occlusion"). Measured with 4 texels: 0.8, 1.4 and 0.5 ms less raster (*up*, *inside*, *ground*), 0.65, 1.15 and 0.37 after the cost of the test, nothing from the air.
 
 ### What is left
 

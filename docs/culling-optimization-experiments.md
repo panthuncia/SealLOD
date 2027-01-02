@@ -169,7 +169,7 @@ settled by list order (31 to 211 between two launches of the old shader, 254 to 
 **The list of deforming leaves.** It had 65,536 places. Past its end a leaf was drawn without the tests by bones, and nothing said so. The forest wanted up to 77,769 places at rest (up into the crowns, inside) and 98,931 in the gale (inside); the
 shadow views 44,668 in the gale. It is now one of the lists the walk counts (`CLOD_LIST_VOXEL_LEAVES`): a list that was too short is logged and grows with the next graph. The times above were taken before that.
 
-## Each voxel cluster is tested for occlusion (built 2027-01-02, not yet measured)
+## Each voxel cluster is tested for occlusion (built and measured 2027-01-02)
 
 Of the voxel clusters in the large forest only 27 to 41% are visible among the trees (`voxel-raster-metrics.md`), and until now only their leaves were tested for occlusion, as one sphere each. Now `CLodAppendVoxelRasterClusterWork` tests
 every cluster of a camera's view after the frustum (`CLodVoxelClusterOccluded`, `clodVoxelRasterWork.hlsli`), with every texel of the sphere's rectangle (`CLodSphereOccludedBySpan`, `clodOcclusionCulling.hlsli`).
@@ -185,10 +185,34 @@ every cluster of a camera's view after the frustum (`CLodVoxelClusterOccluded`, 
   lost without a word. The host hears how many places were wanted, and the list grows with the next graph.
 - **Shadow maps** and **work graphs** do without: the code is compiled out, and the shadow kernels are the same to the byte.
 
-`CLOD_VOXEL_CLUSTER_OCCLUSION` at the top of `computeCulling.hlsl` is the width of the rectangle in texels: 16, the default, or 4. 0 switches the test off: the traversal kernels are then the ones of before, and the others differ only in what
+`CLOD_VOXEL_CLUSTER_OCCLUSION` at the top of `computeCulling.hlsl` is the width of the rectangle in texels: 4, the default, or 16, say. 0 switches the test off: the traversal kernels are then the ones of before, and the others differ only in what
 handles replays. Only three pipelines read it (`CLod.PureCompute.Traverse`, `.Leaf`, `.SkinnedVoxelClusters`), and they may change one after the other in a running program: the rest works with any mixture.
 
-Expected, from a simulation on the CPU: 0.4 to 1.1 ms less voxel raster among the trees, nothing from the air, before the cost of the test. **If a measurement does not show it, switch the test off or take it out.**
+**Measured** on an RTX 5070 Laptop, 72 x 72 whole pines, 2560 x 1600. Widths swapped inside one launch, off before and after each; off repeats within 0.06 ms at rest, mostly 0.02. The column for 8 is from a second launch, in which 4 gained 0.64, 1.14, 0.37, -0.05 (gale 0.57, 0.00). Ms gained over the two culling and the two voxel raster passes of the camera, minus is a loss:
+
+| | Off: culling + raster | 4 texels: raster, culling, **together** | 8: together | 16: raster, culling, together |
+|---|---:|---:|---:|---:|
+| *up* | 1.47 + 6.47 | +0.78, -0.11, **+0.67** | +0.72 | +1.11, -0.51, +0.60 |
+| *inside* | 1.67 + 5.87 | +1.38, -0.22, **+1.17** | +1.19 | +1.61, -0.74, +0.87 |
+| *ground* | 1.35 + 3.99 | +0.47, -0.09, **+0.37** | +0.36 | +0.61, -0.39, +0.22 |
+| *aerial* | 0.92 + 3.54 | +0.02, -0.06, **-0.04** | -0.04 | +0.03, -0.15, -0.12 |
+| *mid* | 0.75 + 2.73 | 0.00, -0.07, **-0.07** | | +0.01, -0.11, -0.10 |
+| *high* | 0.68 + 1.25 | 0.00, -0.03, **-0.02** | | 0.00, -0.08, -0.08 |
+| gale, *up* | 2.95 + 7.36 | +1.01, -0.13, **+0.88** | | +1.37, -0.68, +0.69 |
+| gale, *ground* | 2.80 + 4.94 | +0.65, -0.08, **+0.57** | +0.60 | +0.89, -0.51, +0.38 |
+| gale, *aerial* | 1.44 + 3.52 | +0.05, -0.05, **0.00** | -0.05 | +0.06, -0.17, -0.11 |
+| camera moving 0.15 m a frame, *up* | 1.49 + 6.59 | +0.65, -0.13, **+0.52** | | +0.94, -0.60, +0.34 |
+| moving, *inside* | 1.74 + 5.85 | +1.19, -0.27, **+0.92** | | +1.37, -0.86, +0.51 |
+| moving, *ground* | 1.37 + 4.04 | +0.38, -0.12, **+0.25** | | +0.51, -0.47, +0.04 |
+| moving, *aerial* | 0.97 + 3.57 | -0.01, -0.04, **-0.05** | | +0.01, -0.17, -0.16 |
+
+- The sum of all passes agrees: 24.70 > 24.03 (*up*), 26.44 > 25.22 (*inside*), 19.73 > 19.35 (*ground*), 16.04 > 16.09 (*aerial*), 15.27 > 15.34 (*mid*).
+- **4 beats 16 in every view.** 16 finds more, but 0.2 to 0.35 ms of phase 1's culling goes into its texels. 8 is as good as 4 among the trees, a little better in some views and worse from the air; 2 finds less.
+- **From the air it is a loss** of 0.02 to 0.07 ms, 0.5% of the frame at most: almost nothing is found, and phase 2 has one more dispatch and looks at the list again.
+- **With living wind** (a clock of 1/60 s a frame) 4 gains 0.72 *up* and 0.68 on the *ground*. Those readings scatter by 0.1 to 0.2 ms, as the gusts change between them.
+- **Clusters left out**, of the hidden ones, 4 / 16 texels: *up* 25 / 35%, *inside* 45 / 52%, *ground* 25 / 33%, *aerial* 9 / 9%. At rest phase 2 draws none of them. At most 98,000 are put off; the replay list holds 1.57 million.
+- **The picture:** depth equal to the bit at rest in the six views (off, 4, 16), with the camera moving 0.15 m or turning 2 degrees a frame (five views, eight frames each), and in a living gale (4 against off, the same six frames of separate launches).
+- **Off** costs the same as the program before, within 0.05 ms. The voxel raster's own time has two levels, 5% apart, that change from launch to launch with either program: compare only inside a launch.
 
 `Regression_clodcull8_voxel_cluster_occlusion` runs the kernels of both phases on WARP: 6,000 random clusters before and behind walls that stood elsewhere in the last frame, through the list and through the walk, full replay lists, and 18
 planted faults.
