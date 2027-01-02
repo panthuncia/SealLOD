@@ -34,6 +34,7 @@ if(TARGET CLodBuildCore AND TARGET CLodCacheFormat)
   foreach(_finding F1 F4 F5 CutOut PageRoom Thinning ClosedWalls LooseLeaves CutOutWall Placed Threads CellLimit PlacesOnce CoarseLevels OldVoxels)
     _regression_clodvox6_test(Regression_clodvox6_${_finding} Regression_clodvox6_findings ${_finding})
   endforeach()
+  set_tests_properties(Regression_clodvox6_CoarseLevels PROPERTIES TIMEOUT 150) # regions are traced, and not estimated, before they are refused
 endif()
 
 # F6: CPU. Modelled on CLodEvalTests (BasicRenderer/CLodCore/CMakeLists.txt).

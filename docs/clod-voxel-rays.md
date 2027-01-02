@@ -3,8 +3,8 @@
 How the voxel builder picks the cells that stand for a mesh, for a part's own levels, merged levels and grass alike. Code: `VoxelThinning.cpp` (`CloseSurfaces`, `DrawWhatIsMissing`, `ThinByCubes`)
 and `VoxelGroupBuilder.cpp` in `Plugins/ClusterLOD/src/Voxels`. The plan and the history are in [clod-unified-parts-plan.md](clod-unified-parts-plan.md), "Voxel levels of merged meshes".
 
-**State, 2027-01-01:** built and measured offline on a bough and the trunk of the pine, and on eight boughs on a trunk. Not seen on the GPU, and no full tree, rock or plant has been imported with it.
-The builder revision is still 15, so **meshes in caches made before are not rebuilt: raise it before this is used.** SARP's merged regions and its grass have the rays a cell in their keys (8 before, 48 now) and are made again once by themselves.
+**State, 2027-01-01:** built, with **builder revision 16**, and imported for `pine_q`, `pine_4`, the whole pine, `rocks` and `canopy` (see "Full imports"). Measured offline only; not seen on the GPU.
+Meshes with voxels in caches of older revisions are built again when they are opened. SARP's merged regions are made again by their keys. Grass has the rays in its key too, but 48 rays could be set before, with the old builder behind them, so its schema is 13 now.
 
 ## The rule
 
@@ -48,6 +48,12 @@ The trunk in cells of 64, 128 and 256 mm is at worst 0.3, 0.6 and 0.3% see-throu
 
 *Import,* seconds and largest memory on 12 threads, revision 15 (two runs) to now: the trunk part 9.6 and 11.5 to 9.8 s, 12.6 to 5.5 GB; the bough part 9.3 and 10.9 to 9.8 s, 3.5 to 2.2 GB; eight boughs on a trunk 14.6 and 13.6 to 4.5 s, 9.0 to 5.9 GB. Cubes of all levels: the trunk 86,927 to 77,371, the bough 175,974 to 129,993.
 
+*What is open in the bark at 11.2 mm.* On average it is more see-through than at revision 15 (4.1 and not 2.3%), from the worst direction less (10.4 and not 13.7%). It is the twigs: of pixels a cell wide that the bark fills, wood 1 to 1.5 cells thick is 11% open, 1.5 to 2 cells 6%, 2 to 3 cells 1.7%, and 3 cells and more 1.0%.
+From the direction in which wood of 3 cells and more is most open (2.3%), not one of its pixels is half open. Wood under 2 cells has 65% of all that is open, wood from 3 cells on 3%. (With finer samples than the table above: 3.2% open in all.)
+
+*The 33 open pixels of the eight boughs at 100 m* (a pixel is 72 mm): 29 are mostly bark, all in the thin side branches of the trunk part, mostly some 54 mm thick. Of about 1,950 pixels that bark of 80 mm or more half covers, one is open in three views; of 1,350 with 150 mm or more none, and none in the trunk.
+At 200 m one of about 340 pixels with 150 mm or more is open (a branch of 180 mm, 1.25 pixels).
+
 **How to fill,** compared in cubes (needles at 2.8, 5.6, 11.2 mm):
 
 | | Cubes | Twigs |
@@ -61,9 +67,46 @@ The first two were measured with an earlier order among cells that close equally
 Pictures are not kept in the repository. On the machine where this was made: `D:/SARPData/clodparts/runs/proto/pic/sheet.png` and `pic/bark2.png` (the prototype beside the triangles and revisions 14 and 15),
 and `D:/SARPData/clodparts/runs/proto/pic2/fill.png` (the three ways to fill).
 
+## Full imports
+
+Revisions 14, 15 and 16, offline, 1080 lines at a pixel. Cubes drawn at a distance, and revision 16 against 15:
+
+| | 15 m | 30 m | 60 m | 100 m | 125 m | 200 m | 400 m | 1,309 m | 2,806 m |
+|---|---|---|---|---|---|---|---|---|---|
+| Whole pine, rev. 14 | 564,117 | 158,629 | 31,411 | 13,400 | 6,971 | 2,968 | 686 | 173 | 173 |
+| rev. 15 | 784,299 | 161,120 | 31,364 | 13,849 | 7,430 | 3,015 | 691 | 36 | 14 |
+| rev. 16 | 483,701 (0.62) | 142,298 (0.88) | 51,646 (**1.65**) | 11,969 (0.86) | 11,643 (**1.57**) | 2,375 (0.79) | 523 (0.76) | 25 (0.69) | 25 (1.79) |
+| `pine_q`, 16 against 15 | 0.59 | 0.95 | 0.88 | 0.91 | 1.16 | 0.97 | 0.90 | 0.48 | 1.15 |
+| `pine_4`, 16 against 15 | 0.60 | 0.99 | 0.71 | 0.86 | 0.80 | 0.96 | 0.83 | 0.89 | 0.56 |
+
+- *More cubes at some distances* (whole pine 1.20 at 42, 1.65 at 60, 1.33 at 80, 1.57 at 125, 1.30 at 170 m; `pine_4` 1.39 at 80 m): a region was also divided where it had over three million source triangles, and that limit is gone. Only the radius of 200 voxels divides it now, so nodes are fewer and larger (at 14 mm 56 regions and not 151).
+  A larger node has a nearer side, and a level takes over a little later. The cost still falls with distance. Smaller regions would switch earlier and have more nodes; that was not tried.
+- *The coarsest levels of the whole pine:* **cells of 1.3 m are made (25 cubes), cells of 1.8 and 2.6 m are not,** cells of 3.7 m are (7 cubes). From 25 cubes a level can save at most about 15, and `VoxelMergePays` asks for 16, a quarter of a cluster. Revision 15 had 36 cubes there, and so a level of 2.6 m with 14.
+- *Trunk,* 100, 140 and 200 m, from the camera that saw the slit and 16 directions: 0.0% open in all three pines, mean and worst (to a tenth of a percent). Revision 15: 0.2 to 1.2, worst 2.0%. Revision 14: 3.3 to 7.5, worst 17.0%.
+- *Outline against the triangles,* three directions: whole pine at 100, 200, 400 m 1.00 to 1.01, 1.00 to 1.02, 1.00 to 1.01 (revision 15: 1.08 to 1.09, 1.10 to 1.12, 1.12 to 1.16); `pine_q` 1.03 to 1.06 at 100 m and 1.05 to 1.07 at 200 m (1.18 to 1.19, 1.23 to 1.24); `pine_4` 1.06 to 1.08 and 1.06 to 1.10 (1.21 to 1.22, 1.28 to 1.31).
+- *Open pixels in what is solid,* the crown's twigs: whole pine 101 to 140 of some 16,000 at 100 m (revision 15: 19 to 27) and 34 to 42 of 4,000 at 200 m (2 to 6); `pine_q` 1.3 to 1.8% at 100 m and 1.9 to 2.6% at 200 m (about 0.3 and 0.4%).
+- *`rocks`:* no open pixel at 100 and 196 m, outline as before. Near the camera 18 to 31% fewer cubes than revision 14, but 9 to 25% more clusters; from 46 m on within 4%, mostly. *`canopy`:* within 4% of revision 15 up to 139 m, less beyond; 15 to 19 open pixels of 34,000 at 100 m (0 to 2).
+
+| Import | Rev. 14 | Rev. 15 | Rev. 16 |
+|---|---|---|---|
+| Whole pine | 1,934 s, 22.0 GB | 2,889 s, 22.1 GB | **541 s, 12.0 GB**, with a build and tests beside it |
+| `pine_q` | 597 s, 16.9 GB | 812 and 1,061 s, 17.9 GB | 244 s, 11.9 GB |
+| `pine_4` | 257 s, 13.3 GB | alone 250 s, 14.3 GB | alone 87 s, 7.9 GB |
+| `rocks` | 121 s, 8.7 GB | 147 s, 9.6 GB | 113 s, 5.7 GB |
+| `canopy` | 86 s, 6.3 GB | 49 s, 6.8 GB | 60 s, 4.1 GB |
+
+On disk, parts and all: whole pine 2,808, 2,922 and 2,664 MB; the shared parts of the pines 2,745, 2,843 and 2,599 MB; `rocks` 537, 584 and 606 MB; `canopy` 147, 121 and 103 MB.
+
+*Grass,* made-up tufts through the real preprocessing of grass voxels, not Skyrim's: 20,000 tufts took 1.74 s before (8 rays) and 1.75 s now (48 rays), 2,000 tufts 0.19 and 0.18 s. Not slower: all rays of a row are traced at once.
+
 ## Merged levels
 
 A merged node is voxelized from the full triangles of everything below it. Each part mesh is in memory once, with a ray tree of its own, and its placements are instances in a ray tree on top (`VoxelSourceTriangleBVH::Build` with `VoxelSourcePlacement`). Nothing is copied, simplified or thinned.
+**Whether a merge pays is traced, not estimated.** Until now a region was refused before tracing if an estimate of its cubes, from points on its triangles, was too high (`VoxelMergeCouldPay`, with a margin of nine tenths, `kSure`). The estimate was a model of the old thinning, and against the rays it was about 45% too high.
+So it refused merges that pay: of the nodes of `pine_q` in cells of 21 mm it let 2 through and not 8, and the level of 0.12 m was missing. It is gone.
+Now a region is skipped only if even a single cube would not pay for it, and else traced, in coarse voxels first (`TraceRegionIfItCanPay`): 8 and 4 times as wide, for a 64th and a 16th of the rays. Finer voxels never cost less, so what does not pay in coarse ones is refused there. Twice as wide is traced too where the coarser ones let expect a refusal; that guess decides the work and not the result.
+Against tracing every region, the caches of all five assets are the same byte for byte. Of a region smaller than a cube of the coarse voxels they say nothing, and are left out: without that, single nodes of cells from 7 m on were lost.
+It costs time all the same: the merge of `pine_q` takes 50 s, with the estimate 9 s. Most of it is regions within a width or two of paying. **SARP's merged regions in Skyrim are not measured.**
 Before, the triangles of all placements were copied into one list of at most three million. Above that surfaces were simplified, and only some pieces of the foliage stayed, each enlarged. Rays through such a list cannot tell what is closed.
 The limit (`nodeVoxelSourceTriangles`), the pieces and the simplified sources are gone. The whole pine has 4.7 million different triangles, placed to 614 million.
 
@@ -77,6 +120,8 @@ The limit (`nodeVoxelSourceTriangles`), the pieces and the simplified sources ar
 | A cube's surroundings, 3 x 3 x 3 cubes, half the weight for each axis | How far from its place area may be drawn | A narrower one tends to dots in more cubes, a wider one to lumps. Only this one was measured |
 | Half a cell | Rounding: what a whole refined group misses at the end, less than half a cell, is not drawn | Every refined group draws at least one |
 | `kMostToClose`, 1.5 (`VoxelsFit`) | How far closing may take a part's first voxel level past its limit of cells | From revision 14, not changed |
+| `rounding` (`VoxelGroupBuilder.cpp`), 16 steps of a 32-bit float at the distance of the hit | A hit this near to the border of two cells counts as on it, and so in the upper cell. Without it a wall that lies on the grid has hits on both sides by chance, and neither cell blocks all rays | Not a size in the picture: some 0.00001 to 0.001 of a cell, more the finer the cells are for the size of the mesh. Nothing changes until a wall is really that near to a border. From about a tenth of a cell it would move surfaces |
+| The width cubed (`TracedCost::AtLeast`) | What did not pay is traced again at a coarser width only if it could pay there. The cubes of a surface fall with the width squared, and those that fill a space with the width cubed | Geometry: nothing falls faster. It only saves tracing |
 | `kMostSquares`, `kMostAtOnce` | How many rays are in memory at once | No influence on the result |
 
 Ray, strip and weight figures are from a prototype that filled at least four cells a cube; only the differences between its rows count.

@@ -37,3 +37,4 @@ _regression_asset_test(9 usd_blended_materials_share_the_assembly)
 _regression_asset_test(10 usd_skinned_placements_merge)
 _regression_asset_test(11 usd_skeleton_slots)
 _regression_asset_test(12 cut_out_voxels_follow_the_material)
+set_tests_properties(Regression_asset_12_cut_out_voxels_follow_the_material PROPERTIES TIMEOUT 180) # many builds of voxels
