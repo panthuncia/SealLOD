@@ -49,7 +49,7 @@ python scripts/clod_voxel_metrics.py table old.json new.json [--of shadow] [--bi
 | `cell_steps_per_ray`, `tests_behind_share`, `rays_missed_share` | |
 | `cubes_passed_share` | of the cubes drawn cell by cell, those whose cells are drawn: not found behind as a whole |
 | `visible_cubes_share`, `visible_clusters_share` | those with at least one final pixel |
-| `lanes_at_work_share` | 32 cubes are drawn at a time, a lane each, and all wait for the one with the most pixels: pixels done, over 32 times the most. Pixels only, not the placing of cubes |
+| `lanes_at_work_share` | 32 cells are drawn at a time, a lane each, and all wait for the one with the most pixels: pixels done, over 32 times the most. The same for 32 small traced cubes at a time. Pixels only, not the placing of cubes. Until 2027-01-02 a lane drew all cells of its cube (`voxel-raster-optimization-experiments.md`, "The cells are dealt out"): values from before are 0.18 to 0.19 and measure the same thing |
 | `cells_per_cube`, `cubes_per_cluster`, `final_pixels_per_cube` | |
 
 What became of a cube, the first that holds (`cubes_by_fate`); a cluster has the first that one of its cubes has:
@@ -69,6 +69,35 @@ What became of a cube, the first that holds (`cubes_by_fate`); a cluster has the
 
 `checks` lists the sums that do not hold and must be empty: cubes against their fates, rays against misses and writes, tests against those behind and the rays, traced rays and steps against the spread, both halves of the bins against
 each other, and the pixels found for the cubes against the voxel pixels of the picture.
+
+## The forest of 72 x 72 trees
+
+Whole Baltic pine, revision 16, at rest, 2560x1600, first phase, 8 x 8 > 72 x 72 trees. The raster from before the cells were dealt out, except for the last row. No voxels in *mid* of the small forest.
+
+| | aerial | ground | up | inside | mid |
+|---|---:|---:|---:|---:|---:|
+| clusters, thousands | 12 > 118 | 10 > 185 | 51 > 242 | 75 > 259 | 76 |
+| cubes, millions | 1.5 > 12.9 | 0.9 > 18.8 | 4.6 > 24.7 | 8.2 > 27.6 | 8.8 |
+| `visible_cubes_share` | 0.16 > 0.12 | 0.24 > 0.05 | 0.18 > 0.07 | 0.14 > 0.04 | 0.20 |
+| hidden by voxels of the same phase | 0.60 > 0.75 | 0.46 > 0.64 | 0.58 > 0.65 | 0.68 > 0.68 | 0.67 |
+| hidden by what was drawn before | 0 > 0 | 0.10 > 0.17 | 0.09 > 0.17 | 0.08 > 0.12 | 0 |
+| off the screen | 0.19 > 0.08 | 0.17 > 0.05 | 0.10 > 0.05 | 0.08 > 0.07 | 0.09 |
+| `visible_clusters_share` | 0.76 > 0.73 | 0.77 > 0.36 | 0.72 > 0.41 | 0.63 > 0.27 | 0.89 |
+| `cubes_passed_share` | 0.60 > 0.56 | 0.64 > 0.24 | 0.59 > 0.34 | 0.51 > 0.22 | 0.69 |
+| `covered_per_final_pixel` | 7.1 > 10.7 | 5.1 > 26.2 | 7.9 > 20.7 | 12.0 > 31.3 | 6.5 |
+| `pixel_tests_per_final_pixel` | 16.9 > 25.6 | 11.6 > 61.4 | 20.2 > 63.1 | 27.9 > 74.2 | 15.9 |
+| `rays_per_final_pixel` | 5.5 > 7.1 | 3.8 > 5.6 | 4.8 > 6.1 | 5.0 > 6.0 | 6.3 |
+| `writes_per_final_pixel` | 3.8 > 5.0 | 2.7 > 4.4 | 3.1 > 4.3 | 3.8 > 4.6 | 3.9 |
+| `rays_missed_share` | 0.31 > 0.30 | 0.29 > 0.21 | 0.35 > 0.31 | 0.25 > 0.24 | 0.38 |
+| `box_per_covered_pixel` | 3.7 > 3.7 | 3.9 > 2.8 | 4.5 > 4.5 | 3.8 > 3.1 | 4.2 |
+| `cells_per_cube` | 4.0 > 3.7 | 4.0 > 3.9 | 4.0 > 3.9 | 3.7 > 3.8 | 3.6 |
+| `lanes_at_work_share` | 0.19 > 0.18 | 0.18 > 0.15 | 0.19 > 0.16 | 0.18 > 0.16 | 0.20 |
+| the same with the cells dealt out | 0.44 > 0.45 | 0.44 > 0.45 | 0.46 > 0.46 | 0.45 > 0.45 | 0.45 |
+
+For a forest seen from among its trees the small one is therefore no stand-in where hidden cubes matter; for the lanes and the cells it is.
+
+At this size: one launch a view, 17 to 32 s each. A reading takes the words of the last frame and builds no graph and captures nothing. *up* and *inside* build the graph once more while the view loads, before the reading. The largest single counter was at 7% of 32
+bits, the lanes' places (not in the output) below 31%, and all sums held. The launches ran with `--side 72 --any-size`.
 
 ## Test
 
