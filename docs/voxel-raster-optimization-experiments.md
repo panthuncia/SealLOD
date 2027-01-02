@@ -252,7 +252,7 @@ Nearly all cells are 0.5 to 1 pixel wide, and nearly all rays are against one ce
 | writes, millions | 1.80 > 0.70 | 5.56 > 2.81 | 1.31 > 0.73 | 8 x 8 |
 
 44 to 61% fewer rays and writes, 8 to 15% less time. Drawing the list from last to first changes -3 to +1%. So the earlier guess, that the near views pay for hidden cubes, is wrong, and a depth mask, sorting from front to back or an
-occlusion test for each cube have at most these 8 to 15% to gain, before their own cost.
+occlusion test for each cube have at most these 8 to 15% to gain, before their own cost. (Wrong for a test that leaves cubes or clusters out, see *The limits of occlusion ideas, measured again*.)
 
 What fits all of this, though it is not proven by a test of its own: 32 cubes are drawn at a time and all lanes wait for the one with the most pixels. Less work in most lanes does not shorten the longest one.
 
@@ -264,7 +264,7 @@ Gains are of the voxel raster's time. "Bound" is measured, "guess" is not. 1 is 
 |---|---|---|---|---|---|---|
 | 1 | Even out the lanes: test and place 32 cubes, then deal the cells of those that pass out to all lanes (prefix sum over the cells' counts, the cubes' places in shared memory) | 20 to 35%, a guess; the cells' share of the time, 45 to 65%, is above it | middling: three measurements point at it, the cost of sharing places is unknown | middling, one kernel | same | `lanes_at_work_share` 0.19 to above 0.6 |
 | 2 | The small version: each lane goes on with its own next cube (3 or 4 a cluster) without waiting for the others; large cubes afterwards | 5 to 15%, a guess | low: lanes then place cubes at different times | small, shader only. A quick first test for 1 | same | `lanes_at_work_share` to about 0.3 |
-| 3 | Cubes tested against the last frame's depth, the failed ones again after the phase | at most 8 to 15% (bound) less the second test | high that it is not more | large: a list for the second phase, last frame's place of each cube | same | `cubes_passed_share` 0.60 to 0.32 (aerial), `writes_per_final_pixel` 3.8 to about 1.5 |
+| 3 | Cubes tested against the last frame's depth, the failed ones again after the phase | (2027-01-02: the bound was wrong, a perfect test saves 45 to 72%) at most 8 to 15% (bound) less the second test | high that it is not more | large: a list for the second phase, last frame's place of each cube | same | `cubes_passed_share` 0.60 to 0.32 (aerial), `writes_per_final_pixel` 3.8 to about 1.5 |
 | 4 | Fewer atomic writes: compare once more just before the write, or keep a cube's nearest cell for each pixel first | at most about 12% (the write done twice) | middling; the cell's own depth test was dropped before | small | same | `writes_per_final_pixel` |
 | 5 | Less work for each cluster (larger queue entries) | at most 7% (bound: 0.36 of 5.19, 0.76 of 9.10) | high | 183 MiB before | same | none |
 | - | Drawing from front to back, depth mask before the loop | none in practice (bound as 3; the order measured at -3 to +1%) | high | | | |
@@ -361,8 +361,22 @@ The metrics in 72 x 72 trees (`voxel-raster-metrics.md` has the table). The smal
 - **The test of a cube's rectangle does most of the work there**: 22 to 34% of the cubes pass, not 51 to 64%.
 - **Size does not follow the view.** *inside* has 3.4 times the cubes of the small forest, *ground* 21 times, and *mid* has no voxels at all in the small one.
 
-The bound on hidden work (all depths known in advance: 8 to 15% less time) was measured in 72 x 72 trees, so it stands for the raster as it was then. That raster waited for its longest lane whatever the others did. **It has to be measured again with
-the cells dealt out** before remedy 3 and a finer culling of clusters are ruled out for the ground. Not done.
+### The limits of occlusion ideas, measured again (2027-01-02)
+
+One launch, 72 x 72 trees, 2560 x 1600, the raster with its cells dealt out. A probe drew the finished picture, marked what has a visible pixel, cleared the voxel pixels and drew again, leaving out what a perfect test would. Saved of the present
+raster's time, without the cost of the test:
+
+| View | Raster now, ms | All depths known in advance | Perfect test for each cluster | Perfect test for each cube and cluster |
+|---|---:|---:|---:|---:|
+| *aerial* | 3.58 | 0.38 (11%) | 0.27 (8%) | 1.6 (45%) |
+| *up* | 6.67 | 0.43 (6%) | 2.86 (43%) | 4.3 (64%) |
+| *inside* | 6.08 | 0.38 (6%) | 3.23 (53%) | 4.4 (72%) |
+| *ground* | 4.09 | 0.34 (8%) | 1.86 (45%) | 2.8 (69%) |
+
+- **Knowing the depths is not the limit it was taken for.** A raster that knows all depths still starts every cluster and projects every cube. The old verdict, at most 8 to 15% for any occlusion idea, is wrong for ideas that leave clusters or cubes out.
+- **Among the trees a finer culling of clusters is worth building next**: half of the raster, if the test were perfect and free. From the air it is not.
+- The skipped clusters still had their group start in these figures (an earlier estimate: 0.15 ms *aerial*, 0.30 *up*), so a list without them saves a little more.
+- The second picture was not compared bit for bit with the first. The passes after it cost the same.
 
 ### What is left
 

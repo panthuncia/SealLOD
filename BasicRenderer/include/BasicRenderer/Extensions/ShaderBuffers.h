@@ -583,6 +583,7 @@ enum MiscUintRootConstantSlots : uint32_t {
     MiscPerObjectBufferIndex = UintRootConstant19,
     MiscPerMeshBufferIndex = UintRootConstant20,
     MiscPerMeshInstanceBufferIndex = UintRootConstant21,
+    MiscDeferredSunShadow = UintRootConstant23, // Deferred pass only: the simple class's sun shadow, a RWTexture2D<float>.
     // Lighting passes' switches, read by cbuffers.hlsli's GetRoot* accessors.
     MiscShadowingMode = UintRootConstant24, // ShadowingMode (SHADOWING_MODE_*).
     MiscEnablePunctualLights = UintRootConstant25,

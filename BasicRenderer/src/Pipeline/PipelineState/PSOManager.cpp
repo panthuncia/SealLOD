@@ -997,6 +997,11 @@ void PSOManager::Cleanup() {
     pCompiler.Reset();
 }
 
+bool PSOManager::HasDeferredVariant(uint32_t shadowingMode, uint32_t variant)
+{
+    return variant != kDeferredSunShadowVariant || shadowingMode == static_cast<uint32_t>(ShadowingMode::VirtualShadowMaps);
+}
+
 br::ComputePipelineDesc PSOManager::DeferredPipelineDesc(UINT psoFlags, uint32_t shadowingMode, uint32_t variant)
 {
     auto defines = GetShaderDefines(psoFlags);
@@ -1022,14 +1027,18 @@ br::ComputePipelineDesc PSOManager::DeferredPipelineDesc(UINT psoFlags, uint32_t
     // class sized for one closure, for the complex pixels of one closure with extensions; D133), 8 pixel list small extended (class
     // 7: the small class with the extension code, which variant 3 leaves out; D176), 9 and 10 pixel list general and general4
     // extended (classes 8 and 9: 3 and 4 closures with the extension code, which variants 5 and 6 leave out), 11 pixel
-    // list plain single (class 10: one closure without extensions, whose F90 is its own, so the guide targets do not hold it).
-    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2", L"2", L"2", L"2", L"2" };
-    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6", L"7", L"8", L"9", L"10" };
+    // list plain single (class 10: one closure without extensions, whose F90 is its own, so the guide targets do not hold it),
+    // 12 the sun's shadow of variant 4's pixels, in a dispatch of its own before it (DEFERRED_SUN_SHADOW).
+    static constexpr const wchar_t* dispatchValues[] = { L"0", L"1", L"1", L"2", L"0", L"2", L"2", L"2", L"2", L"2", L"2", L"2", L"0" };
+    static constexpr const wchar_t* classValues[] = { nullptr, nullptr, L"2", L"3", L"2", L"4", L"5", L"6", L"7", L"8", L"9", L"10", L"2" };
     static_assert(std::size(dispatchValues) == kDeferredVariantCount && std::size(classValues) == kDeferredVariantCount);
     const uint32_t clamped = std::min<uint32_t>(variant, kDeferredVariantCount - 1u);
     defines.push_back({ L"DEFERRED_DISPATCH", dispatchValues[clamped] });
     if (classValues[clamped]) {
         defines.push_back({ L"DEFERRED_FORM_CLASS", classValues[clamped] });
+    }
+    if (virtualShadowMaps && (clamped == 4u || clamped == kDeferredSunShadowVariant)) {
+        defines.push_back({ L"DEFERRED_SUN_SHADOW", clamped == 4u ? L"2" : L"1" });
     }
     br::ComputePipelineDesc desc;
     desc.shader = { L"shaders/deferred.hlsl", L"DeferredCSMain", L"cs_6_6" }; // explicit, so the preprocess's compile matches

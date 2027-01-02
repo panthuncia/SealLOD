@@ -12,6 +12,12 @@
 // extensions; with extensions: 6 a pixel of one closure (D133), 7 small, 8 and 9 a pixel of 3 and of 4 closures; 10 a complex pixel of one closure without
 // extensions. Undefined, any pixel (the grid and complex-tile
 // dispatches; the complex tiles skip 4-closure pixels, which the general4 pixel list shades in the tiles mode too).
+// DEFERRED_SUN_SHADOW splits the grid's simple class in two where the sun has a virtual shadow map: 1 writes only the sun's shadow of each
+// pixel to GetRootDeferredSunShadow(), 2 reads it from there and does everything else. 0, the other dispatches, does both at once. Together
+// they need more than 128 registers, and a shader core then holds 24 waves in place of 32 (docs/deferred-shading-optimization-experiments.md).
+#if !defined(DEFERRED_SUN_SHADOW)
+#define DEFERRED_SUN_SHADOW 0
+#endif
 #if !defined(DEFERRED_DISPATCH)
 #define DEFERRED_DISPATCH 0
 #endif
@@ -352,6 +358,7 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         // Domain pixels are never complex, so the simple class (or the full-screen dispatch) takes them.
         if (MaterialsHeaderIsDomain(header))
         {
+#if DEFERRED_SUN_SHADOW != 1
             Texture2D<float4> emissiveTexture = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Emissive)];
             RWTexture2D<float4> domainTarget = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Color::HDRColorTarget)];
             domainTarget[pixel] = float4(emissiveTexture[pixel].rgb, 1.0f);
@@ -359,6 +366,7 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
             {
                 DeferredWriteMaterialDebugView(pixel);
             }
+#endif
             return;
         }
     }
@@ -372,6 +380,7 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
     float depth = depthTexture[pixel];
     if (asuint(depth) == 0x7F7FFFFF) // TODO: When we need more shading paths, we will move to prefix sum and indirect dispatch
     {
+#if DEFERRED_SUN_SHADOW != 1
         if (GetRootEnableSkybox())
         {
             const float2 ndc = uv * 2.0f - 1.0f;
@@ -402,6 +411,7 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
                 ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::Surface::Motion)];
             motionVectors[pixel] = currentNdc - prevNdc;
         }
+#endif
         return;
     }
     
@@ -426,16 +436,23 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         mainCamera.viewInverse).xyz;
 
     DirectLightingOptions lightingOptions = MakeDirectLightingOptions(GetRootEnablePunctualLights(), DeferredShadowingMode());
+#if DEFERRED_SUN_SHADOW != 2
     if (GetRootEnableRayTracedSunShadow() && DeferredShadowingMode() == SHADOWING_MODE_VIRTUAL_SHADOW_MAPS)
     {
         // The ray traced sun mask covers what the shadow map's pages leave out; the loop combines the two by max.
         Texture2D<float> rayTracedSun = ResourceDescriptorHeap[OptionalResourceDescriptorIndex(Builtin::RayTracing::SunShadow)];
         lightingOptions.sunOcclusion = rayTracedSun[pixel];
     }
+#endif
     FragmentInfo fragmentInfo;
     FormSurface surface;
     uint2 surfacePixel = pixel;
-#if !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
+#if DEFERRED_SUN_SHADOW == 2
+    // With the ray traced mask in it.
+    RWTexture2D<float> sunShadow = ResourceDescriptorHeap[GetRootDeferredSunShadow()];
+    lightingOptions.sunOcclusion = sunShadow[pixel];
+    lightingOptions.sunShadowKnown = true;
+#elif !defined(LIGHTING_NO_VIRTUAL_SHADOW_MAPS)
     // The sun's shadow map lookup with nothing but the pixel's position held through it (LightingSunShadowFirst).
     [branch]
     if (lightingOptions.virtualShadowMaps)
@@ -445,6 +462,17 @@ void DeferredCSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId 
         {
             LightingSunShadowFirst(fragmentInfo, surface, mainCamera, lightingOptions);
         }
+#if DEFERRED_SUN_SHADOW == 1
+        RWTexture2D<float> sunShadow = ResourceDescriptorHeap[GetRootDeferredSunShadow()];
+        sunShadow[pixel] = lightingOptions.sunOcclusion;
+        // The virtual shadow map's debug views show the lookup, which the second dispatch does not make.
+        if (lightingOptions.sunShadowDebugPayload.x != DEBUG_SENTINEL)
+        {
+            RWTexture2D<uint2> sunDebug = ResourceDescriptorHeap[ResourceDescriptorIndex(Builtin::DebugVisualization)];
+            WriteDebugPixel(sunDebug, pixel, lightingOptions.sunShadowDebugPayload);
+        }
+        return;
+#endif
         // Never true, and unknown to the compiler: it would keep the first load's values instead of reading them again.
         surfacePixel += lightingOptions.sunOcclusion < 0.0f ? 1u : 0u;
     }

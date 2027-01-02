@@ -384,7 +384,8 @@ The `enableShadows` setting (the menu's Shadows checkbox) adds or removes `Clust
 extensions (`CLodShadow`, `VirtualShadows`) are not registered. `Renderer::VirtualShadowMapsActive` says whether the shadow map is built, and
 the renderer publishes it at graph build as the `virtualShadowMapsActive` setting, which the passes that declare its
 resources read. `LightingFrameSettings::shadowingMode` carries the mode to passes. `DeferredShadingPass` declares the
-shadow map's resources only in `VirtualShadowMaps`.
+shadow map's resources only in `VirtualShadowMaps`. There its simple class takes two dispatches: the sun's shadow of each pixel first,
+into a texture of the pass, then everything else (`DEFERRED_SUN_SHADOW` in `deferred.hlsl`).
 
 ### Adding a mode
 

@@ -36,3 +36,4 @@ endfunction()
 
 _limits_args_test(Regression_limits_pixel_list_args limits_pixel_list_args_gpu_test.cpp Regression_limits_1)
 _limits_args_test(Regression_limits_voxel_raster_args limits_voxel_raster_args_gpu_test.cpp Regression_limits_2)
+_limits_args_test(Regression_limits_deferred_sun_split limits_deferred_sun_split_gpu_test.cpp Regression_limits_3)

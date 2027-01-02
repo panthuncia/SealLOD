@@ -27,10 +27,13 @@ using slab_gpu_test::Require;
 inline constexpr uint32_t kRootConstants = 48; // MiscUintRootConstants (orgModuleAbi.hlsli)
 inline constexpr uint32_t kMaxGroups = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
 
+// With plain line ends, whatever git checked out: the tests look for text of more than one line.
 inline std::string ReadText(const char* path) {
 	std::ifstream file(path, std::ios::binary);
 	Require(file.good(), std::string(path) + " is missing");
-	return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	std::erase(text, '\r');
+	return text;
 }
 
 // The entry point with its attributes, from "[numthreads" to the brace that closes it.
