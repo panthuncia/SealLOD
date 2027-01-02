@@ -141,8 +141,8 @@ Ray, strip and weight figures are from a prototype that filled at least four cel
 
 ## Tests
 
-`clodvox6_findings.cpp`: `ClosedWalls` (walls at all angles, trunks from 16 directions), `LooseLeaves` (leaves at random, by density), `Thinning` (a loose field, thin posts), `CutOutWall` (a wall with holes in its texture), `Placed` (instances against the same triangles copied), `Threads` (the same cells on any number of threads).
-`MergeHierarchyTests`: `TestThinnedFoliage` (sparse leaves get the cells they are due), `TestThinSolids` (posts from one and a half cells on).
+`clodvox6_findings.cpp`: `ClosedWalls` (walls at all angles, trunks from 16 directions), `LooseLeaves` (leaves at random, by density), `Thinning` (a loose field, thin posts), `CutOutWall` (a wall with holes in its texture), `Placed` (instances against the same triangles copied), `NoneMissed` (every width over a whole scene is traced by the test too, and the builder has to make just the levels that pay; the mistakes it was tried with: coarse voxels larger than the region are believed, and a cost taken 1.45 times too high), `Threads` (the same cells on any number of threads).
+`MergeHierarchyTests` (a ctest entry for each case, `MergeHierarchyTests.TestThinSolids` and so on): `TestThinnedFoliage` (sparse leaves get the cells they are due), `TestThinSolids` (posts from one and a half cells on).
 
 Each of these planted mistakes makes at least one of them fail: no strips between rows, no closing, closing where a single ray is blocked, a cube that counts as one face, left-overs that are not drawn farther away, rounding up that is not paid back, cut-outs ignored, one placement's normals or group used for all,
 and a result that depends on the thread.
