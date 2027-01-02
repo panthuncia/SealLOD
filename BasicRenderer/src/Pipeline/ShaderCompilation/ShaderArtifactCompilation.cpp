@@ -194,6 +194,7 @@ br::assets::RecordedShaderArtifacts br::assets::PrecompileRecordedShaderArtifact
 	for (const UINT flags : flagSets) {
 		for (uint32_t mode = 0; mode < 3u; ++mode) { // ShadowingMode: None, VirtualShadowMaps, StochasticRayTraced
 			for (uint32_t variant = 0; variant < PSOManager::kDeferredVariantCount; ++variant) {
+				if (!PSOManager::HasDeferredVariant(mode, variant)) continue;
 				const auto desc = pso.DeferredPipelineDesc(flags, mode, variant);
 				Switchable entry{ desc.shader.path, desc.shader.entry, desc.shader.target, {} };
 				for (const auto& define : desc.defines) entry.defines.emplace_back(define.name, define.value);

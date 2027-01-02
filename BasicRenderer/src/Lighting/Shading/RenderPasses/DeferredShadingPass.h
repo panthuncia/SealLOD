@@ -8,6 +8,7 @@
 #include <spdlog/spdlog.h>
 
 #include "RenderPasses/Base/TypedRenderGraphPass.h"
+#include "Resources/PixelBuffer.h"
 #include "Pipeline/PipelineState/PSOManager.h"
 #include "BasicRenderer/Extensions/RenderContext.h"
 #include "BasicRenderer/Scene/Scene.h"
@@ -35,6 +36,8 @@ struct DeferredShadingBindings {
 	// OP10.8: the screen-space subsurface's split targets (ScreenSpaceSubsurfacePass.h), when the graph has that pass.
 	bool screenSpaceSubsurface = false;
 	org::DeclaredViewToken subsurfaceIrradiance, subsurfaceParameters;
+	bool splitSunShadow = false;
+	org::DeclaredViewToken sunShadow;
 };
 
 struct DeferredShadingFrame {
@@ -49,6 +52,7 @@ struct DeferredShadingFrame {
 	br::PipelineState generalExtendedPipeline;  // the pixels of 3 closures with extensions, pixels modes
 	br::PipelineState general4ExtendedPipeline; // the pixels of 4 closures with extensions
 	br::PipelineState plainSinglePipeline; // the complex pixels of one closure without extensions, pixels modes
+	br::PipelineState sunShadowPipeline;   // the sun's shadow of the simple pipeline's pixels, before it; none without the split
 	uint32_t tileCount = 0;
 	ShadowingMode shadowingMode = ShadowingMode::None;
 	bool punctualLights = true;
@@ -73,7 +77,9 @@ struct DeferredShadingFrame {
 			&& general4ExtendedPipeline.PeekPayload() == other.general4ExtendedPipeline.PeekPayload()
 			&& general4ExtendedPipeline.GetGeneration() == other.general4ExtendedPipeline.GetGeneration()
 			&& plainSinglePipeline.PeekPayload() == other.plainSinglePipeline.PeekPayload()
-			&& plainSinglePipeline.GetGeneration() == other.plainSinglePipeline.GetGeneration() && tileCount == other.tileCount
+			&& plainSinglePipeline.GetGeneration() == other.plainSinglePipeline.GetGeneration()
+			&& sunShadowPipeline.PeekPayload() == other.sunShadowPipeline.PeekPayload()
+			&& sunShadowPipeline.GetGeneration() == other.sunShadowPipeline.GetGeneration() && tileCount == other.tileCount
 			&& shadowingMode == other.shadowingMode && punctualLights == other.punctualLights && screenSpaceAO == other.screenSpaceAO
 			&& skybox == other.skybox && groupsX == other.groupsX && groupsY == other.groupsY
 			&& rayTracedSunShadow == other.rayTracedSunShadow;
@@ -102,6 +108,18 @@ public:
 		// telemetry on; both exist only with the virtual shadow map.
 		m_virtualShadowReceiverTelemetry = m_virtualShadowMaps &&
 			!br::runtime::renderer_settings::CLodVirtualShadowFrameTelemetryPath().empty();
+		if (SplitSunShadow()) {
+			const auto resolution = settingsManager.getSettingGetter<DirectX::XMUINT2>("renderResolution")();
+			org::TextureDescription description;
+			description.contentLifetime = rhi::ContentLifetime::Transient;
+			description.channels = 1;
+			// Full precision, so that the split changes no pixel.
+			description.format = rhi::Format::R32_Float;
+			description.hasSRV = description.hasUAV = true;
+			description.imageDimensions.emplace_back(resolution.x, resolution.y, 0, 0);
+			m_sunShadow = org::PixelBuffer::CreateSharedUnmaterialized(description);
+			m_sunShadow->SetName("Deferred sun shadow");
+		}
 	}
 
 	DeferredShadingBindings Declare(org::PassBuilder& builder) {
@@ -157,6 +175,10 @@ public:
 			bindings.subsurfaceIrradiance = builder.UnorderedAccess(m_screenSpaceSubsurface->irradiance).View();
 			bindings.subsurfaceParameters = builder.UnorderedAccess(m_screenSpaceSubsurface->parameters).View();
 		}
+		if (SplitSunShadow()) {
+			bindings.splitSunShadow = true;
+			bindings.sunShadow = builder.UnorderedAccess(m_sunShadow).View();
+		}
 
 		// The variants this graph runs: its shadowing mode at the global flags of the build's settings. Declared, so the build
 		// waits for them on its own thread while the old graph renders; a frame never compiles or switches variants. A setting
@@ -201,6 +223,7 @@ public:
 			br::render::AppendPipelineRevision(out, m_frame.general4Pipeline);
 			br::render::AppendPipelineRevision(out, m_frame.general4ExtendedPipeline);
 		}
+		if (SplitSunShadow()) br::render::AppendPipelineRevision(out, m_frame.sunShadowPipeline);
 	}
 
 	DeferredShadingFrame Prepare(const DeferredShadingBindings&, const org::PassPrepareContext& preparation) {
@@ -227,6 +250,7 @@ private:
 		frame.generalExtendedPipeline = m_pipelines[6];
 		frame.general4ExtendedPipeline = m_pipelines[7];
 		frame.plainSinglePipeline = m_pipelines[8];
+		frame.sunShadowPipeline = m_pipelines[9];
 		frame.punctualLights = lighting.punctualLightingEnabled;
 		// Until the graph is rebuilt for a changed setting, only what was declared is read.
 		frame.screenSpaceAO = lighting.screenSpaceAOMode == m_screenSpaceAOMode ? m_screenSpaceAOMode : ScreenSpaceAOMode::Off;
@@ -247,6 +271,7 @@ public:
 		constants[MiscEnableRayTracedSunShadow] = frame.rayTracedSunShadow ? 1u : 0u;
 		constants[SS_SUBSURFACE_IRRADIANCE_UAV] = bindings.screenSpaceSubsurface ? context.Index(bindings.subsurfaceIrradiance) : ~0u;
 		constants[SS_SUBSURFACE_PARAMETERS_UAV] = bindings.screenSpaceSubsurface ? context.Index(bindings.subsurfaceParameters) : ~0u;
+		constants[MiscDeferredSunShadow] = bindings.splitSunShadow ? context.Index(bindings.sunShadow) : ~0u;
 		using namespace br::render::slab_tiles;
 		if (bindings.dispatch == DeferredDispatch::Grid) {
 			br::render::DispatchCompute(context, frame.pipeline, constants, frame.groupsX, frame.groupsY);
@@ -276,6 +301,10 @@ public:
 		br::render::DispatchComputeIndirect(context, frame.pipeline, constants, bindings.signature, bindings.tileArgs,
 			bindings.dispatch == DeferredDispatch::Tiles ? kComplexTilesArgsOffset : kSmallPixelsArgsOffset);
 		if (bindings.dispatch == DeferredDispatch::PixelsGrid) {
+			if (bindings.splitSunShadow) {
+				br::render::DispatchCompute(context, frame.sunShadowPipeline, constants, frame.groupsX, frame.groupsY);
+				context.UavBarrier();
+			}
 			br::render::DispatchCompute(context, frame.simplePipeline, constants, frame.groupsX, frame.groupsY);
 			return;
 		}
@@ -287,17 +316,23 @@ public:
 private:
 	static constexpr uint32_t kNoVariant = UINT32_MAX;
 	// The variants the dispatch runs, in DeferredShadingFrame's order (PSOManager::DeferredPipelineDesc lists them): the pipeline,
-	// simple, general, general4, single, small extended, general extended, general4 extended, plain single. Every classified mode lists the
-	// 4-closure pixels (the tiles mode too, OP5 stage 3g); the pixels modes also list the others by closures and extensions (D133,
+	// simple, general, general4, single, small extended, general extended, general4 extended, plain single, the sun's shadow. Every classified mode
+	// lists the 4-closure pixels (the tiles mode too, OP5 stage 3g); the pixels modes also list the others by closures and extensions (D133,
 	// D176).
-	std::array<uint32_t, 9> Variants() const {
+	std::array<uint32_t, 10> Variants() const {
 		using br::render::slab_tiles::DeferredDispatch;
 		const bool grid = m_dispatch == DeferredDispatch::Grid;
 		const bool pixels = m_dispatch == DeferredDispatch::Pixels || m_dispatch == DeferredDispatch::PixelsGrid;
 		return { m_dispatch == DeferredDispatch::Tiles ? 1u : grid ? 0u : 3u,
 			grid ? kNoVariant : m_dispatch == DeferredDispatch::PixelsGrid ? 4u : 2u, pixels ? 5u : kNoVariant, grid ? kNoVariant : 6u,
 			pixels ? 7u : kNoVariant, pixels ? 8u : kNoVariant,
-			pixels ? 9u : kNoVariant, grid ? kNoVariant : 10u, pixels ? 11u : kNoVariant };
+			pixels ? 9u : kNoVariant, grid ? kNoVariant : 10u, pixels ? 11u : kNoVariant,
+			SplitSunShadow() ? PSOManager::kDeferredSunShadowVariant : kNoVariant };
+	}
+	// The simple class's grid runs in two dispatches where the sun has a virtual shadow map: its shadow, then the rest (deferred.hlsl,
+	// DEFERRED_SUN_SHADOW). Variant 4 is compiled for it in that mode.
+	bool SplitSunShadow() const {
+		return m_dispatch == br::render::slab_tiles::DeferredDispatch::PixelsGrid && BuiltShadowingMode() == ShadowingMode::VirtualShadowMaps;
 	}
 	// The mode the graph was built for: what Declare declared resources for.
 	ShadowingMode BuiltShadowingMode() const {
@@ -316,8 +351,9 @@ private:
 			flags |= PSOFlags::PSO_SCREENSPACE_REFLECTIONS;
 		return flags;
 	}
-	std::array<br::PipelineState, 9> m_pipelines; // the declared variants, in Variants()' order
+	std::array<br::PipelineState, 10> m_pipelines; // the declared variants, in Variants()' order
 	std::shared_ptr<ScreenSpaceSubsurfaceResources> m_screenSpaceSubsurface; // OP10.8: the split's targets, when the graph has the pass
+	std::shared_ptr<org::PixelBuffer> m_sunShadow; // the sun's shadow between the two dispatches (SplitSunShadow)
 	br::render::slab_tiles::DeferredDispatch m_dispatch = br::render::slab_tiles::DeferredDispatch::Grid;
 
 	bool m_imageBasedLightingEnabled = true;
