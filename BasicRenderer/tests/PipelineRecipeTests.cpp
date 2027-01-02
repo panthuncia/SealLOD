@@ -255,7 +255,7 @@ struct CullingFixture {
             ModulePipelineOf(Pipeline(13)), ModulePipelineOf(Pipeline(14)),
             ModulePipelineOf(Pipeline(7)), ModulePipelineOf(Pipeline(8)), ModulePipelineOf(Pipeline(9)),
             ModulePipelineOf(Pipeline(10)), ModulePipelineOf(Pipeline(11)),
-            {} /* skinnedVoxelLeaves: no voxel output */, ModulePipelineOf(Pipeline(12)),
+            {}, {} /* expandVoxelLeaves, skinnedVoxelClusters: no voxel output */, ModulePipelineOf(Pipeline(12)),
             br::tests::ModuleSignatureOf(Signature(40))};
         b.visibleClusters = declared.Declare();
         b.visibleClusterTransformIndices = declared.Declare();

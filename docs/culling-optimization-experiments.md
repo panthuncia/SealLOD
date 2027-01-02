@@ -135,6 +135,39 @@ The whole pine was not built again. With the nodes of a cache rearranged in memo
 **What is left.** In parts, the finest three or four voxel levels have two or more cubes in the same place, from groups that share a refined group (coverage overlap 1.4 to 1.8, each child with up to 2.6 parents). One owner for each child would thin them out, but it only concerns
 views from up to some 40 m, and a missing owner is a hole when neighbours are at different levels. Not done.
 
+## Clusters of voxel leaves, a thread each (kept, 2027-01-01)
+
+Builder revision 16 draws the same trees with far fewer voxel leaves, and each leaf holds 31 to 45 clusters on average (136 at most at 40 mm cells) where revision 15 had 3 to 4 (13 at most). One thread tested all clusters of a
+deforming leaf, each against the bones it moves with (up to 64). The longest leaf carries 2,200 to 2,600 bones, was 200 to 270, and everything waits for it: the first culling pass took 0.8 to 1.0 ms more in the forest.
+
+The bones are the cause. One whole pine, first culling pass in ms, with the bone loop and with it taken out of the shader: 27 m 0.83 and 0.54, 60 m 1.04 and 0.40, 90 m 1.47 and 0.42, 125 m 1.42 and 0.39, 185 m 0.75 and 0.25.
+
+Now `ExpandPureComputeVoxelLeavesCS` walks a leaf's pages and writes a record for each cluster, and `PureComputeSkinnedVoxelClustersCS` tests one cluster a thread. The records go into the cluster run list, which has been read by then,
+so there is no new memory and no batch size. Phase 1, phase 2, the shadow views and the unified walk go through the same function. The work graph path and leaves that do not deform keep the walk in one go.
+A run list that is too short counts what it dropped and asks for more room, as it does for triangle clusters.
+
+GPU ms before / after, two launches a side, alternating. Forest of 72x72 whole pines:
+
+| | First culling pass | All passes |
+|---|---:|---:|
+| Aerial | 1.79 / 0.66 | 19.85 / 18.66 |
+| Mid | 1.52 / 0.49 | 18.68 / 17.75 |
+| High | 0.52 / 0.43 | 14.97 / 15.08 |
+| Ground | 2.12 / 1.04 | 22.74 / 22.16 |
+| Up into the crowns | 2.26 / 1.17 | 29.69 / 28.70 |
+| Inside | 2.44 / 1.37 | 31.05 / 29.91 |
+| Gale, aerial | 2.20 / 1.20 | 22.22 / 20.87 |
+| Gale, ground | 3.44 / 2.44 | 30.96 / 29.00 |
+| One pine, 15 m | 0.43 / 0.36 | 9.06 / 8.97 |
+| One pine, 90 m | 1.48 / 0.29 | 8.06 / 6.81 |
+
+In the gale from the ground, the shadow views' culling goes from 0.74 to 0.52 ms. At rest it costs 0.01 ms more. High up, all passes together vary by as much as the difference shown.
+
+In an 8x8 forest the voxel clusters of both phases are the same by count and hash, at rest and in the gale. In the 72x72 forest at rest no depth pixel differs; some hundred pixels differ in colour, where surfaces at the same depth are
+settled by list order (31 to 211 between two launches of the old shader, 254 to 1,080 across the change). `Regression_clodcull_voxel_leaf_split` runs both kernels on WARP against planted mistakes.
+
+**Open.** The list that puts off deforming leaves has 65,536 places. When it is full a leaf is drawn without the tests by bones: nothing is missing, but it is not counted either. Whether large forests get there was not checked.
+
 ## Expansion factor (not changed)
 
 `clod.phase2_expansion.set` (`CLodPureComputePhase2ExpansionFactorDefault`, 16): lanes per cluster run record in the dense cull.

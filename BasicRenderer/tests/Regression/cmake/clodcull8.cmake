@@ -13,6 +13,7 @@ if(WIN32)
             "${_regression8_clodcull_br}/BasicRenderer/tests/Regression" # limits_args_kernel.h
             "${_regression8_clodcull_br}/BasicRenderer/tests"
             "${_regression8_clodcull_br}/BasicRenderer/include"
+            "${_regression8_clodcull_clod}/include"
             "${_regression8_clodcull_clod}/tests/Regression") # vsm6_shader_text.h
         target_compile_features(${_target} PRIVATE cxx_std_23)
         target_compile_definitions(${_target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
@@ -21,6 +22,7 @@ if(WIN32)
             "SPHERE_EXTENTS=\"${_regression8_clodcull_clod}/shaders/include/clodSphereScreenExtents.hlsli\""
             "CLOD_STRUCTS=\"${_regression8_clodcull_clod}/shaders/include/clodStructs.hlsli\""
             "CLOD_WG_ROOT_CONSTANTS=\"${_regression8_clodcull_clod}/include/ORGClusterLOD/RootConstants/clodWorkGraphRootConstants.h\""
+            "CLOD_PC_ROOT_CONSTANTS=\"${_regression8_clodcull_clod}/include/ORGClusterLOD/RootConstants/clodPureComputeCullingRootConstants.h\""
             "WAVE_INTRINSICS=\"${_regression8_clodcull_br}/ORGModuleServices/shaders/Modules/orgWaveIntrinsics.hlsli\"")
         add_test(NAME ${_target} COMMAND ${_target})
         set_tests_properties(${_target} PROPERTIES LABELS GPU ENVIRONMENT "BR_GPU_TESTS_WARP=1" SKIP_RETURN_CODE 77 TIMEOUT 30)
@@ -38,6 +40,7 @@ if(WIN32)
     _regression8_clodcull_test(overflow_occlusion clodcull8_overflow_occlusion_gpu.cpp)
     _regression8_clodcull_test(displaced_occlusion clodcull8_displaced_occlusion_gpu.cpp)
     _regression8_clodcull_test(displaced_frustum clodcull8_displaced_frustum_gpu.cpp)
+    _regression8_clodcull_test(voxel_leaf_split clodcull_voxel_leaf_split_gpu.cpp)
 endif()
 
 # CPU only: which template rows a change of a material's displacement bound writes.
