@@ -92,10 +92,9 @@ private:
 };
 
 // The scene and the services are read by UpdateTypes and the passes only, which this test does not run.
-std::shared_ptr<WindSharedResources> MakeGraphResources(const std::shared_ptr<ProceduralWindRuntime>& runtime,
-    const std::shared_ptr<WindTypeBlockCache>& shared)
+std::shared_ptr<WindSharedResources> MakeGraphResources(const std::shared_ptr<ProceduralWindRuntime>& runtime)
 {
-    return std::make_shared<WindSharedResources>(runtime, std::make_shared<const ProceduralWindExtension::PassHost>(), shared);
+    return std::make_shared<WindSharedResources>(runtime, std::make_shared<const ProceduralWindExtension::PassHost>());
 }
 
 // One frame, in the order the passes run it: WindResidencyPass's field update, then the frame state.
@@ -128,12 +127,12 @@ int StaleField()
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
     SETUP(loaded);
-    const auto resources = MakeGraphResources(runtime, std::make_shared<WindTypeBlockCache>());
+    const auto resources = MakeGraphResources(runtime);
     const auto first = Frame(*resources, 0.016f);
 
     // The control: the first world's field is published, and a graph made after the failed change publishes none.
     const bool refused = !runtime->SetWorldCache(2u, directory / "review6_screen_no_such_world.sarpwind", &error);
-    const auto fresh = Frame(*MakeGraphResources(runtime, std::make_shared<WindTypeBlockCache>()), 0.016f);
+    const auto fresh = Frame(*MakeGraphResources(runtime), 0.016f);
     if (first.fieldValid != 1u || !refused || fresh.fieldValid != 0u) {
         std::printf("CONTROL FAILED: fieldValid %u in world 1, change refused %d, fieldValid %u in a new graph\n", first.fieldValid,
             refused ? 1 : 0, fresh.fieldValid);
@@ -152,12 +151,12 @@ int StaleField()
 }
 
 // Expected value: the elapsed time of the frames so far. The shaders take every phase of the wind from it, so it has to go on when the
-// graph is built again, as the type blocks and capacities do (WindTypeBlockCache, shared by an extension's graphs).
+// graph is built again, as the type blocks and capacities do. A host makes the extension anew for every graph, so only the runtime can
+// hand them on (ProceduralWindRuntime::GraphCache).
 int RestartedClock()
 {
     auto runtime = std::make_shared<ProceduralWindRuntime>();
-    const auto shared = std::make_shared<WindTypeBlockCache>();
-    const auto running = MakeGraphResources(runtime, shared);
+    const auto running = MakeGraphResources(runtime);
     for (int i = 0; i < 40; ++i) (void)Frame(*running, 0.25f);
     const auto last = Frame(*running, 0.25f);
     if (last.currentTime != 10.25f || last.previousTime != 10.0f) {
@@ -166,7 +165,7 @@ int RestartedClock()
     }
     std::puts("CONTROL ok");
 
-    const auto next = Frame(*MakeGraphResources(runtime, shared), 0.25f);
+    const auto next = Frame(*MakeGraphResources(runtime), 0.25f);
     if (next.currentTime != 10.5f || next.previousTime != 10.25f) {
         std::printf("BUG screen-4: expected times 10.5 and 10.25 in the next graph's first frame, got %g and %g\n", next.currentTime,
             next.previousTime);
@@ -183,10 +182,9 @@ int FirstFrame()
     auto host = std::make_shared<ProceduralWindExtension::PassHost>();
     host->scene = std::make_shared<OneSkeleton>();
     const auto runtime = std::make_shared<ProceduralWindRuntime>();
-    const auto shared = std::make_shared<WindTypeBlockCache>();
     int result = 0;
     for (const char* graph : { "first graph", "rebuilt graph" }) {
-        const auto resources = std::make_shared<WindSharedResources>(runtime, host, shared);
+        const auto resources = std::make_shared<WindSharedResources>(runtime, host);
         resources->UpdateFieldPair();
         resources->UpdateTypes(org::UpdateExecutionContext{});
         SETUP(resources->typeCount == 1u && resources->transientRegion.valid);
@@ -216,7 +214,7 @@ int Growth()
     const auto scene = std::make_shared<OneSkeleton>();
     auto host = std::make_shared<ProceduralWindExtension::PassHost>();
     host->scene = scene;
-    const auto r = std::make_shared<WindSharedResources>(std::make_shared<ProceduralWindRuntime>(), host, std::make_shared<WindTypeBlockCache>());
+    const auto r = std::make_shared<WindSharedResources>(std::make_shared<ProceduralWindRuntime>(), host);
     r->UpdateTypes(org::UpdateExecutionContext{});
     SETUP(r->typeCount == 1u && r->boneEntries->Capacity() < kSkeletons);
     int result = 0;

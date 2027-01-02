@@ -18,7 +18,6 @@ namespace org::modules { class IModuleHost; }
 
 namespace br::wind {
 
-struct WindTypeBlockCache;
 
 // The resources wind imports from its host by logical name (ProceduralWindExtension::GetManifest). A host binds them in the
 // ModuleBindings it registers the extension with (BasicRenderer: integration/basicrenderer BrWindBindings.h).
@@ -93,7 +92,6 @@ private:
     std::shared_ptr<ProceduralWindRuntime> m_runtime;
     std::shared_ptr<const PassHost> m_host;
     // The wind skeletons' type blocks, shared by the graphs this extension builds passes for.
-    std::shared_ptr<WindTypeBlockCache> m_typeBlocks;
     org::ModuleManifest m_manifest;
 };
 

@@ -294,7 +294,7 @@ struct WindTypeBlock {
     std::string layoutSummary;
 };
 
-// The type blocks of the scene's wind skeletons, shared by every graph's wind passes (ProceduralWindExtension). A new graph's first
+// The type blocks of the scene's wind skeletons, shared by every graph's wind passes (ProceduralWindRuntime::GraphCache). A new graph's first
 // Update finds the blocks the running graph built and only concatenates them (building them was about 3 ms of Visibility's first
 // frame after an attach). An entry whose skeleton is gone is built again: a new skeleton can take its address.
 struct WindTypeBlockCache {
@@ -320,6 +320,13 @@ struct WindTypeBlockCache {
     float nextTelemetrySeconds = 2.0f;
 };
 
+std::shared_ptr<WindTypeBlockCache> ProceduralWindRuntime::GraphCache()
+{
+    std::scoped_lock lock(m_mutex);
+    if (!m_graphCache) m_graphCache = std::make_shared<WindTypeBlockCache>();
+    return m_graphCache;
+}
+
 namespace {
 
 struct WindSharedResources {
@@ -332,6 +339,13 @@ struct WindSharedResources {
     };
     DeclaredState Declared() const {
         return {inverseBindResource != nullptr, skinnedPlacements != nullptr, activeSkinnedPlacements != nullptr};
+    }
+    // What a declaration depends on that got a view of these placement buffers, or none yet: then it is made again once there is one.
+    DeclaredState Declared(bool placementsView, bool activePlacementsView) const {
+        auto declared = Declared();
+        declared.placements = declared.placements && placementsView;
+        declared.activePlacements = declared.activePlacements && activePlacementsView;
+        return declared;
     }
     // Inside a frame-graph build, at the passes' first declaration: what the first frame's Updates will find (the
     // inverse-bind table from the registry, the placement buffers from the frame the build started after,
@@ -371,10 +385,9 @@ struct WindSharedResources {
         f(boneEntries); f(boneRemaps); f(baseTypeLookup); f(windTypes); f(activeInstances); f(typeCounters);
         f(processedTypeCounts); f(deferredEntries); f(indirectCommands); f(allocationRecords); f(visibleSkeletons);
     }
-    WindSharedResources(std::shared_ptr<ProceduralWindRuntime> runtimeIn, std::shared_ptr<const ProceduralWindExtension::PassHost> hostIn,
-        std::shared_ptr<WindTypeBlockCache> blockCacheIn)
+    WindSharedResources(std::shared_ptr<ProceduralWindRuntime> runtimeIn, std::shared_ptr<const ProceduralWindExtension::PassHost> hostIn)
         : WindSharedResources(runtimeIn, std::move(hostIn), ResidentFieldSliceCapacities(*runtimeIn)) {
-        if (blockCacheIn) typeBlocks = std::move(blockCacheIn);
+        typeBlocks = runtime->GraphCache();
     }
     // The field slices are made at the resident pair's size: the first UpdateFieldPair of a new graph then fills them in place,
     // so a recording of the graph made ahead (staged, M6 step 9) still binds their backings at its first run.
@@ -1065,7 +1078,7 @@ struct WindSharedResources {
         }
     }
 
-    std::shared_ptr<WindTypeBlockCache> typeBlocks = std::make_shared<WindTypeBlockCache>();
+    std::shared_ptr<WindTypeBlockCache> typeBlocks;
     std::vector<WindTypeGPU> lastTypes;
     std::shared_ptr<const std::vector<float>> lastDisplacementBounds; // WindSceneFrame::displacementBounds
     std::vector<std::uint32_t> lastSourceSlotToBaseType;
@@ -1203,10 +1216,11 @@ org::DeclaredViewToken WindScalarView(org::DeclaredResourceUse use, const char* 
     return use.views.front();
 }
 
-// The inverse-bind table's view, declared by name: the skeleton resolver's table rotates in place as poses publish, which
-// is a binding edit. Before the resolver has a table, there is no view; the passes redeclare once it has one.
-org::DeclaredViewToken WindInverseBindView(org::PassBuilder& builder) {
-    const auto use = builder.ShaderResource(org::ResourceIdentifier{ kWindInInverseBindMatrices });
+// The view of a table the scene publishes, declared by name: every version is another buffer, which is a binding edit. Declared as
+// the buffer itself, the pass would read that version until the graph is next built. Before the table's resolver has a buffer,
+// there is no view; the passes redeclare once it has one.
+org::DeclaredViewToken WindPublishedTableView(org::PassBuilder& builder, const char* name) {
+    const auto use = builder.ShaderResource(org::ResourceIdentifier{ name });
     return use.views.size() == 1 ? use.views.front() : org::DeclaredViewToken{};
 }
 
@@ -1217,15 +1231,13 @@ WindTransientViews DeclareWindTransientViews(org::PassBuilder& builder, const Wi
     views.activeInstances = builder.UnorderedAccess(resources.activeInstances).View();
     views.typeCounters = builder.UnorderedAccess(resources.typeCounters).View();
     views.counters = builder.UnorderedAccess(resources.allocationCounters).View();
-    if (resources.skinnedPlacements) {
-        views.placements = builder.ShaderResource(resources.skinnedPlacements).View();
-        views.hasPlacements = true;
-    }
+    views.placements = WindPublishedTableView(builder, kWindInSkinnedPlacements);
+    views.hasPlacements = static_cast<bool>(views.placements.layout);
     views.indirectCommands = builder.UnorderedAccess(resources.indirectCommands).View();
     views.skinningInfo = WindScalarView(builder.UnorderedAccess(org::ResourceIdentifier{ kWindInSkinningInstances }), "SkinningInstanceInfo");
     views.forwardSkin = WindScalarView(builder.UnorderedAccess(org::ResourceIdentifier{ kWindInBonePalette }), "BoneTransforms");
     views.inverseSkin = WindScalarView(builder.UnorderedAccess(org::ResourceIdentifier{ kWindInInverseSkinPalette }), "InverseSkinMatrices");
-    views.inverseBind = WindInverseBindView(builder);
+    views.inverseBind = WindPublishedTableView(builder, kWindInInverseBindMatrices);
     views.allocationRecords = builder.UnorderedAccess(resources.allocationRecords).View();
     views.fieldSlice0 = builder.ShaderResource(resources.fieldSlices[0]).View();
     views.fieldSlice1 = builder.ShaderResource(resources.fieldSlices[1]).View();
@@ -1396,12 +1408,11 @@ public:
         WindPassBindings bindings{};
         bindings.pipeline = DeclareWindCompute(*m_resources, L"ResetWindTransientCS", "ProceduralWind.ResetTransient");
         bindings.views = DeclareWindTransientViews(builder, *m_resources);
-        m_declared = m_resources->Declared();
+        m_declared = m_resources->Declared(bindings.views.hasPlacements, true);
         bindings.visibleViews = DeclareVisibleSkeletonViews(builder, *m_resources);
         bindings.diagnostics = builder.UnorderedAccess(m_resources->diagnostics).View();
         bindings.processedCounts = builder.UnorderedAccess(m_resources->processedTypeCounts).View();
-        builder.ShaderResource(m_resources->baseTypeLookup,
-            org::ResourceIdentifier{ kWindInSkinnedPlacements }, org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
+        builder.ShaderResource(m_resources->baseTypeLookup, org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
         builder.UnorderedAccess(m_resources->deferredEntries);
         m_pipeline = bindings.pipeline;
         m_inverseBind = static_cast<bool>(bindings.views.inverseBind.layout);
@@ -1453,20 +1464,17 @@ public:
         WindPassBindings bindings{};
         bindings.pipeline = DeclareWindCompute(*m_resources, L"ActivateWindInstancesCS", "ProceduralWind.ActivateInstances");
         bindings.views = DeclareWindTransientViews(builder, *m_resources);
-        m_declared = m_resources->Declared();
         bindings.diagnostics = builder.UnorderedAccess(m_resources->diagnostics).View();
         bindings.deferredEntries = builder.UnorderedAccess(m_resources->deferredEntries).View();
         bindings.baseTypeLookup = builder.ShaderResource(m_resources->baseTypeLookup).View();
-        if (m_resources->activeSkinnedPlacements) {
-            bindings.activeSkinnedPlacements = builder.ShaderResource(m_resources->activeSkinnedPlacements).View();
-            bindings.hasActiveSkinnedPlacements = true;
-        }
+        bindings.activeSkinnedPlacements = WindPublishedTableView(builder, kWindInActiveSkinnedPlacements);
+        bindings.hasActiveSkinnedPlacements = static_cast<bool>(bindings.activeSkinnedPlacements.layout);
+        m_declared = m_resources->Declared(bindings.views.hasPlacements, bindings.hasActiveSkinnedPlacements);
         // Both phases declare the primary view's linear depth, so the declaration never changes. The early phase
         // reads it as last frame's depth (depth history is this same resource), and only once that history is
         // valid (Prepare).
         bindings.depth = builder.ShaderResource(org::ResourceIdentifier{ kWindInLinearDepth }, org::SrvView{UINT32_MAX, 0, 0}).View();
         bindings.hasDepth = true;
-        builder.ShaderResource(org::ResourceIdentifier{ kWindInSkinnedPlacements }, org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
         // The transforms (wind.scene), the cameras and the frame constants (wind.view).
         DeclareWindInterfaces(builder, *m_resources, true, true);
         m_pipeline = bindings.pipeline;
@@ -1532,7 +1540,7 @@ public:
         WindPassBindings bindings{};
         bindings.pipeline = DeclareWindCompute(*m_resources, L"BuildWindCommandsCS", "ProceduralWind.BuildCommands");
         bindings.views = DeclareWindTransientViews(b, *m_resources);
-        m_declared = m_resources->Declared();
+        m_declared = m_resources->Declared(bindings.views.hasPlacements, true);
         bindings.diagnostics = b.UnorderedAccess(m_resources->diagnostics).View();
         bindings.processedCounts = b.UnorderedAccess(m_resources->processedTypeCounts).View();
         b.PreferQueue(org::QueueKind::Compute);
@@ -1581,7 +1589,7 @@ public:
         WindPassBindings bindings{};
         bindings.pipeline = DeclareWindCompute(*m_resources, L"FinalizeWindAllocationsCS", "ProceduralWind.FinalizeAllocations");
         bindings.views = DeclareWindTransientViews(builder, *m_resources);
-        m_declared = m_resources->Declared();
+        m_declared = m_resources->Declared(bindings.views.hasPlacements, true);
         bindings.visibleViews = DeclareVisibleSkeletonViews(builder, *m_resources);
         bindings.diagnostics = builder.UnorderedAccess(m_resources->diagnostics).View();
         bindings.boneRemaps = builder.ShaderResource(m_resources->boneRemaps).View();
@@ -1635,7 +1643,7 @@ public:
         bindings.signature = m_resources->host->pipelines->DeclareCommandSignature(org::modules::ConstantsDispatchCommandSignature(
             3u, sizeof(WindIndirectCommand), "ProceduralWind.SimulateIndirect.Signature"));
         bindings.views = DeclareWindTransientViews(b, *m_resources);
-        m_declared = m_resources->Declared();
+        m_declared = m_resources->Declared(bindings.views.hasPlacements, true);
         bindings.diagnostics = b.UnorderedAccess(m_resources->diagnostics).View();
         if (m_resources->instanceDrawRecordsBound) b.ShaderResource(org::ResourceIdentifier{ kWindInInstanceDrawRecords });
         DeclareWindInterfaces(b, *m_resources, true, false); // the transforms (wind.scene)
@@ -1745,21 +1753,17 @@ public:
         signature.layout = org::modules::abi::ModuleLayoutKind::Graphics;
         signature.name = "ProceduralWind.SkeletonDebug.Signature";
         bindings.signature = pipelines->DeclareCommandSignature(signature);
-        m_declared = m_resources->Declared();
         bindings.types = declaration.ShaderResource(m_resources->windTypes).View();
         bindings.bones = declaration.ShaderResource(m_resources->boneEntries).View();
         bindings.activeInstances = declaration.ShaderResource(m_resources->activeInstances).View();
         bindings.forwardSkin = WindScalarView(declaration.ShaderResource(org::ResourceIdentifier{ kWindInBonePalette }), "Debug.BoneTransforms");
-        bindings.inverseBind = WindInverseBindView(declaration);
+        bindings.inverseBind = WindPublishedTableView(declaration, kWindInInverseBindMatrices);
         bindings.skinningInfo = WindScalarView(declaration.ShaderResource(org::ResourceIdentifier{ kWindInSkinningInstances }), "Debug.SkinningInstanceInfo");
-        if (m_resources->skinnedPlacements) {
-            bindings.placements = declaration.ShaderResource(m_resources->skinnedPlacements).View();
-            bindings.hasPlacements = true;
-        } else declaration.ShaderResource(org::ResourceIdentifier{ kWindInSkinnedPlacements });
-        if (m_resources->activeSkinnedPlacements) {
-            bindings.activePlacements = declaration.ShaderResource(m_resources->activeSkinnedPlacements).View();
-            bindings.hasActivePlacements = true;
-        } else declaration.ShaderResource(org::ResourceIdentifier{ kWindInActiveSkinnedPlacements });
+        bindings.placements = WindPublishedTableView(declaration, kWindInSkinnedPlacements);
+        bindings.hasPlacements = static_cast<bool>(bindings.placements.layout);
+        bindings.activePlacements = WindPublishedTableView(declaration, kWindInActiveSkinnedPlacements);
+        bindings.hasActivePlacements = static_cast<bool>(bindings.activePlacements.layout);
+        m_declared = m_resources->Declared(bindings.hasPlacements, bindings.hasActivePlacements);
         if (m_resources->instanceDrawRecordsBound) declaration.ShaderResource(org::ResourceIdentifier{ kWindInInstanceDrawRecords });
         if (m_resources->perMeshInstancesBound) declaration.ShaderResource(org::ResourceIdentifier{ kWindInPerMeshInstances });
         // The transforms (wind.scene), the cameras and the frame constants (wind.view).
@@ -1836,7 +1840,7 @@ private:
 
 ProceduralWindExtension::ProceduralWindExtension(std::shared_ptr<ProceduralWindRuntime> runtime, org::modules::IModuleHost* host,
     ProceduralWindExtensionDesc desc)
-    : m_runtime(std::move(runtime)), m_typeBlocks(std::make_shared<WindTypeBlockCache>())
+    : m_runtime(std::move(runtime))
 {
     auto passHost = std::make_shared<PassHost>();
     if (host) {
@@ -1895,7 +1899,7 @@ void ProceduralWindExtension::GatherStructuralPasses(org::RenderGraph& rg, std::
     if (!viewInterface) WarnOnce("interface view", std::string("the host has no shader interface ") + std::string(kWindViewInterface) + ": wind adds no passes");
     if (!sceneInterface || !viewInterface) return;
 
-    auto resources = std::make_shared<WindSharedResources>(m_runtime, m_host, m_typeBlocks);
+    auto resources = std::make_shared<WindSharedResources>(m_runtime, m_host);
     resources->sceneInterface = sceneInterface;
     resources->viewInterface = viewInterface;
     resources->instanceDrawRecordsBound = rg.IsModuleImportBound(*this, kWindInInstanceDrawRecords);
