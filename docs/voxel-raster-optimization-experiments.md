@@ -195,3 +195,87 @@ Tried and dropped, ms, whole pines aerial unless noted:
 Without its pixels the new raster takes 0.74 of 3.3 ms (aerial) and 0.81 of 3.0 (ground). Not posing cubes by their bones saves 0.05. So
 2.2 to 2.6 ms are pixels: aerial 46.5 million projected, 25.4 million traced after the depth test, 7.2 million written, for 4.1 million on
 the screen; ground 52.6, 15.5 and 4.8 million.
+
+## Where the time goes with clusters of 90 to 120 cubes (2027-01-01)
+
+Whole Baltic pine, revision 16, 72 x 72 trees at rest, 2560x1600, RTX 5070 Laptop; voxel raster in ms, both phases (the second is 0.02). One launch a row, the unchanged shader timed between the variants. *aerial* was read before the
+graph rebuild that a grown list causes, *up* (into the near crowns from the ground) and *ground* after it; each difference is between readings in the same state. Further words: `voxel-raster-metrics.md`.
+
+**Each step done twice**, the picture unchanged:
+
+| added by doing twice | aerial, 5.28 | up, 9.35 | ground, 5.34 |
+|---|---:|---:|---:|
+| placing the cubes | +0.40 | +0.71 | +0.58 |
+| the test of a cube's rectangle | +0.40 | +1.16 | +0.74 |
+| drawing cells | +3.41 | +4.90 | +2.39 |
+| of that, the write alone | +0.65 | +1.19 | |
+| traced cubes, small and large | none | none | none |
+| all | +4.46 | +7.48 | +4.08 |
+
+A cell's place, the depth read and the ray done twice alone add nothing that can be measured; the compiler may have folded them. Traced cubes read 0.15 to 0.38 *less* when doubled, so differences of that size are noise here.
+
+**Stopping early**, no occlusion tests on either side: group start 0.15 (aerial) and 0.30 (up), cluster loaded 0.36 and 0.76, cubes placed 0.99 and 1.87, all 5.19 and 9.10. Without bones 5% and 4% less.
+
+**One tree** (one launch): 0.55 ms at 15 m, 0.31 at 30 m, 0.16 at 60 m. Drawing cells twice adds 67%, 67% and 47%, the rectangle's test 2 to 8%, placing 3 to 5%. The same picture as in the forest.
+
+**NVPerf** (aerial / up, after a rebuild): 9.9 / 11.1 of 32 lanes at work in an average instruction, issue active 56 / 53%, occupancy 43%, 80 registers, L1 hits 68 / 78%, L2 95%, DRAM 10.5 / 5.5%. Most stalls wait for memory.
+
+**What the work was good for** (metrics, 8 x 8 trees at rest, phase 1; no voxels in *mid* and *wide*, and the shares in 72 x 72 trees are not known):
+
+| | aerial | ground | up | inside | one tree, 30 m |
+|---|---:|---:|---:|---:|---:|
+| cubes with a visible pixel | 16% | 24% | 18% | 14% | 26% |
+| hidden by voxels of the same phase | 60% | 46% | 58% | 68% | 63% |
+| hidden by what was drawn before | 0 | 10% | 9% | 8% | 2% |
+| off the screen | 19% | 17% | 10% | 8% | 0 |
+| clusters with a visible pixel | 76% | 77% | 72% | 63% | 91% |
+| cubes that pass the rectangle's test | 60% | 64% | 59% | 51% | 66% |
+| layers of voxels (covered / final pixels) | 7.1 | 5.1 | 7.9 | 12.0 | 5.4 |
+| pixel tests / final pixel | 16.9 | 11.6 | 20.2 | 27.9 | 10.7 |
+| rays / final pixel | 5.5 | 3.8 | 4.8 | 5.0 | 3.9 |
+| writes / final pixel | 3.8 | 2.7 | 3.1 | 3.8 | 3.0 |
+| rays that miss | 31% | 29% | 35% | 25% | 24% |
+| box / covered pixels | 3.7 | 3.9 | 4.5 | 3.8 | 2.8 |
+| occupied cells a cube | 4.0 | 4.0 | 4.0 | 3.7 | 4.2 |
+| lanes with a pixel to do | 19% | 18% | 19% | 18% | 18% |
+
+Nearly all cells are 0.5 to 1 pixel wide, and nearly all rays are against one cell, so a ray has one step.
+
+**Hidden work is not what costs.** The raster run a second time over its own finished picture knows all depths in advance, which no occlusion test can beat:
+
+| | aerial | up | ground | |
+|---|---:|---:|---:|---|
+| first run, ms | 5.27 | 9.32 | 5.31 | 72 x 72, before and after a rebuild alike |
+| second run, ms | 4.59 | 8.54 | 4.54 | two launches, one with the second run |
+| cubes that pass, first > second | 60 > 32% | 59 > 42% | 64 > 47% | 8 x 8 |
+| rays, millions | 2.60 > 1.02 | 8.60 > 4.35 | 1.84 > 1.01 | 8 x 8 |
+| writes, millions | 1.80 > 0.70 | 5.56 > 2.81 | 1.31 > 0.73 | 8 x 8 |
+
+44 to 61% fewer rays and writes, 8 to 15% less time. Drawing the list from last to first changes -3 to +1%. So the earlier guess, that the near views pay for hidden cubes, is wrong, and a depth mask, sorting from front to back or an
+occlusion test for each cube have at most these 8 to 15% to gain, before their own cost.
+
+What fits all of this, though it is not proven by a test of its own: 32 cubes are drawn at a time and all lanes wait for the one with the most pixels. Less work in most lanes does not shorten the longest one.
+
+### Remedies, ranked
+
+Gains are of the voxel raster's time. "Bound" is measured, "guess" is not. None is built.
+
+| | Remedy | Gain | How sure | Cost to build | Picture | Metric that should move |
+|---|---|---|---|---|---|---|
+| 1 | Even out the lanes: test and place 32 cubes, then deal the cells of those that pass out to all lanes (prefix sum over the cells' counts, the cubes' places in shared memory) | 20 to 35%, a guess; the cells' share of the time, 45 to 65%, is above it | middling: three measurements point at it, the cost of sharing places is unknown | middling, one kernel | same | `lanes_at_work_share` 0.19 to above 0.6 |
+| 2 | The small version: each lane goes on with its own next cube (3 or 4 a cluster) without waiting for the others; large cubes afterwards | 5 to 15%, a guess | low: lanes then place cubes at different times | small, shader only. A quick first test for 1 | same | `lanes_at_work_share` to about 0.3 |
+| 3 | Cubes tested against the last frame's depth, the failed ones again after the phase | at most 8 to 15% (bound) less the second test | high that it is not more | large: a list for the second phase, last frame's place of each cube | same | `cubes_passed_share` 0.60 to 0.32 (aerial), `writes_per_final_pixel` 3.8 to about 1.5 |
+| 4 | Fewer atomic writes: compare once more just before the write, or keep a cube's nearest cell for each pixel first | at most about 12% (the write done twice) | middling; the cell's own depth test was dropped before | small | same | `writes_per_final_pixel` |
+| 5 | Less work for each cluster (larger queue entries) | at most 7% (bound: 0.36 of 5.19, 0.76 of 9.10) | high | 183 MiB before | same | none |
+| - | Drawing from front to back, depth mask before the loop | none in practice (bound as 3; the order measured at -3 to +1%) | high | | | |
+
+Earlier verdicts that deserve another look, because they were made with 20 cubes a cluster, less than one a lane: the kernel with a queue in shared memory (now 1) and one loop over cells and pixels (now 2). Not worth one: larger queue
+entries, and the second queue without traces.
+
+Proposals for the builder, none tried:
+
+- **Cubes of like cost beside each other**: 32 cubes in a row are drawn together, so sort a cluster's cubes by their number of cells. Costs nothing at run time and does not change the picture. `lanes_at_work_share`; gain unknown, and limited, because
+  which cubes pass the test stays random.
+- **Fuller cubes**: 4 of 64 cells are occupied and the box has 3.7 times the pixels its cells cover. Twice the cells a cube halves the cubes, and placing and testing them is 0.8 ms (aerial) to 1.9 ms (up). `cells_per_cube`, `box_per_covered_pixel`.
+- **Larger cells far away**: cells are 0.5 to 1 pixel wide, 2 visible pixels for each visible cube. One pixel a cell would be up to half the cells, but this is a choice of quality: it changes the picture.
+- **Smaller clusters: not worth it.** 76% of the clusters are visible with 16% of their cubes, but better culling is under the bound of 3, and each cluster costs.

@@ -73,6 +73,7 @@
 #include <BasicRenderer/Assets/MaterialFlags.h>
 #include <BasicRenderer/Assets/MaterialOverlay.h>
 #include <BasicRenderer/Assets/ClusterLODTypes.h>
+#include <ORGClusterLOD/Runtime/CLodVoxelRasterMetrics.h>
 #include <ORGClusterLOD/CLodCacheIdentity.h>
 #include <ORGClusterLOD/CLodCacheStore.h>
 #include <BasicRenderer/Assets/Geometry/VertexLayout.h>
@@ -4465,6 +4466,11 @@ void DemoStatisticalSamplingRun::RegisterControlCommands(Renderer& renderer, HWN
             m_commands.Register("clod.vsm_perf.get", handler);
             m_commands.Register("clod.vsm_perf.set", handler);
         }
+        // What the voxel raster's work was good for (docs/voxel-raster-metrics.md). Needs a process started with ORGCLOD_VOXEL_METRICS=1.
+        m_commands.Register("clod.voxel_metrics.get", [](const br::diagnostics::ControlRequest&) {
+            if (!org::clod::CLodVoxelRasterMetricsWanted()) throw std::runtime_error("start the process with ORGCLOD_VOXEL_METRICS=1");
+            return nlohmann::json::parse(org::clod::CLodVoxelRasterMetricsJson());
+        });
         m_commands.Register("clod.workgraph.reload", [this, &renderer, hwnd](const br::diagnostics::ControlRequest& request) {
             nlohmann::json response = nlohmann::json::object();
             if (!m_finished) throw std::runtime_error("cannot reload CLOD work graphs while profiling is active");
