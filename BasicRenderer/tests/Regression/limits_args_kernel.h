@@ -73,7 +73,7 @@ inline bool Valid(const Groups& groups, uint32_t count, uint32_t itemsPerGroup) 
 // Every Run is a command list of its own, so the buffers are back in the common state between them.
 class Gpu {
 public:
-	static constexpr uint32_t kMaxBuffers = 16;
+	static constexpr uint32_t kMaxBuffers = 24;
 
 	Gpu() {
 		bool isWarp = false;

@@ -32,7 +32,7 @@ python scripts/clod_voxel_metrics.py table old.json new.json [--of shadow] [--bi
 
 | Name | |
 |---|---|
-| `clusters`, `cubes`, `cells` | given to the raster; occupied cells |
+| `clusters`, `cubes`, `cells` | given to the raster; occupied cells. Since 2027-01-02 the culling leaves out clusters that are behind the picture as a whole (`CLOD_VOXEL_CLUSTER_OCCLUSION`): these are in no fate, and one put off to phase 2 counts there |
 | `cubes_direct` | drawn cell by cell (a cell below 4 pixels); the others are traced |
 | `cubes_behind` | of those, found behind the picture as a whole, before any cell is drawn |
 | `pixel_tests`, `tests_behind` | pixels compared with the depth, and those not nearer. A cube found behind as a whole counts with all pixels of its box |
@@ -72,7 +72,7 @@ each other, and the pixels found for the cubes against the voxel pixels of the p
 
 ## The forest of 72 x 72 trees
 
-Whole Baltic pine, revision 16, at rest, 2560x1600, first phase, 8 x 8 > 72 x 72 trees. The raster from before the cells were dealt out, except for the last row. No voxels in *mid* of the small forest.
+Whole Baltic pine, revision 16, at rest, 2560x1600, first phase, 8 x 8 > 72 x 72 trees, before each cluster was tested for occlusion. The raster from before the cells were dealt out, except for the last row. No voxels in *mid* of the small forest.
 
 | | aerial | ground | up | inside | mid |
 |---|---:|---:|---:|---:|---:|

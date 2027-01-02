@@ -169,6 +169,30 @@ settled by list order (31 to 211 between two launches of the old shader, 254 to 
 **The list of deforming leaves.** It had 65,536 places. Past its end a leaf was drawn without the tests by bones, and nothing said so. The forest wanted up to 77,769 places at rest (up into the crowns, inside) and 98,931 in the gale (inside); the
 shadow views 44,668 in the gale. It is now one of the lists the walk counts (`CLOD_LIST_VOXEL_LEAVES`): a list that was too short is logged and grows with the next graph. The times above were taken before that.
 
+## Each voxel cluster is tested for occlusion (built 2027-01-02, not yet measured)
+
+Of the voxel clusters in the large forest only 27 to 41% are visible among the trees (`voxel-raster-metrics.md`), and until now only their leaves were tested for occlusion, as one sphere each. Now `CLodAppendVoxelRasterClusterWork` tests
+every cluster of a camera's view after the frustum (`CLodVoxelClusterOccluded`, `clodVoxelRasterWork.hlsli`), with every texel of the sphere's rectangle (`CLodSphereOccludedBySpan`, `clodOcclusionCulling.hlsli`).
+
+- **The sphere** is the live one for a cluster that deforms, the stored one for a rigid cluster, grown by the draw's displacement bound. A cluster without live bounds (too many bones, no valid skinning row, a deforming one drawn by the walk
+  because the list of deforming leaves was full) is not tested.
+- **Phase 1** tests against the last frame's depth, seen with the last frame's view and projection, but with the cluster where it is now. That may be wrong either way. The last pose is not computed: two bone loops in one kernel can hang the
+  GPU (W308).
+- **Phase 2** tests what phase 1 put off, and the clusters of replayed leaves, against the depth that phase 1 drew. Only what is hidden there is left out, so the picture does not depend on the test.
+- **The replay.** The clusters go into the cluster replay list, with `CLOD_REPLAYED_VOXEL_CLUSTER` in `clusterIndexAndCount`, as `directory` holds the material slot there. `SeedPureComputeReplayClustersCS` puts triangle clusters at the front
+  of the list of cluster runs and voxel clusters at its end, so neither kernel meets the other's. `PureComputeSkinnedVoxelClustersCS` then takes those of the end, rigid ones too, in a dispatch of its own ("cull replayed voxel clusters").
+- **Full lists.** No more clusters are put off than the list of cluster runs has places (`CLOD_CLUSTER_REPLAY_CAPACITY`); the rest are drawn in phase 1. This holds for triangle clusters as well: what was replayed beyond that list used to be
+  lost without a word. The host hears how many places were wanted, and the list grows with the next graph.
+- **Shadow maps** and **work graphs** do without: the code is compiled out, and the shadow kernels are the same to the byte.
+
+`CLOD_VOXEL_CLUSTER_OCCLUSION` at the top of `computeCulling.hlsl` is the width of the rectangle in texels: 16, the default, or 4. 0 switches the test off: the traversal kernels are then the ones of before, and the others differ only in what
+handles replays. Only three pipelines read it (`CLod.PureCompute.Traverse`, `.Leaf`, `.SkinnedVoxelClusters`), and they may change one after the other in a running program: the rest works with any mixture.
+
+Expected, from a simulation on the CPU: 0.4 to 1.1 ms less voxel raster among the trees, nothing from the air, before the cost of the test. **If a measurement does not show it, switch the test off or take it out.**
+
+`Regression_clodcull8_voxel_cluster_occlusion` runs the kernels of both phases on WARP: 6,000 random clusters before and behind walls that stood elsewhere in the last frame, through the list and through the walk, full replay lists, and 18
+planted faults.
+
 ## Expansion factor (not changed)
 
 `clod.phase2_expansion.set` (`CLodPureComputePhase2ExpansionFactorDefault`, 16): lanes per cluster run record in the dense cull.
@@ -183,5 +207,6 @@ default stays 16.
 
 ## Traps
 
+- The replay list has clusters of triangles and of voxels. Who reads it has to look at `CLOD_REPLAYED_VOXEL_CLUSTER` first.
 - A stub that changes what culling keeps also changes streaming, and readiness then never settles (`timed out waiting for stable
   readiness`). For register probes use `stable_frames` 1.
