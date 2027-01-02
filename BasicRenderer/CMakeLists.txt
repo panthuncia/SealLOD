@@ -2298,7 +2298,39 @@ add_test(NAME MemoryBoundedTasksTests COMMAND MemoryBoundedTasksTests)
 add_test(NAME CachePackTests COMMAND CachePackTests)
 add_test(NAME Ktx2TextureTests COMMAND Ktx2TextureTests)
 add_test(NAME CLodCacheFormatTests COMMAND CLodCacheFormatTests)
-add_test(NAME MergeHierarchyTests COMMAND MergeHierarchyTests)
+# One ctest test per case, each its own process, so they run side by side. MergeHierarchyTests.List fails when this list and the executable's disagree.
+set(MERGE_HIERARCHY_TEST_NAMES
+    TestFailureInLoops
+    TestMergedMeshCache
+    TestEmbedding
+    TestEntryLevels
+    TestAssembly
+    TestAssemblyEntry
+    TestJoinedMesh
+    TestAssemblyPalette
+    TestMergedBones
+    TestMergedBonesOfTwoSkeletons
+    TestMergedUvSets
+    TestLinkPages
+    TestVoxelLevels
+    TestVoxelMergeCost
+    TestVoxelsWait
+    TestClusterBones
+    TestPlacesOnce
+    TestThinnedFoliage
+    TestThinSolids
+    TestHierarchy)
+list(JOIN MERGE_HIERARCHY_TEST_NAMES "," _merge_hierarchy_list)
+add_test(NAME MergeHierarchyTests.List COMMAND MergeHierarchyTests --list "${_merge_hierarchy_list}")
+set(_merge_hierarchy_tests MergeHierarchyTests.List)
+foreach(_test IN LISTS MERGE_HIERARCHY_TEST_NAMES)
+    add_test(NAME MergeHierarchyTests.${_test} COMMAND MergeHierarchyTests --test ${_test})
+    list(APPEND _merge_hierarchy_tests MergeHierarchyTests.${_test})
+endforeach()
+# These take all cores for some 10 to 30 s: beside each other each would only take longer.
+foreach(_test TestEntryLevels TestMergedBones TestLinkPages TestVoxelLevels TestVoxelsWait TestClusterBones TestPlacesOnce)
+    set_tests_properties(MergeHierarchyTests.${_test} PROPERTIES PROCESSORS 4)
+endforeach()
 add_test(NAME AsyncStateGraphTests COMMAND AsyncStateGraphTests)
 add_test(NAME RenderingModuleHostTests COMMAND RenderingModuleHostTests)
 add_test(NAME ModulePublicationTests COMMAND ModulePublicationTests)
@@ -2343,7 +2375,7 @@ if(WIN32)
         CachePackTests
         Ktx2TextureTests
         CLodCacheFormatTests
-        MergeHierarchyTests
+        ${_merge_hierarchy_tests}
         AsyncStateGraphTests
         RenderingModuleHostTests
         ModulePublicationTests
