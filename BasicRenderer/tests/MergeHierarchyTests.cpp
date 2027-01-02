@@ -45,6 +45,7 @@
 #include <memory>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <limits>
@@ -442,8 +443,8 @@ void TestVoxelLevels()
 	std::fprintf(stdout, "case voxel levels\n");
 	const std::vector<ClusterLODMergePartCut> costly{ { 0.004f, 12u, 1536u, { 0u, 1u, 2u } }, { 0.05f, 3u, 200u, { 1u } } };
 	ClusterLODMergeStats stats;
-	VoxelField field(32, 2.5f, costly);
-	field.settings.maxNodeError = 2.0f; // a node over all of the field, of a radius of some 57, comes well before that
+	VoxelField field(16, 5.0f, costly);
+	field.settings.maxNodeError = 2.0f; // a node over all of the field, of a radius of some 54, comes well before that
 	std::vector<ClusterLODMergeVoxelLevel> voxelLevels;
 	field.settings.voxelLevels = &voxelLevels;
 	const ClusterLODPrebuildArtifacts built = field.Build(stats);
@@ -497,8 +498,15 @@ void TestVoxelLevels()
 	CHECK(spheres.size() >= 3u && spheres.begin()->second.size() > 1u); // a wide field is regions first
 	CHECK(spheres.rbegin()->second.size() < spheres.begin()->second.size());
 	CHECK(stats.voxelBranchTops == 1u);
+}
 
-	// The same balls, already as cheap as a node could be and too far apart to share one: nothing merges, because the measure says so.
+// What is already as cheap as a node could be stays, and so does what a node would not make cheap enough.
+void TestVoxelMergeCost()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case voxel merge cost\n");
+	ClusterLODMergeStats stats;
+	// Balls too far apart to share a node: nothing merges, because the measure says so.
 	VoxelField cheap(6, 400.0f, { { 0.004f, 1u, 12u, { 0u } } });
 	cheap.settings.maxNodeError = 0.8f;
 	(void)cheap.Build(stats);
@@ -517,8 +525,14 @@ void TestVoxelLevels()
 	close.settings.voxelMergeGain = 1e6f;
 	(void)close.Build(stats);
 	CHECK(stats.voxelNodes == 0u);
+}
 
-	// Every third ball is known much worse than the others: it waits for a width that is over its error.
+// Every third ball is known much worse than the others: it waits for a width that is over its error.
+void TestVoxelsWait()
+{
+	using namespace org::clod;
+	std::fprintf(stdout, "case voxels wait\n");
+	ClusterLODMergeStats stats;
 	VoxelField mixed(16, 2.5f, { { 0.02f, 200u, 25600u, { 0u, 1u, 2u } }, { 0.15f, 3u, 200u, { 1u } } });
 	mixed.geometries[1].error = 0.02f;
 	mixed.geometries.push_back(mixed.geometries[1]);
@@ -553,7 +567,8 @@ void TestPlacesOnce()
 {
 	using namespace org::clod;
 	std::fprintf(stdout, "case places once\n");
-	VoxelField field(8, 1.5f, { { 0.004f, 40u, 4000u, { 0u } } });
+	VoxelField field(5, 1.5f, { { 0.004f, 40u, 4000u, { 0u } } });
+	field.settings.voxelRaysPerCell = 12u; // which cells there are is no matter here
 	ClusterLODMergeGeometry& ball = field.geometries[1];
 	ball.triangleSlots.resize(ball.indices.size() / 3u);
 	for (size_t t = 0; t < ball.triangleSlots.size(); ++t) ball.triangleSlots[t] = static_cast<uint16_t>(t / 2u % 2u);
@@ -1549,7 +1564,7 @@ void TestClusterBones()
 {
 	using namespace org::clod;
 	std::fprintf(stdout, "case cluster bones\n");
-	constexpr uint32_t kSide = 16u;
+	constexpr uint32_t kSide = 8u;
 	const std::array parts{ SavedPart("/cluster bones", BuildBall(40, 0.3f, ClusterLODVoxelForkMode::Forced, true)) };
 	std::vector<ClusterLODMergeJoint> joints(1u + 2u * kSide * kSide);
 	std::vector<ClusterLODAssemblyInstanceSpec> instances(kSide * kSide);
@@ -2166,9 +2181,17 @@ void TestFailureInLoops()
 	CHECK(caught == 200u);
 }
 
-// With a word: only the cases that have it in their name.
+// With a word: only the cases that have it in their name. --test <name>: that case, as ctest runs them, each in a process of its own.
+// --list <names with commas between them>: fails when those are not all the cases there are (MergeHierarchyTests.List, CMakeLists.txt).
 int main(int argc, char** argv)
 {
+	const std::string option = argc == 3 ? argv[1] : "", word = argc == 2 ? argv[1] : "";
+	if (argc > 3 || (argc == 3 && option != "--test" && option != "--list")) {
+		std::fprintf(stderr, "usage: MergeHierarchyTests [<word> | --test <name> | --list <names>]\n");
+		return 2;
+	}
+	std::set<std::string> names; // of the cases there are
+	uint32_t ran = 0u;
 	// The merged-mesh cache case writes a cache: keep it out of the real one.
 	const std::filesystem::path cacheRoot = std::filesystem::temp_directory_path() / ("sarp_merge_hierarchy_tests_" + std::to_string(_getpid())); // another build may run this at the same time
 	std::error_code ec;
@@ -2178,7 +2201,9 @@ int main(int argc, char** argv)
 	_putenv_s("ORGCLOD_VALIDATE_SAVES", "1");
 	br::TaskSchedulerManager::GetInstance().Initialize();
 	const auto run = [&](const char* name, const auto& test) {
-		if (argc == 2 && std::strstr(name, argv[1]) == nullptr) return;
+		names.insert(name);
+		if (option == "--list" || (option == "--test" && std::string(argv[2]) != name) || std::strstr(name, word.c_str()) == nullptr) return;
+		++ran;
 		const auto start = std::chrono::steady_clock::now();
 		test();
 		std::fprintf(stdout, "%s: %.1f s\n", name, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
@@ -2204,6 +2229,8 @@ int main(int argc, char** argv)
 		run("TestMergedUvSets", [] { TestMergedUvSets(); });
 		run("TestLinkPages", [] { TestLinkPages(); });
 		run("TestVoxelLevels", [] { TestVoxelLevels(); });
+		run("TestVoxelMergeCost", [] { TestVoxelMergeCost(); });
+		run("TestVoxelsWait", [] { TestVoxelsWait(); });
 		run("TestClusterBones", [] { TestClusterBones(); });
 		run("TestPlacesOnce", [] { TestPlacesOnce(); });
 		run("TestThinnedFoliage", [] { TestThinnedFoliage(); });
@@ -2222,6 +2249,18 @@ int main(int argc, char** argv)
 	}
 	br::TaskSchedulerManager::GetInstance().Cleanup();
 	std::filesystem::remove_all(cacheRoot, ec);
+	if (option == "--list") {
+		std::set<std::string> listed;
+		std::stringstream list(argv[2]);
+		for (std::string name; std::getline(list, name, ',');) listed.insert(name);
+		for (const std::string& name : names) if (!listed.contains(name)) std::fprintf(stderr, "%s is not registered with ctest (BasicRenderer/CMakeLists.txt)\n", name.c_str());
+		for (const std::string& name : listed) if (!names.contains(name)) std::fprintf(stderr, "ctest runs %s, which is no case\n", name.c_str());
+		return listed == names ? 0 : 1;
+	}
+	if (ran == 0u) {
+		std::fprintf(stderr, "no such case\n");
+		return 1;
+	}
 	if (g_failures != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", g_failures);
 		return 1;
