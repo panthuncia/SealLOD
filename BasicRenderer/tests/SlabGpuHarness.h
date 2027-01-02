@@ -204,8 +204,19 @@ namespace slab_gpu_test {
 	// Compiles entry point CSMain as cs_6_0 at -O3, with includeDirectory on the include path and each define (NAME=VALUE).
 	// instructionCount, when given, receives the DXIL instruction count (disassembly lines that compute or call). target
 	// overrides the profile (MaterialsNodeImportGpuTests also compiles at the renderer's default, cs_6_6).
+	// text, when given, is the source; path then only names it, and no such file is read.
 	inline std::vector<uint8_t> CompileComputeShader(const wchar_t* path, const std::vector<std::wstring>& includeDirectories,
-		const std::vector<std::wstring>& defines = {}, uint32_t* instructionCount = nullptr, const wchar_t* target = L"cs_6_0");
+		const std::vector<std::wstring>& defines = {}, uint32_t* instructionCount = nullptr, const wchar_t* target = L"cs_6_0",
+		const std::string* text = nullptr);
+
+	// Compiles a text the test made. It never is a file: under one name in the temporary folder, tests that run at the same time (ctest
+	// -j, or another checkout's) fail to open it, or compile each other's text.
+	inline std::vector<uint8_t> CompileComputeShaderText(const std::string& name, const std::string& text,
+		const std::vector<std::wstring>& includeDirectories, const std::vector<std::wstring>& defines, const wchar_t* target) {
+		// In a folder that does not exist, so that an include is found in includeDirectories and not in the working directory.
+		const std::wstring path = L"generated/" + std::wstring(name.begin(), name.end()) + L".hlsl";
+		return CompileComputeShader(path.c_str(), includeDirectories, defines, nullptr, target, &text);
+	}
 
 	inline std::vector<uint8_t> CompileComputeShader(const wchar_t* path, const wchar_t* includeDirectory, const std::vector<std::wstring>& defines = {},
 		uint32_t* instructionCount = nullptr) {
@@ -215,7 +226,7 @@ namespace slab_gpu_test {
 	// As above, with several include directories, searched in order (SlabKindGenericGpuTests puts its generated registered
 	// kinds' dispatch ahead of the runtime directory's stub).
 	inline std::vector<uint8_t> CompileComputeShader(const wchar_t* path, const std::vector<std::wstring>& includeDirectories,
-		const std::vector<std::wstring>& defines, uint32_t* instructionCount, const wchar_t* target) {
+		const std::vector<std::wstring>& defines, uint32_t* instructionCount, const wchar_t* target, const std::string* text) {
 		HMODULE dxc = LoadLibraryW(L"dxcompiler.dll");
 		Require(dxc != nullptr, "dxcompiler.dll not found (the test runs from the renderer's runtime directory)");
 		auto create = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(dxc, "DxcCreateInstance"));
@@ -258,7 +269,7 @@ namespace slab_gpu_test {
 		for (const std::wstring& argument : extraArguments) {
 			arguments.push_back(argument.c_str());
 		}
-		// The cache entry: the arguments, the compiler binary and whether an instruction count is wanted.
+		// The cache entry: the arguments, the text if it is no file, the compiler binary and whether an instruction count is wanted.
 		const std::filesystem::path cacheDirectory = detail::DxilCacheDirectory();
 		std::filesystem::path cacheEntry;
 		if (!cacheDirectory.empty()) {
@@ -273,6 +284,9 @@ namespace slab_gpu_test {
 			for (const wchar_t* argument : arguments) {
 				key = detail::Fnv64(argument, (std::wcslen(argument) + 1) * sizeof(wchar_t), key);
 			}
+			if (text) {
+				key = detail::Fnv64(text->data(), text->size(), key);
+			}
 			char name[32];
 			std::snprintf(name, sizeof(name), "%016llx.dxil", static_cast<unsigned long long>(key));
 			cacheEntry = cacheDirectory / name;
@@ -286,7 +300,11 @@ namespace slab_gpu_test {
 			}
 		}
 		ComPtr<IDxcBlobEncoding> source;
-		Check(utils->LoadFile(path, nullptr, &source), "load shader");
+		if (text) {
+			Check(utils->CreateBlobFromPinned(text->data(), static_cast<UINT32>(text->size()), DXC_CP_ACP, &source), "shader text");
+		} else {
+			Check(utils->LoadFile(path, nullptr, &source), "load shader");
+		}
 		DxcBuffer buffer{ source->GetBufferPointer(), source->GetBufferSize(), DXC_CP_ACP };
 		ComPtr<IDxcResult> result;
 		Check(compiler->Compile(&buffer, arguments.data(), static_cast<UINT32>(arguments.size()), &includes, IID_PPV_ARGS(&result)), "Compile");
@@ -303,11 +321,11 @@ namespace slab_gpu_test {
 			DxcBuffer objectBuffer{ object->GetBufferPointer(), object->GetBufferSize(), 0 };
 			ComPtr<IDxcResult> disassembly;
 			Check(compiler->Disassemble(&objectBuffer, IID_PPV_ARGS(&disassembly)), "Disassemble");
-			ComPtr<IDxcBlobUtf8> text;
-			Check(disassembly->GetOutput(DXC_OUT_DISASSEMBLY, IID_PPV_ARGS(&text), nullptr), "disassembly");
+			ComPtr<IDxcBlobUtf8> listing;
+			Check(disassembly->GetOutput(DXC_OUT_DISASSEMBLY, IID_PPV_ARGS(&listing), nullptr), "disassembly");
 			// Instructions are the indented lines of function bodies: "  %x = ...", "  call ...", "  br ...", "  ret ...".
 			uint32_t count = 0;
-			const char* p = text->GetStringPointer();
+			const char* p = listing->GetStringPointer();
 			while (*p) {
 				const char* end = std::strchr(p, '\n');
 				const size_t length = end ? size_t(end - p) : std::strlen(p);
@@ -321,8 +339,10 @@ namespace slab_gpu_test {
 		const auto* bytes = static_cast<const uint8_t*>(object->GetBufferPointer());
 		std::vector<uint8_t> dxil(bytes, bytes + object->GetBufferSize());
 		if (!cacheEntry.empty()) {
-			std::vector<detail::Dependency> dependencies{ { std::filesystem::path(path),
-				detail::Fnv64(source->GetBufferPointer(), source->GetBufferSize()) } };
+			std::vector<detail::Dependency> dependencies;
+			if (!text) {
+				dependencies.push_back({ std::filesystem::path(path), detail::Fnv64(source->GetBufferPointer(), source->GetBufferSize()) });
+			}
 			dependencies.insert(dependencies.end(), includes.files.begin(), includes.files.end());
 			detail::StoreCachedDxil(cacheEntry, dxil, instructionCount ? *instructionCount : 0u, dependencies);
 		}

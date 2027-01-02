@@ -10,7 +10,6 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -48,16 +47,7 @@ std::vector<uint8_t> CompileKernel() {
 	Require(at != std::string::npos, "mipmapping.hlsl no longer includes cbuffers.hlsli");
 	text.replace(at, include.size(),
 		"cbuffer Constants : register(b0) { uint UintRootConstant0; uint UintRootConstant1; uint UintRootConstant2; uint UintRootConstant3; };");
-	const std::filesystem::path path = std::filesystem::temp_directory_path() / "layout_mipmapping.hlsl";
-	{
-		std::ofstream out(path, std::ios::binary);
-		out << text;
-		Require(out.good(), "the shader could not be written");
-	}
-	auto shader = slab_gpu_test::CompileComputeShader(path.c_str(), { BR_SHADERS_DIR }, { L"MipmapCSMain=CSMain" }, nullptr, L"cs_6_6");
-	std::error_code ignored;
-	std::filesystem::remove(path, ignored);
-	return shader;
+	return slab_gpu_test::CompileComputeShaderText("layout_mipmapping", text, { BR_SHADERS_DIR }, { L"MipmapCSMain=CSMain" }, L"cs_6_6");
 }
 
 void Transition(std::vector<D3D12_RESOURCE_BARRIER>& barriers, ID3D12Resource* resource, uint32_t subresource, D3D12_RESOURCE_STATES before,

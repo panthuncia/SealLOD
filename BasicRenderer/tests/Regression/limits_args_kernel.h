@@ -7,7 +7,6 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -149,25 +148,16 @@ public:
 		return result;
 	}
 
-	// `body` has the entry point `entry`. `name` names the temporary file.
+	// `body` has the entry point `entry`. `name` is for messages.
 	static std::vector<uint8_t> CompileDxil(const std::string& name, const std::string& entry, const std::string& body, const std::vector<std::wstring>& includes) {
 		std::string text = "cbuffer Constants : register(b4) { uint4 g_constants[12]; };\n";
 		for (uint32_t i = 0; i < kRootConstants; ++i) {
 			text += "#define UintRootConstant" + std::to_string(i) + " g_constants[" + std::to_string(i / 4u) + "]." + "xyzw"[i % 4u] + "\n";
 		}
 		text += body + "\n";
-		const std::filesystem::path path = std::filesystem::temp_directory_path() / ("limits_" + name + ".hlsl");
-		{
-			std::ofstream out(path, std::ios::binary);
-			out << text;
-			Require(out.good(), "the shader could not be written");
-		}
 		std::vector<std::wstring> defines;
 		if (entry != "CSMain") defines.push_back(std::wstring(entry.begin(), entry.end()) + L"=CSMain");
-		auto shader = slab_gpu_test::CompileComputeShader(path.c_str(), includes, defines, nullptr, L"cs_6_6");
-		std::error_code ignored;
-		std::filesystem::remove(path, ignored);
-		return shader;
+		return slab_gpu_test::CompileComputeShaderText(name, text, includes, defines, L"cs_6_6");
 	}
 
 	ComPtr<ID3D12PipelineState> Compile(const std::string& name, const std::string& entry, const std::string& body,
