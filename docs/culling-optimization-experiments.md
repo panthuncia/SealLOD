@@ -166,7 +166,8 @@ In the gale from the ground, the shadow views' culling goes from 0.74 to 0.52 ms
 In an 8x8 forest the voxel clusters of both phases are the same by count and hash, at rest and in the gale. In the 72x72 forest at rest no depth pixel differs; some hundred pixels differ in colour, where surfaces at the same depth are
 settled by list order (31 to 211 between two launches of the old shader, 254 to 1,080 across the change). `Regression_clodcull_voxel_leaf_split` runs both kernels on WARP against planted mistakes.
 
-**Open.** The list that puts off deforming leaves has 65,536 places. When it is full a leaf is drawn without the tests by bones: nothing is missing, but it is not counted either. Whether large forests get there was not checked.
+**The list of deforming leaves.** It had 65,536 places. Past its end a leaf was drawn without the tests by bones, and nothing said so. The forest wanted up to 77,769 places at rest (up into the crowns, inside) and 98,931 in the gale (inside); the
+shadow views 44,668 in the gale. It is now one of the lists the walk counts (`CLOD_LIST_VOXEL_LEAVES`): a list that was too short is logged and grows with the next graph. The times above were taken before that.
 
 ## Expansion factor (not changed)
 
